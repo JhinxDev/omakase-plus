@@ -8,6 +8,17 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.9.2 - 2026-11-29
+
+### Fixed
+
+- Added bounded compact `S02`/`S03` catalog search aliases (`_search_aliases`) in `media_sync.py` so multi-season anime monitors discover standard `S02E01` style release groups (such as `[Judas]`, `[DKB]`, `[ToonsHub]`, and `[Ironclad]`) when `"Season N"` / `"Nth Season"` releases are unavailable or blocked on Real-Debrid.
+- Refreshed active `NativeStreams` plan activity (`NativeStreams.touch`) on advancing Apple TV `/resume` checkpoints and `time_control == "playing"` diagnostic heartbeats in `native_tv_test.py` so local LAN streams that buffer more than 4 minutes ahead no longer get reaped as idle (`abandoned`), preventing mid-episode rollbacks and kick-outs while keeping paused-stream idle reclamation intact.
+
+### Changed
+
+- Reduced local and CI pytest runtimes by closing truncated HTTP fixtures immediately in `test_native_hls.py`, eliminating unnecessary 4.5s wall-clock stall sleeps in mocked stall unit tests, collecting `COVERAGE_CORE=sysmon` coverage on Python 3.12 only in `.github/workflows/ci.yml`, and parallelizing the 8 Windows Browser QA scripts.
+
 ## 0.9.1 - 2026-11-29
 
 ### Changed

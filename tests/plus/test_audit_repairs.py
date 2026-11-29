@@ -108,9 +108,14 @@ def test_unreadable_first_segment_is_never_answered_with_the_second():
     )
 
 
-def test_unresolved_provider_segment_fails_instead_of_replaying_another():
+def test_unresolved_provider_segment_fails_instead_of_replaying_another(monkeypatch):
     """A stalled neighbour must not be replaced by the previously served bytes."""
+    from omakase.plus import debrid_stream
     from omakase.plus.debrid_library import DebridLibraryError
+
+    monkeypatch.setattr(debrid_stream, "_SEGMENT_GRACE", 0.02)
+    monkeypatch.setattr(debrid_stream, "_SEGMENT_RETRY_WAIT", 0.02)
+    monkeypatch.setattr(debrid_stream, "_BROWSER_SEGMENT_RETRY_WAIT", 0.02)
 
     async def scenario():
         streams = DebridStreams()

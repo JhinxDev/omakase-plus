@@ -104,12 +104,14 @@ class _RangeHandler(http.server.BaseHTTPRequestHandler):
             )
             return
         if self.server.claim_full:
+            self.close_connection = True
             self._send(
                 b"",
                 206,
                 {
                     "Content-Range": f"bytes {start}-{end}/{len(data)}",
                     "Content-Length": str(end - start + 1),
+                    "Connection": "close",
                 },
             )
             return
@@ -124,6 +126,7 @@ class _RangeHandler(http.server.BaseHTTPRequestHandler):
                 )
                 return
         if mode == "truncated":
+            self.close_connection = True
             body = data[start : start + max(1, (end - start) // 2)]
             self._send(
                 b"",
@@ -131,6 +134,7 @@ class _RangeHandler(http.server.BaseHTTPRequestHandler):
                 {
                     "Content-Range": f"bytes {start}-{end}/{len(data)}",
                     "Content-Length": str(end - start + 1),
+                    "Connection": "close",
                 },
             )
             return

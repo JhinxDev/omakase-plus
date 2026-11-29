@@ -75,6 +75,10 @@ from omakase.plus.secrets import read_secret
 _QUERY_VERSION = "catalog-v2"
 _STALLED_STATUSES = frozenset({"queued", "downloading"})
 _MEDIA_SUFFIXES = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mp4", ".ts"})
+_TRAILING_SEASON_PHRASE_RE = re.compile(
+    r"(?:[\s:\u2013\u2014-]+)?(?:\bseason[\s._-]*\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\s+season\b)\s*$",
+    re.IGNORECASE,
+)
 
 
 class _MonitorWithdrawn(BaseException):
@@ -1958,6 +1962,28 @@ def _monitor_aliases(monitor: sqlite3.Row) -> tuple[str, ...]:
     return aliases
 
 
+def _search_aliases(monitor: sqlite3.Row) -> tuple[str, ...]:
+    """Return canonical monitor aliases plus bounded compact ``S0N`` queries for seasons >= 2."""
+    base_aliases = _monitor_aliases(monitor)
+    season = int(_monitor_value(monitor, "season_number", 1) or 1)
+    media_format = str(_monitor_value(monitor, "format", "TV") or "TV")
+    if media_format.upper() == "MOVIE" or season < 2:
+        return base_aliases
+    compact_aliases: list[str] = []
+    for alias in base_aliases:
+        if not re.search(r"[A-Za-z]", alias):
+            continue
+        stripped = _TRAILING_SEASON_PHRASE_RE.sub("", alias).rstrip(" :-\u2013\u2014")
+        if not stripped or stripped == alias:
+            continue
+        compact = f"{stripped} S{season:02d}"
+        if compact not in compact_aliases:
+            compact_aliases.append(compact)
+        if len(compact_aliases) >= 2:
+            break
+    return _unique_aliases((*base_aliases, *compact_aliases))
+
+
 def _store_catalog_health(
     db: sqlite3.Connection,
     *,
@@ -2091,7 +2117,7 @@ async def _reconcile_monitor_active(
     await _refresh_existing_assets(db, monitor, rd=rd, now=now, heartbeat=heartbeat)
 
     _guard_withdrawal(db, monitor_id)
-    aliases = _monitor_aliases(monitor)
+    aliases = _search_aliases(monitor)
     monitor_user_id = int(monitor["user_id"])
     catalog_configuration = configured_catalogs(db, monitor_user_id)
     # Metadata discovery is for unowned releases, never a route around an

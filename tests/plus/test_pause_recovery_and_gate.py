@@ -355,3 +355,108 @@ def test_idle_wait_ends_when_the_last_pass_closes(tmp_path):
     started = time.monotonic()
     asyncio.run(wait_then_close())
     assert time.monotonic() - started < 2.0
+
+
+def test_advancing_resume_keeps_active_buffered_stream_alive_past_abandon_window(
+    system, monkeypatch, native_plan
+):
+    """Advancing resume checkpoints keep an active native pass alive without segment reads."""
+    from omakase.plus import native_tv_test
+    from omakase.plus.debrid_anime import DebridTitleSource
+    from omakase.plus.debrid_library import CloudSource, account_binding
+    from tests.plus.test_native_tv_test import _anime_pass
+
+    native, db, options, _, _ = _anime_pass(system, monkeypatch)
+    monkeypatch.setattr(native_tv_test, "playback_provider", lambda *_: "realdebrid")
+    monkeypatch.setattr(native_tv_test, "account_token", lambda *_: options.fixture_credential)
+    monkeypatch.setattr(native_tv_test, "revalidate_anime", lambda *_: None)
+
+    async def resolve(connection, scope, monitor, episode, library):
+        cloud = CloudSource(
+            "Episode 7.mkv",
+            "7" * 64,
+            "c" * 64,
+            1420,
+            account_binding(options.fixture_credential),
+            "",
+            "",
+            "https://download.real-debrid.com/ep7",
+            100,
+        )
+        return (
+            DebridTitleSource(scope, "anime", "4091", 1, episode, cloud, "c" * 64, ()),
+            "A Wild Last Boss Appeared!",
+        )
+
+    monkeypatch.setattr(native_tv_test, "resolve_debrid_anime", resolve)
+    _fixture_clock(system, monkeypatch)
+    opened = native.post(
+        LIBRARY_API + "/play", json={"watch_path": "/plus/watch/1/1", "engine": "native"}
+    )
+    client, grant, media, access, cookie = _open((native, opened))
+    resume_url = f"{LIBRARY_API}/media/{grant['media_id']}/resume"
+    assert client.get(media + "/index.m3u8", cookies=cookie).status_code == 200
+    assert client.get(media + "/v00000.m4s", cookies=cookie).status_code == 200
+
+    # Advance 300s (> 240s abandon window) with no segment fetches while posting advancing checkpoints.
+    position = 10.0
+    for seq in range(1, 31):
+        options.now += 10
+        position += 10.0
+        resumed = client.post(resume_url, json={"seq": seq, "position_seconds": position})
+        assert resumed.status_code == 200, resumed.text
+        status = client.get(access)
+        assert status.status_code == 200
+        assert "stream" not in status.json()
+
+    assert client.get(media + "/v00000.m4s", cookies=cookie).status_code == 200
+
+
+def test_playing_diagnostic_heartbeat_keeps_active_stream_alive_while_paused_still_expires(
+    system, monkeypatch, native_plan
+):
+    """Playing heartbeats refresh the active plan; paused heartbeats still allow idle expiry."""
+    options = _fixture_clock(system, monkeypatch)
+    client, grant, media, access, cookie = _open(_open_native(system, monkeypatch))
+    diag_url = f"{LIBRARY_API}/diagnostic"
+    assert client.get(media + "/index.m3u8", cookies=cookie).status_code == 200
+    assert client.get(media + "/v00000.m4s", cookies=cookie).status_code == 200
+
+    for _ in range(30):
+        options.now += 10
+        hb = client.post(
+            diag_url,
+            json={
+                "schema": "playback_diagnostic_v1",
+                "engine": "avplayer",
+                "trigger": "heartbeat",
+                "media_id": grant["media_id"],
+                "time_control": "playing",
+                "rate": 1.0,
+            },
+        )
+        assert hb.status_code == 200
+        status = client.get(access)
+        assert status.status_code == 200
+        assert "stream" not in status.json()
+
+    # Now pause: paused heartbeats must NOT refresh the idle abandon timer.
+    for _ in range(25):
+        options.now += 10
+        hb = client.post(
+            diag_url,
+            json={
+                "schema": "playback_diagnostic_v1",
+                "engine": "avplayer",
+                "trigger": "heartbeat",
+                "media_id": grant["media_id"],
+                "time_control": "paused",
+                "rate": 0.0,
+            },
+        )
+        assert hb.status_code == 200
+        reply = client.get(access).json()
+
+    assert reply["stream"] == "expired"
+    assert reply["recover"] == "reopen"
+    assert client.get(media + "/v00000.m4s", cookies=cookie).status_code == 410
