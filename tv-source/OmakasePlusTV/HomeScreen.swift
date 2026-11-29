@@ -116,6 +116,7 @@ struct HomeScreen: View {
     let browse: () -> Void
     let unavailable: () -> Void
     let expired: () -> Void
+    var onDetails: ((HomeCard, String) -> Void)? = nil
 
     @State private var projection: HomeProjection?
     @State private var settled: HomeCard?
@@ -124,6 +125,7 @@ struct HomeScreen: View {
     @State private var editing = false
     @State private var saving = false
     @State private var editError = false
+    @ScaledMetric(relativeTo: .largeTitle) private var heroTitleSize: CGFloat = 66
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -189,11 +191,13 @@ struct HomeScreen: View {
             LinearGradient(colors: [.tvRaised, .tvBackground], startPoint: .topTrailing, endPoint: .bottomLeading)
             NativeHomeArtwork(paths: [selected?.artwork.landscape ?? projection.banner.artwork.landscape],
                               client: client)
+                .id("backdrop-\(selected?.id ?? projection.banner.title)")
+                .transition(.opacity)
             LinearGradient(colors: [.tvBackground, .clear], startPoint: .leading, endPoint: .trailing)
             LinearGradient(colors: [.clear, .tvBackground], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 14) {
                 Text(selected?.title ?? projection.banner.title)
-                    .font(.system(size: 66, weight: .bold))
+                    .font(.system(size: heroTitleSize, weight: .bold))
                     .lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 let metadata = selected.map {
@@ -214,6 +218,11 @@ struct HomeScreen: View {
                         .focused(focus, equals: "home-hero-play")
                         .accessibilityIdentifier("home-hero-play")
                     }
+                    if let selected, let onDetails {
+                        action("More info", key: "home-hero-info") {
+                            onDetails(selected, focus.wrappedValue ?? "home-hero-info")
+                        }
+                    }
                     action("Edit Home", key: "home-edit") {
                         editError = false
                         editing = true
@@ -226,6 +235,7 @@ struct HomeScreen: View {
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .clipped()
+        .animation(reduceMotion ? nil : TVMotion.backdropTransition, value: selected?.id)
         .focusSection()
     }
 
@@ -266,9 +276,11 @@ struct HomeScreen: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 14))
                                 .overlay {
                                     RoundedRectangle(cornerRadius: 14)
-                                        .strokeBorder(focused ? Color.tvFocus : Color.clear, lineWidth: 4)
+                                        .strokeBorder(focused ? Color.tvFocus : Color.tvKeyline, lineWidth: focused ? 4 : 1)
                                 }
+                                .shadow(color: focused ? .black.opacity(0.55) : .clear, radius: 18, y: 10)
                                 Text(card.title).font(.callout.weight(.semibold)).lineLimit(1)
+                                    .foregroundStyle(focused ? Color.tvFocus : Color.tvText)
                                 let detail = [card.subtitle, card.detailLabel].filter { !$0.isEmpty }
                                     .joined(separator: " · ")
                                 if !detail.isEmpty {
@@ -280,8 +292,9 @@ struct HomeScreen: View {
                         .buttonStyle(TVBareButtonStyle())
                         .focusEffectDisabled()
                         .focused(focus, equals: key)
-                        .scaleEffect(focused && !reduceMotion ? 1.03 : 1)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focused)
+                        .zIndex(focused ? 1 : 0)
+                        .scaleEffect(focused && !reduceMotion ? 1.04 : 1)
+                        .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
                         .accessibilityIdentifier(key)
                     }
                 }

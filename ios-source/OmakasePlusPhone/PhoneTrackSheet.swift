@@ -17,12 +17,14 @@ struct PhoneTrackSheet: View {
     let onSaved: (LiveTrackResult) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var status: LiveTrackStatus
     @State private var progress: Int
     @State private var hasRating: Bool
     @State private var rating: Double
     @State private var saving = false
     @State private var errorMessage: String?
+    @State private var savedCount = 0
 
     init(
         store: PhoneSessionStore,
@@ -83,8 +85,12 @@ struct PhoneTrackSheet: View {
                             Stepper(value: $progress, in: 0...(episodeTotal ?? 9999)) {
                                 if let episodeTotal {
                                     Text("Episodes watched: \(progress) / \(episodeTotal)")
+                                        .contentTransition(.numericText())
+                                        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: progress)
                                 } else {
                                     Text("Episodes watched: \(progress)")
+                                        .contentTransition(.numericText())
+                                        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: progress)
                                 }
                             }
                             if let episodeTotal, progress != episodeTotal {
@@ -112,6 +118,8 @@ struct PhoneTrackSheet: View {
                         HStack {
                             Text(String(format: "%.1f / 10", rating))
                                 .font(.headline.monospacedDigit())
+                                .contentTransition(.numericText())
+                                .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: rating)
                                 .foregroundStyle(Color.appAccent)
                             Spacer()
                             Stepper("", value: $rating, in: 1.0...10.0, step: 0.5)
@@ -160,6 +168,8 @@ struct PhoneTrackSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .sensoryFeedback(.success, trigger: savedCount)
     }
 
     private func submit(statusOverride: LiveTrackStatus?) async {
@@ -178,6 +188,7 @@ struct PhoneTrackSheet: View {
                 episodeTotal: (kind == "anime" && targetStatus != .notForMe) ? episodeTotal : nil,
                 score: (hasRating && targetStatus != .notForMe) ? rating : nil
             )
+            savedCount += 1
             onSaved(result)
             dismiss()
         } catch FixtureConnectionError.unauthorized {

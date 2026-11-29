@@ -43,6 +43,7 @@ struct PhoneRootView: View {
                         .tag(4)
                 }
                 .id(store.activeProfile?.id)
+                .sensoryFeedback(.selection, trigger: selectedTab)
                 .fullScreenCover(
                     item: Binding(
                         get: { store.activePass },

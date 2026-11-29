@@ -17,6 +17,7 @@ struct PhoneTitleDetailView: View {
     @State private var trackedRating: Double?
     @State private var trackedProgress: Int?
     @State private var trackFeedback: String?
+    @State private var playHapticCount = 0
 
     var body: some View {
         ScrollView {
@@ -58,13 +59,15 @@ struct PhoneTitleDetailView: View {
                 await loadEpisodes(season: nil)
             }
         }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
     }
 
     private var headerBanner: some View {
         ZStack(alignment: .bottomLeading) {
             PhoneArtworkView(
                 cacheKey: "detail-banner:\(kind.rawValue):\(entry.id)",
-                source: .entry(client, entry, true)
+                source: .entry(client, entry, true),
+                maxPixelSize: 1200
             )
             .frame(height: 220)
             .frame(maxWidth: .infinity)
@@ -87,6 +90,7 @@ struct PhoneTitleDetailView: View {
                 HStack(spacing: 10) {
                     if let primaryTarget = playableHeroTarget {
                         Button {
+                            playHapticCount += 1
                             Task { await store.play(primaryTarget.entry, featured: primaryTarget.featured) }
                         } label: {
                             Label(
@@ -262,6 +266,7 @@ struct PhoneTitleDetailView: View {
     private func episodeRow(_ episode: LiveLibraryEntry) -> some View {
         Button {
             guard episode.watchPath != nil else { return }
+            playHapticCount += 1
             Task { await store.play(episode) }
         } label: {
             HStack(spacing: 12) {
@@ -312,7 +317,7 @@ struct PhoneTitleDetailView: View {
             .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PhonePressButtonStyle())
         .disabled(episode.watchPath == nil || store.openingPlayback)
     }
 

@@ -8,6 +8,13 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.9.1 - 2026-11-29
+
+### Changed
+
+- **iPhone (`OmakasePlusPhone`):** Added `PhonePressButtonStyle` press-down response across Home, Library, Discover, and Episode cards; added `#available(iOS 26, *)` Liquid Glass (`Glass.regular.tint().interactive()`) with `.ultraThinMaterial` fallback on floating quick-play and video player overlay controls; moved artwork decoding and thumbnail downsampling off the main actor via `ImageIO` (`CGImageSourceCreateThumbnailAtIndex`) with smooth opacity reveal; added native `.scrollTargetBehavior(.viewAligned)` shelf snapping, `.sensoryFeedback` haptics on tabs, playback, filters, and tracking saves, `.contentTransition(.numericText())` + `.presentationDragIndicator(.visible)` on sheets, `ContentUnavailableView` empty states, and scalable Dynamic Type pairing code typography.
+- **Apple TV (`OmakasePlusTV`):** Added shared critically damped focus springs (`TVMotion.focusSpring` / `TVMotion.shelfScroll`), immediate press compression and 10-foot focus depth shadows on `TVActionStyle` and `TVLibraryTileStyle`, `#available(tvOS 26, *)` interactive Liquid Glass highlights on focused action chrome and `EpisodeDetailsOverlay` (with `.ultraThinMaterial` dimming backdrop), smooth backdrop opacity cross-fade on Home hero settling plus a hero `More info` action (`home-hero-info`), focused border parity on Library posters, `@ScaledMetric` / semantic display typography for Larger Text support, and `accessibilityReduceMotion` gating on `TVPlaybackLoading`.
+
 ## 0.9.0 - 2026-11-29
 
 ### Added

@@ -14,6 +14,7 @@ struct PhoneLibraryView: View {
     @State private var nextOffset: Int?
     @State private var loading = false
     @State private var errorMessage: String?
+    @State private var playHapticCount = 0
 
     private let columns = [GridItem(.adaptive(minimum: 148), spacing: 14, alignment: .top)]
 
@@ -48,11 +49,17 @@ struct PhoneLibraryView: View {
                                 .tint(Color.appAccent)
                                 .frame(maxWidth: .infinity, minHeight: 240)
                         } else if items.isEmpty {
-                            Text(activeQuery.isEmpty ? "No titles in \(selectedKind.label) yet." : "No matching titles.")
-                                .font(.subheadline)
-                                .foregroundStyle(Color.appMuted)
-                                .padding(24)
-                                .frame(maxWidth: .infinity)
+                            if !activeQuery.isEmpty {
+                                ContentUnavailableView.search(text: activeQuery)
+                                    .frame(maxWidth: .infinity, minHeight: 220)
+                            } else {
+                                ContentUnavailableView(
+                                    "No \(selectedKind.label) Yet",
+                                    systemImage: "film.stack",
+                                    description: Text("Add titles from Discover or your Omakase web library.")
+                                )
+                                .frame(maxWidth: .infinity, minHeight: 220)
+                            }
                         } else {
                             LazyVGrid(columns: columns, spacing: 16) {
                                 ForEach(items) { entry in
@@ -61,7 +68,7 @@ struct PhoneLibraryView: View {
                                     } label: {
                                         posterTile(entry)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PhonePressButtonStyle())
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -137,6 +144,9 @@ struct PhoneLibraryView: View {
                 activeQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
                 await loadPage(offset: 0, append: false)
             }
+            .sensoryFeedback(.selection, trigger: selectedKind)
+            .sensoryFeedback(.selection, trigger: selectedView)
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
         }
     }
 
@@ -159,21 +169,30 @@ struct PhoneLibraryView: View {
                                     )
                                     .frame(width: 190, height: 107)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                                    )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PhonePressButtonStyle())
 
                                 if entry.watchPath != nil {
                                     Button {
+                                        playHapticCount += 1
                                         Task { await store.play(entry) }
                                     } label: {
                                         Image(systemName: "play.fill")
                                             .font(.caption2.bold())
-                                            .foregroundStyle(Color.appBackground)
+                                            .foregroundStyle(.white)
                                             .frame(width: 28, height: 28)
-                                            .background(Color.appAccent, in: Circle())
+                                            .phoneGlassControl(
+                                                in: Circle(),
+                                                tint: Color.appAccent.opacity(0.35),
+                                                interactive: true
+                                            )
                                             .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PhonePressButtonStyle())
                                     .disabled(store.openingPlayback)
                                     .accessibilityLabel("Play \(entry.title)")
                                     .padding(8)
@@ -196,13 +215,15 @@ struct PhoneLibraryView: View {
                                 }
                                 .frame(width: 190, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PhonePressButtonStyle())
                         }
                         .frame(width: 190, alignment: .leading)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 16)
             }
+            .scrollTargetBehavior(.viewAligned)
         }
     }
 
