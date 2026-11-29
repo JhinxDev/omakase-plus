@@ -2364,3 +2364,115 @@ def test_inflight_source_on_completion_is_retained_without_further_provider_work
     assert asset["provider_asset_id"] == "remote-created-before-cancellation"
     assert asset["status"] == "queued" and asset["last_error"] == "WITHDRAWN_DURING_ACQUISITION"
     assert _monitor(db, monitor_id)["active"] == 0
+
+
+def _user_id(db: sqlite3.Connection) -> int:
+    row = db.execute("SELECT id FROM users ORDER BY id LIMIT 1").fetchone()
+    if row is not None:
+        return int(row[0])
+    user_id = db.execute(
+        "INSERT INTO users (email, password_hash) VALUES (?, ?)",
+        ("sync-alias@example.com", "hash"),
+    ).lastrowid
+    assert user_id is not None
+    return int(user_id)
+
+
+def test_search_aliases_adds_compact_season_queries_for_multi_season_anime(db):
+    from omakase.plus.media_sync import _identity_aliases, _search_aliases
+
+    monitor_id = upsert_monitor(
+        db,
+        user_id=_user_id(db),
+        anilist_id=204389,
+        title="A Wild Last Boss Appeared! Season 2",
+        search_titles=(
+            "A Wild Last Boss Appeared! Season 2",
+            "Yasei no Last Boss ga Arawareta! 2nd Season",
+            "野生のラスボスが現れた！ 第2期",
+            "野生のラスボスが現れた！ 第2期 Season 2",
+        ),
+        season_number=2,
+        expected_episodes=12,
+        aired_episodes=10,
+    )
+    monitor = _monitor(db, monitor_id)
+    assert _search_aliases(monitor) == (
+        "A Wild Last Boss Appeared! Season 2",
+        "Yasei no Last Boss ga Arawareta! 2nd Season",
+        "野生のラスボスが現れた！ 第2期",
+        "野生のラスボスが現れた！ 第2期 Season 2",
+        "A Wild Last Boss Appeared! S02",
+        "Yasei no Last Boss ga Arawareta! S02",
+    )
+    assert _identity_aliases(monitor) == (
+        "A Wild Last Boss Appeared! Season 2",
+        "Yasei no Last Boss ga Arawareta! 2nd Season",
+        "野生のラスボスが現れた！ 第2期",
+        "野生のラスボスが現れた！ 第2期 Season 2",
+    )
+
+
+def test_search_aliases_leaves_season_one_and_movies_unchanged(db):
+    from omakase.plus.media_sync import _search_aliases
+
+    s1_id = upsert_monitor(
+        db,
+        user_id=_user_id(db),
+        anilist_id=1001,
+        title="Show Season 1",
+        search_titles=("Show Season 1",),
+        season_number=1,
+        expected_episodes=12,
+        aired_episodes=12,
+    )
+    movie_id = upsert_monitor(
+        db,
+        user_id=_user_id(db),
+        anilist_id=1002,
+        title="Show Season 2 Movie",
+        search_titles=("Show Season 2",),
+        format="MOVIE",
+        season_number=2,
+        expected_episodes=1,
+        aired_episodes=1,
+    )
+    assert _search_aliases(_monitor(db, s1_id)) == ("Show Season 1",)
+    assert _search_aliases(_monitor(db, movie_id)) == ("Show Season 2", "Show Season 2 Movie")
+
+
+def test_reconcile_monitor_passes_compact_s02_aliases_to_catalog_search(db, monkeypatch):
+    monitor_id = upsert_monitor(
+        db,
+        user_id=_user_id(db),
+        anilist_id=204389,
+        title="A Wild Last Boss Appeared! Season 2",
+        search_titles=(
+            "A Wild Last Boss Appeared! Season 2",
+            "Yasei no Last Boss ga Arawareta! 2nd Season",
+        ),
+        season_number=2,
+        expected_episodes=12,
+        aired_episodes=1,
+    )
+    seen_aliases = []
+
+    async def capture_search(aliases, **_kwargs):
+        seen_aliases.extend(aliases)
+        return ()
+
+    monkeypatch.setattr("omakase.plus.media_sync.search_alias_windows", capture_search)
+    asyncio.run(
+        reconcile_monitor(
+            db,
+            monitor_id=monitor_id,
+            rd=_rd(),
+            now="2026-11-29T17:30:00Z",
+        )
+    )
+    assert seen_aliases == [
+        "A Wild Last Boss Appeared! Season 2",
+        "Yasei no Last Boss ga Arawareta! 2nd Season",
+        "A Wild Last Boss Appeared! S02",
+        "Yasei no Last Boss ga Arawareta! S02",
+    ]

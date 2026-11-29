@@ -8,6 +8,12 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.9.2 - 2026-11-29
+
+### Fixed
+
+- Added bounded compact `S02`/`S03` catalog search aliases (`_search_aliases`) in `media_sync.py` so multi-season anime monitors discover standard `S02E01` style release groups (such as `[Judas]`, `[DKB]`, `[ToonsHub]`, and `[Ironclad]`) when `"Season N"` / `"Nth Season"` releases are unavailable or blocked on Real-Debrid.
+
 ## 0.9.1 - 2026-11-29
 
 ### Changed
