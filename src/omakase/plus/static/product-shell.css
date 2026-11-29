@@ -504,13 +504,13 @@ html[data-dim-artwork] :is(
 .om-card-play,
 .om-card-quick-play {
   position: absolute;
-  inset-inline-end: var(--om-space-3);
-  inset-block-end: var(--om-space-3);
+  inset-inline-end: 10px;
+  inset-block-end: 10px;
   z-index: 3;
   display: grid;
   place-items: center;
-  inline-size: 36px;
-  block-size: 36px;
+  inline-size: 30px;
+  block-size: 30px;
   border-radius: 50%;
   background: rgba(8, 11, 18, .8);
   border: 1px solid rgba(255, 255, 255, .24);
@@ -519,16 +519,22 @@ html[data-dim-artwork] :is(
   opacity: .88;
   transition: opacity .16s ease, transform .16s ease, background-color .16s ease, color .16s ease;
 }
+.om-card-quick-play svg { inline-size: 15px; block-size: 15px; }
 .om-card-cover:has(.om-card-progress) .om-card-quick-play {
-  inset-block-end: 18px;
+  inset-block-end: 16px;
 }
-.om-card-quick-play:hover,
-.om-card-quick-play:focus-visible {
+.om-card-quick-play:hover {
   opacity: 1;
   background: var(--om-accent);
   border-color: var(--om-accent);
   color: var(--om-accent-ink);
   transform: scale(1.06);
+}
+.om-card-quick-play:focus-visible {
+  opacity: 1;
+  background: rgba(8, 11, 18, .92);
+  border-color: var(--om-accent-strong);
+  color: #fff;
   outline: 2px solid var(--om-accent-strong);
   outline-offset: 2px;
 }

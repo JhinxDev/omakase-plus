@@ -83,16 +83,22 @@ function verifyProgress(metrics, scenario) {
    const suffix=`${scenario.textScale?'-text200':''}${scenario.whiteArtwork?'-white':''}`;
    await page.screenshot({path:path.join(output,`home-${scenario.width}${suffix}-layout.png`),fullPage:true});
    assert(pageWidth.scroll<=pageWidth.width+1,'rail scroll stays inside the page: '+JSON.stringify(pageWidth));
-   const play=cards.first().locator('.om-card-link');
+   const infoLink=cards.first().locator('.om-card-link');
    await page.keyboard.press('Tab');
+   await infoLink.focus();
+   assert.equal(await infoLink.getAttribute('href'),'/plus/library/1#overview');
+   assert.match(await infoLink.getAttribute('aria-label'),/Partial episode.*More info/);
+   assert.notEqual(await infoLink.evaluate(node=>getComputedStyle(node.parentElement,'::after').boxShadow),'none','keyboard action has visible focus');
+   const play=cards.first().locator('.om-card-quick-play');
    await play.focus();
    assert.equal(await play.getAttribute('href'),'/plus/watch/anime/1?episode=7');
    assert.match(await play.getAttribute('aria-label'),/Partial episode, resume at saved position/);
-   assert.notEqual(await play.evaluate(node=>getComputedStyle(node.parentElement,'::after').boxShadow),'none','keyboard action has visible focus');
+   assert.notEqual(await play.evaluate(node=>getComputedStyle(node).outlineStyle),'none','quick-play has visible keyboard focus');
+   await play.evaluate(node=>node.blur());
    let overlayContrast;
    if(scenario.whiteArtwork) {
     const samples=await cards.evaluateAll(nodes=>nodes.map(node=>{
-     const link=node.querySelector('.om-card-link'), cover=link.getBoundingClientRect(), cue=link.querySelector('.om-card-play');
+     const link=node.querySelector('.om-card-link'), cover=link.getBoundingClientRect(), cue=node.querySelector('.om-card-quick-play');
      const cueStyle=getComputedStyle(cue);
      const metadata=[...node.querySelectorAll('.om-card-meta .om-card-context, .om-card-meta .om-card-status')];
      const pageBackground=getComputedStyle(document.body).backgroundColor;
