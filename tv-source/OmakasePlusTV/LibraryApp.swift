@@ -7,22 +7,6 @@ enum TVMotion {
     static let shelfScroll = Animation.spring(duration: 0.34, bounce: 0.0)
 }
 
-extension View {
-    @ViewBuilder
-    func tvGlassChrome<S: Shape>(
-        in shape: S,
-        tint: Color? = nil,
-        active: Bool = false
-    ) -> some View {
-        if #available(tvOS 26, *), active {
-            let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-            glassEffect(base.interactive(), in: shape)
-        } else {
-            self
-        }
-    }
-}
-
 extension Color {
     // Omakase Plus viewer colors from cinema.css and the shared streaming tokens.
     static let tvBackground = Color(omakaseHex: 0x090B12)
@@ -117,6 +101,7 @@ struct TVActionStyle: PrimitiveButtonStyle {
 
         var body: some View {
             let focused = (focusOverride ?? false) || isFocused
+            let motionState = (focused ? 1 : 0) + (isPressed ? 2 : 0)
             label
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(focused || selected ? Color.tvFocus : Color.tvText)
@@ -137,11 +122,9 @@ struct TVActionStyle: PrimitiveButtonStyle {
                         .strokeBorder(focused ? Color.tvFocusBorder : selected ? Color.tvAccent.opacity(0.6) : Color.tvKeyline,
                                       lineWidth: focused ? 3 : 2)
                 }
-                .tvGlassChrome(in: RoundedRectangle(cornerRadius: 10), tint: Color.tvFocusSurface.opacity(0.6), active: focused)
                 .shadow(color: focused ? .black.opacity(0.42) : .clear, radius: 14, y: 8)
                 .scaleEffect(reduceMotion ? 1 : (isPressed ? 0.97 : (focused ? 1.03 : 1)))
-                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
-                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: isPressed)
+                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: motionState)
         }
     }
 }
@@ -163,12 +146,12 @@ struct TVLibraryTileStyle: PrimitiveButtonStyle {
         let label: Label
 
         var body: some View {
+            let motionState = (focused ? 1 : 0) + (pressed ? 2 : 0)
             label
                 .opacity(pressed ? 0.82 : 1)
                 .shadow(color: focused ? .black.opacity(0.55) : .clear, radius: 18, y: 10)
                 .scaleEffect(reduceMotion ? 1 : (pressed ? 0.98 : (focused ? 1.05 : 1)))
-                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
-                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: pressed)
+                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: motionState)
         }
     }
 }

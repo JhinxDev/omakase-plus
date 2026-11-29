@@ -1875,7 +1875,6 @@ private struct EpisodeDetailsOverlay: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 22).strokeBorder(Color.tvKeyline, lineWidth: 1)
             }
-            .tvGlassChrome(in: RoundedRectangle(cornerRadius: 22), tint: Color.tvSurface.opacity(0.72), active: true)
             .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
         }
         .focusScope(detailsScope)
