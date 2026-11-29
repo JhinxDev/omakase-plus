@@ -377,8 +377,14 @@ def decorate_display(model):
         display_tone = "muted"
     elif resolved or (progress and progress["ready"] >= progress["expected"] > 0):
         display_tone = "ready"
-    elif category == "attention":
+    elif category == "attention" or (
+        kind == "movie" and transfer_state in {"exhausted", "download_failed"}
+    ):
         display_tone = "attention"
+        if kind == "movie" and transfer_state in {"exhausted", "download_failed"}:
+            model["category"] = "attention"
+            model["state"] = "needs_attention"
+            model["can_retry"] = True
     elif transfer_state in {"submitting", "submitted", "selecting", "selected", "downloaded"} or (
         progress and progress["ready"] > 0
     ):
@@ -395,7 +401,9 @@ def decorate_display(model):
             display_label = "Ready to Play"
         else:
             display_label = "In your library"
-    elif category == "attention":
+    elif category == "attention" or (
+        kind == "movie" and transfer_state in {"exhausted", "download_failed"}
+    ):
         display_label = "Needs attention"
     elif transfer_state in {"submitting", "submitted", "selecting", "selected"}:
         display_label = "Downloading"
@@ -447,6 +455,13 @@ def decorate_display(model):
             display_detail = "Matching copy found and transferring to your cloud library."
         elif transfer_state == "downloaded":
             display_detail = "Downloaded to cloud storage and preparing for playback."
+        elif transfer_state in {"exhausted", "download_failed"}:
+            elig = int(search.get("eligible") or 0)
+            if elig > 0:
+                noun = "release" if elig == 1 else "releases"
+                display_detail = f"{elig} matching {noun} found, but transfers did not complete."
+            else:
+                display_detail = "Eligible releases were tried, but transfers did not complete."
         elif category == "attention":
             display_detail = (
                 "No matching release confirmed yet. Try checking status or opening details."
@@ -459,10 +474,9 @@ def decorate_display(model):
                 "stalled",
                 "provider_restricted",
                 "provider_failed",
+                "provider_missing",
             }:
                 display_detail = f"{elig} matching {noun} found; checking alternatives."
-            elif transfer_state in {"exhausted", "download_failed"}:
-                display_detail = f"{elig} matching {noun} found, but transfers did not complete."
             else:
                 display_detail = f"{elig} matching {noun} found. Queuing cloud transfer."
         elif status_label in {
@@ -485,12 +499,14 @@ def decorate_display(model):
         "stalled",
         "provider_restricted",
         "provider_failed",
+        "provider_missing",
     }:
         display_subline = {
             "file_mismatch": "Release file layout could not be matched; checking alternatives",
             "stalled": "Transfer stalled; checking alternatives",
             "provider_restricted": "Previous source restricted; checking alternatives",
             "provider_failed": "Previous transfer failed; checking alternatives",
+            "provider_missing": "Previous transfer missing; checking alternatives",
         }[transfer_state]
     elif search and search.get("outcome") in {"complete", "partial"} and not resolved:
         found = int(search.get("found") or 0)

@@ -393,3 +393,81 @@ def test_overdue_movie_fallback_marks_stalled_and_request_status_copy(request_db
     assert "checking alternatives" in model["display_detail"]
     assert "checking alternatives" in model["display_subline"]
     assert "Queuing cloud transfer" not in model["display_detail"]
+
+
+def test_stale_existing_copy_recovers_and_exhausted_candidates_stop(request_db, monkeypatch):
+    from omakase.plus import request_status
+    from omakase.plus.debrid_library import account_binding
+
+    monkeypatch.setattr(
+        movie_fallback.playback_providers, "select", lambda *_: SimpleNamespace(cloud_route=True)
+    )
+    monkeypatch.setattr(movie_fallback, "account_token", lambda *_: "fixture-token")
+    monkeypatch.setattr(movie_fallback.request_candidates, "acquire_enabled", lambda: True)
+
+    # Seed a stale existing_copy row whose torrent is no longer downloaded in Real-Debrid.
+    request_db.execute(
+        """INSERT INTO movie_fallback_transfers(
+           user_id,imdb_id,request_created_at,account_binding,torrent_hash,torrent_id,state)
+           VALUES(1,'tt0000001','2026-01-01T00:00:00Z',?,?,NULL,'existing_copy')""",
+        (account_binding("fixture-token"), "9" * 40),
+    )
+    request_db.commit()
+
+    provider = Provider()
+    state = asyncio.run(
+        movie_fallback.advance(
+            request_db,
+            1,
+            "tt0000001",
+            offers(),
+            library=Inventory(),
+            provider=provider,
+            next_attempt=True,
+        )
+    )
+    assert state == "selected"
+    assert provider.added == ["magnet:?xt=urn:btih:" + "B" * 40]
+
+    # When all candidate hashes have failed and no unused candidates remain, transition to exhausted.
+    request_db.execute(
+        "UPDATE movie_fallback_transfers SET state='file_mismatch' WHERE torrent_hash=?",
+        ("b" * 40,),
+    )
+    request_db.execute(
+        """INSERT INTO movie_fallback_transfers(
+           user_id,imdb_id,request_created_at,account_binding,torrent_hash,torrent_id,state)
+           VALUES(1,'tt0000001','2026-01-01T00:00:00Z',?,?,NULL,'file_mismatch')""",
+        (account_binding("fixture-token"), "a" * 40),
+    )
+    request_db.commit()
+    exhausted = asyncio.run(
+        movie_fallback.advance(
+            request_db,
+            1,
+            "tt0000001",
+            offers(),
+            library=Inventory(),
+            provider=provider,
+            next_attempt=True,
+        )
+    )
+    assert exhausted == "exhausted"
+
+    model = {
+        "kind": "movie",
+        "state": "requested",
+        "category": "active",
+        "status_label": "Searching",
+        "unknown_reason": False,
+        "provider_confirmed": True,
+        "fallback_search": {"eligible": 2},
+        "fallback_transfer": {"state": "exhausted", "headline": movie_fallback.LABELS["exhausted"]},
+        "stages": [],
+        "reason_text": "",
+    }
+    request_status.decorate_display(model)
+    assert model["category"] == "attention"
+    assert model["display_tone"] == "attention"
+    assert model["display_label"] == "Needs attention"
+    assert model["can_retry"] is True

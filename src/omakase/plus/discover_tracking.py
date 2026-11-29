@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import uuid
@@ -217,15 +218,16 @@ async def save_discover_track(
                 db.execute(
                     """INSERT INTO watch_events
                        (watch_entry_id, user_id, source, event_key, kind, episode, confidence,
-                        force, disposition, reason, observed_at, score_ten)
+                        force, disposition, reason, observed_at, payload_json, score_ten)
                        VALUES (?, ?, 'manual', ?, 'completed', ?, 'manual', 1, 'accepted',
-                               'Recorded from For You', ?, ?)""",
+                               'Recorded from For You', ?, ?, ?)""",
                     (
                         entry_id,
                         user_id,
                         f"discover:complete:{media_id}:{observed_at}:{uuid.uuid4().hex[:8]}",
                         prog,
                         observed_at,
+                        json.dumps({"title": title}),
                         event_score,
                     ),
                 )
@@ -233,15 +235,16 @@ async def save_discover_track(
                 db.execute(
                     """INSERT INTO watch_events
                        (watch_entry_id, user_id, source, event_key, kind, episode, confidence,
-                        force, disposition, reason, observed_at, score_ten)
+                        force, disposition, reason, observed_at, payload_json, score_ten)
                        VALUES (?, ?, 'manual', ?, 'progress', ?, 'manual', 1, 'accepted',
-                               'Progress recorded from For You', ?, NULL)""",
+                               'Progress recorded from For You', ?, ?, NULL)""",
                     (
                         entry_id,
                         user_id,
                         f"discover:progress:{media_id}:{observed_at}:{uuid.uuid4().hex[:8]}",
                         prog,
                         observed_at,
+                        json.dumps({"title": title}),
                     ),
                 )
         db.commit()

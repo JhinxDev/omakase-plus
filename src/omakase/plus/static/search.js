@@ -123,7 +123,10 @@
         const title = document.createElement('strong');
         title.textContent = card.title;
         const facts = document.createElement('small');
-        facts.textContent = [{anime: 'Anime', movie: 'Movie', tv: 'TV show'}[card.media_type] || '', card.year, card.media_type === 'anime' ? card.format : '', card.library_id ? 'In your library' : '', card.watch_status === 'completed' ? 'Watched' : '', card.rating ? `Your rating ${card.rating}/10` : ''].filter(Boolean).join(' · ');
+        const progressLabel = typeof card.progress === 'number' && card.progress > 0
+          ? `Watched ${card.progress}${card.episode_total ? '/' + card.episode_total : ''}`
+          : (card.watch_status === 'completed' ? 'Watched' : '');
+        facts.textContent = [{anime: 'Anime', movie: 'Movie', tv: 'TV show'}[card.media_type] || '', card.year, card.media_type === 'anime' ? card.format : '', card.library_id ? 'In your library' : '', progressLabel, card.rating ? `Your rating ${card.rating}/10` : ''].filter(Boolean).join(' · ');
         copy.append(title, facts);
         link.append(copy);
         row.append(link);
@@ -162,31 +165,42 @@
       cached = null;
       timer = setTimeout(async () => {
         if (own !== sequence || !inside()) return;
-        controller = new AbortController();
-        message('Finding matching titles…');
-        input.setAttribute('aria-busy', 'true');
-        try {
-          const url = new URL('/plus/search/suggestions', location.origin);
-          url.searchParams.set('q', query);
-          url.searchParams.set('kind', selectedCategory);
-          const response = await fetch(url, { signal: controller.signal, credentials: 'same-origin', headers: { Accept: 'application/json' } });
-          const payload = await response.json();
-          if (own !== sequence || !inside() || query !== input.value.trim() || selectedCategory !== category()) return;
-          if (!Array.isArray(payload.results)) throw new Error('invalid');
-          if (!response.ok && !payload.warnings?.length) {
-            closeVisual();
-            message((payload.detail || 'Suggestions are unavailable. Try again shortly.') + (payload.retry_after ? ` Retry in ${payload.retry_after} seconds.` : ''));
-            return;
+        const attempt = async retried => {
+          controller = new AbortController();
+          message('Finding matching titles…');
+          input.setAttribute('aria-busy', 'true');
+          try {
+            const url = new URL('/plus/search/suggestions', location.origin);
+            url.searchParams.set('q', query);
+            url.searchParams.set('kind', selectedCategory);
+            const response = await fetch(url, { signal: controller.signal, credentials: 'same-origin', headers: { Accept: 'application/json' } });
+            const payload = await response.json();
+            if (own !== sequence || !inside() || query !== input.value.trim() || selectedCategory !== category()) return;
+            if (!Array.isArray(payload.results)) throw new Error('invalid');
+            if (response.status === 429 && payload.retry_after === 1 && !retried) {
+              timer = setTimeout(() => {
+                if (own === sequence && inside() && query === input.value.trim() && selectedCategory === category()) {
+                  attempt(true);
+                }
+              }, 1050);
+              return;
+            }
+            if (!response.ok && !payload.warnings?.length) {
+              closeVisual();
+              message((payload.detail || 'Suggestions are unavailable. Try again shortly.') + (payload.retry_after ? ` Retry in ${payload.retry_after} seconds.` : ''));
+              return;
+            }
+            const results = payload.results.slice(0, 8);
+            const warnings = Array.isArray(payload.warnings) ? payload.warnings : [];
+            if (response.ok && results.length && !warnings.length) cached = { query, category: selectedCategory, results, warnings, expires: performance.now() + 30_000 };
+            render(results, warnings);
+          } catch (error) {
+            if (error.name !== 'AbortError' && own === sequence && inside()) { closeVisual(); message('Suggestions are unavailable. Press Search to try the full catalog.'); }
+          } finally {
+            if (own === sequence) input.removeAttribute('aria-busy');
           }
-          const results = payload.results.slice(0, 8);
-          const warnings = Array.isArray(payload.warnings) ? payload.warnings : [];
-          if (response.ok && results.length && !warnings.length) cached = { query, category: selectedCategory, results, warnings, expires: performance.now() + 30_000 };
-          render(results, warnings);
-        } catch (error) {
-          if (error.name !== 'AbortError' && own === sequence && inside()) { closeVisual(); message('Suggestions are unavailable. Press Search to try the full catalog.'); }
-        } finally {
-          if (own === sequence) input.removeAttribute('aria-busy');
-        }
+        };
+        await attempt(false);
       }, 250);
     };
     input.addEventListener('input', search);

@@ -18,6 +18,7 @@ from fastapi.routing import APIRoute
 from omakase.plus.catalog_search import AnimeCatalogSearch, CatalogSearchError, _plain
 from omakase.plus.connections import movie_connections
 from omakase.plus.deps import get_db
+from omakase.plus.library_search import normalize_text, score_title_match, search_local_library
 from omakase.plus.middleware import require_user
 from omakase.plus.movie_history import MovieHistoryService
 from omakase.plus.movies import MovieError, MovieService
@@ -337,45 +338,128 @@ def create_search_router(
         if len(query) < 2:
             return {"results": [], "warnings": []}, 200, {}
 
-        async def provider_cards(category):
-            return await cards_for(db, user, query, category)
-
-        categories, outcomes = await search_budget.run(user.id, kind, provider_cards)
+        household_selected = None
         if households_enabled() if callable(households_enabled) else households_enabled:
             from omakase.plus.household_views import search_cards
             from omakase.plus.households import selected_scope
 
             selected = selected_scope(db, viewer_id=user.id)
             if selected.kind == "household":
-                outcomes = [
-                    (
-                        search_cards(
-                            db,
-                            selected,
-                            query=query,
-                            domain={"anime": "anime", "movies": "movie", "tv": "tv"}[category],
-                        )
-                        + [
-                            {**record, "library_id": None, "library_status": None}
-                            for record in records
-                        ],
-                        warning,
+                household_selected = selected
+
+        local_matches = (
+            []
+            if household_selected is not None
+            else search_local_library(db, user.id, query, kind, limit=8)
+        )
+        local_by_id = {
+            (card.get("media_type"), card.get("id")): (score, card) for score, card in local_matches
+        }
+        domain_to_category = {"anime": "anime", "movie": "movies", "tv": "tv"}
+        local_by_category: dict[str, list[tuple[float, dict]]] = {}
+        for score, card in local_matches:
+            cat = domain_to_category.get(card.get("media_type"))
+            if cat:
+                local_by_category.setdefault(cat, []).append((score, card))
+
+        async def provider_cards(category):
+            return await cards_for(db, user, query, category)
+
+        categories, outcomes = await search_budget.run(user.id, kind, provider_cards)
+        if household_selected is not None:
+            outcomes = [
+                (
+                    search_cards(
+                        db,
+                        household_selected,
+                        query=query,
+                        domain={"anime": "anime", "movies": "movie", "tv": "tv"}[category],
                     )
-                    for category, (records, warning) in zip(categories, outcomes, strict=True)
-                ]
+                    + [
+                        {**record, "library_id": None, "library_status": None} for record in records
+                    ],
+                    warning,
+                )
+                for category, (records, warning) in zip(categories, outcomes, strict=True)
+            ]
+        else:
+            # Typo recovery: when a fuzzy local library match exists and the remote
+            # provider returned zero matches without failing, query the clean local title
+            # once so sequels/related remote entries also appear.
+            q_norm = normalize_text(query)
+            recovered = []
+            for category, (records, warning) in zip(categories, outcomes, strict=True):
+                if not records and warning is None and local_by_category.get(category):
+                    best_title = local_by_category[category][0][1]["title"]
+                    if normalize_text(best_title) != q_norm:
+                        try:
+                            records = await asyncio.wait_for(
+                                cards_for(db, user, best_title, category), 6.0
+                            )
+                        except Exception:
+                            records = []
+                recovered.append((records, warning))
+            outcomes = recovered
+
         warnings = [warning for _, warning in outcomes if warning]
-        cards, seen = [], set()
+        merged: list[tuple[float, int, dict]] = []
+        seen: set[tuple[object, object]] = set()
+        order = 0
+
+        def _merge_card(remote_card: dict | None, local_card: dict | None, local_score: float):
+            if remote_card is not None and local_card is not None:
+                combined = {**remote_card}
+                for key in (
+                    "url",
+                    "library_id",
+                    "library_status",
+                    "progress",
+                    "episode_total",
+                    "rating",
+                ):
+                    if local_card.get(key) is not None:
+                        combined[key] = local_card[key]
+                if local_card.get("watch_status") not in {None, "unknown"}:
+                    combined["watch_status"] = local_card["watch_status"]
+                if not combined.get("poster_url") and local_card.get("poster_url"):
+                    combined["poster_url"] = local_card["poster_url"]
+                score = max(local_score, score_title_match(query, [combined["title"]]))
+                return combined, score
+            card = remote_card if remote_card is not None else local_card
+            assert card is not None
+            score = max(local_score, score_title_match(query, [card["title"]]))
+            return card, score
+
         for row in zip_longest(*(cards for cards, _ in outcomes)):
             for card in row:
                 if card is None:
                     continue
                 identity = (card.get("media_type"), card.get("id"))
-                if identity not in seen:
-                    seen.add(identity)
-                    cards.append(card)
-        # Exact title matches lead, while round-robin order prevents a domain
-        # with many results from hiding another domain behind the eight-card cap.
-        cards.sort(key=lambda card: card["title"].casefold() != query.casefold())
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                local_score, local_card = local_by_id.get(identity, (0.0, None))
+                combined, score = _merge_card(card, local_card, local_score)
+                merged.append((score, order, combined))
+                order += 1
+
+        for identity, (local_score, local_card) in local_by_id.items():
+            if identity in seen:
+                continue
+            seen.add(identity)
+            combined, score = _merge_card(None, local_card, local_score)
+            merged.append((score, order, combined))
+            order += 1
+
+        # Higher relevance and library matches lead; zero-score round-robin order stays preserved.
+        merged.sort(
+            key=lambda item: (
+                -round(item[0], 3),
+                0 if item[2].get("library_id") else 1,
+                item[1],
+            )
+        )
+        cards = [item[2] for item in merged]
         status = 200
         if not cards and len(warnings) == len(categories):
             status = 429 if all(w["status"] == 429 for w in warnings) else 503

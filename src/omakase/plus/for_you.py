@@ -30,6 +30,7 @@ from omakase.plus.debrid_library import (
 )
 from omakase.plus.direct import resolve_direct_request
 from omakase.plus.household_media import personal_legacy_visible
+from omakase.plus.library_search import normalize_text, score_title_match, search_local_library
 from omakase.plus.media_store import upsert_monitor
 from omakase.plus.media_sync import _monitor_withdrawn
 from omakase.plus.movies import MovieError, MovieService
@@ -628,6 +629,14 @@ async def search(db, user_id, query, category="all"):
             "warnings": [],
         }
 
+    local_matches = search_local_library(db, user_id, query, category, limit=8)
+    domain_to_category = {"anime": "anime", "movie": "movies", "tv": "tv"}
+    local_by_category: dict[str, list[tuple[float, dict]]] = {}
+    for score, card in local_matches:
+        cat = domain_to_category.get(card.get("media_type"))
+        if cat:
+            local_by_category.setdefault(cat, []).append((score, card))
+
     async def cards_for(kind):
         return await _search_cards(db, scope, query, kind)
 
@@ -636,13 +645,26 @@ async def search(db, user_id, query, category="all"):
     except _SearchLimit as error:
         raise ForYouError(error.detail, error.status_code, retry_after=error.retry_after) from None
 
+    q_norm = normalize_text(query)
+    recovered_outcomes = []
+    for key, (records, warning) in zip(categories, outcomes, strict=True):
+        if not records and warning is None and local_by_category.get(key):
+            best_title = local_by_category[key][0][1]["title"]
+            if normalize_text(best_title) != q_norm:
+                try:
+                    records = await asyncio.wait_for(_search_cards(db, scope, best_title, key), 6.0)
+                except Exception:
+                    records = []
+        recovered_outcomes.append((records, warning))
+
     rows = []
     warnings = []
-    for key, (records, warning) in zip(categories, outcomes, strict=True):
+    for key, (records, warning) in zip(categories, recovered_outcomes, strict=True):
         if warning:
             warnings.append(warning)
         kind = _CATEGORIES[key]
         cards = {}
+        local_scores: dict[str, float] = {}
         for record in records:
             try:
                 title_id = _identity(kind, record["id"])
@@ -654,11 +676,63 @@ async def search(db, user_id, query, category="all"):
                 except ForYouError:
                     continue
             cards.setdefault(title_id, record)
+        for score, local_card in local_by_category.get(key, ()):
+            try:
+                title_id = _identity(kind, local_card["id"])
+            except ForYouError:
+                continue
+            if kind != "anime":
+                try:
+                    _require_visible(db, scope, kind, title_id)
+                except ForYouError:
+                    continue
+            local_scores[title_id] = max(local_scores.get(title_id, 0.0), score)
+            if title_id not in cards:
+                format_labels = {
+                    "MOVIE": "Anime film",
+                    "TV": "Anime series",
+                    "TV_SHORT": "Short series",
+                }
+                cards[title_id] = {
+                    "id": local_card["id"],
+                    "tmdb_id": local_card.get("tmdb_id"),
+                    "title": local_card["title"],
+                    "poster_url": None,
+                    "summary": local_card.get("description") or "",
+                    "owned": bool(local_card.get("library_id")),
+                    "year": local_card.get("year"),
+                    "format": (
+                        format_labels.get(
+                            local_card.get("format"), local_card.get("format") or "Anime"
+                        )
+                        if kind == "anime"
+                        else ("Movie" if kind == "movie" else "TV show")
+                    ),
+                    "episodes": local_card.get("episode_total"),
+                    "genres": local_card.get("genres") or [],
+                    "watch_status": (
+                        local_card.get("watch_status")
+                        if local_card.get("watch_status") not in {None, "unknown", "unwatched"}
+                        else None
+                    ),
+                }
+            elif local_card.get("library_id"):
+                cards[title_id]["owned"] = True
         if cards:
             ranked = sorted(
-                cards.values(), key=lambda card: card["title"].casefold() != query.casefold()
+                cards.items(),
+                key=lambda item: (
+                    -round(
+                        max(
+                            local_scores.get(item[0], 0.0),
+                            score_title_match(query, [item[1]["title"]]),
+                        ),
+                        3,
+                    ),
+                    0 if item[1].get("owned") else 1,
+                ),
             )
-            rows.append(hub._shelf(key, _SEARCH_HEADINGS[key], ranked))
+            rows.append(hub._shelf(key, _SEARCH_HEADINGS[key], [item[1] for item in ranked]))
     movie_candidates = {
         str(card["id"]) for row in rows if row["key"] == "movies" for card in row["cards"]
     }

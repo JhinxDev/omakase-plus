@@ -445,3 +445,32 @@ def test_provider_cooldown_handles_large_and_malformed_delays(browser, retry):
     assert second.status_code == 200
     assert client.search_controls["attempts"]["anime"] == 1
     assert int(second.headers["Retry-After"]) > 0
+
+
+def test_local_library_fuzzy_search_and_typo_recovery_work_consistently(browser):
+    client, db, calls = browser
+    login(client, db)
+    db.execute(
+        """INSERT INTO media_monitors(id, user_id, anilist_id, title, search_titles_json, format, expected_episodes, active)
+           VALUES (4091, 1, 180523, 'A Wild Last Boss Appeared!', '["Yasei no Last Boss ga Arawareta!"]', 'ONA', 12, 0)"""
+    )
+    db.execute(
+        """INSERT INTO watch_entries(user_id, monitor_id, anilist_id, season_number, status, progress_episodes, episode_total, last_source)
+           VALUES (1, 4091, 180523, 1, 'watching', 6, 12, 'plex')"""
+    )
+    db.commit()
+
+    # Remote providers return empty on the 1-letter typo, and only return S2 when queried with clean title.
+    client.search_controls["batches"] = {"anime": [], "movies": [], "tv": []}
+    for query in ("wild lost boss", "a wild lost boss"):
+        resp = client.get("/plus/search/suggestions", params={"q": query, "kind": "all"})
+        assert resp.status_code == 200
+        results = resp.json()["results"]
+        assert results[0]["title"] == "A Wild Last Boss Appeared!"
+        assert results[0]["library_id"] == 4091
+        assert results[0]["progress"] == 6
+        assert results[0]["episode_total"] == 12
+        assert results[0]["url"] == "/plus/library/4091"
+
+    # Typo-recovery also queried AniList with the clean matched title.
+    assert ("anime", "A Wild Last Boss Appeared!") in calls

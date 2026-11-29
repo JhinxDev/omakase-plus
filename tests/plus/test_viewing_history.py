@@ -264,3 +264,53 @@ def test_manual_series_completion_is_not_presented_as_an_episode(db):
     assert card["episode"] is None and card["event_label"] == "Series completed"
     assert card["artwork_url"] is None and card["series_artwork_url"] == "/plus/media/21/poster"
     assert card["watched_at"] is None
+
+
+def test_discover_completed_anime_without_monitor_resolves_real_title(db):
+    import asyncio
+
+    from omakase.plus.discover_tracking import save_discover_track
+    from omakase.plus.product_views import activity_view
+    from omakase.plus.viewing_history import viewing_history
+
+    code, payload = asyncio.run(
+        save_discover_track(
+            db,
+            1,
+            {
+                "kind": "anime",
+                "media_id": 169755,
+                "title": "BLEACH: Thousand-Year Blood War - The Conflict",
+                "status": "completed",
+                "progress": 14,
+                "episode_total": 14,
+                "score": 8,
+            },
+        )
+    )
+    assert code == 200
+    assert payload["local_saved"] is True
+
+    history_items = viewing_history(db, user_id=1)["items"]
+    assert history_items[0]["title"] == "BLEACH: Thousand-Year Blood War - The Conflict"
+    assert "AniList #" not in history_items[0]["title"]
+
+    # Also verify pre-existing rows with empty payload_json resolve via anilist_plannings.
+    cur = db.execute(
+        "INSERT INTO anilist_plannings(user_id, anilist_id, title, status) VALUES (1, 999888, 'Bleach Fallback Title', 'COMPLETED')"
+    )
+    assert cur.lastrowid
+    entry_cur = db.execute(
+        """INSERT INTO watch_entries(user_id, monitor_id, anilist_id, season_number, status, progress_episodes, episode_total, last_source, confidence, last_observed_at, completed_at)
+           VALUES (1, NULL, 999888, 0, 'completed', 12, 12, 'manual', 'manual', '2026-11-27T18:00:00Z', '2026-11-27T18:00:00Z')"""
+    )
+    db.execute(
+        """INSERT INTO watch_events(watch_entry_id, user_id, source, event_key, kind, episode, confidence, force, disposition, reason, observed_at, payload_json, score_ten)
+           VALUES (?, 1, 'manual', 'discover:complete:999888:test', 'completed', 12, 'manual', 1, 'accepted', 'Recorded from For You', '2026-11-27T18:00:00Z', '{}', 9)""",
+        (entry_cur.lastrowid,),
+    )
+    db.commit()
+    history_items = viewing_history(db, user_id=1)["items"]
+    assert any(item["title"] == "Bleach Fallback Title" for item in history_items)
+    act = activity_view(db, user_id=1)
+    assert any(item["title"] == "Bleach Fallback Title" for item in act["watch_activity"])

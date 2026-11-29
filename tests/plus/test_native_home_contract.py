@@ -32,6 +32,9 @@ def test_home_projection_carries_the_shared_rows_and_banner(system, monkeypatch)
     assert {"title", "artwork"} <= set(banner)
     for row in home["rows"]:
         assert {"id", "label", "kind", "domain", "count", "cards"} <= set(row)
+        for card in row["cards"]:
+            if card.get("domain") == "anime":
+                assert card.get("anilist_id") is not None
 
 
 def test_edit_home_from_the_remote_persists(system, monkeypatch):

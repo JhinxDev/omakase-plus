@@ -774,8 +774,11 @@ def create_household_router(
     async def personal_anime_history(
         entry_id: int, request: Request, user=Depends(require_user), db=Depends(get_db)
     ):
+        from omakase.plus.viewing_history import _anime_title_sql
+
+        title_sql = _anime_title_sql("w", "m", include_retained=True)
         row = db.execute(
-            "SELECT w.*,(SELECT i.title FROM watch_library_links link JOIN library_items i ON i.id=link.library_item_id WHERE link.user_id=w.user_id AND link.watch_entry_id=w.id ORDER BY i.created_at DESC,i.id LIMIT 1) AS title,(SELECT e.score_ten FROM watch_events e WHERE e.user_id=w.user_id AND e.watch_entry_id=w.id AND e.disposition='accepted' AND e.score_ten IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS rating FROM watch_entries w WHERE w.id=? AND w.user_id=?",
+            f"SELECT w.*,{title_sql} AS title,(SELECT e.score_ten FROM watch_events e WHERE e.user_id=w.user_id AND e.watch_entry_id=w.id AND e.disposition='accepted' AND e.score_ten IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS rating FROM watch_entries w LEFT JOIN media_monitors m ON m.id=w.monitor_id AND m.user_id=w.user_id WHERE w.id=? AND w.user_id=?",
             (entry_id, user.id),
         ).fetchone()
         if row is None:

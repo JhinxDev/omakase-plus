@@ -151,6 +151,12 @@ def test_home_keeps_continue_watching_in_a_compact_scannable_rail(client):
     assert 'class="om-rail" id="rail-continue-anime" data-nav-scroll' in html
     assert "continue-feature" not in html
     assert "featured_media" not in html
+    # Clicking a Home card opens Title Info, while quick-play preserves direct playback.
+    card_block = html.split('data-home-row="continue-anime"', 1)[1].split("</article>", 1)[0]
+    assert 'class="om-card-link" href="/plus/library/' in card_block
+    assert 'class="om-card-title" href="/plus/library/' in card_block
+    if 'class="om-card-quick-play"' in card_block:
+        assert 'class="om-card-quick-play" href="/plus/watch/' in card_block
     # Edit Home is a top-bar control on Home and nowhere else.
     library = client.get("/plus/library").text
     assert "data-edit-home-open" not in library
