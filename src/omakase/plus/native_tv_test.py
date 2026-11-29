@@ -2164,7 +2164,165 @@ def create_native_tv_test_router(
             _LOG.warning("native home projection failed actor=%s", library.actor, exc_info=True)
             raise HTTPException(503, "Home is unavailable right now.", headers=NO_STORE) from None
         project_home_artwork(db, scope, payload)
+        enrich_home_metadata(db, scope, payload)
         return JSONResponse(payload, headers=NO_STORE)
+
+    def enrich_home_metadata(db, scope, payload):
+        """Attach bounded title metadata so tapping any Home card opens rich Title Info."""
+        from omakase.plus.native_tv_library import _clean_genres
+
+        owner_id = scope.operational_owner_id if scope.kind == "household" else scope.viewer_id
+        viewer_id = scope.viewer_id
+        cards = [
+            card
+            for row in payload.get("rows", ())
+            for card in row.get("cards", ())
+            if isinstance(card, dict)
+        ]
+        if not cards:
+            return
+        anime_ids = sorted(
+            {
+                int(str(c["title_id"]))
+                for c in cards
+                if c.get("domain") == "anime" and str(c.get("title_id") or "").isdigit()
+            }
+        )
+        movie_ids = sorted(
+            {
+                str(c["title_id"])
+                for c in cards
+                if c.get("domain") == "movie"
+                and re.fullmatch(r"tt[0-9]{7,10}", str(c.get("title_id") or ""))
+            }
+        )
+        tv_ids = sorted(
+            {
+                int(str(c["title_id"]))
+                for c in cards
+                if c.get("domain") == "tv" and str(c.get("title_id") or "").isdigit()
+            }
+        )
+
+        anime_meta: dict[int, dict] = {}
+        if anime_ids:
+            ph = ",".join("?" for _ in anime_ids)
+            synopses = {
+                int(r["anilist_id"]): str(r["description"] or "")[:650]
+                for r in db.execute(
+                    f"SELECT anilist_id, description FROM anime_synopses WHERE anilist_id IN ({ph})",
+                    anime_ids,
+                )
+            }
+            monitors = {}
+            for r in db.execute(
+                f"SELECT id, anilist_id, genres_json, expected_episodes FROM media_monitors WHERE user_id=? AND anilist_id IN ({ph}) ORDER BY id DESC",
+                (owner_id, *anime_ids),
+            ):
+                monitors.setdefault(int(r["anilist_id"]), dict(r))
+            watches = {}
+            for r in db.execute(
+                f"""SELECT w.anilist_id, w.status, w.progress_episodes, w.episode_total,
+                           (SELECT e.score_ten FROM watch_events e
+                            WHERE e.user_id=w.user_id AND e.watch_entry_id=w.id
+                              AND e.disposition='accepted' AND e.score_ten IS NOT NULL
+                            ORDER BY e.id DESC LIMIT 1) AS rating
+                    FROM watch_entries w WHERE w.user_id=? AND w.anilist_id IN ({ph})
+                    ORDER BY w.updated_at DESC, w.id DESC""",
+                (viewer_id, *anime_ids),
+            ):
+                watches.setdefault(int(r["anilist_id"]), dict(r))
+            for aid in anime_ids:
+                mon = monitors.get(aid, {})
+                w = watches.get(aid, {})
+                anime_meta[aid] = {
+                    "anilist_id": aid,
+                    "summary": synopses.get(aid) or None,
+                    "genres": _clean_genres(mon.get("genres_json")),
+                    "watch_status": w.get("status"),
+                    "rating": float(w["rating"]) if w.get("rating") is not None else None,
+                    "progress_episodes": w.get("progress_episodes"),
+                    "episode_total": w.get("episode_total") or mon.get("expected_episodes"),
+                }
+
+        movie_meta: dict[str, dict] = {}
+        if movie_ids:
+            ph = ",".join("?" for _ in movie_ids)
+            genres_by_imdb: dict[str, list[str]] = {}
+            for r in db.execute(
+                f"SELECT imdb_id, name FROM movie_genres WHERE user_id=? AND imdb_id IN ({ph})",
+                (owner_id, *movie_ids),
+            ):
+                genres_by_imdb.setdefault(str(r["imdb_id"]), []).append(str(r["name"]))
+            hist_by_imdb = {
+                str(r["imdb_id"]): dict(r)
+                for r in db.execute(
+                    f"SELECT imdb_id, status, rating FROM movie_history WHERE user_id=? AND imdb_id IN ({ph})",
+                    (viewer_id, *movie_ids),
+                )
+            }
+            for r in db.execute(
+                f"SELECT imdb_id, tmdb_id, year, overview FROM movie_catalog WHERE user_id=? AND imdb_id IN ({ph})",
+                (owner_id, *movie_ids),
+            ):
+                imdb = str(r["imdb_id"])
+                h = hist_by_imdb.get(imdb, {})
+                movie_meta[imdb] = {
+                    "tmdb_id": r["tmdb_id"],
+                    "year": r["year"],
+                    "summary": str(r["overview"] or "")[:650] or None,
+                    "genres": genres_by_imdb.get(imdb)[:4] or None
+                    if genres_by_imdb.get(imdb)
+                    else None,
+                    "watch_status": h.get("status"),
+                    "rating": float(h["rating"]) if h.get("rating") is not None else None,
+                }
+
+        tv_meta: dict[int, dict] = {}
+        if tv_ids:
+            ph = ",".join("?" for _ in tv_ids)
+            hist_by_tv = {
+                int(r["tmdb_id"]): dict(r)
+                for r in db.execute(
+                    f"SELECT tmdb_id, status, rating FROM tv_history WHERE user_id=? AND tmdb_id IN ({ph})",
+                    (viewer_id, *tv_ids),
+                )
+            }
+            for r in db.execute(
+                f"SELECT tmdb_id, metadata_json FROM tv_catalog WHERE user_id=? AND tmdb_id IN ({ph})",
+                (owner_id, *tv_ids),
+            ):
+                tid = int(r["tmdb_id"])
+                try:
+                    data = json.loads(r["metadata_json"])
+                except (TypeError, ValueError):
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                h = hist_by_tv.get(tid, {})
+                tv_meta[tid] = {
+                    "tmdb_id": tid,
+                    "year": data.get("year"),
+                    "summary": str(data.get("overview") or "")[:650] or None,
+                    "genres": _clean_genres(data.get("genres")),
+                    "watch_status": h.get("status"),
+                    "rating": float(h["rating"]) if h.get("rating") is not None else None,
+                }
+
+        for card in cards:
+            domain = card.get("domain")
+            key = str(card.get("title_id") or "")
+            extra = None
+            if domain == "anime" and key.isdigit():
+                extra = anime_meta.get(int(key))
+            elif domain == "movie":
+                extra = movie_meta.get(key)
+            elif domain == "tv" and key.isdigit():
+                extra = tv_meta.get(int(key))
+            if extra:
+                for field, value in extra.items():
+                    if value is not None:
+                        card.setdefault(field, value)
 
     def artwork_translator(db, scope):
         """Return translate(raw, style): web artwork routes become native artwork targets."""

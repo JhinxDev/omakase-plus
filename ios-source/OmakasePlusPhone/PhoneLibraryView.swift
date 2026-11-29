@@ -27,17 +27,7 @@ struct PhoneLibraryView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-
-                Picker("Library status", selection: $selectedView) {
-                    ForEach(LiveLibraryViewFilter.allCases) { view in
-                        Text(view.label).tag(view)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
+                .padding(.vertical, 10)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -104,7 +94,35 @@ struct PhoneLibraryView: View {
             .foregroundStyle(Color.appText)
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("View", selection: $selectedView) {
+                            ForEach(LiveLibraryViewFilter.allCases) { view in
+                                Text(view.label).tag(view)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(
+                                systemName: selectedView == .collection
+                                    ? "line.3.horizontal.decrease.circle"
+                                    : "line.3.horizontal.decrease.circle.fill"
+                            )
+                            Text(selectedView.label)
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .foregroundStyle(selectedView == .collection ? Color.appText : Color.appAccent)
+                    }
+                    .accessibilityIdentifier("phone.library.viewFilter")
+                    .accessibilityLabel("Filter library view, currently \(selectedView.label)")
+                }
+            }
             .searchable(text: $searchText, prompt: "Filter \(selectedKind.label.lowercased())")
+            .onChange(of: selectedKind) { _, _ in
+                items = []
+                nextOffset = nil
+            }
             .onSubmit(of: .search) {
                 activeQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
                 Task { await loadPage(offset: 0, append: false) }
@@ -130,30 +148,57 @@ struct PhoneLibraryView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
                     ForEach(list) { entry in
-                        Button {
-                            Task { await store.play(entry) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                PhoneArtworkView(
-                                    cacheKey: "lib-cw:\(selectedKind.rawValue):\(entry.id)",
-                                    source: .entry(client, entry, true)
-                                )
-                                .frame(width: 190, height: 107)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                Text(entry.title)
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                                    .foregroundStyle(Color.appText)
-                                if !entry.note.isEmpty {
-                                    Text(entry.note)
-                                        .font(.caption2)
-                                        .foregroundStyle(Color.appMuted)
-                                        .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 6) {
+                            ZStack(alignment: .bottomTrailing) {
+                                NavigationLink {
+                                    PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
+                                } label: {
+                                    PhoneArtworkView(
+                                        cacheKey: "lib-cw:\(selectedKind.rawValue):\(entry.id)",
+                                        source: .entry(client, entry, true)
+                                    )
+                                    .frame(width: 190, height: 107)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+
+                                if entry.watchPath != nil {
+                                    Button {
+                                        Task { await store.play(entry) }
+                                    } label: {
+                                        Image(systemName: "play.fill")
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(Color.appBackground)
+                                            .frame(width: 28, height: 28)
+                                            .background(Color.appAccent, in: Circle())
+                                            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(store.openingPlayback)
+                                    .accessibilityLabel("Play \(entry.title)")
+                                    .padding(8)
                                 }
                             }
-                            .frame(width: 190, alignment: .leading)
+                            NavigationLink {
+                                PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.title)
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                        .foregroundStyle(Color.appText)
+                                    if !entry.note.isEmpty {
+                                        Text(entry.note)
+                                            .font(.caption2)
+                                            .foregroundStyle(Color.appMuted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(width: 190, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        .frame(width: 190, alignment: .leading)
                     }
                 }
                 .padding(.horizontal, 16)

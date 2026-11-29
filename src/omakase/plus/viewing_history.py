@@ -318,6 +318,25 @@ def _television(db, user_id):
     return result
 
 
+def _anime_title_sql(entry_alias: str, monitor_alias: str, *, include_retained: bool) -> str:
+    """Resolve the best owner-scoped anime title before falling back to AniList #id."""
+    parts = [
+        f"{monitor_alias}.title",
+        f"(SELECT m2.title FROM media_monitors m2 WHERE m2.user_id={entry_alias}.user_id AND m2.anilist_id={entry_alias}.anilist_id AND trim(COALESCE(m2.title,''))<>'' ORDER BY m2.id DESC LIMIT 1)",
+    ]
+    if include_retained:
+        parts.append(
+            f"(SELECT i.title FROM watch_library_links link JOIN library_items i ON i.id=link.library_item_id WHERE link.user_id={entry_alias}.user_id AND link.watch_entry_id={entry_alias}.id ORDER BY i.created_at DESC,i.id LIMIT 1)"
+        )
+    parts.extend(
+        [
+            f"(SELECT ap.title FROM anilist_plannings ap WHERE ap.user_id={entry_alias}.user_id AND ap.anilist_id={entry_alias}.anilist_id AND trim(COALESCE(ap.title,''))<>'' ORDER BY ap.id DESC LIMIT 1)",
+            f"(SELECT rf.title FROM recommendation_feedback rf WHERE rf.user_id={entry_alias}.user_id AND rf.source='anilist' AND rf.media_id={entry_alias}.anilist_id AND trim(COALESCE(rf.title,''))<>'' ORDER BY rf.id DESC LIMIT 1)",
+        ]
+    )
+    return f"COALESCE({', '.join(parts)})"
+
+
 def viewing_history(
     db, user_id: int, limit: int = 24, page: int = 1, *, exclude_local_anime: bool = False
 ) -> dict:
@@ -339,18 +358,14 @@ def viewing_history(
         raise ValueError("Choose a valid viewing-history page and limit")
 
     home_filter = f"AND {_HOME_ANIME_VISIBLE}" if exclude_local_anime else ""
-    retained_title = (
-        "(SELECT i.title FROM watch_library_links link JOIN library_items i ON i.id=link.library_item_id WHERE link.user_id=w.user_id AND link.watch_entry_id=w.id ORDER BY i.created_at DESC,i.id LIMIT 1)"
-        if feature_enabled()
-        else "NULL"
-    )
+    title_sql = _anime_title_sql("w", "m", include_retained=feature_enabled())
     rows = db.execute(
         "WITH ranked AS (SELECT e.*,ROW_NUMBER() OVER (PARTITION BY e.watch_entry_id,e.episode "
         "ORDER BY e.observed_at DESC,e.id DESC) AS occurrence FROM watch_events e "
         "JOIN watch_entries w ON w.id=e.watch_entry_id AND w.user_id=e.user_id "
         f"WHERE e.user_id=? AND w.user_id=? AND {_ANIME_VIEWING_EVENTS} {home_filter} "
         "AND NOT (e.source='web_player' AND EXISTS (SELECT 1 FROM web_playback_watch pw WHERE pw.user_id=e.user_id AND pw.anilist_id=w.anilist_id AND pw.season_number=w.season_number AND pw.completed_at IS NOT NULL))) "
-        f"SELECT r.*,w.id AS personal_entry_id,w.anilist_id,w.season_number,w.episode_total,m.id AS owned_monitor_id,COALESCE(m.title,{retained_title}) AS title,m.expected_episodes,(SELECT score_ten FROM watch_events score WHERE score.user_id=w.user_id AND score.watch_entry_id=w.id AND score.disposition='accepted' AND score.score_ten IS NOT NULL ORDER BY score.id DESC LIMIT 1) AS current_rating "
+        f"SELECT r.*,w.id AS personal_entry_id,w.anilist_id,w.season_number,w.episode_total,m.id AS owned_monitor_id,{title_sql} AS title,m.expected_episodes,(SELECT score_ten FROM watch_events score WHERE score.user_id=w.user_id AND score.watch_entry_id=w.id AND score.disposition='accepted' AND score.score_ten IS NOT NULL ORDER BY score.id DESC LIMIT 1) AS current_rating "
         "FROM ranked r JOIN watch_entries w ON w.id=r.watch_entry_id AND w.user_id=? "
         "LEFT JOIN media_monitors m ON m.id=w.monitor_id AND m.user_id=w.user_id AND m.anilist_id=w.anilist_id AND m.season_number=w.season_number "
         "WHERE r.occurrence=1 ORDER BY r.observed_at DESC,r.id DESC LIMIT ?",
@@ -401,8 +416,9 @@ def viewing_history(
 
 def _web_anime(db, user_id, *, personal_navigation, exclude_local_anime=False):
     """One exact episode card at its first observed completion, never gap dates."""
+    title_sql = _anime_title_sql("w", "m", include_retained=True)
     rows = db.execute(
-        "SELECT p.id,p.anilist_id,p.season_number,p.episode_number,MIN(p.completed_at) AS completed_at,w.id AS personal_entry_id,w.episode_total,m.id AS owned_monitor_id,COALESCE(m.title,(SELECT i.title FROM watch_library_links link JOIN library_items i ON i.id=link.library_item_id WHERE link.user_id=w.user_id AND link.watch_entry_id=w.id ORDER BY i.created_at DESC,i.id LIMIT 1)) AS title,m.expected_episodes,(SELECT score_ten FROM watch_events e WHERE e.user_id=w.user_id AND e.watch_entry_id=w.id AND e.disposition='accepted' AND e.score_ten IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS current_rating "
+        f"SELECT p.id,p.anilist_id,p.season_number,p.episode_number,MIN(p.completed_at) AS completed_at,w.id AS personal_entry_id,w.episode_total,m.id AS owned_monitor_id,{title_sql} AS title,m.expected_episodes,(SELECT score_ten FROM watch_events e WHERE e.user_id=w.user_id AND e.watch_entry_id=w.id AND e.disposition='accepted' AND e.score_ten IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS current_rating "
         "FROM web_playback_watch p JOIN watch_entries w ON w.user_id=p.user_id AND w.anilist_id=p.anilist_id AND w.season_number=p.season_number "
         "LEFT JOIN media_monitors m ON m.id=w.monitor_id AND m.user_id=p.user_id "
         f"WHERE p.user_id=? AND p.completed_at IS NOT NULL {'AND ' + _HOME_ANIME_VISIBLE if exclude_local_anime else ''} GROUP BY p.anilist_id,p.season_number,p.episode_number ORDER BY completed_at DESC LIMIT ?",

@@ -43,7 +43,19 @@ STALE_RIVEN_AGE = timedelta(hours=2)
 _STALL_AGE = timedelta(hours=8)
 _RETRY_COOLDOWN = timedelta(seconds=60)
 _ATTEMPTS = 3
-_RETRYABLE = frozenset({"file_mismatch", "stalled", "provider_restricted", "provider_failed"})
+_RETRYABLE = frozenset(
+    {"file_mismatch", "stalled", "provider_restricted", "provider_failed", "provider_missing"}
+)
+_IN_PROGRESS_RD = frozenset(
+    {
+        "waiting_files_selection",
+        "magnet_conversion",
+        "queued",
+        "downloading",
+        "compressing",
+        "uploading",
+    }
+)
 STALE_ESCALATABLE_CODES = frozenset(
     {
         "requested",
@@ -69,6 +81,7 @@ LABELS = {
     "provider_restricted": "The provider restricted this release.",
     "provider_failed": "The provider reported that the fallback transfer failed.",
     "provider_missing": "The provider no longer has this transfer.",
+    "exhausted": "All eligible releases were tried, but no playable movie file could be matched.",
     "account_changed": "This transfer belongs to a previously connected account.",
 }
 TERMINAL_RIVEN_CODES = frozenset(
@@ -320,14 +333,20 @@ async def advance(
         return "account_changed"
     attempts = _attempts(db, key, binding)
     row = attempts[0] if attempts else None
-    if row and row["state"] not in _ACTIVE and row["state"] not in _RETRYABLE:
-        return row["state"]
     if (
         row
-        and row["state"] in _RETRYABLE
-        and (not _retry_ready(row, next_attempt=next_attempt) or len(attempts) >= _ATTEMPTS)
+        and row["state"] not in _ACTIVE
+        and row["state"] not in _RETRYABLE
+        and row["state"] != "existing_copy"
     ):
         return row["state"]
+    if row and row["state"] in _RETRYABLE and not _retry_ready(row, next_attempt=next_attempt):
+        return row["state"]
+    if row and row["state"] in _RETRYABLE and len(attempts) >= _ATTEMPTS:
+        if not authorized():
+            return row["state"]
+        _change(db, int(row["id"]), row["state"], "exhausted")
+        return "exhausted"
     if row and row["state"] in _RETRYABLE and not candidates:
         return None
     if not row and not candidates:
@@ -338,6 +357,48 @@ async def advance(
     policy = load_user_acquisition_policy(db, user_id)
     try:
         async with asyncio.timeout(_TRANSFER_TIMEOUT):
+            inventory: dict | None = None
+            if row is not None and row["state"] == "existing_copy":
+                inventory = await (library or DebridLibrary()).fresh_torrents(token)
+                downloaded_match = any(
+                    item.get("status") == "downloaded"
+                    and item.get("links")
+                    and (
+                        normalize_btih(item.get("hash")) == row["torrent_hash"]
+                        or _movie_matches(item.get("filename"), title)
+                    )
+                    for item in inventory.values()
+                )
+                if downloaded_match:
+                    return "existing_copy"
+                in_progress_match = next(
+                    (
+                        item
+                        for item in inventory.values()
+                        if normalize_btih(item.get("hash")) == row["torrent_hash"]
+                        and item.get("status") in _IN_PROGRESS_RD
+                        and isinstance(item.get("id"), str)
+                        and _ID.fullmatch(item["id"])
+                    ),
+                    None,
+                )
+                if in_progress_match is not None:
+                    _change(
+                        db,
+                        int(row["id"]),
+                        "existing_copy",
+                        "submitted",
+                        torrent_id=in_progress_match["id"],
+                    )
+                    row = _row_by_id(db, int(row["id"]))
+                    return await _inspect(
+                        db, row, title, provider, authorized, policy.max_release_size_bytes
+                    )
+                _change(db, int(row["id"]), "existing_copy", "provider_missing")
+                attempts = _attempts(db, key, binding)
+                row = attempts[0] if attempts else None
+                if not candidates:
+                    return "provider_missing"
             if row is not None and row["state"] in _ACTIVE:
                 state = await _inspect(
                     db, row, title, provider, authorized, policy.max_release_size_bytes
@@ -345,29 +406,67 @@ async def advance(
                 if (
                     state not in _RETRYABLE
                     or not _retry_ready(row, next_attempt=next_attempt)
-                    or len(attempts) >= _ATTEMPTS
                     or not candidates
                 ):
                     return state
+                if len(attempts) >= _ATTEMPTS:
+                    _change(db, int(row["id"]), state, "exhausted")
+                    return "exhausted"
                 attempts = _attempts(db, key, binding)
                 row = attempts[0] if attempts else None
             tried = {str(item["torrent_hash"]) for item in attempts}
             unused = [digest for digest in _rank(candidates, title, policy) if digest not in tried]
             digest = unused[0] if unused else None
             if not digest:
+                if row is not None and row["state"] in _RETRYABLE:
+                    _change(db, int(row["id"]), row["state"], "exhausted")
+                    return "exhausted"
                 return row["state"] if row is not None else None
-            inventory = await (library or DebridLibrary()).fresh_torrents(token)
+            if inventory is None:
+                inventory = await (library or DebridLibrary()).fresh_torrents(token)
             present = any(
-                normalize_btih(item.get("hash")) == digest
-                or (
-                    normalize_btih(item.get("hash")) not in tried
-                    and item.get("status") not in {"dead", "error", "magnet_error", "virus"}
-                    and _movie_matches(item.get("filename"), title)
+                item.get("status") == "downloaded"
+                and item.get("links")
+                and (
+                    normalize_btih(item.get("hash")) == digest
+                    or (
+                        normalize_btih(item.get("hash")) not in tried
+                        and _movie_matches(item.get("filename"), title)
+                    )
                 )
                 for item in inventory.values()
             )
+            adopted = (
+                None
+                if present
+                else next(
+                    (
+                        item
+                        for item in inventory.values()
+                        if normalize_btih(item.get("hash")) == digest
+                        and item.get("status") in _IN_PROGRESS_RD
+                        and isinstance(item.get("id"), str)
+                        and _ID.fullmatch(item["id"])
+                    ),
+                    None,
+                )
+            )
             if not authorized():
                 return None
+            if adopted is not None:
+                cursor = db.execute(
+                    """INSERT INTO movie_fallback_transfers(user_id,imdb_id,request_created_at,
+                       account_binding,torrent_hash,torrent_id,state) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
+                    (*key, binding, digest, adopted["id"], "submitted"),
+                )
+                db.commit()
+                if not cursor.rowcount:
+                    winner = _row(db, key)
+                    return winner["state"] if winner is not None else "submitted"
+                row = _row_by_id(db, int(cursor.lastrowid))
+                return await _inspect(
+                    db, row, title, provider, authorized, policy.max_release_size_bytes
+                )
             state = "existing_copy" if present else "submitting"
             cursor = db.execute(
                 """INSERT INTO movie_fallback_transfers(user_id,imdb_id,request_created_at,
@@ -452,7 +551,7 @@ async def refresh_pending(db, *, heartbeat, library=None):
         binding = account_binding(token)
         attempts = _attempts(db, key, binding)
         existing = attempts[0] if attempts else None
-        if existing and existing["state"] in _ACTIVE:
+        if existing and (existing["state"] in _ACTIVE or existing["state"] == "existing_copy"):
             state = await advance(db, user_id, imdb_id, library=cloud_library, next_attempt=True)
             attempts = _attempts(db, key, binding)
             if state not in _RETRYABLE or len(attempts) >= _ATTEMPTS:

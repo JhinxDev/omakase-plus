@@ -207,7 +207,7 @@ html[data-dim-artwork] :is(
 .stream-header.app-topbar {
   position: sticky;
   inset-block-start: 0;
-  z-index: 35;
+  z-index: 45;
   display: flex;
   align-items: center;
   gap: var(--om-space-3);
@@ -218,7 +218,7 @@ html[data-dim-artwork] :is(
   border-block-end: 1px solid var(--om-line-soft);
 }
 
-.app-topbar .header-search { margin-inline-start: auto; max-inline-size: 255px; flex: 0 1 255px; min-inline-size: 0; }
+.app-topbar .header-search { margin-inline-start: auto; max-inline-size: 320px; flex: 0 1 320px; min-inline-size: 0; }
 .app-topbar .header-utilities { margin-inline-start: 0; }
 .header-utilities :is(.app-edit-home, .app-library-updates).button {
   inline-size: 44px;
@@ -501,20 +501,36 @@ html[data-dim-artwork] :is(
   color: rgba(244, 243, 248, .5);
   font: 650 1.8rem/1 inherit;
 }
-.om-card-play {
+.om-card-play,
+.om-card-quick-play {
   position: absolute;
   inset-inline-end: var(--om-space-3);
   inset-block-end: var(--om-space-3);
+  z-index: 3;
   display: grid;
   place-items: center;
-  inline-size: 34px;
-  block-size: 34px;
+  inline-size: 36px;
+  block-size: 36px;
   border-radius: 50%;
-  background: rgba(8, 11, 18, .72);
+  background: rgba(8, 11, 18, .8);
+  border: 1px solid rgba(255, 255, 255, .24);
   color: #fff;
-  opacity: 0;
-  transform: translateY(3px);
-  transition: opacity .16s ease, transform .16s ease;
+  text-decoration: none;
+  opacity: .88;
+  transition: opacity .16s ease, transform .16s ease, background-color .16s ease, color .16s ease;
+}
+.om-card-cover:has(.om-card-progress) .om-card-quick-play {
+  inset-block-end: 18px;
+}
+.om-card-quick-play:hover,
+.om-card-quick-play:focus-visible {
+  opacity: 1;
+  background: var(--om-accent);
+  border-color: var(--om-accent);
+  color: var(--om-accent-ink);
+  transform: scale(1.06);
+  outline: 2px solid var(--om-accent-strong);
+  outline-offset: 2px;
 }
 .om-card-cover::after {
   position: absolute;
@@ -527,7 +543,8 @@ html[data-dim-artwork] :is(
 
 @media (hover: hover) and (pointer: fine) {
   .om-card-cover:hover::after { box-shadow: inset 0 0 0 2px var(--om-accent); }
-  .om-card-cover:hover .om-card-play { opacity: 1; transform: none; }
+  .om-card-cover:hover .om-card-play,
+  .om-card-cover:hover .om-card-quick-play { opacity: 1; }
 }
 
 .om-card-cover > .om-card-link:focus-visible { outline: none; }

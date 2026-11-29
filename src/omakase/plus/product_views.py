@@ -1108,16 +1108,13 @@ def activity_view(
     watch_activity = []
     watch_limit = limit if page == 1 else 0
     from omakase.plus.households import feature_enabled
+    from omakase.plus.viewing_history import _anime_title_sql, _title
 
-    retained_title = (
-        "(SELECT i.title FROM watch_library_links link JOIN library_items i ON i.id=link.library_item_id WHERE link.user_id=entry.user_id AND link.watch_entry_id=entry.id ORDER BY i.created_at DESC,i.id LIMIT 1)"
-        if feature_enabled()
-        else "NULL"
-    )
+    title_sql = _anime_title_sql("entry", "monitor", include_retained=feature_enabled())
     for row in db.execute(
-        f"""SELECT event.id, event.source, event.kind, event.episode,
+        f"""SELECT event.id, event.source, event.kind, event.episode, event.payload_json,
                   event.disposition, event.reason, event.observed_at,
-                  entry.id AS personal_entry_id, entry.anilist_id, monitor.id AS monitor_id, COALESCE(monitor.title,{retained_title}) AS title
+                  entry.id AS personal_entry_id, entry.anilist_id, monitor.id AS monitor_id, {title_sql} AS title
            FROM watch_events AS event
            JOIN watch_entries AS entry ON entry.id = event.watch_entry_id
            LEFT JOIN media_monitors AS monitor ON monitor.id = entry.monitor_id AND monitor.user_id = entry.user_id
@@ -1128,6 +1125,11 @@ def activity_view(
         category = "success" if row["disposition"] == "accepted" else "attention"
         if outcome != "all" and category != outcome:
             continue
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except (ValueError, TypeError):
+            payload = {}
+        payload_title = _title(payload.get("title")) if isinstance(payload, dict) else None
         source_label = {
             "plex": "Plex",
             "apple_tv": "Apple TV",
@@ -1158,7 +1160,7 @@ def activity_view(
                 "detail_url": f"/plus/library/{row['monitor_id']}"
                 if row["monitor_id"] is not None
                 else f"/plus/history/anime/{row['personal_entry_id']}",
-                "title": row["title"] or f"AniList #{row['anilist_id']}",
+                "title": _title(row["title"]) or payload_title or f"AniList #{row['anilist_id']}",
                 "outcome": kind_label,
                 "detail": detail,
                 "source_label": source_label,

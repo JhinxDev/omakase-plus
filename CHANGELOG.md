@@ -8,9 +8,23 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.9.0 - 2026-11-29
+
+### Added
+
+- Added shared library-aware, typo-tolerant fuzzy catalog search (`library_search.py`) across Anime, Movies, and TV Shows so local library titles (including aliases and 1-character typos such as `wild lost boss` -> `A Wild Last Boss Appeared!`) always surface with watch progress and trigger clean-title remote lookups for sequels across every web page and native `/catalog-search`.
+- Enriched `/plus/api/native-tv-test/v1/library/home` (`enrich_home_metadata`) with `summary`, `year`, `genres`, `rating`, `watch_status`, `tmdb_id`, `anilist_id`, `progress_episodes`, and `episode_total` so Home cards open full Title Info without an extra round-trip.
+
 ### Changed
 
+- Updated Web Home cards (`_home_components.html`) and iPhone Home (`PhoneHomeView.swift`) so tapping/clicking a Home card opens Title Info, with a dedicated quick-play button on playable artwork (and a `More info` button on the iPhone Home hero).
+- Simplified the iPhone Library screen (`PhoneLibraryView.swift`) to a single segmented control (`Anime | Movies | TV Shows`) and moved `Collection / Watching / Watched` into a compact top-right filter menu (`phone.library.viewFilter`), plus updated Library Continue Watching cards to open Title Info on tap with a quick-play badge.
 - Consolidated TestFlight shell helpers into `scripts/lib/testflight_common.sh`, added `scripts/asc_cleanup_ephemeral_dev_certs.py` so ephemeral CI runs automatically revoke any `Created via API` Development certificates they mint, and added the sequential `.github/workflows/apple-testflight.yml` dispatch workflow (`platform=all|ios|tvos`, optional `prune_stale_certs`).
+
+### Fixed
+
+- Fixed `AniList #...` title fallbacks in Recently Watched, Activity, and Personal History (`viewing_history.py`, `product_views.py`, `household_routes.py`, `discover_tracking.py`) by storing titles in `watch_events.payload_json` and falling back through `media_monitors`, `watch_library_links`, `anilist_plannings`, and `recommendation_feedback`.
+- Fixed stuck movie requests (`movie_fallback.py`, `request_status.py`) by verifying `existing_copy` transfers against live downloaded Real-Debrid inventory, adopting in-progress cloud transfers instead of freezing, and moving exhausted candidate sets to `Needs attention`.
 
 ## 0.8.0 - 2026-11-27
 

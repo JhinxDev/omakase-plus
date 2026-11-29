@@ -27,13 +27,27 @@ struct PhoneHomeCard: Decodable, Identifiable {
     let playURL: String?
     let playLabel: String
     let artwork: PhoneHomeArtwork
+    let summary: String?
+    let year: Int?
+    let genres: [String]?
+    let watchStatus: String?
+    let rating: Double?
+    let anilistID: Int?
+    let tmdbID: Int?
+    let progressEpisodes: Int?
+    let episodeTotal: Int?
 
     enum CodingKeys: String, CodingKey {
-        case id, domain, title, subtitle, progress, artwork
+        case id, domain, title, subtitle, progress, artwork, summary, year, genres, rating
         case titleID = "title_id"
         case detailLabel = "detail_label"
         case playURL = "play_url"
         case playLabel = "play_label"
+        case watchStatus = "watch_status"
+        case anilistID = "anilist_id"
+        case tmdbID = "tmdb_id"
+        case progressEpisodes = "progress_episodes"
+        case episodeTotal = "episode_total"
     }
 
     var entry: LiveLibraryEntry {
@@ -57,7 +71,16 @@ struct PhoneHomeCard: Decodable, Identifiable {
             artworkID: artworkID,
             posterURL: artwork.poster.flatMap(URL.init(string:)),
             backdropURL: artwork.landscape.flatMap(URL.init(string:)),
-            progress: progress.percent.map { Double($0) / 100 }
+            progress: progress.percent.map { Double($0) / 100 },
+            summary: summary,
+            watchStatus: watchStatus,
+            rating: rating,
+            year: year,
+            genres: genres,
+            anilistID: anilistID,
+            tmdbID: tmdbID,
+            progressEpisodes: progressEpisodes,
+            episodeTotal: episodeTotal
         )
     }
 }
@@ -217,19 +240,34 @@ struct PhoneHomeView: View {
                         .lineLimit(1)
                         .accessibilityIdentifier("phone.home.heroSubtitle")
                 }
-                if let featured, featured.entry.watchPath != nil {
-                    Button {
-                        Task { await store.play(featured.entry) }
-                    } label: {
-                        Label(featured.playLabel, systemImage: "play.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
+                if let featured {
+                    HStack(spacing: 10) {
+                        if featured.entry.watchPath != nil {
+                            Button {
+                                Task { await store.play(featured.entry) }
+                            } label: {
+                                Label(featured.playLabel, systemImage: "play.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color.appAccent)
+                            .foregroundStyle(Color.appBackground)
+                            .disabled(store.openingPlayback)
+                        }
+                        Button {
+                            selectedEntry = PhoneDetailSelection(kind: featured.domain, entry: featured.entry)
+                        } label: {
+                            Label("More info", systemImage: "info.circle")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(Color.appAccent)
+                        .accessibilityIdentifier("phone.home.heroInfo")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.appAccent)
-                    .foregroundStyle(Color.appBackground)
-                    .disabled(store.openingPlayback)
                 }
             }
             .padding(16)
@@ -272,44 +310,80 @@ struct PhoneHomeView: View {
                     ForEach(row.cards) { card in
                         let entry = card.entry
                         let artPath = card.artwork.landscape ?? card.artwork.poster
-                        Button {
-                            if row.id.hasPrefix("continue-"), entry.watchPath != nil {
-                                Task { await store.play(entry) }
-                            } else {
-                                selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ZStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ZStack(alignment: .bottom) {
+                                Button {
+                                    selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)
+                                } label: {
                                     PhoneArtworkView(
                                         cacheKey: "home-card:\(card.id):\(artPath ?? "")",
                                         source: artPath.map { .home(client, $0) }
                                     )
                                     .frame(width: 210, height: 118)
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                                }
+                                .buttonStyle(.plain)
 
-                                    if let pct = card.progress.percent, pct > 0 {
-                                        ProgressView(value: Double(min(pct, 100)), total: 100)
-                                            .tint(Color.appAccent)
-                                            .padding(.horizontal, 8)
-                                            .padding(.bottom, 6)
+                                if entry.watchPath != nil {
+                                    HStack {
+                                        Spacer()
+                                        Button {
+                                            Task { await store.play(entry) }
+                                        } label: {
+                                            Image(systemName: "play.fill")
+                                                .font(.caption.bold())
+                                                .foregroundStyle(Color.appBackground)
+                                                .frame(width: 32, height: 32)
+                                                .background(Color.appAccent, in: Circle())
+                                                .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(store.openingPlayback)
+                                        .accessibilityLabel("\(card.playLabel) \(card.title)")
+                                        .padding(.trailing, 8)
+                                        .padding(.bottom, (card.progress.percent ?? 0) > 0 ? 16 : 8)
                                     }
                                 }
-                                Text(card.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                                    .foregroundStyle(Color.appText)
-                                let caption = [card.subtitle, card.detailLabel].filter { !$0.isEmpty }.joined(separator: " · ")
-                                if !caption.isEmpty {
-                                    Text(caption)
-                                        .font(.caption)
-                                        .foregroundStyle(Color.appMuted)
-                                        .lineLimit(1)
+
+                                if let pct = card.progress.percent, pct > 0 {
+                                    ProgressView(value: Double(min(pct, 100)), total: 100)
+                                        .tint(Color.appAccent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.bottom, 6)
+                                        .allowsHitTesting(false)
                                 }
                             }
-                            .frame(width: 210, alignment: .leading)
+                            Button {
+                                selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(card.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                        .foregroundStyle(Color.appText)
+                                    let caption = [card.subtitle, card.detailLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+                                    if !caption.isEmpty {
+                                        Text(caption)
+                                            .font(.caption)
+                                            .foregroundStyle(Color.appMuted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(width: 210, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        .frame(width: 210, alignment: .leading)
+                        .contextMenu {
+                            Button("View details", systemImage: "info.circle") {
+                                selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)
+                            }
+                            if entry.watchPath != nil {
+                                Button(card.playLabel, systemImage: "play.fill") {
+                                    Task { await store.play(entry) }
+                                }
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
