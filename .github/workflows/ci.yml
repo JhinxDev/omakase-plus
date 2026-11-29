@@ -98,11 +98,19 @@ jobs:
           pip install --require-hashes -r requirements-dev.txt -r requirements-build.txt
           pip install --no-build-isolation --no-deps -e .
       - name: Run pytest
+        if: matrix.python-version == '3.12'
+        env:
+          COVERAGE_CORE: sysmon
         run: |
           pytest -ra -n auto --dist loadscope --ignore=tests/plus/test_performance_budgets.py --cov=omakase --cov-report=
           pytest -ra tests/plus/test_performance_budgets.py --cov=omakase --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=80
+      - name: Run pytest (fast matrix check)
+        if: matrix.python-version != '3.12'
+        run: |
+          pytest -ra -n auto --dist loadscope --ignore=tests/plus/test_performance_budgets.py
+          pytest -ra tests/plus/test_performance_budgets.py
       - name: Upload coverage artifact
-        if: always()
+        if: always() && matrix.python-version == '3.12'
         uses: actions/upload-artifact@v4
         with:
           name: coverage-${{ matrix.python-version }}
@@ -210,22 +218,35 @@ jobs:
         # Not an application dependency. The scripts resolve it from node_modules and
         # launch the installed Edge channel, so no Playwright browser download is needed.
         run: npm install --no-save --no-package-lock playwright@1.58.2
-      - name: Collection layout
-        run: node scripts/check_collection_layout.cjs
-      - name: Home progress layout
-        run: node scripts/check_home_progress_layout.cjs
-      - name: Hero quality
-        run: node scripts/check_hero_quality.cjs
-      - name: Library context
-        run: node scripts/check_library_context.cjs
-      - name: Search result edges
-        run: node scripts/check_search_result_edges.cjs
-      - name: Title details
-        run: node scripts/check_title_details.cjs
-      - name: Web consistency
-        run: node scripts/check_web_consistency.cjs
-      - name: Interface scrollbars
-        run: node scripts/check_interface_scrollbars.cjs
+      - name: Run Browser QA checks in parallel
+        shell: pwsh
+        run: |
+          $scripts = @(
+            'scripts/check_collection_layout.cjs',
+            'scripts/check_home_progress_layout.cjs',
+            'scripts/check_hero_quality.cjs',
+            'scripts/check_library_context.cjs',
+            'scripts/check_search_result_edges.cjs',
+            'scripts/check_title_details.cjs',
+            'scripts/check_web_consistency.cjs',
+            'scripts/check_interface_scrollbars.cjs'
+          )
+          $results = $scripts | ForEach-Object -Parallel {
+            $script = $_
+            $out = & node $script 2>&1 | Out-String
+            [pscustomobject]@{
+              Script = $script
+              Code = $LASTEXITCODE
+              Output = $out.TrimEnd()
+            }
+          } -ThrottleLimit 4
+          $failed = $false
+          foreach ($item in $results) {
+            Write-Host "=== $($item.Script) (exit $($item.Code)) ==="
+            if ($item.Output) { Write-Host $item.Output }
+            if ($item.Code -ne 0) { $failed = $true }
+          }
+          if ($failed) { exit 1 }
       - name: Upload QA artifacts
         if: always()
         uses: actions/upload-artifact@v4

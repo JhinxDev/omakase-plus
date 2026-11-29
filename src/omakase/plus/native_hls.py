@@ -2493,11 +2493,19 @@ class NativeStreams:
     def peek(self, key):
         """Report whether a plan exists without refreshing its abandon stamp.
 
-        A status check must not keep an idle plan alive: only serving media may
-        do that. Reading through ``get`` here would disable idle reclamation for
-        any client that polls its access receipt while paused.
+        A status check must not keep an idle plan alive: only serving media or
+        advancing playback may do that. Reading through ``get`` here would
+        disable idle reclamation for any client that polls its access receipt
+        while paused.
         """
         return self.plans.get(key) if key else None
+
+    def touch(self, key):
+        """Refresh an active plan's abandon stamp when playback is advancing."""
+        plan = self.plans.get(key) if key else None
+        if plan is not None:
+            plan.touched = self.clock()
+        return plan is not None
 
     async def _build(self, plan, index_identity=None):
         try:

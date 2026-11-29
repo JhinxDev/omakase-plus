@@ -139,8 +139,14 @@ def test_stale_segment_cache_entry_is_retried_not_served():
     assert streams.cached_bytes == len(b"fresh")
 
 
-def test_stalled_provider_segment_fails_instead_of_serving_other_content():
+def test_stalled_provider_segment_fails_instead_of_serving_other_content(monkeypatch):
     """A neighbour that never arrives must fail, not replay another segment."""
+    from omakase.plus import debrid_stream
+    from omakase.plus.debrid_library import DebridLibraryError
+
+    monkeypatch.setattr(debrid_stream, "_SEGMENT_GRACE", 0.02)
+    monkeypatch.setattr(debrid_stream, "_SEGMENT_RETRY_WAIT", 0.02)
+    monkeypatch.setattr(debrid_stream, "_BROWSER_SEGMENT_RETRY_WAIT", 0.02)
 
     async def scenario():
         streams = DebridStreams()
@@ -169,8 +175,6 @@ def test_stalled_provider_segment_fails_instead_of_serving_other_content():
         elapsed = asyncio.get_running_loop().time() - started
         stalled.set()
         return outcome, elapsed
-
-    from omakase.plus.debrid_library import DebridLibraryError
 
     outcome, elapsed = asyncio.run(scenario())
     assert outcome == 503
@@ -201,9 +205,14 @@ def test_uncached_segment_without_history_uses_the_provider():
     assert calls and calls[0].endswith("00001.ts")
 
 
-def test_a_stall_after_a_seek_fails_instead_of_replaying_old_content():
+def test_a_stall_after_a_seek_fails_instead_of_replaying_old_content(monkeypatch):
     """A skip of 39 segments must not replay segment 0 as a stall bridge."""
+    from omakase.plus import debrid_stream
     from omakase.plus.debrid_library import DebridLibraryError
+
+    monkeypatch.setattr(debrid_stream, "_SEGMENT_GRACE", 0.02)
+    monkeypatch.setattr(debrid_stream, "_SEGMENT_RETRY_WAIT", 0.02)
+    monkeypatch.setattr(debrid_stream, "_BROWSER_SEGMENT_RETRY_WAIT", 0.02)
 
     async def scenario():
         streams = DebridStreams()
@@ -222,8 +231,13 @@ def test_a_stall_after_a_seek_fails_instead_of_replaying_old_content():
     assert asyncio.run(scenario()) == 503
 
 
-def test_a_long_provider_stall_fails_instead_of_looping_forever():
+def test_a_long_provider_stall_fails_instead_of_looping_forever(monkeypatch):
+    from omakase.plus import debrid_stream
     from omakase.plus.debrid_library import DebridLibraryError
+
+    monkeypatch.setattr(debrid_stream, "_SEGMENT_GRACE", 0.02)
+    monkeypatch.setattr(debrid_stream, "_SEGMENT_RETRY_WAIT", 0.02)
+    monkeypatch.setattr(debrid_stream, "_BROWSER_SEGMENT_RETRY_WAIT", 0.02)
 
     async def scenario():
         streams = DebridStreams()

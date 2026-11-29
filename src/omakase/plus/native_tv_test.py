@@ -2693,7 +2693,7 @@ def create_native_tv_test_router(
 
     @router.post(LIBRARY_API + "/diagnostic")
     async def library_diagnostic(request: Request, db=Depends(get_db)):
-        _, _, scope = requested_scope(request, db)
+        key, _, scope = requested_scope(request, db)
         try:
             payload = await request.json()
         except ValueError:
@@ -2723,6 +2723,19 @@ def create_native_tv_test_router(
                 media_id,
                 " | ".join(media_trace[media_id][-24:]),
             )
+        if (
+            media_id is not None
+            and diagnostic.get("time_control") == "playing"
+            and (diagnostic.get("rate") or 0) > 0
+        ):
+            active_pass = cloud_streams.for_client(media_id, key)
+            if active_pass is None:
+                candidate = passes.get(media_id)
+                if candidate is not None and candidate.library_key == key:
+                    active_pass = candidate
+            native_key = getattr(active_pass, "native_key", "") if active_pass is not None else ""
+            if native_key:
+                cloud_streams.native.touch(native_key)
         return JSONResponse({"ok": True}, headers=NO_STORE)
 
     @router.get(LIBRARY_API + "/details")
@@ -3385,6 +3398,7 @@ def create_native_tv_test_router(
         if body.position_seconds > grant.target.duration_seconds:
             raise HTTPException(422, "Position is outside this copy", headers=NO_STORE)
         receipt = grant.resume_receipt
+        previous_position = receipt[1] if receipt is not None else None
         if receipt is not None and body.seq <= receipt[0]:
             if (body.seq, body.position_seconds) != receipt[:2]:
                 raise HTTPException(409, "Stale resume checkpoint", headers=NO_STORE)
@@ -3443,6 +3457,10 @@ def create_native_tv_test_router(
         grant.resume_cursor = (saved["revision"], saved["updated_at"])
         grant.resume_receipt = (body.seq, body.position_seconds, saved["updated_at"])
         grant.resume_last_save = now
+        if grant.native_key and (
+            previous_position is None or abs(body.position_seconds - previous_position) >= 0.5
+        ):
+            cloud_streams.native.touch(grant.native_key)
         if credited is None and not grant.watch_credited:
             recorded = native_watch_credit.load(db, intent_id) if intent_id else None
             await _replay_credit(db, grant, intent=recorded)
