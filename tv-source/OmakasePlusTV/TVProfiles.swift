@@ -13,6 +13,8 @@ struct TVProfiles: View {
     let done: () -> Void
 
     @Environment(\.resetFocus) private var resetFocus
+    @ScaledMetric(relativeTo: .largeTitle) private var headingSize: CGFloat = 64
+    @ScaledMetric(relativeTo: .title2) private var profileNameSize: CGFloat = 36
     @Namespace private var pickerScope
     @FocusState private var focus: Item?
     private enum Item: Hashable {
@@ -31,7 +33,7 @@ struct TVProfiles: View {
             Text("OMAKASE PLUS").font(.headline.weight(.semibold)).tracking(6)
                 .foregroundStyle(Color.tvAccent)
             Text("Who’s watching?")
-                .font(.system(size: 64, weight: .bold))
+                .font(.system(size: headingSize, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("profiles.heading")
             Text("Choose a profile to pick up where you left off.")
@@ -94,7 +96,7 @@ struct TVProfiles: View {
         return VStack(spacing: 10) {
             TVProfileAvatar(entry: entry)
             Text(name)
-                .font(.system(size: 36, weight: .semibold))
+                .font(.system(size: profileNameSize, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .foregroundStyle(Color.tvText)
@@ -123,6 +125,7 @@ struct TVProfiles: View {
 
 private struct TVProfileAvatar: View {
     let entry: LiveSavedProfile
+    @ScaledMetric(relativeTo: .title2) private var fallbackIconSize: CGFloat = 39
     @State private var image: UIImage?
 
     var body: some View {
@@ -132,7 +135,7 @@ private struct TVProfileAvatar: View {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: "person.fill")
-                    .font(.system(size: 39, weight: .medium))
+                    .font(.system(size: fallbackIconSize, weight: .medium))
                     .foregroundStyle(Color.tvAccent)
             }
         }

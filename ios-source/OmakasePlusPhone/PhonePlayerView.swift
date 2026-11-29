@@ -12,6 +12,7 @@ struct PhonePlayerView: View {
     @State private var seekRequest: Double?
     @State private var openingNext = false
     @State private var showMediaInfo = false
+    @State private var skipHapticCount = 0
 
     private var activeIntro: LiveIntro? {
         guard let intro = pass.intro, duration > 0, intro.end < duration, intro.contains(position) else {
@@ -44,17 +45,25 @@ struct PhonePlayerView: View {
             VStack(alignment: .trailing, spacing: 12) {
                 if let intro = activeIntro {
                     Button {
+                        skipHapticCount += 1
                         seekRequest = intro.end
                     } label: {
                         Label("Skip Intro", systemImage: "forward.end.fill")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .phoneGlassControl(
+                                in: Capsule(),
+                                tint: Color.appAccent.opacity(0.35),
+                                interactive: true
+                            )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.appAccent)
-                    .foregroundStyle(Color.appBackground)
+                    .buttonStyle(PhonePressButtonStyle())
                 }
                 if showNextEpisode {
                     Button {
+                        skipHapticCount += 1
                         openingNext = true
                         Task {
                             defer { openingNext = false }
@@ -63,10 +72,16 @@ struct PhonePlayerView: View {
                     } label: {
                         Label(openingNext ? "Opening Next…" : "Next Episode", systemImage: "forward.end.fill")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .phoneGlassControl(
+                                in: Capsule(),
+                                tint: Color.appAccent.opacity(0.35),
+                                interactive: true
+                            )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.appAccent)
-                    .foregroundStyle(Color.appBackground)
+                    .buttonStyle(PhonePressButtonStyle())
                     .disabled(openingNext)
                 }
             }
@@ -80,15 +95,17 @@ struct PhonePlayerView: View {
                 } label: {
                     Image(systemName: "info.circle")
                         .font(.title3)
-                        .padding(10)
-                        .background(Color.black.opacity(0.55), in: Circle())
+                        .frame(width: 40, height: 40)
+                        .phoneGlassControl(in: Circle(), interactive: true)
                 }
+                .buttonStyle(PhonePressButtonStyle())
                 .foregroundStyle(.white)
                 .padding(.top, 14)
                 .padding(.trailing, 18)
                 .accessibilityLabel("Media Info")
             }
         }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: skipHapticCount)
         .sheet(isPresented: $showMediaInfo) {
             if let info = pass.mediaInformation {
                 NavigationStack {
@@ -118,6 +135,7 @@ struct PhonePlayerView: View {
                     }
                 }
                 .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
             }
         }
     }

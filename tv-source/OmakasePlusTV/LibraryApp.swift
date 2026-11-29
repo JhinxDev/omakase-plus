@@ -1,6 +1,12 @@
 import QualificationCore
 import SwiftUI
 
+enum TVMotion {
+    static let focusSpring = Animation.spring(duration: 0.28, bounce: 0.0)
+    static let backdropTransition = Animation.easeInOut(duration: 0.32)
+    static let shelfScroll = Animation.spring(duration: 0.34, bounce: 0.0)
+}
+
 extension Color {
     // Omakase Plus viewer colors from cinema.css and the shared streaming tokens.
     static let tvBackground = Color(omakaseHex: 0x090B12)
@@ -95,6 +101,7 @@ struct TVActionStyle: PrimitiveButtonStyle {
 
         var body: some View {
             let focused = (focusOverride ?? false) || isFocused
+            let motionState = (focused ? 1 : 0) + (isPressed ? 2 : 0)
             label
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(focused || selected ? Color.tvFocus : Color.tvText)
@@ -115,8 +122,9 @@ struct TVActionStyle: PrimitiveButtonStyle {
                         .strokeBorder(focused ? Color.tvFocusBorder : selected ? Color.tvAccent.opacity(0.6) : Color.tvKeyline,
                                       lineWidth: focused ? 3 : 2)
                 }
-                .scaleEffect(focused && !reduceMotion ? 1.03 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: focused)
+                .shadow(color: focused ? .black.opacity(0.42) : .clear, radius: 14, y: 8)
+                .scaleEffect(reduceMotion ? 1 : (isPressed ? 0.97 : (focused ? 1.03 : 1)))
+                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: motionState)
         }
     }
 }
@@ -138,11 +146,12 @@ struct TVLibraryTileStyle: PrimitiveButtonStyle {
         let label: Label
 
         var body: some View {
+            let motionState = (focused ? 1 : 0) + (pressed ? 2 : 0)
             label
                 .opacity(pressed ? 0.82 : 1)
-                .shadow(color: focused ? .black.opacity(0.5) : .clear, radius: 9, y: 6)
-                .scaleEffect(focused && !reduceMotion ? 1.05 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: focused)
+                .shadow(color: focused ? .black.opacity(0.55) : .clear, radius: 18, y: 10)
+                .scaleEffect(reduceMotion ? 1 : (pressed ? 0.98 : (focused ? 1.05 : 1)))
+                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: motionState)
         }
     }
 }
@@ -164,6 +173,7 @@ extension View {
 }
 
 struct TVPlaybackLoading: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsIndicator = false
     @State private var showsSlowAnimation = false
     var message = "Starting playback…"
@@ -204,7 +214,7 @@ struct TVPlaybackLoading: View {
             showsIndicator = true
             try? await Task.sleep(for: .seconds(10))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.35)) { showsSlowAnimation = true }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { showsSlowAnimation = true }
         }
     }
 }

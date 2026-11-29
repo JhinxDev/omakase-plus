@@ -14,6 +14,7 @@ struct PhoneDiscoverView: View {
     @State private var loading = false
     @State private var requestingID: String?
     @State private var requestFeedback: String?
+    @State private var requestSuccessCount = 0
 
     var body: some View {
         NavigationStack {
@@ -54,10 +55,17 @@ struct PhoneDiscoverView: View {
                                 rowSection(row)
                             }
                             if page.rows.isEmpty {
-                                Text("No recommendations found.")
-                                    .foregroundStyle(Color.appMuted)
-                                    .padding(24)
-                                    .frame(maxWidth: .infinity)
+                                if searching && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    ContentUnavailableView.search(text: searchText.trimmingCharacters(in: .whitespacesAndNewlines))
+                                        .frame(maxWidth: .infinity, minHeight: 220)
+                                } else {
+                                    ContentUnavailableView(
+                                        "No Recommendations Yet",
+                                        systemImage: "sparkles",
+                                        description: Text("Pull to refresh or switch categories above.")
+                                    )
+                                    .frame(maxWidth: .infinity, minHeight: 220)
+                                }
                             }
                         }
                     }
@@ -89,6 +97,8 @@ struct PhoneDiscoverView: View {
                     await reload()
                 }
             }
+            .sensoryFeedback(.selection, trigger: category)
+            .sensoryFeedback(.success, trigger: requestSuccessCount)
         }
     }
 
@@ -139,7 +149,7 @@ struct PhoneDiscoverView: View {
                                         }
                                         .frame(width: 140, alignment: .leading)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(PhonePressButtonStyle())
 
                                     if let status = currentStatus {
                                         Text(status.displayStatus)
@@ -161,8 +171,10 @@ struct PhoneDiscoverView: View {
                                 .frame(width: 140, alignment: .leading)
                             }
                         }
+                        .scrollTargetLayout()
                         .padding(.horizontal, 16)
                     }
+                    .scrollTargetBehavior(.viewAligned)
                 }
             }
         }
@@ -223,6 +235,7 @@ struct PhoneDiscoverView: View {
         do {
             let result = try await client.requestTitle(card)
             statusByID[card.key] = result
+            requestSuccessCount += 1
             requestFeedback = "\(result.title): \(result.displayStatus)"
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
@@ -283,8 +296,12 @@ struct PhoneRequestsView: View {
                         }
                     }
                     if page.categories.allSatisfy({ $0.requests.isEmpty }) {
-                        Text("No active or past requests yet.")
-                            .foregroundStyle(Color.appMuted)
+                        ContentUnavailableView(
+                            "No Requests Yet",
+                            systemImage: "tray",
+                            description: Text("Titles you request from Discover appear here with live progress.")
+                        )
+                        .listRowBackground(Color.clear)
                     }
                 }
             }

@@ -128,6 +128,7 @@ struct PhoneHomeView: View {
     @State private var loadError: String?
     @State private var selectedEntry: PhoneDetailSelection?
     @State private var showEditor = false
+    @State private var playHapticCount = 0
 
     var body: some View {
         NavigationStack {
@@ -195,6 +196,7 @@ struct PhoneHomeView: View {
             .navigationDestination(item: $selectedEntry) { item in
                 PhoneTitleDetailView(store: store, client: client, kind: item.kind, entry: item.entry)
             }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
         }
     }
 
@@ -208,7 +210,8 @@ struct PhoneHomeView: View {
         return ZStack(alignment: .bottomLeading) {
             PhoneArtworkView(
                 cacheKey: "home:\(artPath ?? projection.banner.title)",
-                source: artPath.map { .home(client, $0) }
+                source: artPath.map { .home(client, $0) },
+                maxPixelSize: 1200
             )
             .frame(height: 260)
             .frame(maxWidth: .infinity)
@@ -244,6 +247,7 @@ struct PhoneHomeView: View {
                     HStack(spacing: 10) {
                         if featured.entry.watchPath != nil {
                             Button {
+                                playHapticCount += 1
                                 Task { await store.play(featured.entry) }
                             } label: {
                                 Label(featured.playLabel, systemImage: "play.fill")
@@ -321,23 +325,32 @@ struct PhoneHomeView: View {
                                     )
                                     .frame(width: 210, height: 118)
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12)
+                                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                                    )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PhonePressButtonStyle())
 
                                 if entry.watchPath != nil {
                                     HStack {
                                         Spacer()
                                         Button {
+                                            playHapticCount += 1
                                             Task { await store.play(entry) }
                                         } label: {
                                             Image(systemName: "play.fill")
                                                 .font(.caption.bold())
-                                                .foregroundStyle(Color.appBackground)
+                                                .foregroundStyle(.white)
                                                 .frame(width: 32, height: 32)
-                                                .background(Color.appAccent, in: Circle())
+                                                .phoneGlassControl(
+                                                    in: Circle(),
+                                                    tint: Color.appAccent.opacity(0.35),
+                                                    interactive: true
+                                                )
                                                 .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(PhonePressButtonStyle())
                                         .disabled(store.openingPlayback)
                                         .accessibilityLabel("\(card.playLabel) \(card.title)")
                                         .padding(.trailing, 8)
@@ -371,7 +384,7 @@ struct PhoneHomeView: View {
                                 }
                                 .frame(width: 210, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PhonePressButtonStyle())
                         }
                         .frame(width: 210, alignment: .leading)
                         .contextMenu {
@@ -380,14 +393,17 @@ struct PhoneHomeView: View {
                             }
                             if entry.watchPath != nil {
                                 Button(card.playLabel, systemImage: "play.fill") {
+                                    playHapticCount += 1
                                     Task { await store.play(entry) }
                                 }
                             }
                         }
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 16)
             }
+            .scrollTargetBehavior(.viewAligned)
         }
     }
 

@@ -374,7 +374,7 @@ struct LiveTestScreen: View {
                                 .foregroundStyle(Color.tvFocus)
                         }
                         Text("Your library on Apple TV")
-                            .font(.system(size: 68, weight: .bold))
+                            .font(.largeTitle.bold())
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("live.heading")
                         Text("Sign in to bring your Omakase Plus library to this TV.")
@@ -588,7 +588,7 @@ struct LiveTestScreen: View {
                      : "Scan with your phone, sign in, and confirm the code below.")
                     .foregroundStyle(.secondary)
                 Text(challenge.code)
-                    .font(.system(size: 62, weight: .semibold, design: .monospaced))
+                    .font(.largeTitle.weight(.semibold).monospaced())
                     .accessibilityIdentifier("live.deviceCode")
                 Text(challenge.verificationURL.host ?? "")
                     .font(.callout)

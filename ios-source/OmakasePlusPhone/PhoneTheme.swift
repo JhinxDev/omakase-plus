@@ -1,3 +1,4 @@
+import ImageIO
 import QualificationCore
 import SwiftUI
 import UIKit
@@ -70,11 +71,42 @@ enum PhoneArtworkSource: Sendable {
     }
 }
 
+struct PhonePressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.92 : 1)
+            .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func phoneGlassControl<S: InsettableShape>(
+        in shape: S,
+        tint: Color? = nil,
+        interactive: Bool = true
+    ) -> some View {
+        if #available(iOS 26, *) {
+            let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
+            let style = interactive ? base.interactive() : base
+            glassEffect(style, in: shape)
+        } else {
+            background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+        }
+    }
+}
+
 struct PhoneArtworkView: View {
     let cacheKey: String
     let source: PhoneArtworkSource?
     var fallbackIcon = "film"
+    var maxPixelSize: Int = 640
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
 
     var body: some View {
@@ -85,6 +117,7 @@ struct PhoneArtworkView: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
+                        .transition(.opacity)
                 } else {
                     Image(systemName: fallbackIcon)
                         .font(.title2)
@@ -92,6 +125,7 @@ struct PhoneArtworkView: View {
                 }
             }
             .clipped()
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: image != nil)
             .task(id: cacheKey) {
             if let cached = PhoneArtworkCache.shared.image(for: cacheKey) {
                 image = cached
@@ -99,10 +133,31 @@ struct PhoneArtworkView: View {
             }
             image = nil
             guard let source else { return }
-            guard let data = try? await source.fetch(), !Task.isCancelled,
-                  let decoded = UIImage(data: data) else { return }
+            guard let data = try? await source.fetch(), !Task.isCancelled else { return }
+            let limit = maxPixelSize
+            let decoded = await Task.detached(priority: .userInitiated) {
+                Self.decodeImage(from: data, maxPixelSize: limit)
+            }.value
+            guard !Task.isCancelled, let decoded else { return }
             PhoneArtworkCache.shared.store(decoded, for: cacheKey)
             image = decoded
         }
+    }
+
+    private nonisolated static func decodeImage(from data: Data, maxPixelSize: Int) -> UIImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize),
+        ]
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
+            return UIImage(cgImage: cgImage)
+        }
+        return UIImage(data: data)
     }
 }

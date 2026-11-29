@@ -101,7 +101,9 @@ struct LiveLibraryScreen: View {
                            unavailable: {
                                homeSupported = false
                                changeCategory(kind)
-                           }, expired: linkExpired)
+                           }, expired: linkExpired, onDetails: { card, key in
+                               openDetails(card.entry, key: key)
+                           })
                     .disabled(busy || detailsEntry != nil)
             } else if !expired {
                 GeometryReader { viewport in
@@ -371,7 +373,7 @@ struct LiveLibraryScreen: View {
             }
             .contentShape(Rectangle())
             .scaleEffect(focused && !reduceMotion ? 1.045 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: focused)
+            .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
         }
         .buttonStyle(TVBareButtonStyle())
         .fixedSize()
@@ -1027,7 +1029,7 @@ struct LiveLibraryScreen: View {
     }
 
     private func scrollToShelf(_ id: String, using scroll: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : TVMotion.shelfScroll) {
             scroll.scrollTo(id, anchor: .top)
         }
     }
@@ -1081,7 +1083,7 @@ struct LiveLibraryScreen: View {
                     .clipShape(.rect(cornerRadius: 10))
                     .overlay {
                         RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(Color.tvKeyline, lineWidth: 1)
+                            .strokeBorder(focused ? Color.tvFocus : Color.tvKeyline, lineWidth: focused ? 4 : 1)
                     }
                 Text(entry.title).font(.callout.weight(.semibold)).lineLimit(2, reservesSpace: true)
                     .foregroundStyle(focused ? Color.tvFocus : Color.tvText)
@@ -1639,6 +1641,8 @@ private struct TVCinemaFeature<Actions: View>: View {
     let client: LiveLibraryClient
     var label: String = ""
     @ViewBuilder let actions: () -> Actions
+    @ScaledMetric(relativeTo: .largeTitle) private var artworkTitleSize: CGFloat = 56
+    @ScaledMetric(relativeTo: .largeTitle) private var compactTitleSize: CGFloat = 44
 
     private var hasArtworkReference: Bool {
         entry.artworkID != nil || entry.episodeArtwork != nil ||
@@ -1672,7 +1676,7 @@ private struct TVCinemaFeature<Actions: View>: View {
             VStack(alignment: .leading, spacing: hasArtworkReference ? 16 : 12) {
                 Text(label.isEmpty ? "FROM YOUR LIBRARY" : label.uppercased())
                     .font(.headline.weight(.semibold)).tracking(4).foregroundStyle(Color.tvFocus)
-                Text(entry.title).font(.system(size: hasArtworkReference ? 56 : 44, weight: .bold)).lineLimit(2)
+                Text(entry.title).font(.system(size: hasArtworkReference ? artworkTitleSize : compactTitleSize, weight: .bold)).lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 if !entry.note.isEmpty {
                     Text(entry.note).font(.callout).foregroundStyle(Color.tvMuted)
@@ -1800,7 +1804,10 @@ private struct EpisodeDetailsOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.74).ignoresSafeArea()
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.55))
+                .ignoresSafeArea()
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     if let path = details?.artwork {
