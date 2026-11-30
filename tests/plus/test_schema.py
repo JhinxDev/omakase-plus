@@ -206,6 +206,7 @@ def test_all_tables_exist(_fresh_db):
         "completion_realdebrid_preferences",
         "viewer_discover_layout",
         "discover_refresh_settings",
+        "native_playback_holds",
     }
     assert tables == expected, (
         f"Mismatch — missing: {expected - tables}, extra: {tables - expected}"

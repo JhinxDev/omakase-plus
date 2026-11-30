@@ -8,6 +8,13 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.9.4 - 2026-11-30
+
+### Fixed
+
+- Added durable cross-process `native_playback_holds` (`070-native-playback-holds.sql`, `web_playback_store.py`, `native_tv_test.py`) so reaching 85% completion on Apple TV or iPhone defers completion cleanup (`completion_cleanup.py`) and blocks movie cleanup (`movie_cleanup_worker.py`) until playback closes, is replaced, or expires, instead of revoking `/access` (`404`) and queueing deletion mid-episode.
+- Added `membership.revision`, `policy.revision`, and Real-Debrid `credential_generation` to web cloud playback sessions (`debrid_routes.py`) and updated `completion_cleanup.has_active_playback_hold()` to recognize both `debrid-cloud` web sessions and paired native devices cleanly without writing to the database.
+
 ## 0.9.3 - 2026-11-30
 
 ### Fixed

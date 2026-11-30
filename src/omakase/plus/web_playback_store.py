@@ -559,3 +559,113 @@ def cleanup_sessions(db, *, now=None) -> int:
             db.execute("DELETE FROM web_playback_events WHERE session_id=?", (row[0],))
             db.execute("DELETE FROM web_playback_sessions WHERE session_id=?", (row[0],))
         return len(expired)
+
+
+def _valid_media_id(media_id: object) -> str:
+    if not isinstance(media_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", media_id):
+        raise PlaybackStoreError("Invalid native media pass identity")
+    return media_id
+
+
+def upsert_native_hold(
+    db, *, media_id: str, target: ResolvedTarget, expires_at: float, now=None
+) -> None:
+    """Persist a durable playback hold for an active native Apple TV or iPhone stream."""
+    mid = _valid_media_id(media_id)
+    _key(target)
+    seen = _now(now)
+    expiry = _number(expires_at, 0, 1e12, "native hold expiry")
+    with _atomic(db):
+        db.execute(
+            """INSERT INTO native_playback_holds(
+                   media_id, user_id, library_id, domain, canonical_id,
+                   season_number, episode_number, media_version, last_seen, expires_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(media_id) DO UPDATE SET
+                   last_seen = excluded.last_seen,
+                   expires_at = MAX(native_playback_holds.expires_at, excluded.expires_at),
+                   episode_number = excluded.episode_number,
+                   media_version = excluded.media_version""",
+            (
+                mid,
+                target.user_id,
+                target.library_id,
+                target.domain,
+                target.canonical_id,
+                target.season_number,
+                target.episode_number,
+                target.media_version,
+                seen,
+                expiry,
+            ),
+        )
+
+
+def touch_native_hold(db, media_id: str, *, expires_at: float | None = None, now=None) -> bool:
+    """Refresh last_seen (and optionally extend expires_at) for an active native hold."""
+    mid = _valid_media_id(media_id)
+    seen = _now(now)
+    with _atomic(db):
+        if expires_at is not None:
+            expiry = _number(expires_at, 0, 1e12, "native hold expiry")
+            cur = db.execute(
+                """UPDATE native_playback_holds
+                   SET last_seen=?, expires_at=MAX(expires_at, ?)
+                   WHERE media_id=?""",
+                (seen, expiry, mid),
+            )
+        else:
+            cur = db.execute(
+                "UPDATE native_playback_holds SET last_seen=? WHERE media_id=?",
+                (seen, mid),
+            )
+    return cur.rowcount > 0
+
+
+def release_native_hold(db, media_id: str) -> None:
+    """Delete one native playback hold when the pass closes or is replaced."""
+    if not isinstance(media_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", media_id):
+        return
+    with _atomic(db):
+        db.execute("DELETE FROM native_playback_holds WHERE media_id=?", (media_id,))
+
+
+def release_native_holds_for_user(db, user_id: int) -> None:
+    """Delete all native playback holds owned by one user."""
+    _positive(user_id, "user id")
+    with _atomic(db):
+        db.execute("DELETE FROM native_playback_holds WHERE user_id=?", (user_id,))
+
+
+def active_native_holds(
+    db,
+    *,
+    domain: str | None = None,
+    canonical_id: str | None = None,
+    season_number: int | None = None,
+    now=None,
+) -> list[dict]:
+    """Read-only lookup of unexpired native playback holds."""
+    clock = _now(now)
+    clauses = ["expires_at > ?", "last_seen > ?"]
+    args: list[object] = [clock, clock - 1200]
+    if domain is not None:
+        if domain not in {"anime", "anime-film", "movie", "tv"}:
+            raise PlaybackStoreError("Invalid playback domain")
+        clauses.append("domain = ?")
+        args.append(domain)
+    if canonical_id is not None:
+        if not isinstance(canonical_id, str) or not canonical_id:
+            raise PlaybackStoreError("Invalid canonical id")
+        clauses.append("canonical_id = ?")
+        args.append(canonical_id)
+    if season_number is not None:
+        clauses.append("season_number = ?")
+        args.append(int(season_number))
+    cursor = db.execute(
+        "SELECT media_id, user_id, library_id, domain, canonical_id, season_number, "
+        "episode_number, media_version, last_seen, expires_at "
+        "FROM native_playback_holds WHERE " + " AND ".join(clauses),
+        args,
+    )
+    return [dict(zip((column[0] for column in cursor.description), row)) for row in cursor]

@@ -460,3 +460,62 @@ def test_playing_diagnostic_heartbeat_keeps_active_stream_alive_while_paused_sti
     assert reply["stream"] == "expired"
     assert reply["recover"] == "reopen"
     assert client.get(media + "/v00000.m4s", cookies=cookie).status_code == 410
+
+
+def test_native_finale_85_percent_credit_defers_completion_cleanup_until_close(system, monkeypatch):
+    """Reaching 85% of the final episode must never revoke /access or queue removal mid-stream."""
+    from omakase.plus.completion_cleanup import (
+        set_completion_cleanup_preference,
+        set_realdebrid_cleanup_preference,
+    )
+    from tests.plus.test_native_tv_test import _anime_pass
+
+    native, db, _options, media, resume_url = _anime_pass(system, monkeypatch)
+    media_id = media["media_id"]
+    with db:
+        db.execute(
+            "UPDATE media_monitors SET expected_episodes=1, aired_episodes=1, release_status='FINISHED' WHERE id=1"
+        )
+        set_completion_cleanup_preference(db, user_id=1, remove_from_plex=True)
+        set_realdebrid_cleanup_preference(db, user_id=1, enabled=True)
+
+    # Checkpoint at 85%+ triggers anime completion credit while Episode 1 is still playing.
+    resumed = native.post(resume_url, json={"seq": 1, "position_seconds": 1740})
+    assert resumed.status_code == 200, resumed.text
+    assert (
+        db.execute("SELECT status FROM watch_entries WHERE monitor_id=1").fetchone()[0]
+        == "completed"
+    )
+    assert (
+        db.execute(
+            "SELECT COUNT(*) FROM deferred_completion_cleanup WHERE monitor_id=1"
+        ).fetchone()[0]
+        == 1
+    )
+    assert (
+        db.execute("SELECT COUNT(*) FROM media_title_removals WHERE monitor_id=1").fetchone()[0]
+        == 0
+    )
+
+    access = native.get(f"{LIBRARY_API}/media/{media_id}/access")
+    assert access.status_code == 200, access.text
+    assert access.json()["allowed"] is True
+
+    closed = native.post(f"{LIBRARY_API}/media/{media_id}/close")
+    assert closed.status_code == 200, closed.text
+    assert (
+        db.execute(
+            "SELECT COUNT(*) FROM native_playback_holds WHERE media_id=?", (media_id,)
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        db.execute(
+            "SELECT COUNT(*) FROM deferred_completion_cleanup WHERE monitor_id=1"
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        db.execute("SELECT COUNT(*) FROM media_title_removals WHERE monitor_id=1").fetchone()[0]
+        == 1
+    )

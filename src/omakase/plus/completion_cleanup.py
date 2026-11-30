@@ -93,7 +93,7 @@ def queue_completion_cleanup(
             "INSERT INTO deferred_completion_cleanup(monitor_id,user_id,requested_at) VALUES(?,?,?) ON CONFLICT(monitor_id) DO NOTHING",
             (monitor_id, user_id, requested_at),
         )
-        return {"status": "deferred", "detail": "Waiting for active web playback to finish"}
+        return {"status": "deferred", "detail": "Waiting for active playback to finish"}
     try:
         remove_provider = bool(
             token
@@ -164,6 +164,24 @@ def retry_completion_cleanup(
     )
 
 
+def _valid_session_bindings(db, user_id: int, utc_now) -> set[str]:
+    import hashlib
+    from datetime import datetime
+
+    bindings = set()
+    for auth in db.execute(
+        "SELECT id,expires_at FROM sessions WHERE user_id=? ORDER BY rowid DESC LIMIT 4096",
+        (user_id,),
+    ):
+        try:
+            expires = datetime.fromisoformat(auth["expires_at"])
+            if expires.tzinfo is not None and expires > utc_now:
+                bindings.add(hashlib.sha256(auth["id"].encode()).hexdigest())
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return bindings
+
+
 def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
     """Conservative media hold, never a playback authorization grant."""
     import hashlib
@@ -171,7 +189,8 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
     from datetime import datetime, timezone
 
     from omakase.plus import connections, households
-    from omakase.plus.web_playback_store import active_media_holds
+    from omakase.plus.debrid_library import account_binding
+    from omakase.plus.web_playback_store import active_media_holds, active_native_holds
 
     monitor = db.execute(
         "SELECT anilist_id,season_number FROM media_monitors WHERE id=? AND user_id=?",
@@ -192,6 +211,8 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
         (user_id, domain, str(monitor["anilist_id"]), season),
     ).fetchone():
         return True
+    clock = time.time() if now is None else now
+    utc_now = datetime.fromtimestamp(clock, timezone.utc)
     for hold in active_media_holds(db, now=now):
         try:
             scope = households.resolve_scope(
@@ -200,37 +221,29 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
         except households.HouseholdError:
             # A revoked viewer has no valid session capable of holding media.
             continue
-        clock = time.time() if now is None else now
         token = connections._read(db, hold["user_id"], "plex_token")
-        if not token:
+        plex_cred = hashlib.sha256(token.encode()).hexdigest() if token else None
+        rd_token = connections._read(db, hold["user_id"], "realdebrid_api_key")
+        rd_cred = account_binding(rd_token) if rd_token else None
+        if plex_cred is None and rd_cred is None:
             continue
-        credential_generation = hashlib.sha256(token.encode()).hexdigest()
         # Auth IDs remain local opaque values. Inspect only a bounded newest set,
         # without invoking authentication (which may renew or delete sessions).
-        bindings = set()
-        utc_now = datetime.fromtimestamp(clock, timezone.utc)
-        for auth in db.execute(
-            "SELECT id,expires_at FROM sessions WHERE user_id=? ORDER BY rowid DESC LIMIT 4096",
-            (hold["user_id"],),
-        ):
-            try:
-                expires = datetime.fromisoformat(auth["expires_at"])
-                if expires.tzinfo is not None and expires > utc_now:
-                    bindings.add(hashlib.sha256(auth["id"].encode()).hexdigest())
-            except (TypeError, ValueError, OverflowError):
-                continue
+        bindings = _valid_session_bindings(db, hold["user_id"], utc_now)
         if not bindings:
             continue
         valid = db.execute(
-            "SELECT s.binding_digest FROM web_playback_sessions s JOIN web_playback_resumes r USING(target_key) "
+            "SELECT s.binding_digest,"
+            " json_extract(s.snapshot_json,'$.source.kind') AS source_kind,"
+            " json_extract(s.snapshot_json,'$.source.credential_generation') AS cred_gen "
+            "FROM web_playback_sessions s JOIN web_playback_resumes r USING(target_key) "
             "WHERE r.user_id=? AND r.library_id=? AND r.media_version=? "
             "AND r.canonical_id=? AND r.season_number=? AND r.episode_number=? "
             "AND s.closed=0 AND s.expires_at>? AND s.last_seen>? AND s.revision=r.revision "
             "AND json_extract(s.snapshot_json,'$.membership.library_id')=? "
             "AND json_extract(s.snapshot_json,'$.membership.viewer_id')=? "
             "AND json_extract(s.snapshot_json,'$.membership.revision')=? "
-            "AND json_extract(s.snapshot_json,'$.policy.revision')=? "
-            "AND json_extract(s.snapshot_json,'$.source.credential_generation')=? LIMIT 4096",
+            "AND json_extract(s.snapshot_json,'$.policy.revision')=? LIMIT 4096",
             (
                 hold["user_id"],
                 hold["library_id"],
@@ -244,10 +257,17 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
                 scope.viewer_id,
                 scope.membership_revision,
                 scope.policy_revision,
-                credential_generation,
             ),
         ).fetchall()
-        if not any(row[0] in bindings for row in valid):
+        matched = False
+        for row in valid:
+            if row[0] not in bindings:
+                continue
+            expected_cred = rd_cred if row[1] == "debrid-cloud" else plex_cred
+            if expected_cred is not None and row[2] == expected_cred:
+                matched = True
+                break
+        if not matched:
             continue
         owner = db.execute(
             "SELECT owner_user_id FROM libraries WHERE id=?", (hold["library_id"],)
@@ -259,6 +279,24 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
             and hold["canonical_id"] == str(monitor["anilist_id"])
             and hold["season_number"] == season
         ):
+            return True
+    for hold in active_native_holds(
+        db, domain=domain, canonical_id=str(monitor["anilist_id"]), season_number=season, now=clock
+    ):
+        owner = db.execute(
+            "SELECT owner_user_id FROM libraries WHERE id=?", (hold["library_id"],)
+        ).fetchone()
+        if not owner or owner[0] != user_id:
+            continue
+        try:
+            households.resolve_scope(db, viewer_id=hold["user_id"], library_id=hold["library_id"])
+        except households.HouseholdError:
+            continue
+        device_ok = db.execute(
+            "SELECT 1 FROM native_tv_devices WHERE user_id=? AND expires_at>? LIMIT 1",
+            (hold["user_id"], clock),
+        ).fetchone()
+        if device_ok or _valid_session_bindings(db, hold["user_id"], utc_now):
             return True
     return False
 

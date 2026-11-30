@@ -505,3 +505,113 @@ def test_invalid_auth_or_credential_releases_deferred_hold(fixture, monkeypatch,
     assert db.total_changes == changed
     assert cleanup.process_deferred_completion_cleanup(db, now=302) == [monitor]
     assert len(calls) == 1
+
+
+def test_native_playback_hold_defers_completion_cleanup_until_close(fixture, monkeypatch):
+    import time
+
+    db, source, monitor = fixture
+    now = time.time()
+    for episode in range(1, 5):
+        observe(db, source(episode, user=1), now=now)
+    cleanup.set_completion_cleanup_preference(db, user_id=1, remove_from_plex=True)
+    target = store.ResolvedTarget(
+        user_id=1,
+        library_id=source(1).library_id,
+        canonical_id="100",
+        season_number=1,
+        episode_number=5,
+        media_version="a" * 64,
+        duration_seconds=100,
+    )
+    store.upsert_native_hold(
+        db, media_id="nativepass0001", target=target, expires_at=now + 600, now=now
+    )
+    assert cleanup.has_active_playback_hold(db, user_id=1, monitor_id=monitor, now=now + 1)
+
+    calls = []
+    monkeypatch.setattr(
+        cleanup, "request_title_removal", lambda *a, **k: calls.append(k) or {"status": "queued"}
+    )
+    observe(db, source(5, user=1), now=now + 1)
+    assert db.execute("SELECT COUNT(*) FROM deferred_completion_cleanup").fetchone()[0] == 1
+    assert not calls
+
+    store.release_native_hold(db, "nativepass0001")
+    assert not cleanup.has_active_playback_hold(db, user_id=1, monitor_id=monitor, now=now + 2)
+    assert cleanup.process_deferred_completion_cleanup(db, now=now + 2) == [monitor]
+    assert len(calls) == 1
+
+
+def test_native_playback_hold_releases_read_only_when_auth_and_devices_revoked(fixture):
+    import time
+
+    db, source, monitor = fixture
+    now = time.time()
+    target = store.ResolvedTarget(
+        user_id=1,
+        library_id=source(1).library_id,
+        canonical_id="100",
+        season_number=1,
+        episode_number=1,
+        media_version="a" * 64,
+        duration_seconds=100,
+    )
+    sess_id = db.execute("SELECT id FROM sessions WHERE user_id=1 LIMIT 1").fetchone()[0]
+    db.execute(
+        """INSERT INTO native_tv_devices(
+               token_digest,code_digest,user_id,browser_session,library_id,expires_at,display_name,last_seen_at
+           )
+           VALUES(?,NULL,1,?,?,?, 'Living Room', ?)""",
+        ("d" * 64, sess_id, target.library_id, int(now + 600), int(now)),
+    )
+    store.upsert_native_hold(
+        db, media_id="nativepass0002", target=target, expires_at=now + 600, now=now
+    )
+    assert cleanup.has_active_playback_hold(db, user_id=1, monitor_id=monitor, now=now + 1)
+
+    db.execute("UPDATE sessions SET expires_at='2000-01-01T00:00:00+00:00' WHERE user_id=1")
+    # Active paired native device alone still maintains the hold while unexpired.
+    assert cleanup.has_active_playback_hold(db, user_id=1, monitor_id=monitor, now=now + 2)
+
+    db.execute(
+        "UPDATE native_tv_devices SET expires_at=? WHERE token_digest=?", (int(now + 1), "d" * 64)
+    )
+    changed = db.total_changes
+    assert not cleanup.has_active_playback_hold(db, user_id=1, monitor_id=monitor, now=now + 3)
+    assert db.total_changes == changed
+
+
+def test_debrid_cloud_web_session_holds_completion_without_plex_token(fixture):
+    db, source, monitor = fixture
+    db.execute("DELETE FROM user_secrets WHERE user_id=1 AND key_name='plex_token'")
+    store_secret(db, 1, "realdebrid_api_key", "synthetic-rd-token")
+    scope = source(1, user=1)._scope
+    target = store.ResolvedTarget(
+        user_id=1,
+        library_id=scope.library_id,
+        canonical_id="100",
+        season_number=1,
+        episode_number=5,
+        media_version="a" * 64,
+        duration_seconds=100,
+    )
+    store.create_session(
+        db,
+        target=target,
+        binding_digest=hashlib.sha256(b"synthetic-cookie-1").hexdigest(),
+        snapshot={
+            "membership": {
+                "library_id": scope.library_id,
+                "viewer_id": 1,
+                "revision": scope.membership_revision,
+            },
+            "policy": {"kind": "realdebrid-cloud", "revision": scope.policy_revision},
+            "source": {
+                "kind": "debrid-cloud",
+                "credential_generation": hashlib.sha256(b"synthetic-rd-token").hexdigest(),
+            },
+        },
+        now=300,
+    )
+    assert cleanup.has_active_playback_hold(db, user_id=1, monitor_id=monitor, now=301)

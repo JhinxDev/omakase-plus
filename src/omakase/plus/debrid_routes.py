@@ -303,8 +303,12 @@ def create_debrid_router(
             domain=catalog[0] if catalog else "anime-film",
         )
         snapshot = {
-            "membership": {"library_id": scope.library_id, "viewer_id": user.id},
-            "policy": {"kind": "realdebrid-cloud"},
+            "membership": {
+                "library_id": scope.library_id,
+                "viewer_id": user.id,
+                "revision": scope.membership_revision,
+            },
+            "policy": {"kind": "realdebrid-cloud", "revision": scope.policy_revision},
             "source": {
                 "kind": "debrid-cloud",
                 "identity": source.identity,
@@ -312,6 +316,7 @@ def create_debrid_router(
                 "file_key": file_key,
                 "title": source.title,
                 "media_pass": key,
+                "credential_generation": account_binding(token),
             },
         }
         try:
