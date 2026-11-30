@@ -29,7 +29,7 @@ from omakase.plus.movies import MovieError, MovieService, _imdb
 from omakase.plus.movies_store import COPY_REMOVED_DETAIL, get_submission
 from omakase.plus.provider_limits import ProviderRateLimit
 from omakase.plus.secrets import read_secret
-from omakase.plus.web_playback_store import active_media_holds
+from omakase.plus.web_playback_store import active_media_holds, active_native_holds
 
 
 class _Wait(ValueError):
@@ -304,7 +304,7 @@ async def _step(db, job, heartbeat, service_factory):
         if any(
             hold["domain"] == "movie" and hold["canonical_id"] == imdb_id
             for hold in active_media_holds(db)
-        ):
+        ) or active_native_holds(db, domain="movie", canonical_id=imdb_id):
             raise _Wait("movie_is_playing")
 
     def confirm_authorized(copy):

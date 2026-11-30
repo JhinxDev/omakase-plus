@@ -603,3 +603,34 @@ def test_manual_confirmation_refuses_a_replacement_plex_copy(manual_job):
     _confirm_fixture_copy(service)
     assert tick()["stage"] == "withdrawal_intent"
     service._bytes.assert_not_awaited()
+
+
+def test_native_playback_hold_blocks_movie_cleanup(manual_job):
+    import time
+
+    from omakase.plus import households as hh
+    from omakase.plus import web_playback_store as store
+
+    service, state, tick = manual_job
+    now = time.time()
+    lib_id = hh.ensure_personal_library(service.db, user_id=1)
+    target = store.ResolvedTarget(
+        user_id=1,
+        library_id=lib_id,
+        canonical_id=IMDB,
+        season_number=0,
+        episode_number=0,
+        media_version="a" * 64,
+        duration_seconds=5400,
+        domain="movie",
+    )
+    store.upsert_native_hold(
+        service.db, media_id="nativemovie01", target=target, expires_at=now + 600, now=now
+    )
+    job = tick()
+    assert (job["stage"], job["reason"]) == ("prepare", "movie_is_playing")
+    state.rd_delete.assert_not_awaited()
+
+    store.release_native_hold(service.db, "nativemovie01")
+    job = tick()
+    assert job["stage"] == "withdrawal_intent"

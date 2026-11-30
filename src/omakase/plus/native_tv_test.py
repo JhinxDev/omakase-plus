@@ -1705,6 +1705,8 @@ def create_native_tv_test_router(
         )
         grant.expires, grant.token_digest = clock() + ttl, _digest(token)
         passes[media_id] = grant
+        store.upsert_native_hold(db, media_id=media_id, target=target, expires_at=time.time() + ttl)
+        db.commit()
         if grant.hls or grant.direct or grant.native_key:
             asyncio.get_running_loop().call_later(ttl, drop_pass, media_id)
         return response
@@ -2736,6 +2738,9 @@ def create_native_tv_test_router(
             native_key = getattr(active_pass, "native_key", "") if active_pass is not None else ""
             if native_key:
                 cloud_streams.native.touch(native_key)
+            if media_id in passes and passes[media_id].library_key == key:
+                store.touch_native_hold(db, media_id)
+                db.commit()
         return JSONResponse({"ok": True}, headers=NO_STORE)
 
     @router.get(LIBRARY_API + "/details")
@@ -3082,6 +3087,8 @@ def create_native_tv_test_router(
             for sibling_id, sibling in tuple(passes.items()):
                 if sibling.library_key == key and sibling_id != media_id:
                     cleanup = drop_pass(sibling_id)
+                    store.release_native_hold(db, sibling_id)
+                    db.commit()
                     if cleanup is not None:
                         await asyncio.shield(cleanup)
             return await open_pass(
@@ -3253,10 +3260,25 @@ def create_native_tv_test_router(
         if match := ANIME.fullmatch(path):
             grant.anime_monitor_id = int(match[1])
         if previous is None:
+            dropped = []
             for media_id, old in tuple(passes.items()):
                 if old.library_key == key:
+                    dropped.append(media_id)
                     if cleanup := drop_pass(media_id):
                         await asyncio.shield(cleanup)
+            if dropped:
+                for old_id in dropped:
+                    store.release_native_hold(db, old_id)
+                db.commit()
+                try:
+                    with households._transaction(db):
+                        from omakase.plus.completion_cleanup import (
+                            process_deferred_completion_cleanup,
+                        )
+
+                        process_deferred_completion_cleanup(db)
+                except sqlite3.Error:
+                    _LOG.warning("native credit stage=replace_cleanup code=failed")
         try:
             if hls or compatible:
                 await prepare_hls(db, grant, compatible=compatible)
@@ -3332,9 +3354,20 @@ def create_native_tv_test_router(
         # also succeed if the first reply was lost or the web account revoked it.
         key = library_key(request)
         prune()
+        dropped = [mid for mid, grant in tuple(passes.items()) if grant.library_key == key]
         devices.revoke_credential(db, key)
         libraries.pop(key, None)
         drop_device_passes(key)
+        for mid in dropped:
+            store.release_native_hold(db, mid)
+        db.commit()
+        try:
+            with households._transaction(db):
+                from omakase.plus.completion_cleanup import process_deferred_completion_cleanup
+
+                process_deferred_completion_cleanup(db)
+        except sqlite3.Error:
+            _LOG.warning("native credit stage=unlink_cleanup code=failed")
         return JSONResponse({"unlinked": True}, headers=NO_STORE)
 
     @router.post(LIBRARY_API + "/media/{media_id}/close")
@@ -3355,7 +3388,16 @@ def create_native_tv_test_router(
                 _LOG.warning("native credit stage=close_replay code=failed")
             finally:
                 drop_pass(media_id)
+                store.release_native_hold(db, media_id)
+                db.commit()
         await _replay_account_credits(db, library.actor, current=intent)
+        try:
+            with households._transaction(db):
+                from omakase.plus.completion_cleanup import process_deferred_completion_cleanup
+
+                process_deferred_completion_cleanup(db)
+        except sqlite3.Error:
+            _LOG.warning("native credit stage=close_cleanup code=failed")
         # The gate is no longer cleared here. It follows the passes still being
         # served, so closing a replaced media id leaves a live pass protected.
         return JSONResponse({"closed": True}, headers=NO_STORE)
@@ -3384,6 +3426,9 @@ def create_native_tv_test_router(
             return JSONResponse(
                 {"allowed": True, "stream": "expired", "recover": "reopen"}, headers=NO_STORE
             )
+        if media_id in passes:
+            store.touch_native_hold(db, media_id)
+            db.commit()
         return JSONResponse({"allowed": True}, headers=NO_STORE)
 
     @router.post(LIBRARY_API + "/media/{media_id}/resume")
@@ -3425,6 +3470,13 @@ def create_native_tv_test_router(
                     expected=grant.resume_cursor,
                     barrier=grant.resume_barrier,
                 )
+                if not store.touch_native_hold(db, media_id, expires_at=time.time() + PASS_TTL):
+                    store.upsert_native_hold(
+                        db,
+                        media_id=media_id,
+                        target=grant.target,
+                        expires_at=time.time() + PASS_TTL,
+                    )
                 if not grant.watch_credited:
                     # Movie and television history is plain SQL, so it joins this
                     # transaction and can never be rolled back after the flag is
