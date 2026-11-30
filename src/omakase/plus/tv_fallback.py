@@ -39,7 +39,9 @@ _SEASON_RANGE = re.compile(r"\bs([0-9]{1,2})\s*(?:-|to|thru)\s*s?([0-9]{1,2})\b"
 _ATTEMPTS = 3
 _PACK_ATTEMPTS = 2
 _FAILED = {"dead", "error", "magnet_error", "virus"}
+_IN_PROGRESS_PACK = {"queued", "downloading", "waiting_files_selection", "magnet_conversion"}
 _UNCERTAIN = {"submitting", "submission_unknown", "stalled", "downloaded"}
+_CLEANUP_ERRORS = (*_TRANSIENT, RealDebridProviderBlock, AttributeError)
 
 LABELS = {
     **movie_fallback.LABELS,
@@ -102,8 +104,51 @@ def receipts(db, user_id, title_id, binding):
            WHERE user_id=? AND title_id=? AND account_binding=? ORDER BY id""",
         (user_id, title_id, binding),
     ):
+        if row["state"] == "superseded":
+            continue
         states[(row["season"], row["episode"])] = row["state"]
     return states
+
+
+async def _cleanup_provider_torrent(provider, torrent_id: str | None) -> None:
+    if not isinstance(torrent_id, str) or not _ID.fullmatch(torrent_id):
+        return
+    delete_torrent = getattr(provider, "delete_torrent", None)
+    if not callable(delete_torrent):
+        return
+    try:
+        await delete_torrent(torrent_id, require_exact_id=True)
+    except _CLEANUP_ERRORS:
+        return
+
+
+async def _cleanup_superseded_episode_transfers(
+    db,
+    user_id: int,
+    title_id: int,
+    season: int,
+    binding: str,
+    covered_episodes,
+    pack_torrent_id: str | None,
+    provider,
+) -> None:
+    episodes = sorted({ep for ep in covered_episodes if type(ep) is int and ep > 0})
+    if not episodes:
+        return
+    placeholders = ",".join("?" for _ in episodes)
+    rows = db.execute(
+        f"""SELECT id, torrent_id FROM tv_fallback_transfers
+            WHERE user_id=? AND title_id=? AND season=? AND account_binding=?
+              AND state='downloaded' AND torrent_id IS NOT NULL
+              AND episode IN ({placeholders})""",
+        (user_id, title_id, season, binding, *episodes),
+    ).fetchall()
+    for ep_row in rows:
+        ep_tid = ep_row["torrent_id"]
+        if not ep_tid or ep_tid == pack_torrent_id:
+            continue
+        await _cleanup_provider_torrent(provider, ep_tid)
+        _set_state(db, int(ep_row["id"]), "downloaded", "superseded")
 
 
 def _set_state(db, row_id, previous, next_state, *, torrent_id=None):
@@ -259,6 +304,7 @@ async def _inspect(db, row, title, provider, authorized, max_bytes):
         return False
     if item.status in _FAILED:
         _set_state(db, row_id, state, "provider_failed")
+        await _cleanup_provider_torrent(provider, row["torrent_id"])
         return False
     expected = (row["season"], row["episode"])
     videos = [
@@ -274,12 +320,14 @@ async def _inspect(db, row, title, provider, authorized, max_bytes):
         len(videos) != 1 or (selected and selected != videos)
     ):
         _set_state(db, row_id, state, "file_mismatch")
+        await _cleanup_provider_torrent(provider, row["torrent_id"])
         return False
     if selected and selected == videos and item.status == "downloaded" and item.links:
         _set_state(db, row_id, state, "downloaded")
         return False
     if row["overdue"]:
         _set_state(db, row_id, state, "stalled")
+        await _cleanup_provider_torrent(provider, row["torrent_id"])
         return False
     if item.status == "waiting_files_selection" and state == "submitted" and authorized():
         if _set_state(db, row_id, state, "selecting"):
@@ -287,6 +335,7 @@ async def _inspect(db, row, title, provider, authorized, max_bytes):
                 selected_now = await provider.select_files(item.id, str(videos[0]))
             except RealDebridProviderBlock:
                 _set_state(db, row_id, "selecting", "provider_restricted")
+                await _cleanup_provider_torrent(provider, row["torrent_id"])
                 return False
             if selected_now:
                 _set_state(db, row_id, "selecting", "selected")
@@ -342,6 +391,7 @@ async def _inspect_pack(db, row, title, provider, wanted_fn, max_bytes):
         return False
     if item.status in _FAILED:
         _set_pack_state(db, row_id, state, "provider_failed")
+        await _cleanup_provider_torrent(provider, row["torrent_id"])
         return False
     try:
         saved_episodes = {
@@ -371,6 +421,7 @@ async def _inspect_pack(db, row, title, provider, wanted_fn, max_bytes):
     selected_ids = {part.id for part in item.files if part.selected}
     if item.status != "magnet_conversion" and not best_by_ep:
         _set_pack_state(db, row_id, state, "file_mismatch")
+        await _cleanup_provider_torrent(provider, row["torrent_id"])
         return False
     if (
         state in {"selecting", "selected"}
@@ -378,7 +429,17 @@ async def _inspect_pack(db, row, title, provider, wanted_fn, max_bytes):
         and item.status == "downloaded"
         and item.links
     ):
-        _set_pack_state(db, row_id, state, "downloaded")
+        if _set_pack_state(db, row_id, state, "downloaded"):
+            await _cleanup_superseded_episode_transfers(
+                db,
+                int(row["user_id"]),
+                int(row["title_id"]),
+                season,
+                row["account_binding"],
+                saved_episodes or set(best_by_ep),
+                row["torrent_id"],
+                provider,
+            )
         return False
     chosen_ids = {pair[1] for pair in best_by_ep.values()}
     if (
@@ -388,10 +449,21 @@ async def _inspect_pack(db, row, title, provider, wanted_fn, max_bytes):
         and item.status == "downloaded"
         and item.links
     ):
-        _set_pack_state(db, row_id, state, "downloaded", selected_episodes=sorted(best_by_ep))
+        if _set_pack_state(db, row_id, state, "downloaded", selected_episodes=sorted(best_by_ep)):
+            await _cleanup_superseded_episode_transfers(
+                db,
+                int(row["user_id"]),
+                int(row["title_id"]),
+                season,
+                row["account_binding"],
+                best_by_ep,
+                row["torrent_id"],
+                provider,
+            )
         return False
     if row["overdue"]:
         _set_pack_state(db, row_id, state, "stalled")
+        await _cleanup_provider_torrent(provider, row["torrent_id"])
         return False
     if (
         item.status == "waiting_files_selection"
@@ -405,6 +477,7 @@ async def _inspect_pack(db, row, title, provider, wanted_fn, max_bytes):
                 selected_now = await provider.select_files(item.id, file_list)
             except RealDebridProviderBlock:
                 _set_pack_state(db, row_id, "selecting", "provider_restricted")
+                await _cleanup_provider_torrent(provider, row["torrent_id"])
                 return False
             if selected_now:
                 _set_pack_state(
@@ -513,8 +586,14 @@ async def submit(
         async with asyncio.timeout(6):
             inventory = await (library or DebridLibrary()).fresh_torrents(token)
             if any(
-                _tv_marker(item.get("filename"), title) == (season, episode)
-                and item.get("status") not in _FAILED
+                (
+                    _tv_marker(item.get("filename"), title) == (season, episode)
+                    and item.get("status") not in _FAILED
+                )
+                or (
+                    _is_season_pack_title(item.get("filename"), title, season)
+                    and item.get("status") in _IN_PROGRESS_PACK
+                )
                 for item in inventory.values()
             ):
                 return
@@ -628,6 +707,12 @@ async def submit_season_pack(
     try:
         async with asyncio.timeout(8):
             inventory = await (library or DebridLibrary()).fresh_torrents(token)
+            if any(
+                _is_season_pack_title(item.get("filename"), title, season)
+                and item.get("status") not in _FAILED
+                for item in inventory.values()
+            ):
+                return True, False
             known = {normalize_btih(item.get("hash")) for item in inventory.values()}
             seen = {
                 row[0]

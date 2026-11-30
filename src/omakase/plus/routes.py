@@ -2972,6 +2972,12 @@ def _enroll_media_target(db, user, target) -> int:
         next_airing_at=target.next_airing_at,
         active=True,
     )
+    db.execute(
+        """INSERT INTO for_you_requests (user_id, kind, title_id, title)
+           VALUES (?, 'anime', ?, ?)
+           ON CONFLICT(user_id, kind, title_id) DO NOTHING""",
+        (user.id, int(target.anilist_id), str(target.title or "").strip()[:300]),
+    )
     db.commit()
     return monitor_id
 

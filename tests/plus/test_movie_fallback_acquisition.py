@@ -471,3 +471,19 @@ def test_stale_existing_copy_recovers_and_exhausted_candidates_stop(request_db, 
     assert model["display_tone"] == "attention"
     assert model["display_label"] == "Needs attention"
     assert model["can_retry"] is True
+
+
+def test_movie_fallback_cleans_up_mismatched_and_failed_torrents(request_db):
+    class CleanupProvider(Provider):
+        def __init__(self):
+            super().__init__(ambiguous=True)
+            self.deleted = []
+
+        async def delete_torrent(self, item_id, *, require_exact_id=False):
+            assert require_exact_id is True
+            self.deleted.append(item_id)
+            return True
+
+    provider = CleanupProvider()
+    assert run(request_db, provider, offers()) == "file_mismatch"
+    assert provider.deleted == ["fixture123"]

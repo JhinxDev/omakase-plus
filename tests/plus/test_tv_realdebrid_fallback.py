@@ -417,3 +417,194 @@ async def test_submit_season_pack_selects_all_missing_episodes_and_tracks_receip
         (3, 2): "downloaded",
         (3, 3): "downloaded",
     }
+
+
+@pytest.mark.anyio
+async def test_tv_fallback_cleans_up_failed_and_mismatched_torrents(request_db):
+    db = request_db
+    tv_provider_requests._write_snapshot(db, 1, 77, _snapshot(1))
+
+    class MismatchCleanupProvider:
+        def __init__(self):
+            self.added = 0
+            self.deleted = []
+
+        async def add_magnet(self, _magnet):
+            self.added += 1
+            return "badtorrent1"
+
+        async def get_torrent(self, item_id, *, require_definite_absence):
+            assert item_id == "badtorrent1" and require_definite_absence
+            return RDTorrent(
+                item_id,
+                "Fixture Show S03E02 1080p",
+                "waiting_files_selection",
+                0,
+                1234,
+                0,
+                (),
+                (RDFile(9, "/Fixture Show S03E02 1080p.mkv", 1234, False),),
+                HASH,
+            )
+
+        async def delete_torrent(self, item_id, *, require_exact_id=False):
+            assert require_exact_id is True
+            self.deleted.append(item_id)
+            return True
+
+    provider = MismatchCleanupProvider()
+    candidate = Candidate(
+        f"{TITLE} S03E01 1080p", magnet=f"magnet:?xt=urn:btih:{HASH}", size_bytes=1234
+    )
+    await tv_fallback.submit(
+        db, 1, 77, 3, 1, [candidate], library=FixtureInventory(), provider=provider
+    )
+    assert await tv_fallback.advance_pending(db, 1, 77, provider=provider) is False
+    assert tv_fallback.receipts(db, 1, 77, account_binding(FIXTURE_ACCOUNT)) == {
+        (3, 1): "file_mismatch"
+    }
+    assert provider.deleted == ["badtorrent1"]
+
+
+@pytest.mark.anyio
+async def test_submit_season_pack_skips_when_multiseason_pack_already_in_rd(request_db):
+    db = request_db
+    tv_provider_requests._write_snapshot(db, 1, 77, _snapshot(1, 2, 3))
+    pack_hash = "B" * 40
+
+    class PackSource:
+        async def search(self, _query):
+            return [
+                Candidate(
+                    f"{TITLE} S03 1080p BluRay",
+                    magnet=f"magnet:?xt=urn:btih:{pack_hash}",
+                    seeders=14,
+                    size_bytes=8 * 1024**3,
+                )
+            ]
+
+    class ExistingCompleteInventory:
+        async def fresh_torrents(self, token):
+            assert token == FIXTURE_ACCOUNT
+            return {
+                "complete_pack": {
+                    "id": "complete_pack",
+                    "filename": f"{TITLE}.S01-S05.COMPLETE.1080p.x265",
+                    "status": "downloaded",
+                    "hash": "d" * 40,
+                }
+            }
+
+    class ForbiddenAddProvider:
+        async def add_magnet(self, _magnet):
+            raise AssertionError("should not add duplicate season pack")
+
+    searched, submitted = await tv_fallback.submit_season_pack(
+        db,
+        1,
+        77,
+        3,
+        [1, 2, 3],
+        catalogs=[PackSource()],
+        library=ExistingCompleteInventory(),
+        provider=ForbiddenAddProvider(),
+    )
+    assert (searched, submitted) == (True, False)
+
+
+@pytest.mark.anyio
+async def test_completed_season_pack_deletes_superseded_episode_torrents(request_db):
+    db = request_db
+    tv_provider_requests._write_snapshot(db, 1, 77, _snapshot(1, 2, 3))
+    binding = account_binding(FIXTURE_ACCOUNT)
+    db.execute(
+        """INSERT INTO tv_fallback_transfers(
+           user_id,title_id,season,episode,account_binding,torrent_hash,torrent_id,state)
+           VALUES(1,77,3,1,?,?,?,'downloaded')""",
+        (binding, "e" * 40, "oldep1tid"),
+    )
+    db.execute(
+        """INSERT INTO tv_fallback_transfers(
+           user_id,title_id,season,episode,account_binding,torrent_hash,torrent_id,state)
+           VALUES(1,77,3,2,?,?,?,'downloaded')""",
+        (binding, "f" * 40, "oldep2tid"),
+    )
+    db.commit()
+    pack_hash = "B" * 40
+
+    class PackSource:
+        async def search(self, _query):
+            return [
+                Candidate(
+                    f"{TITLE} S03 1080p BluRay",
+                    magnet=f"magnet:?xt=urn:btih:{pack_hash}",
+                    seeders=14,
+                    size_bytes=8 * 1024**3,
+                )
+            ]
+
+    class PackCleanupProvider:
+        def __init__(self):
+            self.added = []
+            self.selected = []
+            self.deleted = []
+            self.done = False
+
+        async def add_magnet(self, magnet):
+            self.added.append(magnet)
+            return "pack123"
+
+        async def get_torrent(self, item_id, *, require_definite_absence):
+            assert item_id == "pack123" and require_definite_absence
+            return RDTorrent(
+                item_id,
+                f"{TITLE} S03 1080p BluRay",
+                "downloaded" if self.done else "waiting_files_selection",
+                100 if self.done else 0,
+                8 * 1024**3,
+                0,
+                ("l1", "l2", "l3") if self.done else (),
+                (
+                    RDFile(11, f"/{TITLE}.S03E01.mkv", 1000, self.done),
+                    RDFile(12, f"/{TITLE}.S03E02.mkv", 1000, self.done),
+                    RDFile(13, f"/{TITLE}.S03E03.mkv", 1000, self.done),
+                ),
+                pack_hash,
+            )
+
+        async def select_files(self, item_id, files):
+            self.selected.append((item_id, files))
+            self.done = True
+            return True
+
+        async def delete_torrent(self, item_id, *, require_exact_id=False):
+            assert require_exact_id is True
+            self.deleted.append(item_id)
+            return True
+
+    provider = PackCleanupProvider()
+    searched, submitted = await tv_fallback.submit_season_pack(
+        db,
+        1,
+        77,
+        3,
+        [1, 2, 3],
+        catalogs=[PackSource()],
+        library=FixtureInventory(),
+        provider=provider,
+    )
+    assert (searched, submitted) == (True, True)
+    assert await tv_fallback.advance_pending(db, 1, 77, provider=provider) is False
+    assert sorted(provider.deleted) == ["oldep1tid", "oldep2tid"]
+    states = [
+        r["state"]
+        for r in db.execute(
+            "SELECT state FROM tv_fallback_transfers WHERE user_id=1 AND title_id=77 ORDER BY episode"
+        ).fetchall()
+    ]
+    assert states == ["superseded", "superseded"]
+    assert tv_fallback.receipts(db, 1, 77, binding) == {
+        (3, 1): "downloaded",
+        (3, 2): "downloaded",
+        (3, 3): "downloaded",
+    }

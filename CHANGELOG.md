@@ -8,6 +8,14 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.9.3 - 2026-11-30
+
+### Fixed
+
+- Cleaned up Omakase+-created Real-Debrid fallback transfers in `tv_fallback.py` and `movie_fallback.py` when they enter `provider_failed`, `file_mismatch`, `stalled`, or `provider_restricted` states (only when the provider torrent ID and infohash match our own submission), and deleted superseded Omakase+-owned single-episode fallback transfers once a season pack finishes downloading.
+- Prevented duplicate season-pack or single-episode submissions in `tv_fallback.py` when live Real-Debrid inventory already holds a matching complete/active season pack or multi-season pack.
+- Recorded personal anime enrollments (`_enroll_media_target` in `routes.py`) in `for_you_requests` so Season 2 / direct anime additions appear in the Requests dashboard and history alongside For You requests.
+
 ## 0.9.2 - 2026-11-29
 
 ### Fixed

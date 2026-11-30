@@ -698,3 +698,44 @@ def test_requests_dashboard_renders_progress_bar_clean_copy_and_diagnostics_disc
     assert detail.status_code == 200
     assert "requests-diagnostics" in detail.text
     assert "Source &amp; Release Diagnostics" in detail.text
+
+
+def test_enrolling_anime_records_for_you_request_for_requests_dashboard(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from omakase.plus.media_types import MediaTarget
+    from omakase.plus.routes import _enroll_media_target
+
+    _signup_and_login(client)
+    user_id = _user_id(client)
+    monkeypatch.setattr(
+        "omakase.plus.routes._ensure_anilist_planning_best_effort", lambda *_: "PLANNING"
+    )
+
+    with _connect_client_db(client) as db:
+        user = SimpleNamespace(id=user_id)
+        target = MediaTarget(
+            anilist_id=204389,
+            title="A Wild Last Boss Appeared! Season 2",
+            search_titles=("A Wild Last Boss Appeared! Season 2",),
+            format="ONA",
+            status="RELEASING",
+            episodes=12,
+            aired_episodes=10,
+            season_number=2,
+            season="FALL",
+            season_year=2026,
+            genres=("Action", "Fantasy"),
+            next_airing_at=None,
+        )
+        monitor_id = _enroll_media_target(db, user, target)
+        row = db.execute(
+            "SELECT kind, title_id, title FROM for_you_requests WHERE user_id=? AND kind='anime' AND title_id=204389",
+            (user_id,),
+        ).fetchone()
+        assert row is not None
+        assert row["title"] == "A Wild Last Boss Appeared! Season 2"
+
+        model = for_you.request_status(db, user_id, "anime", 204389)
+        assert model is not None
+        assert model["href"] == f"/plus/library/{monitor_id}"
