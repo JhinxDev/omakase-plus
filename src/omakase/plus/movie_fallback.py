@@ -39,6 +39,7 @@ _BAD_QUALITY = re.compile(
 _ACTIVE = frozenset({"submitted", "selecting", "selected"})
 _LOOKUP = "user_id=? AND imdb_id=? AND request_created_at=?"
 _TRANSIENT = (DebridLibraryError, ProviderRateLimit, httpx.HTTPError, TimeoutError, ValueError)
+_CLEANUP_ERRORS = (*_TRANSIENT, RealDebridProviderBlock, AttributeError)
 STALE_RIVEN_AGE = timedelta(hours=2)
 _STALL_AGE = timedelta(hours=8)
 _RETRY_COOLDOWN = timedelta(seconds=60)
@@ -229,6 +230,18 @@ def _retry_ready(row, *, next_attempt: bool) -> bool:
     return created is not None and created <= datetime.now(UTC) - _RETRY_COOLDOWN
 
 
+async def _cleanup_provider_torrent(provider, torrent_id: str | None) -> None:
+    if not isinstance(torrent_id, str) or not _ID.fullmatch(torrent_id):
+        return
+    delete_torrent = getattr(provider, "delete_torrent", None)
+    if not callable(delete_torrent):
+        return
+    try:
+        await delete_torrent(torrent_id, require_exact_id=True)
+    except _CLEANUP_ERRORS:
+        return
+
+
 async def _inspect(db, row, title, provider, authorized, max_bytes):
     row_id = int(row["id"])
     state = row["state"]
@@ -236,9 +249,14 @@ async def _inspect(db, row, title, provider, authorized, max_bytes):
         item = await provider.get_torrent(row["torrent_id"], require_definite_absence=True)
     except _TRANSIENT:
         return state
+    verified_identity = (
+        item is not None
+        and item.id == row["torrent_id"]
+        and normalize_btih(item.torrent_hash) == row["torrent_hash"]
+    )
     if item is None:
         next_state = "provider_missing"
-    elif item.id != row["torrent_id"] or normalize_btih(item.torrent_hash) != row["torrent_hash"]:
+    elif not verified_identity:
         next_state = "file_mismatch"
     elif item.status in {"dead", "error", "magnet_error", "virus"}:
         next_state = "provider_failed"
@@ -258,6 +276,8 @@ async def _inspect(db, row, title, provider, authorized, max_bytes):
         if chosen_id is None and item.status == "magnet_conversion":
             if _is_stalled(row, item.status):
                 _change(db, row_id, state, "stalled")
+                if verified_identity:
+                    await _cleanup_provider_torrent(provider, row["torrent_id"])
                 return _row_by_id(db, row_id)["state"]
             return state
         if chosen_id is None or (selected and selected != [chosen_id]):
@@ -284,6 +304,8 @@ async def _inspect(db, row, title, provider, authorized, max_bytes):
         else:
             return _row_by_id(db, row_id)["state"]
     _change(db, row_id, state, next_state)
+    if verified_identity and next_state in {"provider_failed", "file_mismatch", "stalled"}:
+        await _cleanup_provider_torrent(provider, row["torrent_id"])
     return _row_by_id(db, row_id)["state"]
 
 
