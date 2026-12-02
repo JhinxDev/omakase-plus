@@ -756,10 +756,163 @@ def create_tv_router(
                 raw_ids=raw_ids,
                 now=_iso(service(db, user)._clock()),
             )
+            db.commit()
         except MediaCleanupBulkError as exc:
             raise HTTPException(422, str(exc)) from None
         return RedirectResponse(
             "/plus/tv?view=completed&notice=cleaned",
+            status_code=303,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    def _guard_personal_tv_removal(db, user) -> None:
+        if households_enabled() if callable(households_enabled) else households_enabled:
+            from omakase.plus.households import selected_scope
+
+            if selected_scope(db, viewer_id=user.id).kind == "household":
+                raise HTTPException(409, "TV removal is available from your personal library.")
+
+    async def _render_tv_completion_review(
+        request: Request,
+        user,
+        db,
+        svc,
+        tmdb_id: int,
+        card: dict,
+        *,
+        error: str = "",
+        status_code: int = 200,
+    ):
+        from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, preview_tv_cleanup
+
+        cloud_playback = playback_providers.select(db, user.id).cloud_route
+        files: list[dict] = []
+        blocked_reason = ""
+        can_delete = False
+        if cloud_playback:
+            try:
+                preview = await preview_tv_cleanup(
+                    db, personal_scope(db, user.id), [str(tmdb_id)], cloud_playback=True
+                )
+                if preview["eligible"]:
+                    files = preview["eligible"][0]["files"]
+                    can_delete = True
+                elif preview["blocked"]:
+                    blocked_reason = preview["blocked"][0]["reason"]
+            except MediaCleanupBulkError as exc:
+                blocked_reason = str(exc)
+        else:
+            blocked_reason = "Real-Debrid copy deletion is available in cloud playback mode."
+        reviews = title_reviews.read(db, user.id, "tv", tmdb_id)
+        return templates.TemplateResponse(
+            request,
+            "media_completion_review.html",
+            {
+                **context(request, user),
+                "review": {
+                    "kind_label": "TV show",
+                    "eyebrow": "TV Show",
+                    "title": card["title"],
+                    "year": card.get("year"),
+                    "artwork_url": f"/plus/tv/{tmdb_id}/artwork"
+                    if card.get("poster_url")
+                    else None,
+                    "rating": card.get("rating"),
+                    "comment": reviews.get(0, {}).get("comment", ""),
+                    "files": files,
+                    "can_delete": can_delete,
+                    "cloud_playback": cloud_playback,
+                    "blocked_reason": blocked_reason,
+                    "confirmation": "",
+                    "post_href": f"/plus/tv/{tmdb_id}/remove",
+                    "back_href": f"/plus/tv/{tmdb_id}",
+                },
+                "error": error,
+            },
+            status_code=status_code,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    @router.get("/tv/{tmdb_id}/remove", response_class=HTMLResponse)
+    async def tv_completion_review_page(
+        request: Request,
+        tmdb_id: int,
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
+        _guard_personal_tv_removal(db, user)
+        svc = service(db, user)
+        metadata = svc._raw(user.id, tmdb_id)
+        card = svc.card(user.id, metadata) if metadata else None
+        if not card or card.get("status") != "completed":
+            raise HTTPException(404, "Watched TV show not found")
+        return await _render_tv_completion_review(request, user, db, svc, tmdb_id, card)
+
+    @router.post("/tv/{tmdb_id}/remove", response_class=HTMLResponse)
+    async def tv_completion_review_submit(
+        request: Request,
+        tmdb_id: int,
+        decision: str = Form("delete"),
+        rating: str = Form(""),
+        comment: str | None = Form(None),
+        csrf: str = Form("", alias="csrf_token"),
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
+        from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, execute_cloud_cleanup
+        from omakase.plus.movies import _iso
+        from omakase.plus.notifications import dismiss_title_notifications
+
+        require_csrf(request, csrf)
+        _guard_personal_tv_removal(db, user)
+        svc = service(db, user)
+        metadata = svc._raw(user.id, tmdb_id)
+        card = svc.card(user.id, metadata) if metadata else None
+        if not card or card.get("status") != "completed":
+            raise HTTPException(404, "Watched TV show not found")
+        if decision not in {"keep", "delete"}:
+            return await _render_tv_completion_review(
+                request,
+                user,
+                db,
+                svc,
+                tmdb_id,
+                card,
+                error="Choose whether to keep or delete this copy.",
+                status_code=422,
+            )
+        try:
+            parsed_rating = float(rating) if rating.strip() else UNSET
+            review_kwargs = (
+                {"comment": title_reviews.clean_comment(comment)} if comment is not None else {}
+            )
+            await svc.save_history(
+                user.id,
+                tmdb_id=tmdb_id,
+                status="completed",
+                rating=parsed_rating,
+                **review_kwargs,
+            )
+            if decision == "delete":
+                if not playback_providers.select(db, user.id).cloud_route:
+                    raise HTTPException(409, "Real-Debrid cleanup requires cloud playback mode.")
+                await execute_cloud_cleanup(
+                    db,
+                    personal_scope(db, user.id),
+                    kind="tv",
+                    raw_ids=[str(tmdb_id)],
+                    now=_iso(svc._clock()),
+                )
+                db.commit()
+            dismiss_title_notifications(db, user_id=user.id, media_type="tv", item_id=str(tmdb_id))
+        except (ValueError, TVError, MovieError, MediaCleanupBulkError) as exc:
+            detail = exc.detail if isinstance(exc, (TVError, MovieError)) else str(exc)
+            return await _render_tv_completion_review(
+                request, user, db, svc, tmdb_id, card, error=detail, status_code=422
+            )
+        notice = "saved" if decision == "keep" else "cleaned"
+        return RedirectResponse(
+            f"/plus/tv/{tmdb_id}?notice={notice}",
             status_code=303,
             headers={"Cache-Control": "private, no-store"},
         )

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Review {{ review.kind_label }} · {{ review.title }} · Omakase{% endblock %}
+{% block eyebrow %}Completed {{ review.kind_label }}{% endblock %}
+{% block page_title %}Rate &amp; manage copy{% endblock %}
+{% block page_intro %}<p class="page-intro">{{ review.title }}{% if review.year %} · {{ review.year }}{% endif %} · Nothing has been deleted yet.</p>{% endblock %}
+{% block page_actions %}
+<a class="button button-secondary" href="{{ review.back_href }}" autofocus>Back to {{ review.kind_label }}</a>
+{% endblock %}
+{% block content %}
+<section class="removal-review" aria-labelledby="removal-heading">
+  <header class="removal-heading">
+    {% if review.artwork_url %}
+    <img class="removal-poster" src="{{ review.artwork_url }}" alt="" width="80" height="120" data-poster>
+    {% endif %}
+    <div>
+      <span class="section-index">{{ review.eyebrow }} · Completed</span>
+      <h2 id="removal-heading">{{ review.title }}</h2>
+      <p>Your watch status, progress, and ratings stay saved even if you delete the file copy.</p>
+    </div>
+  </header>
+
+  {% if error %}
+  <div class="product-notice notice-danger removal-error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form class="removal-form" method="post" action="{{ review.post_href }}" data-busy-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if review.confirmation %}
+    <input type="hidden" name="confirmation" value="{{ review.confirmation }}">
+    {% endif %}
+
+    <section class="completion-step" aria-labelledby="step-rate-heading">
+      <span class="completion-step-badge">Step 1 · Optional</span>
+      <h3 id="step-rate-heading">Rate this {{ review.kind_label }}</h3>
+      <p class="removal-lead">Record your score and any private notes before choosing what to do with the files.</p>
+      <div class="completion-rating-grid">
+        <label>
+          <span>Your rating / 10</span>
+          <input type="number" name="rating" min="1" max="10" step="0.5" value="{{ review.rating if review.rating is not none else '' }}" placeholder="Optional (1 to 10)">
+        </label>
+        <label class="review-comment">
+          <span>Private comment <small>Optional</small></span>
+          <textarea name="comment" maxlength="500" rows="2">{{ review.comment | default('') }}</textarea>
+        </label>
+      </div>
+    </section>
+
+    <section class="completion-step" aria-labelledby="step-delete-heading">
+      <span class="completion-step-badge">Step 2 · Your choice</span>
+      <h3 id="step-delete-heading">Delete media copy?</h3>
+      {% if review.files %}
+      <p class="removal-lead">Matched Real-Debrid copy ready for removal when you click OK below:</p>
+      <ul class="cleanup-file-list">
+        {% for f in review.files %}
+        <li><code>{{ f.filename }}</code>{% if f.size_label %} <small>({{ f.size_label }})</small>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% elif review.can_delete and not review.cloud_playback %}
+      <p class="removal-lead">Verified Plex and Real-Debrid copy is ready to queue for removal when you click OK below.</p>
+      {% elif review.blocked_reason %}
+      <p class="product-notice" role="status">{{ review.blocked_reason }}</p>
+      {% else %}
+      <p class="product-notice" role="status">No removable copy was found to delete. You can still save your rating and keep everything as is.</p>
+      {% endif %}
+      <div class="removal-boundary">
+        <strong>Nothing is deleted until you click OK below.</strong>
+        <p>Your watch history and ratings stay saved in your account.</p>
+      </div>
+    </section>
+
+    <div class="removal-actions">
+      <button
+        class="button button-danger button-wide"
+        type="submit"
+        name="decision"
+        value="delete"
+        data-busy-label="Deleting copy…"
+        {% if not review.can_delete %}disabled{% endif %}
+      >OK, delete copy</button>
+      <button
+        class="button button-secondary"
+        type="submit"
+        name="decision"
+        value="keep"
+        data-busy-label="Saving…"
+      >Save rating &amp; keep copy</button>
+      <a class="button button-secondary" href="{{ review.back_href }}">Back</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

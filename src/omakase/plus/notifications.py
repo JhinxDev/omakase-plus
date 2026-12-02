@@ -10,6 +10,8 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
+from omakase.plus.completion_cleanup import get_completion_prompt_preference
+from omakase.plus.households import _transaction as _tx
 from omakase.plus.households import feature_enabled as households_enabled
 
 _LIMIT = 20
@@ -35,6 +37,54 @@ WITH anime AS (
 """
 
 # Each source is independently indexed/ordered/limited after account UI-state filters.
+_MOVIE_MEDIA_ELIGIBILITY = """(
+  (
+    EXISTS (
+      SELECT 1 FROM movie_submissions s
+      WHERE s.cleanup_owner_id=:user_id AND s.imdb_id=h.imdb_id AND s.cleanup_tag IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM movie_cleanup_jobs j
+          WHERE j.user_id=:user_id AND j.imdb_id=h.imdb_id
+            AND j.cleanup_tag=s.cleanup_tag AND j.stage='complete'
+        )
+    )
+    OR EXISTS (
+      SELECT 1 FROM movie_fallback_transfers mf
+      WHERE mf.user_id=:user_id AND mf.imdb_id=h.imdb_id
+        AND mf.state IN ('downloaded','existing_copy')
+    )
+    OR EXISTS (
+      SELECT 1 FROM movie_requests mr
+      WHERE mr.user_id=:user_id AND mr.imdb_id=h.imdb_id
+        AND mr.code!='copy_removed'
+        AND mr.state IN ('requested','searching','acquiring','verifying')
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM movie_cleanup_jobs j2
+    WHERE j2.user_id=:user_id AND j2.imdb_id=h.imdb_id AND j2.stage IN ('awaiting_plex','complete')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM movie_requests mr2
+    WHERE mr2.user_id=:user_id AND mr2.imdb_id=h.imdb_id AND mr2.code='copy_removed'
+  )
+)"""
+
+_TV_MEDIA_ELIGIBILITY = """(
+  EXISTS (
+    SELECT 1 FROM tv_provider_requests tpr
+    WHERE tpr.user_id=:user_id AND tpr.title_id=h.tmdb_id AND tpr.submission IN ('accepted','observed')
+  )
+  OR EXISTS (
+    SELECT 1 FROM tv_season_pack_transfers tsp
+    WHERE tsp.user_id=:user_id AND tsp.title_id=h.tmdb_id AND tsp.state IN ('downloaded','existing_copy')
+  )
+  OR EXISTS (
+    SELECT 1 FROM tv_fallback_transfers ttf
+    WHERE ttf.user_id=:user_id AND ttf.title_id=h.tmdb_id AND ttf.state IN ('downloaded','existing_copy')
+  )
+)"""
+
 _SOURCES = {
     "anime_rating": """
 SELECT 'completed_unrated:anime:'||entry_id||':'||created_at AS id,
@@ -92,10 +142,28 @@ SELECT 'removal_reminder:anime:'||n.monitor_id||':'||n.created_at,
     )
  )
 """,
+    "movie_media": (
+        "SELECT 'removal_reminder:movie:'||h.imdb_id||':'||COALESCE(h.status_updated_at,h.updated_at),"
+        " 'removal_reminder','movie',c.title,h.rating,"
+        " COALESCE(h.status_updated_at,h.updated_at),"
+        " '/plus/movies/'||h.imdb_id||'/remove',c.poster_url"
+        " FROM movie_history h JOIN movie_catalog c ON c.user_id=h.user_id AND c.imdb_id=h.imdb_id"
+        " WHERE h.user_id=:user_id AND h.status='completed'"
+        " AND h.status_source IN ('manual','plex') AND " + _MOVIE_MEDIA_ELIGIBILITY
+    ),
+    "tv_media": (
+        "SELECT 'removal_reminder:tv:'||h.tmdb_id||':'||h.updated_at,"
+        " 'removal_reminder','tv',COALESCE(json_extract(c.metadata_json,'$.title'),'TV show'),"
+        " h.rating,h.updated_at,'/plus/tv/'||h.tmdb_id||'/remove',"
+        " json_extract(c.metadata_json,'$.poster_url')"
+        " FROM tv_history h JOIN tv_catalog c ON c.user_id=h.user_id AND c.tmdb_id=h.tmdb_id"
+        " WHERE h.user_id=:user_id AND h.status='completed'"
+        " AND h.status_source IN ('manual','plex') AND " + _TV_MEDIA_ELIGIBILITY
+    ),
 }
 
 
-# One anime row owns both reasons. Keep the exact managed-media eligibility shared.
+# One completed row owns both reasons when completion delete prompts are enabled.
 _MEDIA_ELIGIBILITY = _SOURCES["anime_media"].split(" WHERE ", 1)[1].strip()
 _ASSET_QUERY = _MEDIA_ELIGIBILITY.split(" AND EXISTS (", 1)[1].rsplit(")", 1)[0]
 _MEDIA_REVISION = (
@@ -110,10 +178,17 @@ _MEDIA_CHANGED = (
     )
     + ")"
 )
+_UNPROMPTED_SOURCES = {
+    "anime_rating": _SOURCES["anime_rating"],
+    "movie_rating": _SOURCES["movie_rating"],
+    "tv_rating": _SOURCES["tv_rating"],
+}
 _SOURCES["anime_rating"] = _SOURCES["anime_rating"].replace(
     "FROM anime WHERE rating IS NULL",
     "FROM anime n WHERE rating IS NULL AND NOT (" + _MEDIA_ELIGIBILITY + ")",
 )
+_SOURCES["movie_rating"] = _SOURCES["movie_rating"] + " AND NOT " + _MOVIE_MEDIA_ELIGIBILITY
+_SOURCES["tv_rating"] = _SOURCES["tv_rating"] + " AND NOT " + _TV_MEDIA_ELIGIBILITY
 _SOURCES["anime_media"] = (
     _SOURCES["anime_media"]
     .replace(
@@ -132,8 +207,10 @@ SELECT 'household_request:title:'||r.id,'household_request',r.domain,r.title,NUL
 """
 
 
-def _window_sql(source: str) -> str:
-    candidate = _SOURCES[source]
+def _window_sql(source: str, *, prompt_enabled: bool = True) -> str:
+    candidate = (
+        _SOURCES[source] if prompt_enabled else _UNPROMPTED_SOURCES.get(source, _SOURCES[source])
+    )
     if source != "household_request":
         extras = "NULL" if source == "anime_media" else "NULL,NULL"
         candidate = f"SELECT d.*,{extras} FROM (" + candidate + ") d"
@@ -187,10 +264,12 @@ def _artwork_url(row: sqlite3.Row) -> str | None:
     ):
         return None
     if row["media_type"] == "movie":
-        identity = re.fullmatch(r"/plus/movies/(tt[0-9]{7,10})#movie-rating", row["href"])
+        identity = re.fullmatch(
+            r"/plus/movies/(tt[0-9]{7,10})(?:#movie-rating|/remove)", row["href"]
+        )
         return f"/plus/movies/{identity[1]}/artwork" if identity else None
     if row["media_type"] == "tv":
-        identity = re.fullmatch(r"/plus/tv/([1-9][0-9]{0,9})#tv-history", row["href"])
+        identity = re.fullmatch(r"/plus/tv/([1-9][0-9]{0,9})(?:#tv-history|/remove)", row["href"])
         if identity and int(identity[1]) <= 2_147_483_647:
             return f"/plus/tv/{identity[1]}/artwork"
     return None
@@ -214,6 +293,14 @@ def _item(row: sqlite3.Row) -> dict:
             "read": row["read_at"] is not None,
             "artwork_url": None,
         }
+    rate_href = row["href"]
+    if review:
+        if row["media_type"] == "anime":
+            rate_href = row["href"].removesuffix("/remove") + "#watch-tracking"
+        elif row["media_type"] == "movie":
+            rate_href = row["href"].removesuffix("/remove") + "#movie-rating"
+        elif row["media_type"] == "tv":
+            rate_href = row["href"].removesuffix("/remove") + "#tv-history"
     return {
         "id": row["id"],
         "kind": row["kind"],
@@ -224,9 +311,7 @@ def _item(row: sqlite3.Row) -> dict:
                 {
                     "kind": "rate",
                     "label": "Rate title",
-                    "href": (row["href"].removesuffix("/remove") + "#watch-tracking")
-                    if review
-                    else row["href"],
+                    "href": rate_href,
                 }
             ]
             if row["rating"] is None
@@ -238,9 +323,17 @@ def _item(row: sqlite3.Row) -> dict:
             else []
         ),
         "message": (
-            "You finished this title. Add your rating and review its saved managed media whenever you are ready."
+            (
+                "You finished this title. Add your rating and review its saved managed media whenever you are ready."
+                if row["media_type"] == "anime"
+                else "You finished this title. Rate it and choose whether to remove its saved copy whenever you are ready."
+            )
             if review and row["rating"] is None
-            else "Saved records show completed, Omakase-managed Real-Debrid media. Keeping or removing it is your choice."
+            else (
+                "Saved records show completed, Omakase-managed Real-Debrid media. Keeping or removing it is your choice."
+                if row["media_type"] == "anime"
+                else "Saved records show a completed media copy. Keeping or removing it is your choice."
+            )
             if review
             else "You marked this title watched. Add your rating when you are ready."
         ),
@@ -262,14 +355,22 @@ def notification_feed(db: sqlite3.Connection, *, user_id: int) -> dict:
         "include_dismissed": False,
         "target_id": None,
     }
+    prompt_enabled = get_completion_prompt_preference(db, user_id=user_id)
     rows = []
     unread_total = 0
     for source in _SOURCES:
         if source == "household_request" and not households_enabled():
             continue
-        rows.extend(db.execute(_window_sql(source), params).fetchall())
+        if not prompt_enabled and source.endswith("_media"):
+            continue
+        rows.extend(
+            db.execute(_window_sql(source, prompt_enabled=prompt_enabled), params).fetchall()
+        )
         unread_total += len(
-            db.execute(_window_sql(source), {**params, "unread_only": True}).fetchall()
+            db.execute(
+                _window_sql(source, prompt_enabled=prompt_enabled),
+                {**params, "unread_only": True},
+            ).fetchall()
         )
     rows.sort(key=lambda row: (row["created_at"].replace(" ", "T"), row["id"]), reverse=True)
 
@@ -300,12 +401,17 @@ def set_notification_state(
         ("completed_unrated", "movie"): "movie_rating",
         ("completed_unrated", "tv"): "tv_rating",
         ("removal_reminder", "anime"): "anime_media",
+        ("removal_reminder", "movie"): "movie_media",
+        ("removal_reminder", "tv"): "tv_media",
         ("household_request", "title"): "household_request",
     }.get(tuple(parts[:2]))
     if source is None or (source == "household_request" and not households_enabled()):
         return False
+    prompt_enabled = get_completion_prompt_preference(db, user_id=user_id)
+    if not prompt_enabled and source.endswith("_media"):
+        return False
     params.update(cap=1, unread_only=False, include_dismissed=True, target_id=notification_id)
-    row = db.execute(_window_sql(source), params).fetchone()
+    row = db.execute(_window_sql(source, prompt_enabled=prompt_enabled), params).fetchone()
     if row is None:
         return False
     identities = [notification_id]
@@ -319,8 +425,16 @@ def set_notification_state(
             ).fetchone()
             if entry:
                 identities.append(f"completed_unrated:anime:{entry['id']}:{entry['completed_at']}")
+    elif source == "movie_media" and row["rating"] is None:
+        identities.append(
+            "completed_unrated:movie:" + notification_id.removeprefix("removal_reminder:movie:")
+        )
+    elif source == "tv_media" and row["rating"] is None:
+        identities.append(
+            "completed_unrated:tv:" + notification_id.removeprefix("removal_reminder:tv:")
+        )
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with db:
+    with _tx(db):
         db.executemany(
             """INSERT INTO notification_state(user_id,notification_id,read_at,dismissed_at)
                VALUES(?,?,?,?) ON CONFLICT(user_id,notification_id) DO UPDATE SET
@@ -332,3 +446,27 @@ def set_notification_state(
             ],
         )
     return True
+
+
+def dismiss_title_notifications(
+    db: sqlite3.Connection, *, user_id: int, media_type: str, item_id: str
+) -> None:
+    """Dismiss active removal-review notifications for one reviewed title."""
+    source_map = {"anime": "anime_media", "movie": "movie_media", "tv": "tv_media"}
+    source = source_map.get(media_type)
+    if source is None:
+        return
+    prefix = f"removal_reminder:{media_type}:{item_id}:"
+    params = {
+        **_params(user_id),
+        "cap": _COUNT_CAP,
+        "unread_only": False,
+        "include_dismissed": False,
+        "target_id": None,
+    }
+    rows = db.execute(_window_sql(source, prompt_enabled=True), params).fetchall()
+    for row in rows:
+        if str(row["id"]).startswith(prefix):
+            set_notification_state(
+                db, user_id=user_id, notification_id=str(row["id"]), action="dismiss"
+            )

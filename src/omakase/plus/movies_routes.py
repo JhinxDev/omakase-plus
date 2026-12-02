@@ -960,6 +960,195 @@ def create_movies_router(
             f"/plus/movies/{imdb_id}#movie-after-watch", status_code=303, headers=headers
         )
 
+    async def _render_movie_completion_review(
+        request: Request,
+        user,
+        db,
+        svc,
+        imdb_id: str,
+        movie: dict,
+        *,
+        error: str = "",
+        status_code: int = 200,
+    ):
+        from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, preview_movie_cleanup
+        from omakase.plus.movie_cleanup import verify_movie_cleanup_copy
+        from omakase.plus.movie_cleanup_confirmation import issue_movie_confirmation
+        from omakase.plus.movie_cleanup_worker import verify_manual_cleanup_selection
+        from omakase.plus.movie_history import MovieHistoryService
+        from omakase.plus.provider_limits import ProviderRateLimit
+
+        history = MovieHistoryService(svc).get(user.id, imdb_id)
+        cloud_playback = playback_providers.select(db, user.id).cloud_route
+        files: list[dict] = []
+        confirmation = ""
+        blocked_reason = ""
+        can_delete = False
+        if cloud_playback:
+            try:
+                preview = await preview_movie_cleanup(
+                    db, personal_scope(db, user.id), [imdb_id], cloud_playback=True
+                )
+                if preview["eligible"]:
+                    files = preview["eligible"][0]["files"]
+                    can_delete = True
+                elif preview["blocked"]:
+                    blocked_reason = preview["blocked"][0]["reason"]
+            except MediaCleanupBulkError as exc:
+                blocked_reason = str(exc)
+        elif movie_cleanup_enabled():
+            try:
+                async with asyncio.timeout(10):
+                    proof = await verify_movie_cleanup_copy(svc, user.id, imdb_id)
+                    if proof.owned:
+                        tag, selection = await verify_manual_cleanup_selection(
+                            svc, user.id, imdb_id, proof
+                        )
+                        confirmation = issue_movie_confirmation(
+                            db,
+                            user_id=user.id,
+                            imdb_id=imdb_id,
+                            scope=svc._scope,
+                            tag=tag,
+                            selection_digest=selection,
+                        )
+                        can_delete = True
+                    else:
+                        blocked_reason = (
+                            "This copy belongs to an existing or shared library and is protected."
+                        )
+            except MovieCleanupUnavailable as exc:
+                blocked_reason = (
+                    "This copy belongs to a shared library and is protected."
+                    if str(exc) == "movie_in_shared_library"
+                    else "The exact copy could not be verified for removal right now."
+                )
+            except (MovieError, ProviderRateLimit, TimeoutError):
+                blocked_reason = "The exact copy could not be verified for removal right now."
+        comment = title_reviews.read(db, user.id, "movie", imdb_id).get(0, {}).get("comment", "")
+        return templates.TemplateResponse(
+            request,
+            "media_completion_review.html",
+            {
+                **context(request, user),
+                "review": {
+                    "kind_label": "movie",
+                    "eyebrow": "Movie",
+                    "title": movie["title"],
+                    "year": movie.get("year"),
+                    "artwork_url": f"/plus/movies/{imdb_id}/artwork"
+                    if movie.get("poster_url")
+                    else None,
+                    "rating": history.get("rating") if history else None,
+                    "comment": comment,
+                    "files": files,
+                    "can_delete": can_delete,
+                    "cloud_playback": cloud_playback,
+                    "blocked_reason": blocked_reason,
+                    "confirmation": confirmation,
+                    "post_href": f"/plus/movies/{imdb_id}/remove",
+                    "back_href": f"/plus/movies/{imdb_id}",
+                },
+                "error": error,
+            },
+            status_code=status_code,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    @router.get("/movies/{imdb_id}/remove", response_class=HTMLResponse)
+    async def movie_completion_review_page(
+        request: Request,
+        imdb_id: str,
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
+        from omakase.plus.movie_history import MovieHistoryService
+
+        guard_personal_removal(db, user)
+        svc = service(db, user)
+        movie = get_movie(db, user.id, imdb_id)
+        history = MovieHistoryService(svc).get(user.id, imdb_id) if movie else None
+        if not movie or not history or history["status"] != "completed":
+            raise HTTPException(404, "Watched movie not found")
+        return await _render_movie_completion_review(request, user, db, svc, imdb_id, movie)
+
+    @router.post("/movies/{imdb_id}/remove", response_class=HTMLResponse)
+    async def movie_completion_review_submit(
+        request: Request,
+        imdb_id: str,
+        decision: str = Form("delete"),
+        rating: str = Form(""),
+        comment: str | None = Form(None),
+        confirmation: str = Form("", max_length=64),
+        csrf: str = Form("", alias="csrf_token"),
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
+        from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, execute_cloud_cleanup
+        from omakase.plus.movie_cleanup_confirmation import confirm_movie_cleanup
+        from omakase.plus.movie_history import UNSET, MovieHistoryService
+        from omakase.plus.movies import _iso
+        from omakase.plus.notifications import dismiss_title_notifications
+
+        require_csrf(request, csrf)
+        guard_personal_removal(db, user)
+        svc = service(db, user)
+        movie = get_movie(db, user.id, imdb_id)
+        history = MovieHistoryService(svc).get(user.id, imdb_id) if movie else None
+        if not movie or not history or history["status"] != "completed":
+            raise HTTPException(404, "Watched movie not found")
+        if decision not in {"keep", "delete"}:
+            return await _render_movie_completion_review(
+                request,
+                user,
+                db,
+                svc,
+                imdb_id,
+                movie,
+                error="Choose whether to keep or delete this copy.",
+                status_code=422,
+            )
+        try:
+            parsed_rating = float(rating) if rating.strip() else UNSET
+            review_kwargs = (
+                {"comment": title_reviews.clean_comment(comment)} if comment is not None else {}
+            )
+            await MovieHistoryService(svc).save(
+                user.id,
+                imdb_id=imdb_id,
+                tmdb_id=movie["tmdb_id"],
+                status="completed",
+                rating=parsed_rating,
+                **review_kwargs,
+            )
+            if decision == "delete":
+                cloud_playback = playback_providers.select(db, user.id).cloud_route
+                if cloud_playback:
+                    await execute_cloud_cleanup(
+                        db,
+                        personal_scope(db, user.id),
+                        kind="movie",
+                        raw_ids=[imdb_id],
+                        now=_iso(svc._clock()),
+                    )
+                    db.commit()
+                else:
+                    confirm_movie_cleanup(svc, user.id, imdb_id, confirmation)
+            dismiss_title_notifications(db, user_id=user.id, media_type="movie", item_id=imdb_id)
+        except (ValueError, MovieError, MediaCleanupBulkError, MovieCleanupUnavailable) as exc:
+            detail = exc.detail if isinstance(exc, MovieError) else str(exc)
+            return await _render_movie_completion_review(
+                request, user, db, svc, imdb_id, movie, error=detail, status_code=422
+            )
+        target = (
+            f"/plus/movies/{imdb_id}?notice=saved#movie-after-watch"
+            if decision == "keep"
+            else f"/plus/movies/{imdb_id}#movie-after-watch"
+        )
+        return RedirectResponse(
+            target, status_code=303, headers={"Cache-Control": "private, no-store"}
+        )
+
     @router.post("/movies/history")
     async def save_history(
         request: Request,
@@ -1100,6 +1289,7 @@ def create_movies_router(
                 raw_ids=raw_ids,
                 now=_iso(service(db, user)._clock()),
             )
+            db.commit()
         except MediaCleanupBulkError as exc:
             raise HTTPException(422, str(exc)) from None
         return RedirectResponse(

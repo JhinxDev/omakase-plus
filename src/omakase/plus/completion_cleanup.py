@@ -45,6 +45,27 @@ def set_realdebrid_cleanup_preference(db, *, user_id, enabled):
     )
 
 
+def get_completion_prompt_preference(db: sqlite3.Connection, *, user_id: int) -> bool:
+    """Default-ON prompt preference asking the owner to rate and confirm deletion."""
+    row = db.execute(
+        "SELECT enabled FROM completion_prompt_preferences WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    return bool(row[0]) if row else True
+
+
+def set_completion_prompt_preference(
+    db: sqlite3.Connection, *, user_id: int, enabled: bool
+) -> None:
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled must be a boolean")
+    db.execute(
+        """INSERT INTO completion_prompt_preferences(user_id, enabled)
+           VALUES(?, ?) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled""",
+        (user_id, int(enabled)),
+    )
+
+
 def set_keep_completed_in_plex(
     db: sqlite3.Connection, *, user_id: int, monitor_id: int, keep: bool
 ) -> None:

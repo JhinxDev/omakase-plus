@@ -107,9 +107,53 @@
 
   <div class="removal-boundary">
     <strong>Watch history and ratings are kept. AniList will not change.</strong>
-    <p>Your completion, episode progress, and scores stay saved.</p>
+    <p>Your completion, episode progress, and scores stay saved. Nothing is deleted until you confirm below.</p>
   </div>
 
+  {% if completion_review and completion_review.is_completed %}
+  <form class="removal-form" method="post" action="/plus/library/{{ removal.monitor_id }}/remove" data-busy-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="completion_prompt" value="1">
+    <section class="completion-step" aria-labelledby="anime-rate-step">
+      <span class="completion-step-badge">Step 1 · Optional</span>
+      <h3 id="anime-rate-step">Rate this anime</h3>
+      <div class="completion-rating-grid">
+        <label>
+          <span>Your score (optional)</span>
+          <select name="score_ten">
+            <option value="">{{ 'Keep existing rating (' ~ completion_review.score_ten ~ ' / 10)' if completion_review.score_ten else 'Skip rating' }}</option>
+            {% for score in range(10, 0, -1) %}
+            <option value="{{ score }}"{% if completion_review.score_ten == score %} selected{% endif %}>{{ score }} / 10</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="review-comment">
+          <span>Private comment <small>Optional</small></span>
+          <textarea name="comment" maxlength="500" rows="2">{{ completion_review.comment | default('') }}</textarea>
+        </label>
+      </div>
+    </section>
+    <p id="confirmation-help">{% if removal.eligible_provider_count %}Deleting Real-Debrid downloads cannot be undone.{% else %}Source files will be kept.{% if not removal.cloud_only %} This removes the managed Plex publication.{% endif %}{% endif %}</p>
+    <div class="removal-actions">
+      <button
+        class="button button-danger button-wide"
+        type="submit"
+        name="decision"
+        value="delete"
+        data-busy-label="Deleting media…"
+        {% if removal.shared_plex_title or removal.household_blocked | default(false) or removal.asset_count == 0 or (removal.cloud_only and removal.eligible_provider_count == 0) %}disabled{% endif %}
+      >OK, delete media</button>
+      <button
+        class="button button-secondary"
+        type="submit"
+        name="decision"
+        value="keep"
+        data-busy-label="Saving…"
+      >Save rating &amp; keep media</button>
+      <a class="button button-secondary" href="/plus/library/{{ removal.monitor_id }}">Back to title</a>
+    </div>
+  </form>
+  {% else %}
   <form class="removal-form" method="post" action="/plus/library/{{ removal.monitor_id }}/remove" data-busy-form>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="confirmation">
@@ -133,6 +177,7 @@
       {% if removal.shared_plex_title or removal.household_blocked | default(false) or removal.asset_count == 0 or (removal.cloud_only and removal.eligible_provider_count == 0) %}disabled{% endif %}
     >{% if removal.cloud_only %}Remove from Real-Debrid{% else %}Remove from Plex{% if removal.eligible_provider_count %} and Real-Debrid{% endif %}{% endif %}</button></div>
   </form>
+  {% endif %}
   {% endif %}
   {% endif %}
 </section>

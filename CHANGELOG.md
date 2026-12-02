@@ -8,6 +8,14 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.9.5 - 2026-12-02
+
+### Added
+
+- Added `completion_prompt_preferences` (`071-completion-prompt-preferences.sql`, `completion_cleanup.py`) with notifications to rate and confirm media deletion enabled by default (`Notify me to rate and confirm deletion (Default)` in Tracking settings), leaving auto-delete disabled until the owner confirms.
+- Expanded `notifications.py` and `notifications.js` to emit combined completion prompts across Anime, Movies, and TV Shows (plus stale refresh on tab return / bell open) linking directly to `/plus/library/{id}/remove`, `/plus/movies/{imdb_id}/remove`, and `/plus/tv/{tmdb_id}/remove`.
+- Added guided two-step completion review pages (`media_completion_review.html`, `title_remove.html`) so owners first record an optional score/review and then explicitly click `OK, delete` or `Save rating & keep`, automatically dismissing handled notifications.
+
 ## 0.9.4 - 2026-11-30
 
 ### Fixed

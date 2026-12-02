@@ -74,9 +74,11 @@ from omakase.plus.catalog_config import configured_catalogs
 from omakase.plus.codex_jobs import CodexJobError, get_worker_status
 from omakase.plus.completion_cleanup import (
     get_completion_cleanup_preference,
+    get_completion_prompt_preference,
     remove_from_realdebrid,
     retry_completion_cleanup,
     set_completion_cleanup_preference,
+    set_completion_prompt_preference,
     set_keep_completed_in_plex,
     set_realdebrid_cleanup_preference,
 )
@@ -1813,6 +1815,39 @@ async def watch_confirmation_dismiss(
     return _watch_action_redirect(monitor_id, "Watch suggestion dismissed.")
 
 
+def _anime_completion_review(db, *, user_id: int, monitor_id: int, anilist_id: int) -> dict:
+    from omakase.plus import title_reviews
+
+    entry = db.execute(
+        "SELECT id, status FROM watch_entries WHERE user_id = ? AND monitor_id = ?",
+        (user_id, monitor_id),
+    ).fetchone()
+    is_completed = bool(entry and entry["status"] == "completed")
+    score_ten = None
+    if entry is not None:
+        ev = db.execute(
+            """SELECT score_ten FROM watch_events
+               WHERE watch_entry_id = ? AND user_id = ?
+                 AND disposition = 'accepted' AND score_ten IS NOT NULL
+               ORDER BY id DESC LIMIT 1""",
+            (entry["id"], user_id),
+        ).fetchone()
+        if ev is not None:
+            score_ten = ev["score_ten"]
+    if score_ten is None:
+        legacy = db.execute(
+            """SELECT score_ten FROM tracker_media_actions
+               WHERE user_id = ? AND tracker IN ('anilist', 'myanimelist')
+                 AND media_id = ? AND action = 'completed' AND score_ten IS NOT NULL
+               ORDER BY id DESC LIMIT 1""",
+            (user_id, anilist_id),
+        ).fetchone()
+        if legacy is not None:
+            score_ten = legacy["score_ten"]
+    comment = title_reviews.read(db, user_id, "anime", anilist_id).get(0, {}).get("comment", "")
+    return {"is_completed": is_completed, "score_ten": score_ten, "comment": comment}
+
+
 def _render_title_removal(
     request: Request,
     user,
@@ -1831,6 +1866,12 @@ def _render_title_removal(
             **_product_context(request, user, active_page="library"),
             "removal": preview,
             "cloud_playback": playback_providers.select(db, user.id).cloud_route,
+            "completion_review": _anime_completion_review(
+                db,
+                user_id=user.id,
+                monitor_id=int(preview["monitor_id"]),
+                anilist_id=int(preview["anilist_id"]),
+            ),
             "error": error,
         },
         status_code=status_code,
@@ -2008,10 +2049,17 @@ async def remove_title_media(
     request: Request,
     monitor_id: int,
     confirmation: str = Form(""),
+    completion_prompt: str = Form(""),
+    decision: str = Form("delete"),
+    score_ten: str = Form(""),
+    comment: str | None = Form(None),
     csrf_token: str = Form(""),
     user=Depends(require_user),
     db=Depends(get_db),
 ):
+    from omakase.plus import title_reviews
+    from omakase.plus.notifications import dismiss_title_notifications
+
     _require_csrf(request, csrf_token)
     try:
         preview = title_removal_preview(
@@ -2019,11 +2067,65 @@ async def remove_title_media(
             user_id=user.id,
             monitor_id=monitor_id,
         )
+        effective_confirmation = confirmation
+        saved_rating = False
+        if completion_prompt == "1":
+            if decision not in {"keep", "delete"}:
+                raise TitleRemovalError("Choose whether to keep or delete media")
+            review_state = _anime_completion_review(
+                db,
+                user_id=user.id,
+                monitor_id=monitor_id,
+                anilist_id=int(preview["anilist_id"]),
+            )
+            if not review_state["is_completed"]:
+                raise TitleRemovalError("Type the exact title to confirm removal")
+            note = title_reviews.clean_comment(comment) if comment is not None else None
+            score = int(score_ten) if score_ten.strip() else None
+            if score is not None and not 1 <= score <= 10:
+                raise TitleRemovalError("Score must be from 1 to 10")
+            comment_changed = note is not None and (note != "" or bool(review_state["comment"]))
+            if score is not None:
+                result = ingest_watch_event(
+                    db,
+                    user_id=user.id,
+                    monitor_id=monitor_id,
+                    event=WatchEvent.complete(
+                        source="manual",
+                        event_key=f"manual:{uuid.uuid4().hex}",
+                    ),
+                    observed_at=_canonical_now(),
+                    score_ten=score,
+                )
+                if comment_changed:
+                    title_reviews.save(db, user.id, "anime", result.entry.anilist_id, comment=note)
+                db.commit()
+                await _sync_manual_watch(db, result)
+            elif comment_changed:
+                title_reviews.save(db, user.id, "anime", int(preview["anilist_id"]), comment=note)
+                db.commit()
+            saved_rating = bool(
+                score is not None or (note is not None and note != review_state["comment"])
+            )
+            if decision == "keep":
+                dismiss_title_notifications(
+                    db, user_id=user.id, media_type="anime", item_id=str(monitor_id)
+                )
+                keep_msg = (
+                    "Rating saved. Media kept in your library."
+                    if saved_rating
+                    else "Media kept in your library."
+                )
+                return RedirectResponse(
+                    url=f"/plus/library/{monitor_id}?message={quote(keep_msg, safe='')}",
+                    status_code=303,
+                )
+            effective_confirmation = str(preview["title"])
         receipt = request_title_removal(
             db,
             user_id=user.id,
             monitor_id=monitor_id,
-            confirmation=confirmation,
+            confirmation=effective_confirmation,
             requested_at=_canonical_now(),
         )
         if receipt.get("status") == "plex_removed":
@@ -2032,8 +2134,11 @@ async def remove_title_media(
                 provider_factory=lambda uid: _removal_provider(db, uid),
                 completed_at=_canonical_now(),
             )
-    except TitleRemovalError as exc:
-        if str(exc) == "Media title not found":
+        dismiss_title_notifications(
+            db, user_id=user.id, media_type="anime", item_id=str(monitor_id)
+        )
+    except ValueError as exc:
+        if isinstance(exc, TitleRemovalError) and str(exc) == "Media title not found":
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return _render_title_removal(
             request,
@@ -3101,6 +3206,7 @@ async def settings_page(
             "movie_cleanup_enabled": movie_cleanup_enabled(),
             "remove_completed_from_realdebrid": remove_from_realdebrid(db, user_id=user.id),
             "remove_completed_movies": movie_cleanup_preference(db, user.id),
+            "prompt_delete_on_completion": get_completion_prompt_preference(db, user_id=user.id),
         },
     )
 
@@ -3122,6 +3228,14 @@ async def settings_post(
         raise HTTPException(422, "Use Settings > Connections to change media credentials")
     user_id = user.id
     saved_keys: list[str] = []
+
+    if form.get("prompt_delete_present") == "1":
+        choice = form.get("prompt_delete_on_completion")
+        if section != "tracking" or choice not in {"0", "1"}:
+            raise HTTPException(422, "Invalid completion delete prompt preference")
+        with db:
+            set_completion_prompt_preference(db, user_id=user_id, enabled=choice == "1")
+        saved_keys.append("completion delete prompt preference")
 
     if form.get("realdebrid_cleanup_present") == "1":
         choice = form.get("remove_completed_from_realdebrid")
