@@ -52,6 +52,11 @@
 .removal-status h3 { font-size:1.25rem; margin:0 0 8px; }
 .removal-details { margin-top:20px; color:var(--text-muted, #a3acbf); overflow-wrap:anywhere; }
 .removal-details summary { cursor:pointer; min-height:44px; }
+.completion-step { margin:20px 0; padding:clamp(1rem, 3vw, 1.5rem); border:1px solid #ffffff20; border-radius:12px; background:#111620; }
+.completion-step h3 { margin:6px 0 8px; font-size:1.1rem; }
+.completion-step-badge { display:inline-block; font-size:12px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:#c4b5fd; }
+.completion-rating-grid { display:grid; gap:14px; margin-top:12px; }
+.completion-rating-grid select, .completion-rating-grid input[type=number], .completion-rating-grid textarea { display:block; width:100%; max-width:100%; box-sizing:border-box; margin-top:8px; min-height:44px; }
 @media (max-width:600px) {
   .removal-list-option { grid-template-columns:minmax(0, 1fr); }
   .removal-list-option .button { width:100%; box-sizing:border-box; }

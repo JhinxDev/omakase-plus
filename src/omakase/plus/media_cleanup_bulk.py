@@ -378,7 +378,7 @@ async def execute_cloud_cleanup(
                         scope.viewer_id,
                         item["id"],
                         now=now,
-                        state="removed",
+                        state="unavailable",
                         code="copy_removed",
                         detail=movies_store.COPY_REMOVED_DETAIL,
                     )

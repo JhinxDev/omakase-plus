@@ -17,6 +17,8 @@
   let mutationQueue = Promise.resolve();
   let operationGeneration = 0;
   let appliedGeneration = -1;
+  let lastLoadedAt = 0;
+  const STALE_MS = 30000;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -30,9 +32,19 @@
       return item.kind === 'household_request' && actionKind === 'review_request'
         && /^\/plus\/settings\/household#request-[0-9a-f]{32}$/.test(value) ? value : null;
     }
-    const patterns = (actionKind ? actionKind === 'review_media' && item.media_type === 'anime' : item.kind === 'removal_reminder')
-      ? [/^\/plus\/library\/[1-9]\d*\/remove$/]
-      : [/^\/plus\/library\/[1-9]\d*#watch-tracking$/, /^\/plus\/movies\/tt\d+#movie-rating$/, /^\/plus\/tv\/[1-9]\d*#tv-history$/];
+    const reviewPatterns = [
+      /^\/plus\/library\/[1-9]\d*\/remove$/,
+      /^\/plus\/movies\/tt[0-9]{7,10}\/remove$/,
+      /^\/plus\/tv\/[1-9]\d*\/remove$/,
+    ];
+    const ratePatterns = [
+      /^\/plus\/library\/[1-9]\d*#watch-tracking$/,
+      /^\/plus\/movies\/tt\d+#movie-rating$/,
+      /^\/plus\/tv\/[1-9]\d*#tv-history$/,
+    ];
+    const patterns = (actionKind ? actionKind === 'review_media' : item.kind === 'removal_reminder')
+      ? reviewPatterns
+      : ratePatterns;
     return patterns.some(pattern => pattern.test(value)) ? value : null;
   }
   function artworkHref(value, item) {
@@ -157,7 +169,6 @@
     const actionLabels = { rate: 'Rate title', review_media: 'Review media', review_request: 'Review request' };
     for (const action of candidates) {
       if (!action || !Object.hasOwn(actionLabels, action.kind)) continue;
-      if (action.kind === 'review_media' && item.media_type !== 'anime') continue;
       const href = internalHref(action.href, item, action.kind);
       if (!href || destinations.has(href)) continue;
       const link = element('a', destinations.size ? 'notification-secondary' : 'notification-primary', actionLabels[action.kind]);
@@ -192,14 +203,17 @@
     list.append(...feed.items.map(itemNode));
     content.replaceChildren(list);
   }
-  function load() {
-    if (pending || feed || failure) return pending;
+  function load(force = false) {
+    if (pending || (!force && (feed || failure))) return pending;
     render();
     const generation = operationGeneration;
     pending = request(endpoint).then(data => {
-      if (generation === operationGeneration && generation >= appliedGeneration) { feed = data; failure = false; }
+      if (generation === operationGeneration && generation >= appliedGeneration) { feed = data; failure = false; lastLoadedAt = Date.now(); }
     }).catch(error => { if (generation === operationGeneration) failure = error.message === 'session' ? 'session' : true; }).finally(() => { pending = null; render(); });
     return pending;
+  }
+  function refreshIfStale() {
+    if (!pending && feed && !failure && Date.now() - lastLoadedAt >= STALE_MS) load(true);
   }
   function close(returnFocus = true) {
     if (!opened) return;
@@ -217,9 +231,11 @@
     toggle.setAttribute('aria-expanded', 'true');
     render();
     closeButton.focus();
-    load();
+    if (!feed && !failure) load();
+    else refreshIfStale();
   });
   closeButton.addEventListener('click', () => close());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshIfStale(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && opened) { event.preventDefault(); close(); } });
   document.addEventListener('pointerdown', event => { if (opened && !root.contains(event.target)) close(false); });
   document.addEventListener('focusin', event => { if (opened && !root.contains(event.target)) close(false); });

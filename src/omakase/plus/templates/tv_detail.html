@@ -79,6 +79,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="item_id" value="{{ card.tmdb_id }}">
       <button class="button button-secondary" type="submit" data-busy-label="Checking copy…">Review copy removal</button>
+      <a class="button button-secondary" href="/plus/tv/{{ card.tmdb_id }}/remove">Rate &amp; delete copy</a>
     </form>
   </section>
   {% endif %}

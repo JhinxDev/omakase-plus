@@ -752,3 +752,95 @@ def test_prior_media_signal_dismissal_honored_only_for_assets_present_then(db):
         == svc.notification_feed(db, user_id=1)["unread_count"]
         == 1
     )
+
+
+def test_completion_delete_prompt_defaults_on_and_suppression_preserves_rating_reminder(db):
+    from omakase.plus.completion_cleanup import (
+        get_completion_prompt_preference,
+        set_completion_prompt_preference,
+    )
+
+    assert get_completion_prompt_preference(db, user_id=1) is True
+    monitor, _ = anime(db)
+    asset(db, monitor)
+    svc = module()
+    feed = svc.notification_feed(db, user_id=1)
+    assert [a["kind"] for a in feed["items"][0]["actions"]] == ["rate", "review_media"]
+
+    with db:
+        set_completion_prompt_preference(db, user_id=1, enabled=False)
+    assert get_completion_prompt_preference(db, user_id=1) is False
+    suppressed = svc.notification_feed(db, user_id=1)
+    assert suppressed["count"] == 1
+    assert suppressed["items"][0]["kind"] == "completed_unrated"
+    assert [a["kind"] for a in suppressed["items"][0]["actions"]] == ["rate"]
+
+
+def test_completed_movie_and_tv_with_media_emit_combined_delete_prompt_and_indexed_plans(db):
+    svc = module()
+    imdb = movie(db, number=7)
+    db.execute(
+        "UPDATE movie_catalog SET poster_url='https://image.tmdb.org/t/p/w500/m7.jpg' WHERE user_id=1 AND imdb_id=?",
+        (imdb,),
+    )
+    db.execute(
+        "INSERT INTO movie_requests(user_id,imdb_id,state,code,detail,created_at,updated_at) VALUES(1,?,'requested','requested','Requested',?,?)",
+        (imdb, STAMP, STAMP),
+    )
+    _notification_poster_tv(db, "https://image.tmdb.org/t/p/w500/tv7.jpg", number=77)
+    db.execute(
+        "INSERT INTO for_you_requests(user_id,kind,title_id,title,created_at) VALUES(1,'tv',77,'Synthetic TV',?)",
+        (STAMP,),
+    )
+    db.execute(
+        "INSERT INTO tv_provider_requests(user_id,kind,title_id,origin,submission) VALUES(1,'tv',77,'viewer','accepted')"
+    )
+    db.commit()
+
+    feed = svc.notification_feed(db, user_id=1)
+    assert feed["count"] == 2 and feed["unread_count"] == 2
+    by_type = {item["media_type"]: item for item in feed["items"]}
+    assert by_type["movie"]["kind"] == "removal_reminder"
+    assert by_type["movie"]["artwork_url"] == f"/plus/movies/{imdb}/artwork"
+    assert by_type["movie"]["actions"] == [
+        {"kind": "rate", "label": "Rate title", "href": f"/plus/movies/{imdb}#movie-rating"},
+        {"kind": "review_media", "label": "Review media", "href": f"/plus/movies/{imdb}/remove"},
+    ]
+    assert by_type["tv"]["kind"] == "removal_reminder"
+    assert by_type["tv"]["artwork_url"] == "/plus/tv/77/artwork"
+    assert by_type["tv"]["actions"] == [
+        {"kind": "rate", "label": "Rate title", "href": "/plus/tv/77#tv-history"},
+        {"kind": "review_media", "label": "Review media", "href": "/plus/tv/77/remove"},
+    ]
+
+    params = {
+        "user_id": 1,
+        "cap": 101,
+        "unread_only": False,
+        "include_dismissed": False,
+        "target_id": None,
+    }
+    for source, index in {
+        "movie_media": "idx_notification_movie_completed",
+        "tv_media": "idx_notification_tv_completed",
+    }.items():
+        plan = [
+            row["detail"]
+            for row in db.execute("EXPLAIN QUERY PLAN " + svc._window_sql(source), params)
+        ]
+        assert any(index in line for line in plan), plan
+        assert not any("MATERIALIZE" in line for line in plan), plan
+
+    assert svc.set_notification_state(
+        db, user_id=1, notification_id=by_type["movie"]["id"], action="dismiss"
+    )
+    assert svc.set_notification_state(
+        db, user_id=1, notification_id=by_type["tv"]["id"], action="dismiss"
+    )
+    assert svc.notification_feed(db, user_id=1)["count"] == 0
+    db.execute(
+        "UPDATE movie_requests SET state='unavailable', code='copy_removed' WHERE user_id=1 AND imdb_id=?",
+        (imdb,),
+    )
+    db.commit()
+    assert svc.notification_feed(db, user_id=1)["count"] == 0

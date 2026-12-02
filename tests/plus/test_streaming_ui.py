@@ -878,3 +878,33 @@ def test_private_signup_starts_onboarding_returning_login_opens_home(client):
         follow_redirects=False,
     )
     assert response.headers["location"] == "/plus/home"
+
+
+def test_completion_delete_prompt_setting_defaults_on_and_toggles(client):
+    from omakase.plus.completion_cleanup import get_completion_prompt_preference
+
+    _signup(client)
+    html = client.get("/plus/settings/tracking").text
+    assert 'id="prompt_delete_on_completion"' in html
+    assert (
+        '<option value="1" selected>Notify me to rate and confirm deletion (Default)</option>'
+        in html
+    )
+    token = re.search(r'name="csrf_token" value="([0-9a-f]{64})"', html).group(1)
+
+    with _connect(client) as db:
+        assert get_completion_prompt_preference(db, user_id=1) is True
+
+    off = client.post(
+        "/plus/settings",
+        data={
+            "csrf_token": token,
+            "settings_section": "tracking",
+            "prompt_delete_present": "1",
+            "prompt_delete_on_completion": "0",
+        },
+    )
+    assert off.status_code == 200
+    assert '<option value="0" selected>Do not prompt to delete</option>' in off.text
+    with _connect(client) as db:
+        assert get_completion_prompt_preference(db, user_id=1) is False
