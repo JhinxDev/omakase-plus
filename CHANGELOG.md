@@ -18,7 +18,7 @@ identifier; it does not replace the public release version.
 ### Changed
 
 - Unified `.product-masthead.collection-masthead` alignment, height, spacing, and primary CTA buttons across Anime (`/plus/library`), Movies (`/plus/movies`), TV Shows (`/plus/tv`), Requests (`/plus/requests`), and Package Receipts (`/plus/receipts`), removing the divergent TV masthead wrapper.
-- Reorganized Settings navigation (`_settings_nav.html`) to surface `Storage & downloads` under `Your services`, reordered `/plus/settings/connections` to lead with local automation (`qBittorrent`, `Radarr`, `Sonarr`), and replaced remaining hardcoded `"Real-Debrid"` labels with local storage copy when local playback is active.
+- Redesigned Settings overview (`_settings_overview.html`) and Storage & downloads (`_settings_storage.html`) with live NAS disk stats and service status, reordered `/plus/settings/connections` to lead with local automation (`qBittorrent`, `Radarr`, `Sonarr`), and replaced remaining hardcoded `"Real-Debrid"` labels with local storage copy when local playback is active.
 
 ### Fixed
 
