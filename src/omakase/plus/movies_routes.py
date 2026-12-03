@@ -636,15 +636,37 @@ def create_movies_router(
     def wants_json(request):
         return "application/json" in request.headers.get("accept", "")
 
+    live_transfer_reads: OrderedDict[int, tuple[float, dict]] = OrderedDict()
+
+    @router.get("/api/transfers/live")
+    async def transfers_live(user=Depends(require_user), db=Depends(get_db)):
+        """Read-only live download and NAS transfer telemetry."""
+        from omakase.plus import transfer_activity
+
+        headers = _no_store()
+        requests_scope(db, user)
+        now = monotonic()
+        cached = live_transfer_reads.get(user.id)
+        if cached is not None and cached[0] > now:
+            return JSONResponse(cached[1], headers=headers)
+        payload = await transfer_activity.collect_live_transfers(db, user.id)
+        live_transfer_reads[user.id] = (monotonic() + 3.0, payload)
+        live_transfer_reads.move_to_end(user.id)
+        if len(live_transfer_reads) > 128:
+            live_transfer_reads.popitem(last=False)
+        return JSONResponse(payload, headers=headers)
+
     @router.get("/requests", response_class=HTMLResponse)
     async def requests_page(request: Request, user=Depends(require_user), db=Depends(get_db)):
-        from omakase.plus import for_you
+        from omakase.plus import for_you, transfer_activity
 
         requests_scope(db, user)
         try:
             page = await for_you.dashboard(db, user.id)
         except for_you.ForYouError:
             raise HTTPException(404, "Requests unavailable", headers=_no_store()) from None
+        live_transfers = await transfer_activity.collect_live_transfers(db, user.id)
+        selection = playback_providers.select(db, user.id)
         return templates.TemplateResponse(
             request,
             "requests.html",
@@ -652,6 +674,8 @@ def create_movies_router(
                 **requests_context(request, user),
                 "categories": page["categories"],
                 "counts": page["counts"],
+                "live_transfers": live_transfers,
+                "local_playback": selection.local_route,
                 "csrf_token": csrf_token(request),
             },
             headers=_no_store(),
@@ -1306,7 +1330,9 @@ def create_movies_router(
 
         form = await request.form()
         require_csrf(request, str(form.get("csrf_token", "")))
-        cloud_playback = playback_providers.select(db, user.id).cloud_route
+        selection = playback_providers.select(db, user.id)
+        cloud_playback = selection.cloud_route
+        storage_label = "local storage" if selection.local_route else "Real-Debrid"
         raw_ids = [str(value) for value in form.getlist("item_id")]
         error_msg = ""
         try:
@@ -1316,6 +1342,7 @@ def create_movies_router(
                 raw_ids,
                 cloud_playback=cloud_playback,
             )
+            cleanup["storage_label"] = storage_label
             status_code = 200
         except MediaCleanupBulkError as exc:
             error_msg = str(exc)
@@ -1326,6 +1353,7 @@ def create_movies_router(
                 "back_label": "Back to watched movies",
                 "execute_action": "/plus/movies/completed/cleanup/execute",
                 "cloud_playback": cloud_playback,
+                "storage_label": storage_label,
                 "eligible": [],
                 "eligible_ids": [],
                 "blocked": [],

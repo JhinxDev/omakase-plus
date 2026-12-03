@@ -5,10 +5,11 @@
 {% block page_intro %}<p class="page-intro">Remove copies from Real-Debrid without changing your watch history or ratings.</p>{% endblock %}
 {% block page_actions %}<a class="button button-secondary" href="{{ cleanup.back_href }}"><span aria-hidden="true">←</span>&nbsp; {{ cleanup.back_label }}</a>{% endblock %}
 {% block content %}
+{% set store_label = cleanup.storage_label | default('Real-Debrid') %}
 <section class="removal-confirmation bulk-cleanup" aria-labelledby="cleanup-heading">
   <header class="removal-heading">
     <span class="section-index">WATCHED CLEANUP</span>
-    <h2 id="cleanup-heading">Confirm what leaves your Real-Debrid storage</h2>
+    <h2 id="cleanup-heading">Confirm what leaves your {{ store_label }} storage</h2>
     <p>Your watch status, ratings, and viewing history stay saved in Omakase.</p>
   </header>
 
@@ -34,7 +35,7 @@
   {% else %}
   <div class="product-empty">
     <h2>No removable copies selected.</h2>
-    <p>{{ cleanup.back_label }} and select watched items with a copy in Real-Debrid.</p>
+    <p>{{ cleanup.back_label }} and select watched items with a copy in {{ store_label }}.</p>
   </div>
   {% endif %}
 
@@ -47,7 +48,7 @@
 
   <div class="removal-boundary">
     <strong>Watch history &amp; ratings stay intact.</strong>
-    <p>Only the matched Real-Debrid file copy is removed. Your watched status and rating are preserved.</p>
+    <p>Only the matched {{ store_label }} file copy is removed. Your watched status and rating are preserved.</p>
   </div>
 
   {% if cleanup.eligible and cleanup.cloud_playback %}
@@ -55,7 +56,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% for item_id in cleanup.eligible_ids %}<input type="hidden" name="item_id" value="{{ item_id }}">{% endfor %}
     <div class="removal-actions">
-      <button class="button button-danger" type="submit" data-busy-label="Removing copies…">Remove selected Real-Debrid {{ 'copy' if cleanup.eligible | length == 1 else 'copies' }}</button>
+      <button class="button button-danger" type="submit" data-busy-label="Removing copies…">Remove selected {{ store_label }} {{ 'copy' if cleanup.eligible | length == 1 else 'copies' }}</button>
       <a class="button button-secondary" href="{{ cleanup.back_href }}">{{ cleanup.back_label }}</a>
     </div>
   </form>

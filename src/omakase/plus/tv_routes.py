@@ -721,7 +721,9 @@ def create_tv_router(
 
         form = await request.form()
         require_csrf(request, str(form.get("csrf_token", "")))
-        cloud_playback = playback_providers.select(db, user.id).cloud_route
+        selection = playback_providers.select(db, user.id)
+        cloud_playback = selection.cloud_route
+        storage_label = "local storage" if selection.local_route else "Real-Debrid"
         raw_ids = [str(value) for value in form.getlist("item_id")]
         error_msg = ""
         try:
@@ -731,6 +733,7 @@ def create_tv_router(
                 raw_ids,
                 cloud_playback=cloud_playback,
             )
+            cleanup["storage_label"] = storage_label
             status_code = 200
         except MediaCleanupBulkError as exc:
             error_msg = str(exc)
@@ -741,6 +744,7 @@ def create_tv_router(
                 "back_label": "Back to watched TV shows",
                 "execute_action": "/plus/tv/completed/cleanup/execute",
                 "cloud_playback": cloud_playback,
+                "storage_label": storage_label,
                 "eligible": [],
                 "eligible_ids": [],
                 "blocked": [],

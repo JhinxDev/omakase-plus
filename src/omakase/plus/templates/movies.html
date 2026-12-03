@@ -3,7 +3,7 @@
 {% from "_movie_components.html" import movie_card %}
 {% from "_media_components.html" import empty_state %}
 {% block title %}Movies · Omakase{% endblock %}
-{% block masthead %}<div class="product-masthead collection-masthead" role="region" aria-label="Page overview"><div><h1>Your movies</h1></div><div class="masthead-actions"><a class="button button-secondary" href="/plus/discover?kind=movies">Explore movies</a></div></div>{% endblock %}
+{% block masthead %}<div class="product-masthead collection-masthead" role="region" aria-label="Page overview"><div><h1>Your movies</h1></div><div class="masthead-actions"><a class="button button-primary" href="/plus/discover?kind=movies">Explore movies</a></div></div>{% endblock %}
 {% block content %}
 {{ collection_tabs('/plus/movies', view) }}
 {% call(slot) collection_search('/plus/movies', 'movies', 'Search the movie catalog' if view == 'discover' else 'Filter this view', 'Find a movie', query, placeholder='Title, year or IMDb ID', count=cards | length, collapsible=true, expanded=view == 'requests') %}
@@ -12,7 +12,7 @@
     <summary>More filters</summary><div class="collection-secondary-views"><a href="/plus/movies?view=requests"{% if view == 'requests' %} aria-current="page"{% endif %}>Requests</a></div>
   </details>{% endif %}
 {% endcall %}
-{% if notice == 'saved' %}<p class="product-notice" role="status">Your watched status and rating were saved.</p>{% elif notice == 'cleaned' %}<p class="product-notice" role="status">Selected movie copies were removed from Real-Debrid. Your watch history and ratings stay saved.</p>{% elif notice in ['updated','synced'] %}<p class="product-notice" role="status">Check finished. Review the current result below.</p>{% endif %}
+{% if notice == 'saved' %}<p class="product-notice" role="status">Your watched status and rating were saved.</p>{% elif notice == 'cleaned' %}<p class="product-notice" role="status">Selected movie copies were removed from {{ 'local storage' if local_playback else 'Real-Debrid' }}.{% if local_playback %} A Package Receipt stays saved so you can re-download anytime.{% endif %} Your watch history and ratings stay saved.</p>{% elif notice in ['updated','synced'] %}<p class="product-notice" role="status">Check finished. Review the current result below.</p>{% endif %}
 {% if sync_result and not direct_playback %}<section class="product-notice" role="status"><p>Imported {{ sync_result.imported }} viewing records. {{ sync_result.skipped }} skipped.{% if sync_result.remaining %} {{ sync_result.remaining }} movies remain to check.{% else %} This import pass is complete.{% endif %}</p>{% if sync_result.remaining %}<form method="post" action="/plus/movies/sync" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Reading Plex history…">Continue import</button></form>{% endif %}</section>{% endif %}
 {% if cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
 {% if movies_error %}<section class="utility-panel" role="status"><h2>Movie results are unavailable</h2><p>{{ movies_error }}</p><a class="button button-secondary" href="/plus/settings/connections">Review connections</a></section>{% endif %}

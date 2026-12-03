@@ -849,3 +849,50 @@ def sonarr_client_for_user(db, user_id: int):
         return SonarrClient(normalize_connection_url(url), key)
     except ConnectionInputError:
         return None
+
+
+def local_transfer_targets(db, user_id: int) -> dict[str, dict[str, str]]:
+    """Return normalized local download targets (no raw secrets leave the process)."""
+    if not private_connections_enabled():
+        return {}
+    targets: dict[str, dict[str, str]] = {}
+
+    qb_url, qb_key = _values(db, user_id, _spec("qbittorrent"))
+    if not qb_url or not qb_key:
+        qb_url = os.getenv("OMAKASE_QBITTORRENT_URL", "").strip()
+        qb_user = os.getenv("OMAKASE_QBITTORRENT_USERNAME", "").strip()
+        qb_pass = os.getenv("OMAKASE_QBITTORRENT_PASSWORD", "").strip()
+    else:
+        qb_user, sep, qb_pass = qb_key.partition(":")
+        if not sep or not qb_user:
+            qb_user, qb_pass = "admin", qb_key
+    if qb_url and qb_user and qb_pass:
+        try:
+            targets["qbittorrent"] = {
+                "url": normalize_connection_url(qb_url),
+                "username": qb_user,
+                "password": qb_pass,
+                "category": os.getenv("OMAKASE_QBITTORRENT_CATEGORY", "omakase"),
+            }
+        except ConnectionInputError:
+            pass
+
+    for name in ("radarr", "sonarr"):
+        url, key = _values(db, user_id, _spec(name))
+        if not url or not key:
+            continue
+        try:
+            targets[name] = {
+                "url": normalize_connection_url(url),
+                "api_key": key,
+            }
+        except ConnectionInputError:
+            pass
+    return targets
+
+
+def storage_pipeline_cards(db, user_id: int) -> list[dict]:
+    """Return ordered local-pipeline connection cards with health states."""
+    by_id = {card["id"]: card for card in connection_cards(db, user_id)}
+    order = ("qbittorrent", "radarr", "sonarr", "prowlarr", "seerr")
+    return [by_id[item_id] for item_id in order if item_id in by_id]

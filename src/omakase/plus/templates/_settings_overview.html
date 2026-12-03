@@ -4,6 +4,45 @@
   <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="18" height="18"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
 </a>
 {%- endmacro %}
+{% if storage_summary is defined %}
+{% set disk = storage_summary.disk | default(none) %}
+{% set counts = storage_summary.counts | default({}) %}
+<section class="editorial-panel settings-section storage-hero" aria-labelledby="overview-storage-heading">
+  <div class="storage-hero-top">
+    <div>
+      <span class="section-index">Current setup</span>
+      <h2 id="overview-storage-heading">{{ storage_summary.active_label }}</h2>
+      <p class="storage-hero-subtitle">
+        {% if disk %}{{ disk.used_label }} used · {{ disk.free_label }} free of {{ disk.total_label }} · {{ counts.total_files | default(0) }} local files{% elif storage_summary.mounted %}{{ counts.total_files | default(0) }} local files indexed{% else %}Manage playback source, local NAS storage, and connected services.{% endif %}
+      </p>
+    </div>
+    <span class="status-chip {{ 'status-good' if storage_summary.is_local or storage_summary.mounted else 'status-neutral' }}">
+      {{ 'Local NAS active' if storage_summary.is_local else storage_summary.active_label }}
+    </span>
+  </div>
+  {% if disk %}
+  <div class="storage-capacity-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ disk.percent | round(0) | int }}" aria-label="NAS storage utilization">
+    <span class="storage-capacity-fill" style="width: {{ [disk.percent, 100] | min }}%"></span>
+  </div>
+  {% endif %}
+  {% if storage_summary.services %}
+  <div class="storage-pipeline-strip">
+    {% for svc in storage_summary.services %}
+    <a class="pipeline-service-pill pipeline-state-{{ svc.health.state }}" href="/plus/settings/connections#connection-{{ svc.id }}">
+      <img src="/plus/static/services/{{ svc.id }}.png" alt="" width="20" height="20" onerror="this.style.display='none'">
+      <span>{{ svc.name }}</span>
+      <small>{{ svc.label }}</small>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="storage-hero-actions">
+    <a class="button button-secondary" href="/plus/settings/storage">Storage &amp; downloads</a>
+    <a class="button button-secondary" href="/plus/settings/connections">Connections</a>
+    <a class="button button-secondary" href="/plus/receipts">Package Receipts</a>
+  </div>
+</section>
+{% endif %}
 <section class="settings-section settings-directory" aria-labelledby="viewing-settings-heading">
   <h2 id="viewing-settings-heading">Watching</h2>
   {{ entry('Watch history', 'Sync anime progress and choose what happens when you finish a series.', '/plus/settings/tracking') }}
@@ -12,9 +51,10 @@
   {{ entry('Video quality & downloads', 'Set your preferred picture quality and fallback options.', '/plus/settings/downloads') }}
 </section>
 <section class="settings-section settings-directory" aria-labelledby="account-settings-heading">
-  <h2 id="account-settings-heading">Account & services</h2>
+  <h2 id="account-settings-heading">Account &amp; services</h2>
   {{ entry('Your profile', 'Update the name and picture you see in Omakase.', '/plus/settings/profile') }}
   {{ entry('Security', 'Change your password and review signed-in sessions.', '/plus/settings/security') }}
-  {{ entry('Connections', 'Manage Plex, AniList and other services you use.', '/plus/settings/connections') }}
+  {{ entry('Storage & downloads', 'Inspect NAS disk usage, local folders, and Package Receipts.', '/plus/settings/storage') }}
+  {{ entry('Connections', 'Manage qBittorrent, Radarr, Sonarr, Prowlarr, Seerr, and optional cloud services.', '/plus/settings/connections') }}
   {% if native_tv_library_enabled %}{{ entry('Devices', 'Link an Apple TV and manage device access to your library.', '/plus/settings/devices') }}{% endif %}
 </section>

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from collections.abc import Iterable
@@ -661,3 +662,67 @@ def collect_db_torrent_sources(db, user_id: int, *, domain: str, canonical_id: s
                 }
             )
     return sources
+
+
+def format_bytes(size_bytes: int | float) -> str:
+    """Format a byte count using compact binary-friendly units."""
+    value = max(0.0, float(size_bytes))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024.0 or unit == "TB":
+            if unit == "B":
+                return f"{int(value)} B"
+            return f"{value:.2f} {unit}" if unit == "TB" else f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{value:.2f} TB"
+
+
+def library_storage_summary() -> dict[str, object]:
+    """Return local library path, disk usage stats, and indexed file counts."""
+    root = library_root()
+    if root is None:
+        return {
+            "mounted": False,
+            "library_path": os.getenv("OMAKASE_LIBRARY_ROOT", "").strip() or None,
+            "import_path": os.getenv("OMAKASE_IMPORT_ROOT", "").strip() or None,
+            "disk": None,
+            "counts": {"anime": 0, "anime_movies": 0, "movies": 0, "tv": 0, "total_files": 0},
+        }
+    disk: dict[str, object] | None = None
+    try:
+        usage = shutil.disk_usage(root)
+        percent = round((usage.used / usage.total) * 100, 1) if usage.total > 0 else 0.0
+        disk = {
+            "total_bytes": usage.total,
+            "used_bytes": usage.used,
+            "free_bytes": usage.free,
+            "total_label": format_bytes(usage.total),
+            "used_label": format_bytes(usage.used),
+            "free_label": format_bytes(usage.free),
+            "percent": percent,
+        }
+    except OSError:
+        disk = None
+
+    counts = {"anime": 0, "anime_movies": 0, "movies": 0, "tv": 0, "total_files": 0}
+    try:
+        for entry in _scan_library():
+            counts["total_files"] += 1
+            if entry.category == "anime":
+                counts["anime"] += 1
+            elif entry.category == "anime-movies":
+                counts["anime_movies"] += 1
+            elif entry.category == "movies":
+                counts["movies"] += 1
+            elif entry.category == "tv":
+                counts["tv"] += 1
+    except OSError:
+        pass
+    return {
+        "mounted": True,
+        "library_path": str(root),
+        "import_path": str(import_root())
+        if import_root()
+        else (os.getenv("OMAKASE_IMPORT_ROOT", "").strip() or None),
+        "disk": disk,
+        "counts": counts,
+    }

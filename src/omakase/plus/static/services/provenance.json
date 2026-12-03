@@ -61,6 +61,36 @@
         256,
         256
       ]
+    },
+    {
+      "asset": "qbittorrent.png",
+      "source": "https://raw.githubusercontent.com/qbittorrent/qBittorrent/master/dist/unix/menuicons/128x128/apps/qbittorrent.png",
+      "bytes": 7466,
+      "sha256": "0526d31b635e7b1f4748bb0e6a660b30b4d885a50e8c3f60ea9e5caf5b2c50b8",
+      "size": [
+        128,
+        128
+      ]
+    },
+    {
+      "asset": "radarr.png",
+      "source": "https://raw.githubusercontent.com/Radarr/Radarr/develop/Logo/128.png",
+      "bytes": 2410,
+      "sha256": "5495a3685876055b7a96fd70acc947e2d10b1a2317c4c74cae935772e178d704",
+      "size": [
+        128,
+        128
+      ]
+    },
+    {
+      "asset": "sonarr.png",
+      "source": "https://raw.githubusercontent.com/Sonarr/Sonarr/develop/Logo/128.png",
+      "bytes": 3017,
+      "sha256": "c07bb4d749676a80a5f26022e55097431193cb2a8622e00e151d5826026097cb",
+      "size": [
+        128,
+        128
+      ]
     }
   ]
 }
