@@ -10,6 +10,8 @@
 @media(prefers-reduced-motion:reduce){.tv-page *{scroll-behavior:auto;transition:none;animation:none}}
 .tv-library-tools {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 .tv-library-tools > summary {
   white-space: nowrap;
@@ -18,11 +20,12 @@
 .tv-library-tools > summary::-webkit-details-marker { display: none; }
 .tv-library-tools[open] > summary svg { rotate: 180deg; }
 .tv-library-panel {
-  position: relative;
+  position: absolute;
+  inset-block-start: calc(100% + .5rem);
+  inset-inline-end: 0;
   z-index: 20;
-  width: min(100%, 43rem);
-  margin-block-start: .75rem;
-  margin-inline-start: auto;
+  width: min(calc(100vw - 2rem), 43rem);
+  max-width: calc(100vw - 2rem);
   padding: clamp(.8rem, 2vw, 1.25rem);
   border: 1px solid var(--om-line);
   border-radius: var(--om-radius);
@@ -72,5 +75,7 @@
 .tv-library-count { color: var(--om-accent); font-size: var(--om-text-sm); font-weight: 600; }
 .tv-library-row-meta { margin-block-start: .2rem; color: var(--om-muted); font-size: var(--om-text-sm); }
 @media (max-width: 600px) {
+  .tv-library-tools { position: static; }
   .tv-library-tools > summary.button { padding-inline: .7rem; }
+  .tv-library-panel { inset-inline: 0; inset-block-start: calc(100% + .25rem); width: 100%; max-width: 100%; box-sizing: border-box; }
 }

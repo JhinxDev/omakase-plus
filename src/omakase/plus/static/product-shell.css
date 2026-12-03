@@ -1140,10 +1140,13 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 
 /* ------------------------------------------- unified collection chrome --- */
 body.product-body .product-masthead.collection-masthead {
+  position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem 1.5rem;
+  gap: .75rem 1.25rem;
+  min-inline-size: 0;
   margin-block: 0 1rem;
   padding-block: 1.5rem 1.15rem;
   padding-inline: 0;
@@ -1170,9 +1173,10 @@ body.product-body .product-masthead.collection-masthead .masthead-actions {
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: .65rem;
+  gap: .5rem .65rem;
   margin-inline-start: auto;
-  flex-shrink: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 body.product-body .product-masthead .masthead-actions .button-primary {
   background: var(--om-accent);
@@ -1196,9 +1200,16 @@ body.product-body .collection-card-availability[data-status-tone="blocked"] {
 @media (max-width: 600px) {
   body.product-body .product-masthead.collection-masthead {
     padding-block: 1rem .8rem;
-    gap: .65rem 1rem;
+    gap: .65rem .85rem;
   }
   body.product-body .product-masthead.collection-masthead h1 {
     font-size: 1.5rem;
+  }
+  body.product-body .product-masthead.collection-masthead .masthead-actions {
+    margin-inline-start: 0;
+    justify-content: flex-start;
+  }
+  body.product-body .product-masthead .masthead-actions .button-primary {
+    padding-inline: .9rem;
   }
 }
