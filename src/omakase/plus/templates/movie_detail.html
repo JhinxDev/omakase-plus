@@ -11,7 +11,7 @@
 {% set history = card.history or {} %}
 {% set status_known = history.status_source and history.status_source != 'none' %}
 {% set display = card.display %}
-{% set in_library = card.cloud_match if cloud_playback else card.plex_present or card.state == 'ready' %}
+{% set in_library = card.cloud_match if cloud_playback else (card.local_match if local_playback else card.plex_present or card.state == 'ready') %}
 {% set can_play = watch_in_app and in_library %}
 {% macro playback_check(button_class) -%}
   <form method="post" action="/plus/movies/{{ card.imdb_id }}/verify" data-busy-form data-single-flight>
@@ -45,7 +45,7 @@
 {% elif slot == 'actions' %}
     <div class="movie-detail-actions series-hero-actions" data-request-play-slot>
       {% if can_play %}<a class="button button-primary" href="/plus/watch/title/movie/{{ card.imdb_id }}?play=1">Play movie</a>{{ apple_tv_link("/plus/watch/title/movie/" ~ card.imdb_id ~ "?play=1", native_tv_test_enabled, csrf_token) }}{% endif %}
-      {% if not cloud_playback and card.plex_url and card.state == 'ready' and not can_play %}
+      {% if not direct_playback and card.plex_url and card.state == 'ready' and not can_play %}
       <a class="button button-primary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>
       {% elif not in_library and not title_request and card.tmdb_id and card.requestable is not sameas false and not card.requested %}
       <form method="post" action="/plus/movies/request" data-busy-form data-single-flight>
@@ -54,9 +54,10 @@
         <input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
         <button class="button button-primary" type="submit" data-busy-label="Requesting…">Request movie</button>
       </form>
-      {% elif not cloud_playback and in_library and not can_play %}
+      {% elif not direct_playback and in_library and not can_play %}
       {{ playback_check('button button-primary') }}
       {% endif %}
+      {% if in_library %}<a class="button button-secondary" href="/plus/movies/{{ card.imdb_id }}/remove">Delete copy</a>{% endif %}
       {% if card.trailer %}
       <button type="button" class="button button-secondary" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">Watch trailer</button>
       {% endif %}
@@ -71,10 +72,10 @@
     <div class="movie-detail-body">
       <section class="movie-availability" aria-labelledby="movie-availability-heading"{% if title_request and title_request.can_check and not in_library %} data-request-refresh="/plus/movies/{{ card.imdb_id }}/request-status"{% endif %}>
         <h2 id="movie-availability-heading">Availability</h2>
-        <div class="movie-detail-status" data-status-tone="{{ display.status_tone }}"{% if cloud_playback %} data-movie-availability{% endif %}>
-          {% if cloud_playback %}
+        <div class="movie-detail-status" data-status-tone="{{ display.status_tone }}"{% if direct_playback %} data-movie-availability{% endif %}>
+          {% if direct_playback %}
           <strong class="status-pill" data-availability-label aria-live="polite">{{ display.status_label }}</strong>
-          <p data-availability-detail>{{ "Could not check the Real-Debrid library right now." if cloud_error else display.summary }}</p>
+          <p data-availability-detail>{{ "Could not check the Real-Debrid library right now." if (cloud_playback and cloud_error) else display.summary }}</p>
           {% else %}
           <strong class="status-pill" data-request-label aria-live="polite">{{ title_request.status_label if title_request and not in_library else display.status_label }}</strong>
           <p data-request-detail>{{ title_request.detail if title_request and not in_library else display.summary }}</p>
@@ -96,7 +97,7 @@
           {% endif %}
         </div>
         {% endif %}
-        {% if not cloud_playback %}
+        {% if not direct_playback %}
         <details class="movie-verification-details">
           <summary>Check details</summary>
           <p>{{ card.detail }}</p>
@@ -132,7 +133,7 @@
           <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ review_comment | default('') }}</textarea></label>
           <button class="button button-secondary" type="submit" data-busy-label="Saving…">Save</button>
         </form>
-        {% if not cloud_playback and history.status == 'completed' and status_known %}
+        {% if not direct_playback and history.status == 'completed' and status_known %}
         <section class="movie-after-watch" id="movie-after-watch" aria-labelledby="movie-after-watch-heading" tabindex="-1">
           <h3 id="movie-after-watch-heading">{{ 'Library copy' if cleanup_enabled else 'Plex after watching' }}</h3>
           {% if notice == 'saved' %}<p role="status">Your viewing changes were saved.</p>{% endif %}
@@ -167,14 +168,14 @@
           <div class="movie-plex-result" aria-live="polite" data-movie-plex-result></div>
           {% endif %}
         </section>
-        {% elif cloud_playback and history.status == 'completed' and status_known and in_library %}
+        {% elif direct_playback and history.status == 'completed' and status_known and in_library %}
         <section class="movie-after-watch" id="movie-after-watch" aria-labelledby="movie-after-watch-heading" tabindex="-1">
           <h3 id="movie-after-watch-heading">Library copy</h3>
-          <p>Your watch history and rating stay saved when you remove a copy from Real-Debrid.</p>
+          <p>Your watch history and rating stay saved when you remove a copy.</p>
           <form method="post" action="/plus/movies/completed/cleanup/preview" data-busy-form>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="item_id" value="{{ card.imdb_id }}">
-            <button class="button button-secondary" type="submit" data-busy-label="Checking copy…">Review copy removal</button>
+            {% if cloud_playback %}<button class="button button-secondary" type="submit" data-busy-label="Checking copy…">Review copy removal</button>{% endif %}
             <a class="button button-secondary" href="/plus/movies/{{ card.imdb_id }}/remove">Rate &amp; delete copy</a>
           </form>
         </section>

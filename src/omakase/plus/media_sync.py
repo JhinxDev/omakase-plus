@@ -2690,10 +2690,19 @@ async def run_media_sync(
     if provider_factory is None:
 
         def default_provider_factory(user_id: int):
+            from omakase.plus import connections
             from omakase.plus.providers.realdebrid import RealDebridProvider
 
+            mode = os.getenv("OMAKASE_ACQUISITION_MODE", "").strip().lower()
+            if mode == "qbittorrent":
+                qbit = connections.qbittorrent_provider_for_user(db, user_id)
+                if qbit is not None:
+                    return qbit
             rd_key = read_secret(db, user_id, "realdebrid_api_key")
             if not rd_key:
+                qbit = connections.qbittorrent_provider_for_user(db, user_id)
+                if qbit is not None:
+                    return qbit
                 raise RuntimeError("Real-Debrid API key is not configured")
             return RealDebridProvider(rd_key, **cooldown_hooks(db, user_id))
 

@@ -11,7 +11,7 @@
     <div class="tv-catalog-heading"><h1>Your TV shows</h1></div>
     <div class="masthead-actions">
       <a class="button button-secondary" href="/plus/discover?kind=tv">Explore TV shows</a>
-    {% if not cloud_playback %}<details class="tv-library-tools" id="tv-library-tools">
+    {% if not direct_playback %}<details class="tv-library-tools" id="tv-library-tools">
       <summary class="button button-secondary">Library tools <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
       <div class="tv-library-panel">
         <div class="tv-library-sync">
@@ -60,12 +60,12 @@
   {% if slot == 'fields' %}<input type="hidden" name="view" value="{{ view | default('all') }}">{% endif %}
 {% endcall %}
 {% if notice in ['saved','updated','synced','cleaned'] %}<p class="product-notice" role="status">{% if notice == 'saved' %}Your watch history and rating were saved.{% elif notice == 'cleaned' %}Selected TV show copies were removed from Real-Debrid. Your watch history and ratings stay saved.{% elif notice == 'synced' %}Library sync finished. Review your collection below.{% else %}Check finished. Review the current result below.{% endif %}</p>{% endif %}
-{% if sync_result and not cloud_playback %}<section class="product-notice tv-sync-result" role="status"><p>Imported {{ sync_result.imported | default(0) }} shows. {{ sync_result.skipped | default(0) }} skipped.{% if sync_result.remaining %} More shows remain to check.{% else %} This sync pass is complete.{% endif %}</p>{% if sync_result.remaining %}<form method="post" action="/plus/tv/sync" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="offset" value="{{ sync_result.next_offset | default(0) }}"><button class="button button-secondary" data-busy-label="Reading Plex…" type="submit">Continue Plex sync</button></form>{% endif %}</section>{% endif %}
+{% if sync_result and not direct_playback %}<section class="product-notice tv-sync-result" role="status"><p>Imported {{ sync_result.imported | default(0) }} shows. {{ sync_result.skipped | default(0) }} skipped.{% if sync_result.remaining %} More shows remain to check.{% else %} This sync pass is complete.{% endif %}</p>{% if sync_result.remaining %}<form method="post" action="/plus/tv/sync" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="offset" value="{{ sync_result.next_offset | default(0) }}"><button class="button button-secondary" data-busy-label="Reading Plex…" type="submit">Continue Plex sync</button></form>{% endif %}</section>{% endif %}
 {% if cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
 {% if tv_error %}<section class="utility-panel tv-connection" role="status"><h2>TV shows need a connection check</h2><p>{{ tv_error }}</p><a class="button button-secondary" href="/plus/settings/connections">Review connections</a></section>{% endif %}
 {% if cards %}
 {% set removable_shows = namespace(count=0) %}
-{% for c in cards %}{% if (cloud_playback and c.tmdb_id in cloud_ids) or (not cloud_playback and c.in_plex_episodes) %}{% set removable_shows.count = removable_shows.count + 1 %}{% endif %}{% endfor %}
+{% for c in cards %}{% if (cloud_playback and c.tmdb_id in cloud_ids) or (local_playback and c.tmdb_id in local_ids) or (not direct_playback and c.in_plex_episodes) %}{% set removable_shows.count = removable_shows.count + 1 %}{% endif %}{% endfor %}
 {% if view == 'completed' and removable_shows.count %}
 <form class="completed-cleanup-selection" method="post" action="/plus/tv/completed/cleanup/preview">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -81,6 +81,7 @@
 <div class="tv-grid catalog-poster-grid">
 {% for card in cards %}
 <article class="tv-card catalog-card">
+<a class="card-quick-delete" href="/plus/tv/{{ card.tmdb_id }}/remove" aria-label="Delete {{ card.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>
 <a class="tv-card-link" href="/plus/tv/{{ card.tmdb_id }}" aria-label="View {{ card.title }}{% if card.year %}, {{ card.year }}{% endif %}">
 <div class="tv-poster">{% if card.poster_url %}<img src="/plus/tv/{{ card.tmdb_id }}/artwork?variant=poster" alt="" width="300" height="450" loading="lazy" data-poster>{% else %}<span class="tv-art-fallback" aria-hidden="true">TV</span>{% endif %}</div>
 <div class="tv-card-copy">{{ catalog_card_copy(card.title, card.year, heading_level=3) }}</div>
@@ -90,7 +91,8 @@
   {% if status_known or card.watched_episodes or card.rating %}
   <p class="collection-card-progress">{% if status_known %}{{ card.watch_status_label | default(card.status | replace('_',' ') | title) }}{% endif %}{% if card.watched_episodes %}{% if status_known %} · {% endif %}{{ card.watched_episodes }} {{ "episode" if card.watched_episodes == 1 else "episodes" }} watched{% endif %}{% if card.rating %}{% if status_known or card.watched_episodes %} · {% endif %}Your rating {{ card.rating }}/10{% endif %}</p>
   {% endif %}
-  {% set available = card.tmdb_id in cloud_ids if cloud_playback else card.in_plex_episodes %}<span class="collection-card-availability" data-status-tone="{{ 'ready' if available else 'neutral' }}">{{ ('In Real-Debrid' if cloud_playback else 'Available') if available else 'Availability unconfirmed' }}</span>
+  {% set available = (card.tmdb_id in cloud_ids) if cloud_playback else ((card.tmdb_id in local_ids) if local_playback else card.in_plex_episodes) %}
+  <span class="collection-card-availability" data-status-tone="{{ 'ready' if available else 'neutral' }}">{{ ('In Real-Debrid' if cloud_playback else ('On local storage' if local_playback else 'Available')) if available else 'Availability unconfirmed' }}</span>
 </div>{{ catalog_progress(card.title, card.watched_percent, card.progress_scope | default('watched')) }}</div>
 {% if view == 'completed' and available %}
 <label class="cleanup-select-pill">

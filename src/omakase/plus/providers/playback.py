@@ -73,7 +73,11 @@ def plex_linked(db, user_id: int) -> bool:
 
 
 def local_linked(db, user_id: int) -> bool:
-    """A finished local import registers the household's storage backend."""
+    """A configured local library root or local import provider links local storage."""
+    from omakase.plus import local_library
+
+    if local_library.library_root() is not None:
+        return True
     row = db.execute(
         "SELECT 1 FROM media_providers "
         "WHERE user_id=? AND kind='local_import' AND enabled=1 LIMIT 1",
@@ -122,9 +126,9 @@ PROVIDERS: dict[str, Provider] = {
         route=LOCAL_ROUTE,
         capabilities=PlaybackCapabilities(
             catalog=True,
-            play=False,
-            subtitles=False,
-            seek=False,
+            play=True,
+            subtitles=True,
+            seek=True,
             direct_file=True,
             requires_token=False,
             requires_link=True,
@@ -164,6 +168,16 @@ class Selection:
     def cloud_route(self) -> bool:
         """Playback is served from the provider's own cloud file inventory."""
         return self.route == CLOUD_ROUTE
+
+    @property
+    def local_route(self) -> bool:
+        """Playback is served directly from local or NAS storage."""
+        return self.route == LOCAL_ROUTE
+
+    @property
+    def direct_playback_route(self) -> bool:
+        """Playback uses the unified Omakase HLS/range player without Plex."""
+        return self.route in {CLOUD_ROUTE, LOCAL_ROUTE}
 
     @property
     def publication_route(self) -> bool:

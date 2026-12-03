@@ -169,20 +169,29 @@ class MovieConnections:
     plex_token: str = field(default="", repr=False)
     plex_movies_section_id: int | None = None
     plex_machine_id: str = ""
+    seerr_enabled: bool = False
+
+    @property
+    def can_seerr(self) -> bool:
+        return self.enabled or self.seerr_enabled
 
     def __post_init__(self) -> None:
-        if type(self.enabled) is not bool:
+        if type(self.enabled) is not bool or type(self.seerr_enabled) is not bool:
             raise MovieError("invalid_input")
-        if not self.enabled:
-            return
-        for value in (self.riven_url, self.seerr_url, self.plex_url):
-            _base(value)
-        for value in (self.riven_api_key, self.seerr_api_key, self.plex_token):
-            _secret(value)
-        if self.plex_movies_section_id is not None:
-            _positive(self.plex_movies_section_id)
-        if self.plex_machine_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.plex_machine_id):
-            raise MovieError("invalid_input")
+        if self.enabled:
+            for value in (self.riven_url, self.seerr_url, self.plex_url):
+                _base(value)
+            for value in (self.riven_api_key, self.seerr_api_key, self.plex_token):
+                _secret(value)
+            if self.plex_movies_section_id is not None:
+                _positive(self.plex_movies_section_id)
+            if self.plex_machine_id and not re.fullmatch(
+                r"[A-Za-z0-9_-]{1,128}", self.plex_machine_id
+            ):
+                raise MovieError("invalid_input")
+        elif self.seerr_enabled:
+            _base(self.seerr_url)
+            _secret(self.seerr_api_key)
 
 
 def _text(value: Any, maximum: int, *, required: bool = False) -> str | None:
@@ -358,6 +367,11 @@ class MovieService:
 
     def _guard(self, user_id: int) -> None:
         if not self.connections.enabled:
+            raise MovieError("disabled")
+        store.require_user(self.db, user_id)
+
+    def _guard_seerr(self, user_id: int) -> None:
+        if not self.connections.can_seerr:
             raise MovieError("disabled")
         store.require_user(self.db, user_id)
 
@@ -585,7 +599,7 @@ class MovieService:
         )
 
     async def search(self, user_id: int, query: str) -> list[dict[str, Any]]:
-        self._guard(user_id)
+        self._guard_seerr(user_id)
         if (
             not isinstance(query, str)
             or not query.strip()
@@ -658,12 +672,19 @@ class MovieService:
 
     async def detail(self, user_id: int, imdb_id: str) -> dict[str, Any]:
         """Read exact cached/catalog metadata without acquiring or probing media."""
-        self._guard(user_id)
-        return self._card(user_id, await self._identity(user_id, _imdb(imdb_id)))
+        store.require_user(self.db, user_id)
+        imdb_id = _imdb(imdb_id)
+        known = store.get_movie(self.db, user_id, imdb_id)
+        if known and (known.get("identity_verified") or not self.connections.can_seerr):
+            return self._card(user_id, known)
+        self._guard_seerr(user_id)
+        return self._card(user_id, await self._identity(user_id, imdb_id))
 
     async def movie_trailer(self, user_id: int, tmdb_id: int) -> dict[str, str] | None:
         """Read cached or live Seerr YouTube trailer metadata without failing on outages."""
-        self._guard(user_id)
+        store.require_user(self.db, user_id)
+        if not self.connections.can_seerr:
+            return None
         if type(tmdb_id) is not int or tmdb_id <= 0 or not self.connections.seerr_url:
             return None
         from omakase.plus.movie_discovery import MovieDiscoveryService
@@ -1655,7 +1676,10 @@ class MovieService:
         self, user_id: int, *, view: str = "all", cloud_ids: set[str] | None = None
     ) -> list[dict[str, Any]]:
         """List at most 100 cards, with current metadata and no media byte reads."""
-        self._guard(user_id)
+        if cloud_ids is not None:
+            store.require_user(self.db, user_id)
+        else:
+            self._guard(user_id)
         if view not in {
             "all",
             "requests",

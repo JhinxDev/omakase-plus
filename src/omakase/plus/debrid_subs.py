@@ -308,6 +308,16 @@ class SubtitleCache:
         return self.jobs.get(key)
 
     async def _run(self, job, direct):
+        if isinstance(direct, str) and direct.startswith("local://v1/"):
+            from omakase.plus import local_library
+
+            resolved = local_library.resolve_local_uri(direct)
+            if resolved is None:
+                job.error = "resource_unavailable"
+                job.ready.set()
+                job.done.set()
+                return
+            direct = str(resolved)
         workdir = self.root / job.key
         try:
             workdir.mkdir(parents=True, exist_ok=True)

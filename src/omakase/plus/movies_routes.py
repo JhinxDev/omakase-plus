@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from omakase.plus import title_reviews
+from omakase.plus import local_library, title_reviews
 from omakase.plus.artwork_delivery import optimized_artwork
 from omakase.plus.connections import movie_connections
 from omakase.plus.debrid_catalog import movie_ids
@@ -60,6 +60,11 @@ def create_movies_router(
                 return await movie_ids(db, personal_scope(db, user.id), catalog_library), False
         except (DebridLibraryError, PlaybackSourceError, TimeoutError):
             return set(), True
+
+    def local_availability(db, user):
+        if not playback_providers.select(db, user.id).local_route:
+            return None
+        return local_library.local_movie_ids(db, user.id)
 
     def service(db, user):
         return (
@@ -112,6 +117,8 @@ def create_movies_router(
                 )
         svc = service(db, user)
         cloud_ids, cloud_error = await cloud_availability(db, user)
+        local_ids = local_availability(db, user) if cloud_ids is None else None
+        direct_ids = cloud_ids if cloud_ids is not None else local_ids
         cards, error = [], ""
         collection_view = view in {"all", "watching", "available"}
         try:
@@ -121,8 +128,8 @@ def create_movies_router(
                 source_view = "available" if collection_view else view
                 cards = (
                     await svc.list(user.id, view=source_view)
-                    if cloud_ids is None
-                    else await svc.list(user.id, view=source_view, cloud_ids=cloud_ids)
+                    if direct_ids is None
+                    else await svc.list(user.id, view=source_view, cloud_ids=direct_ids)
                 )
                 if q:
                     needle = q.strip().casefold()
@@ -139,7 +146,7 @@ def create_movies_router(
         history = MovieHistoryService(svc)
         try:
             progress = catalog_resume_progress(
-                db, personal_scope(db, user.id), "movie", cloud=cloud_ids is not None
+                db, personal_scope(db, user.id), "movie", cloud=direct_ids is not None
             )
         except PlaybackSourceError:
             progress = {}
@@ -162,13 +169,13 @@ def create_movies_router(
                 card
                 for card in cards
                 if (
-                    card["imdb_id"] not in cloud_ids
-                    if cloud_ids is not None
+                    card["imdb_id"] not in direct_ids
+                    if direct_ids is not None
                     else not card.get("plex_present")
                 )
                 and (card["history"] or {}).get("status") != "completed"
             ]
-        cards = [present_movie(card, cloud_ids=cloud_ids) for card in cards]
+        cards = [present_movie(card, cloud_ids=cloud_ids, local_ids=local_ids) for card in cards]
         if households_enabled() if callable(households_enabled) else households_enabled:
             from omakase.plus.household_media import personal_legacy_visible
             from omakase.plus.households import selected_scope
@@ -194,8 +201,10 @@ def create_movies_router(
                 "action_card": action_card,
                 "sync_result": sync_result,
                 "cloud_playback": cloud_ids is not None,
+                "local_playback": local_ids is not None,
+                "direct_playback": direct_ids is not None,
                 "cloud_error": cloud_error,
-                "history_sync": history.sync_status(user.id) if cloud_ids is None else None,
+                "history_sync": history.sync_status(user.id) if direct_ids is None else None,
             },
             headers={"Cache-Control": "private, no-store"},
         )
@@ -370,7 +379,9 @@ def create_movies_router(
             _imdb(imdb_id)
             svc = service(db, user)
             cloud_ids, cloud_error = await cloud_availability(db, user)
-            cards = await svc.list(user.id) if cloud_ids is None else []
+            local_ids = local_availability(db, user) if cloud_ids is None else None
+            direct_ids = cloud_ids if cloud_ids is not None else local_ids
+            cards = await svc.list(user.id) if direct_ids is None else []
             card = next((item for item in cards if item["imdb_id"] == imdb_id), None)
             if card is None:
                 card = await svc.detail(user.id, imdb_id)
@@ -381,7 +392,7 @@ def create_movies_router(
                 trailer = await svc.movie_trailer(user.id, int(card["tmdb_id"]))
                 if trailer:
                     card["trailer"] = trailer
-            card = present_movie(card, cloud_ids=cloud_ids)
+            card = present_movie(card, cloud_ids=cloud_ids, local_ids=local_ids)
             title_request = request_status(db, user.id, "movie", imdb_id, movie_card=card)
             removal = cleanup_status(db, user.id, imdb_id)
             if removal == "removed" and (
@@ -404,6 +415,8 @@ def create_movies_router(
                 "back_href": "/plus/discover?kind=movies" if back_from_discover else "/plus/movies",
                 "back_label": "For You" if back_from_discover else "Your movies",
                 "cloud_playback": cloud_ids is not None,
+                "local_playback": local_ids is not None,
+                "direct_playback": direct_ids is not None,
                 "cloud_error": cloud_error,
                 "title_request": title_request,
                 "notice": notice
@@ -810,6 +823,19 @@ def create_movies_router(
         db=Depends(get_db),
     ):
         require_csrf(request, csrf)
+        from omakase.plus import connections
+        from omakase.plus.radarr_sonarr import ArrError
+
+        if radarr := connections.radarr_client_for_user(db, user.id):
+            try:
+                await radarr.request_movie(imdb_id, tmdb_id=tmdb_id)
+                return RedirectResponse(
+                    f"/plus/movies/{imdb_id}?notice=request_saved", status_code=303
+                )
+            except ArrError as exc:
+                return await render(
+                    request, user, db, action_card={"title": "Radarr request", "detail": str(exc)}
+                )
         return await action(request, user, db, "request", imdb_id=imdb_id, tmdb_id=tmdb_id)
 
     @router.post("/movies/{imdb_id}/verify")
@@ -971,6 +997,7 @@ def create_movies_router(
         error: str = "",
         status_code: int = 200,
     ):
+        from omakase.plus import package_receipts
         from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, preview_movie_cleanup
         from omakase.plus.movie_cleanup import verify_movie_cleanup_copy
         from omakase.plus.movie_cleanup_confirmation import issue_movie_confirmation
@@ -979,7 +1006,9 @@ def create_movies_router(
         from omakase.plus.provider_limits import ProviderRateLimit
 
         history = MovieHistoryService(svc).get(user.id, imdb_id)
-        cloud_playback = playback_providers.select(db, user.id).cloud_route
+        selection = playback_providers.select(db, user.id)
+        cloud_playback = selection.cloud_route
+        local_playback = selection.local_route
         files: list[dict] = []
         confirmation = ""
         blocked_reason = ""
@@ -987,7 +1016,11 @@ def create_movies_router(
         if cloud_playback:
             try:
                 preview = await preview_movie_cleanup(
-                    db, personal_scope(db, user.id), [imdb_id], cloud_playback=True
+                    db,
+                    personal_scope(db, user.id),
+                    [imdb_id],
+                    cloud_playback=True,
+                    require_completed=False,
                 )
                 if preview["eligible"]:
                     files = preview["eligible"][0]["files"]
@@ -996,6 +1029,19 @@ def create_movies_router(
                     blocked_reason = preview["blocked"][0]["reason"]
             except MediaCleanupBulkError as exc:
                 blocked_reason = str(exc)
+        elif local_playback:
+            local_files = local_library.local_movie_files(db, user.id, imdb_id)
+            files = [
+                {
+                    "filename": f.path.name,
+                    "bytes": f.size,
+                    "size_label": package_receipts._format_size(f.size),
+                }
+                for f in local_files
+            ]
+            can_delete = bool(files)
+            if not can_delete:
+                blocked_reason = "No matching local movie file was found to remove."
         elif movie_cleanup_enabled():
             try:
                 async with asyncio.timeout(10):
@@ -1039,11 +1085,13 @@ def create_movies_router(
                     "artwork_url": f"/plus/movies/{imdb_id}/artwork"
                     if movie.get("poster_url")
                     else None,
+                    "is_completed": bool(history and history.get("status") == "completed"),
                     "rating": history.get("rating") if history else None,
                     "comment": comment,
                     "files": files,
                     "can_delete": can_delete,
                     "cloud_playback": cloud_playback,
+                    "local_playback": local_playback,
                     "blocked_reason": blocked_reason,
                     "confirmation": confirmation,
                     "post_href": f"/plus/movies/{imdb_id}/remove",
@@ -1062,14 +1110,11 @@ def create_movies_router(
         user=Depends(require_user),
         db=Depends(get_db),
     ):
-        from omakase.plus.movie_history import MovieHistoryService
-
         guard_personal_removal(db, user)
         svc = service(db, user)
         movie = get_movie(db, user.id, imdb_id)
-        history = MovieHistoryService(svc).get(user.id, imdb_id) if movie else None
-        if not movie or not history or history["status"] != "completed":
-            raise HTTPException(404, "Watched movie not found")
+        if not movie:
+            raise HTTPException(404, "Movie not found")
         return await _render_movie_completion_review(request, user, db, svc, imdb_id, movie)
 
     @router.post("/movies/{imdb_id}/remove", response_class=HTMLResponse)
@@ -1084,6 +1129,7 @@ def create_movies_router(
         user=Depends(require_user),
         db=Depends(get_db),
     ):
+        from omakase.plus import connections, package_receipts
         from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, execute_cloud_cleanup
         from omakase.plus.movie_cleanup_confirmation import confirm_movie_cleanup
         from omakase.plus.movie_history import UNSET, MovieHistoryService
@@ -1094,9 +1140,9 @@ def create_movies_router(
         guard_personal_removal(db, user)
         svc = service(db, user)
         movie = get_movie(db, user.id, imdb_id)
-        history = MovieHistoryService(svc).get(user.id, imdb_id) if movie else None
-        if not movie or not history or history["status"] != "completed":
-            raise HTTPException(404, "Watched movie not found")
+        if not movie:
+            raise HTTPException(404, "Movie not found")
+        history = MovieHistoryService(svc).get(user.id, imdb_id)
         if decision not in {"keep", "delete"}:
             return await _render_movie_completion_review(
                 request,
@@ -1113,25 +1159,51 @@ def create_movies_router(
             review_kwargs = (
                 {"comment": title_reviews.clean_comment(comment)} if comment is not None else {}
             )
-            await MovieHistoryService(svc).save(
-                user.id,
-                imdb_id=imdb_id,
-                tmdb_id=movie["tmdb_id"],
-                status="completed",
-                rating=parsed_rating,
-                **review_kwargs,
-            )
+            existing_status = (history or {}).get("status")
+            if existing_status == "completed" or parsed_rating is not UNSET or review_kwargs:
+                await MovieHistoryService(svc).save(
+                    user.id,
+                    imdb_id=imdb_id,
+                    tmdb_id=movie["tmdb_id"],
+                    status=existing_status or "unwatched",
+                    rating=parsed_rating,
+                    **review_kwargs,
+                )
             if decision == "delete":
-                cloud_playback = playback_providers.select(db, user.id).cloud_route
-                if cloud_playback:
+                sel = playback_providers.select(db, user.id)
+                local_files = local_library.local_movie_files(db, user.id, imdb_id)
+                package_receipts.snapshot_before_delete(
+                    db,
+                    user_id=user.id,
+                    domain="movie",
+                    canonical_id=imdb_id,
+                    title=movie["title"],
+                    year=movie.get("year"),
+                    local_files=local_files,
+                )
+                if sel.cloud_route:
                     await execute_cloud_cleanup(
                         db,
                         personal_scope(db, user.id),
                         kind="movie",
                         raw_ids=[imdb_id],
                         now=_iso(svc._clock()),
+                        require_completed=False,
                     )
                     db.commit()
+                elif sel.local_route:
+                    if not local_files:
+                        raise MediaCleanupBulkError(
+                            "No matching local movie file was found to remove."
+                        )
+                    _, errors = local_library.delete_local_title_files(f.path for f in local_files)
+                    if errors:
+                        raise MediaCleanupBulkError("; ".join(errors))
+                    if radarr := connections.radarr_client_for_user(db, user.id):
+                        try:
+                            await radarr.delete_movie_by_imdb(imdb_id, delete_files=True)
+                        except Exception:
+                            pass
                 else:
                     confirm_movie_cleanup(svc, user.id, imdb_id, confirmation)
             dismiss_title_notifications(db, user_id=user.id, media_type="movie", item_id=imdb_id)

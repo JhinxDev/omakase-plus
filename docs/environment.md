@@ -55,6 +55,7 @@ plain BYOK/Lite deployment into the authenticated Plus product.
 | `OMAKASE_LIBRARY_MANIFEST_TOKEN` | empty | Bearer token for the curator manifest endpoints. |
 | `OMAKASE_LIBRARY_ROOT` | `/media/library` | Media library root used by onboarding and language checks. |
 | `OMAKASE_IMPORT_ROOT` | `/media/import` | Local import root used by onboarding and storage checks. |
+| `OMAKASE_RECEIPTS_ROOT` | empty | Directory for mirrored Package Receipt JSON snapshots saved on local acquisition and title removal. |
 
 ## Connections and acquisition
 

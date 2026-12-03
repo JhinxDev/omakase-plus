@@ -47,8 +47,19 @@
 {% set anime = card.anime %}
 {% set label = card.title ~ (', resume at saved position' if card.play_action == 'resume' else '') %}
 {% set episode = card.episode.next_episode if card.play_action == 'play-next' else card.episode.episode %}
+{% set remove_url = none %}
+{% if card.detail_url and card.detail_url.startswith('/plus/library/') %}
+  {% set remove_url = card.detail_url.split('?')[0] ~ '/remove' %}
+{% elif card.detail_url and card.detail_url.startswith('/plus/movies/') %}
+  {% set remove_url = card.detail_url.split('?')[0] ~ '/remove' %}
+{% elif card.detail_url and card.detail_url.startswith('/plus/tv/') %}
+  {% set remove_url = card.detail_url.split('?')[0] ~ '/remove' %}
+{% endif %}
 <article class="om-card" data-domain="{{ card.domain }}" data-card-id="{{ card.id }}">
   <div class="om-card-cover">
+    {% if remove_url %}
+    <a class="om-card-quick-delete" href="{{ remove_url }}" aria-label="Delete {{ card.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>
+    {% endif %}
     <span class="media-art-fallback om-card-art om-card-art--empty" data-fallback-title="{{ card.title }}" data-artwork-missing aria-hidden="true"><span>{{ card.title }}</span></span>
     <a class="om-card-link" href="{{ card.detail_url or card.play_url }}" aria-label="{{ card.title }} — More info">
       {% if card.artwork.landscape %}
@@ -93,6 +104,7 @@
       <div class="om-card-menu-panel">
         {% if card.play_url %}<a href="{{ card.play_url }}">{{ card.play_label }}</a>{% endif %}
         <a href="{{ card.detail_url }}">More info</a>
+        {% if remove_url %}<a href="{{ remove_url }}" class="om-card-menu-danger">Delete copy…</a>{% endif %}
         {% if anime and anime.playback_navigation_state %}<span class="om-card-menu-note">{{ anime.playback_navigation_state }}</span>{% endif %}
       </div>
     </details>

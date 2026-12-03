@@ -557,6 +557,51 @@ html[data-dim-artwork] :is(
 .om-card-cover:has(> .om-card-link:focus-visible)::after { box-shadow: inset 0 0 0 3px var(--om-accent-strong); }
 .om-card-cover:has(> .om-card-link:focus-visible) .om-card-play { opacity: 1; transform: none; }
 
+.om-card-quick-delete,
+.card-quick-delete {
+  position: absolute;
+  inset-inline-end: 10px;
+  inset-block-start: 10px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  background: rgba(8, 11, 18, .82);
+  border: 1px solid rgba(255, 255, 255, .22);
+  color: rgba(255, 255, 255, .92);
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity .16s ease, transform .16s ease, background-color .16s ease, border-color .16s ease;
+}
+.catalog-card,
+.library-card,
+.movie-card,
+.tv-card {
+  position: relative;
+}
+.om-card:hover .om-card-quick-delete,
+.om-card:focus-within .om-card-quick-delete,
+.om-card-quick-delete:focus-visible,
+.catalog-card:hover .card-quick-delete,
+.catalog-card:focus-within .card-quick-delete,
+.card-quick-delete:focus-visible {
+  opacity: 1;
+}
+.om-card-quick-delete:hover,
+.card-quick-delete:hover {
+  background: rgba(185, 28, 28, .92);
+  border-color: rgba(254, 202, 202, .7);
+  color: #fff;
+  transform: scale(1.06);
+}
+@media (hover: none) {
+  .om-card-quick-delete,
+  .card-quick-delete { opacity: .88; }
+}
+.om-card-menu-danger { color: #fca5a5 !important; }
+
 .om-card-progress {
   position: absolute;
   inset-inline: 10px;

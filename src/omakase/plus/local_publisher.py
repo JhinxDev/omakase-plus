@@ -1,0 +1,110 @@
+"""Publish completed local/qBittorrent anime downloads into the library via hardlinks."""
+
+from __future__ import annotations
+
+import errno
+import os
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+from omakase.plus import local_library, package_receipts
+from omakase.plus.storage import MEDIA_SUFFIXES
+
+_CLEAN_SEGMENT = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+
+
+def _safe_folder_name(title: str) -> str:
+    return _CLEAN_SEGMENT.sub(" ", title).strip(" .")[:120] or "Untitled"
+
+
+def _link_or_copy(src: Path, dest: Path, lib_root: Path) -> str:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    resolved_dest = dest.resolve(strict=False)
+    if not resolved_dest.is_relative_to(lib_root):
+        raise ValueError("Destination escapes library root.")
+    if resolved_dest.exists():
+        return "existing"
+    try:
+        os.link(src, resolved_dest)
+        return "hardlink"
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        shutil.copy2(src, resolved_dest)
+        return "copy"
+
+
+def publish_local_download(
+    db,
+    *,
+    user_id: int,
+    monitor_id: int,
+    source_paths: list[Path] | tuple[Path, ...],
+    torrent_sources: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    now: str | None = None,
+) -> dict[str, Any]:
+    """Hardlink downloaded anime files into ``OMAKASE_LIBRARY_ROOT`` and save Package Receipt."""
+    monitor = db.execute(
+        "SELECT id, anilist_id, title, season_number, format FROM media_monitors WHERE id=? AND user_id=?",
+        (monitor_id, user_id),
+    ).fetchone()
+    if monitor is None:
+        raise ValueError("Media monitor not found.")
+    lib_root = local_library.library_root()
+    if lib_root is None:
+        raise ValueError("OMAKASE_LIBRARY_ROOT is not configured.")
+    is_movie = str(monitor["format"] or "").upper() == "MOVIE"
+    category = "anime-movies" if is_movie else "anime"
+    title = str(monitor["title"])
+    season = int(monitor["season_number"] or 1)
+    folder = f"{_safe_folder_name(title)} {{anilist-{monitor['anilist_id']}}}"
+    target_dir = lib_root / category / folder
+    if not is_movie:
+        target_dir = target_dir / f"Season {season:02d}"
+
+    published = 0
+    receipt_files: list[dict[str, Any]] = []
+    for src in source_paths:
+        if (
+            src.is_symlink()
+            or not src.exists()
+            or not src.is_file()
+            or src.suffix.lower() not in MEDIA_SUFFIXES
+        ):
+            continue
+        dest = target_dir / src.name
+        outcome = _link_or_copy(src, dest, lib_root)
+        if outcome in {"hardlink", "copy"}:
+            published += 1
+        ep = 0 if is_movie else local_library.parse_anime_episode(src.name)
+        receipt_files.append(
+            {
+                "season_number": None if is_movie else season,
+                "episode_number": ep,
+                "relative_path": dest.resolve(strict=False).relative_to(lib_root).as_posix(),
+                "filename": dest.name,
+                "bytes": dest.stat().st_size,
+            }
+        )
+    if not receipt_files:
+        return {"published": 0, "receipt": None}
+
+    local_library.invalidate_cache()
+    receipt = package_receipts.record_package_receipt(
+        db,
+        user_id=user_id,
+        domain="anime_movie" if is_movie else "anime",
+        canonical_id=str(monitor["id"]),
+        monitor_id=int(monitor["id"]),
+        title=title,
+        season_number=0 if is_movie else season,
+        library_path=target_dir.as_posix(),
+        sources=torrent_sources,
+        files=receipt_files,
+        status="active",
+        source_provider=os.getenv("OMAKASE_ACQUISITION_MODE", "qbittorrent"),
+        now=now,
+    )
+    return {"published": published, "receipt": receipt}

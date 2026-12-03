@@ -138,7 +138,7 @@ def _stamp(value, now):
     return parsed.astimezone(timezone.utc)
 
 
-def present_movie(card, *, now=None, cloud_ids=None):
+def present_movie(card, *, now=None, cloud_ids=None, local_ids=None):
     """Add display vocabulary without changing history, records or connections."""
     now = now or datetime.now(timezone.utc)
     code = card.get("code", "verifying")
@@ -187,6 +187,21 @@ def present_movie(card, *, now=None, cloud_ids=None):
                 "Availability unconfirmed",
                 "neutral",
                 "Omakase has no confirmed matching copy in Real-Debrid.",
+            )
+    elif local_ids is not None:
+        local_match = card.get("imdb_id") in local_ids
+        card = {**card, "local_match": local_match}
+        if local_match:
+            label, tone, summary = (
+                "On local storage",
+                "ready",
+                "A matching copy was found on your local storage.",
+            )
+        elif code != "copy_removed":
+            label, tone, summary = (
+                "Availability unconfirmed",
+                "neutral",
+                "Omakase has no confirmed matching copy on local storage.",
             )
     history = card.get("history") or {}
     watch_label = (

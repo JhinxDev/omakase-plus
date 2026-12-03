@@ -115,6 +115,30 @@ _INTEGRATIONS = (
         "prowlarr_url",
         "prowlarr_api_key",
     ),
+    _Integration(
+        "qbittorrent",
+        "qBittorrent",
+        "QB",
+        "Download anime and torrents to local storage behind VPN.",
+        "qbittorrent_url",
+        "qbittorrent_credentials",
+    ),
+    _Integration(
+        "radarr",
+        "Radarr",
+        "RA",
+        "Search and manage movie downloads on local storage.",
+        "radarr_url",
+        "radarr_api_key",
+    ),
+    _Integration(
+        "sonarr",
+        "Sonarr",
+        "SN",
+        "Search and manage TV series downloads on local storage.",
+        "sonarr_url",
+        "sonarr_api_key",
+    ),
 )
 
 
@@ -595,6 +619,34 @@ async def _native_check(
                 indexers=indexers,
                 connected=True,
             )
+        elif spec.id == "qbittorrent":
+            username, sep, password = key.partition(":")
+            if not sep or not username:
+                username, password = "admin", key
+            qbit_headers = {
+                "Host": destination.host_header,
+                "Referer": url.rstrip("/") + "/",
+                "Origin": url.rstrip("/"),
+            }
+            login_resp = await client.post(
+                pinned + "/api/v2/auth/login",
+                data={"username": username, "password": password},
+                headers=qbit_headers,
+            )
+            if login_resp.status_code in {401, 403}:
+                raise _CheckError("authentication_failed", status=login_resp.status_code)
+            if not (
+                login_resp.status_code == 204
+                or (login_resp.status_code == 200 and login_resp.text.strip() == "Ok.")
+            ):
+                raise _CheckError("invalid_response", status=login_resp.status_code)
+            ver_resp = await client.get(pinned + "/api/v2/app/version", headers=qbit_headers)
+            if ver_resp.status_code != 200 or not ver_resp.text.strip():
+                raise _CheckError("invalid_response", status=ver_resp.status_code)
+        elif spec.id in {"radarr", "sonarr"}:
+            status = _json(await fetch("/api/v3/system/status"))
+            if not isinstance(status, dict) or not isinstance(status.get("version"), str):
+                raise _CheckError("invalid_response")
         else:
             path = {"realdebrid": "/user", "seerr": "/api/v1/auth/me", "riven": "/api/v1/items"}[
                 spec.id
@@ -694,7 +746,9 @@ async def test_connection(
 def movie_connections(db, user_id: int) -> MovieConnections:
     """Build the movie backend from this user's exact saved and tested pairs."""
     values = {}
-    passed = private_connections_enabled()
+    base_enabled = private_connections_enabled()
+    passed = base_enabled
+    seerr_ok = False
     for integration in ("riven", "seerr", "plex"):
         spec = _spec(integration)
         url, key = _values(db, user_id, spec)
@@ -706,7 +760,10 @@ def movie_connections(db, user_id: int) -> MovieConnections:
             return MovieConnections()
         values[integration + "_url"] = url
         values["plex_token" if integration == "plex" else integration + "_api_key"] = key
-        passed = passed and bool(url and key) and health["state"] == "connected"
+        healthy = bool(url and key) and health["state"] == "connected"
+        if integration == "seerr":
+            seerr_ok = base_enabled and healthy
+        passed = passed and healthy
     try:
         raw_section = _read(db, user_id, "plex_movies_section_id")
         section = int(raw_section) if re.fullmatch(r"[1-9][0-9]{0,8}", raw_section) else None
@@ -714,7 +771,81 @@ def movie_connections(db, user_id: int) -> MovieConnections:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", machine):
             machine = ""
         return MovieConnections(
-            enabled=bool(passed), plex_movies_section_id=section, plex_machine_id=machine, **values
+            enabled=bool(passed),
+            seerr_enabled=bool(seerr_ok),
+            plex_movies_section_id=section,
+            plex_machine_id=machine,
+            **values,
         )
     except MovieError:
         return MovieConnections()
+
+
+def qbittorrent_acquisition_preferred() -> bool:
+    """Return True when environment prefers local qBittorrent acquisition."""
+    return os.getenv("OMAKASE_ACQUISITION_MODE", "").strip().lower() == "qbittorrent"
+
+
+def qbittorrent_provider_for_user(
+    db, user_id: int, *, allow_delete: bool = False, delete_files: bool = False
+):
+    """Build a QBittorrentProvider from saved user connection or env fallback."""
+    from omakase.plus.providers.qbittorrent import QBittorrentProvider
+
+    if not private_connections_enabled():
+        return None
+    spec = _spec("qbittorrent")
+    url, key = _values(db, user_id, spec)
+    if not url or not key:
+        url = os.getenv("OMAKASE_QBITTORRENT_URL", "").strip()
+        user = os.getenv("OMAKASE_QBITTORRENT_USERNAME", "").strip()
+        password = os.getenv("OMAKASE_QBITTORRENT_PASSWORD", "").strip()
+        if not (url and user and password):
+            return None
+    else:
+        user, sep, password = key.partition(":")
+        if not sep or not user:
+            user, password = "admin", key
+    try:
+        url = normalize_connection_url(url)
+    except ConnectionInputError:
+        return None
+    return QBittorrentProvider(
+        url,
+        user,
+        password,
+        category=os.getenv("OMAKASE_QBITTORRENT_CATEGORY", "omakase"),
+        save_root=os.getenv("OMAKASE_QBITTORRENT_SAVE_ROOT", "/data/downloads/omakase"),
+        allow_delete=allow_delete,
+        delete_files=delete_files,
+    )
+
+
+def radarr_client_for_user(db, user_id: int):
+    """Build a RadarrClient when configured for this user."""
+    from omakase.plus.radarr_sonarr import RadarrClient
+
+    if not private_connections_enabled():
+        return None
+    url, key = _values(db, user_id, _spec("radarr"))
+    if not url or not key:
+        return None
+    try:
+        return RadarrClient(normalize_connection_url(url), key)
+    except ConnectionInputError:
+        return None
+
+
+def sonarr_client_for_user(db, user_id: int):
+    """Build a SonarrClient when configured for this user."""
+    from omakase.plus.radarr_sonarr import SonarrClient
+
+    if not private_connections_enabled():
+        return None
+    url, key = _values(db, user_id, _spec("sonarr"))
+    if not url or not key:
+        return None
+    try:
+        return SonarrClient(normalize_connection_url(url), key)
+    except ConnectionInputError:
+        return None

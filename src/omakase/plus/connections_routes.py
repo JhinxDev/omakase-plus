@@ -65,7 +65,16 @@ def create_connections_router(templates, context_factory=None) -> APIRouter:
                 integration: households.owner_connection_scopes(
                     db, owner_user_id=user.id, integration=integration
                 )
-                for integration in ("plex", "realdebrid", "prowlarr", "riven", "seerr")
+                for integration in (
+                    "plex",
+                    "realdebrid",
+                    "prowlarr",
+                    "riven",
+                    "seerr",
+                    "qbittorrent",
+                    "radarr",
+                    "sonarr",
+                )
             }
             if households.feature_enabled()
             else {}
@@ -80,7 +89,13 @@ def create_connections_router(templates, context_factory=None) -> APIRouter:
                 "connection_scopes": affected_scopes,
                 "connections_notice": _NOTICES.get(notice, ""),
                 "connections_error": error,
-                "movies_ready": connections.movie_connections(db, user.id).enabled,
+                "movies_ready": (
+                    connections.movie_connections(db, user.id).enabled
+                    or (
+                        playback_providers.select(db, user.id).direct_playback_route
+                        and connections.movie_connections(db, user.id).can_seerr
+                    )
+                ),
                 "playback_provider": playback_providers.saved_choice(db, user.id),
                 "playback_provider_options": playback_providers.provider_options(),
                 "playback_selection": playback_providers.select(db, user.id),

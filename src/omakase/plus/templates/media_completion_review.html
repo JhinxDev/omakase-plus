@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Review {{ review.kind_label }} · {{ review.title }} · Omakase{% endblock %}
-{% block eyebrow %}Completed {{ review.kind_label }}{% endblock %}
-{% block page_title %}Rate &amp; manage copy{% endblock %}
+{% block eyebrow %}{{ 'Completed ' ~ review.kind_label if review.is_completed | default(true) else 'Manage ' ~ review.kind_label }}{% endblock %}
+{% block page_title %}{{ 'Rate & manage copy' if review.is_completed | default(true) else 'Delete copy' }}{% endblock %}
 {% block page_intro %}<p class="page-intro">{{ review.title }}{% if review.year %} · {{ review.year }}{% endif %} · Nothing has been deleted yet.</p>{% endblock %}
 {% block page_actions %}
 <a class="button button-secondary" href="{{ review.back_href }}" autofocus>Back to {{ review.kind_label }}</a>
@@ -13,9 +13,9 @@
     <img class="removal-poster" src="{{ review.artwork_url }}" alt="" width="80" height="120" data-poster>
     {% endif %}
     <div>
-      <span class="section-index">{{ review.eyebrow }} · Completed</span>
+      <span class="section-index">{{ review.eyebrow }} · {{ 'Completed' if review.is_completed | default(true) else 'Library copy' }}</span>
       <h2 id="removal-heading">{{ review.title }}</h2>
-      <p>Your watch status, progress, and ratings stay saved even if you delete the file copy.</p>
+      <p>Your watch status, progress, and ratings stay saved. A Package Receipt is saved so you can re-download anytime.</p>
     </div>
   </header>
 
@@ -49,7 +49,7 @@
       <span class="completion-step-badge">Step 2 · Your choice</span>
       <h3 id="step-delete-heading">Delete media copy?</h3>
       {% if review.files %}
-      <p class="removal-lead">Matched Real-Debrid copy ready for removal when you click OK below:</p>
+      <p class="removal-lead">{{ 'Matched local storage files ready for removal when you click OK below:' if review.local_playback else 'Matched Real-Debrid copy ready for removal when you click OK below:' }}</p>
       <ul class="cleanup-file-list">
         {% for f in review.files %}
         <li><code>{{ f.filename }}</code>{% if f.size_label %} <small>({{ f.size_label }})</small>{% endif %}</li>

@@ -35,7 +35,7 @@ def _removal_context(
     monitor_id: int,
 ) -> tuple[sqlite3.Row, list[sqlite3.Row], bool]:
     monitor = db.execute(
-        """SELECT id, user_id, anilist_id, season_number, title
+        """SELECT id, user_id, anilist_id, season_number, title, format
            FROM media_monitors WHERE id = ? AND user_id = ?""",
         (monitor_id, user_id),
     ).fetchone()
@@ -60,8 +60,8 @@ def _removal_context(
         is not None
     )
     assets = db.execute(
-        """SELECT asset.id, asset.provider_asset_id, asset.ownership, asset.provenance,
-                  asset.shared_reference_count,
+        """SELECT asset.id, asset.provider_asset_id, asset.storage_locator, asset.ownership,
+                  asset.provenance, asset.shared_reference_count,
                   COALESCE(provider.kind, 'realdebrid') AS provider_kind
            FROM media_assets AS asset
            LEFT JOIN media_providers AS provider ON provider.id = asset.provider_id
@@ -95,8 +95,8 @@ def _household_removal_denied(db, monitor):
 
 def _provider_deletion_eligible(asset: sqlite3.Row) -> bool:
     return (
-        asset["provider_kind"] == "realdebrid"
-        and bool(asset["provider_asset_id"])
+        asset["provider_kind"] in {"realdebrid", "qbittorrent", "local_import"}
+        and bool(asset["provider_asset_id"] or asset["storage_locator"])
         and asset["ownership"] == "monitor_owned"
         and asset["provenance"] == "omakase_created"
         and int(asset["shared_reference_count"]) == 0
@@ -107,6 +107,14 @@ def _cloud_only_removal(db: sqlite3.Connection, user_id: int) -> bool:
     """Return True when playback uses Real-Debrid directly and Plex is not linked."""
     selection = playback_providers.select(db, user_id)
     return selection.cloud_route and not playback_providers.plex_linked(db, user_id)
+
+
+def _local_only_removal(db: sqlite3.Connection, user_id: int) -> bool:
+    """Return True when playback uses local storage directly without Plex."""
+    selection = playback_providers.select(db, user_id)
+    return bool(getattr(selection, "local_route", False)) and not playback_providers.plex_linked(
+        db, user_id
+    )
 
 
 def title_removal_preview(
@@ -123,6 +131,11 @@ def title_removal_preview(
     )
     household_guard = _household_removal_guard(db, monitor)
     eligible_count = sum(_provider_deletion_eligible(asset) for asset in assets)
+    local_count = 0
+    if _local_only_removal(db, user_id):
+        from omakase.plus import local_library
+
+        local_count = len(local_library.local_anime_episodes(db, user_id, monitor_id))
     existing = db.execute(
         """SELECT id, status, scope, detail FROM media_title_removals
            WHERE monitor_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1""",
@@ -152,12 +165,14 @@ def title_removal_preview(
         "title": str(monitor["title"]),
         "anilist_id": int(monitor["anilist_id"]),
         "season_number": monitor["season_number"],
-        "asset_count": len(assets),
+        "asset_count": max(len(assets), local_count),
+        "local_file_count": local_count,
         "eligible_provider_count": eligible_count,
-        "retained_asset_count": len(assets) - eligible_count,
+        "retained_asset_count": max(0, len(assets) - eligible_count),
         "shared_plex_title": shared,
         "household_blocked": household_guard["has_shared_references"] or household_guard["blocked"],
-        "cloud_only": _cloud_only_removal(db, user_id),
+        "local_only": _local_only_removal(db, user_id),
+        "cloud_only": _cloud_only_removal(db, user_id) or _local_only_removal(db, user_id),
         "progress": progress,
     }
 
@@ -385,12 +400,44 @@ def _request_title_removal_impl(
             raise TitleRemovalError("A removal with a different scope is already open")
         return {"id": int(existing["id"]), "status": existing["status"], "idempotent": True}
 
-    if not assets and scope != "plex_only":
+    local_only = _local_only_removal(db, user_id) and scope == "plex_and_provider"
+    local_eps = {}
+    if local_only:
+        from omakase.plus import local_library
+
+        local_eps = local_library.local_anime_episodes(db, user_id, monitor_id)
+    if not assets and not local_eps and scope != "plex_only":
         raise TitleRemovalError("This title has no media to remove")
 
+    # Always preserve a Package Receipt snapshot before unlinking or removing provider items.
+    from omakase.plus import local_library, package_receipts
+
+    domain = "anime_movie" if str(monitor["format"] or "").upper() == "MOVIE" else "anime"
+    package_receipts.snapshot_before_delete(
+        db,
+        user_id=user_id,
+        domain=domain,
+        canonical_id=str(monitor_id),
+        monitor_id=monitor_id,
+        title=title,
+        season_number=int(monitor["season_number"] or 0),
+        local_files=tuple(local_eps.values()),
+        now=requested_at,
+        commit=commit,
+    )
+    if local_eps:
+        local_library.delete_local_title_files(f.path for f in local_eps.values())
+
     try:
-        cloud_only = _cloud_only_removal(db, user_id) and scope == "plex_and_provider"
+        cloud_only = (
+            _cloud_only_removal(db, user_id) or local_only
+        ) and scope == "plex_and_provider"
         if cloud_only:
+            detail_msg = (
+                "Local files removed with Package Receipt saved"
+                if local_only
+                else "Real-Debrid media cleanup queued"
+            )
             cursor = db.execute(
                 """INSERT INTO media_title_removals
                    (user_id, monitor_id, anilist_id, season_number, title, requested_at,
@@ -404,7 +451,7 @@ def _request_title_removal_impl(
                     title,
                     requested_at,
                     requested_at,
-                    "Real-Debrid media cleanup queued",
+                    detail_msg,
                     scope,
                 ),
             )
@@ -686,7 +733,10 @@ async def process_provider_removals(
             except Exception:
                 provider = None
             for asset in pending:
-                if asset["provider_kind"] != "realdebrid" or not asset["provider_asset_id"]:
+                if (
+                    asset["provider_kind"] not in {"realdebrid", "qbittorrent", "local_import"}
+                    or not asset["provider_asset_id"]
+                ):
                     db.execute(
                         """UPDATE media_title_removal_assets
                            SET outcome = 'retained', detail = 'Provider deletion is unsupported'
@@ -698,7 +748,7 @@ async def process_provider_removals(
                     failed = True
                     db.execute(
                         """UPDATE media_title_removal_assets
-                           SET outcome = 'failed', detail = 'Real-Debrid connection unavailable'
+                           SET outcome = 'failed', detail = 'Download provider connection unavailable'
                            WHERE id = ?""",
                         (asset["id"],),
                     )
@@ -717,10 +767,16 @@ async def process_provider_removals(
                         )
                         failed = failed or outcome == "failed"
                         continue
-                    item = await provider.get_item(str(asset["provider_asset_id"]))
-                    deleted = item is None or await provider.delete_item(
-                        str(asset["provider_asset_id"])
-                    )
+                    if asset["provider_kind"] == "qbittorrent":
+                        item = await provider.get_item(str(asset["provider_asset_id"]))
+                        deleted = item is None or await provider.delete_item(
+                            str(asset["provider_asset_id"]), delete_files=True
+                        )
+                    else:
+                        item = await provider.get_item(str(asset["provider_asset_id"]))
+                        deleted = item is None or await provider.delete_item(
+                            str(asset["provider_asset_id"])
+                        )
                 except Exception:
                     deleted = False
                     item = object()

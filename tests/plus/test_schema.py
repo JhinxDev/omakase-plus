@@ -208,6 +208,9 @@ def test_all_tables_exist(_fresh_db):
         "discover_refresh_settings",
         "native_playback_holds",
         "completion_prompt_preferences",
+        "package_receipts",
+        "package_receipt_sources",
+        "package_receipt_files",
     }
     assert tables == expected, (
         f"Mismatch — missing: {expected - tables}, extra: {tables - expected}"

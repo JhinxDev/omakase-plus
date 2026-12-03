@@ -110,6 +110,10 @@ class TVService(MovieService):
         self._owner(user_id)
         self._guard(user_id)
 
+    def _seerr_online(self, user_id):
+        self._owner(user_id)
+        self._guard_seerr(user_id)
+
     def _raw(self, user_id, tmdb_id):
         self._owner(user_id)
         _positive(tmdb_id)
@@ -414,7 +418,7 @@ class TVService(MovieService):
         return (await self.collection_page(user_id, view=view, offset=offset))["cards"]
 
     async def search(self, user_id, query):
-        self._online(user_id)
+        self._seerr_online(user_id)
         if (
             not isinstance(query, str)
             or not 1 <= len(query.strip()) <= 200
@@ -460,14 +464,14 @@ class TVService(MovieService):
     async def detail(self, user_id, tmdb_id):
         existing = self._raw(user_id, tmdb_id)
         if not existing or existing.get("summary_only"):
-            self._online(user_id)
+            self._seerr_online(user_id)
             existing = await self._metadata_tv(tmdb_id)
             self._save(user_id, existing)
         return self.card(user_id, existing)
 
     async def refresh(self, user_id, tmdb_id):
         """Explicit catalog refresh keeps saved membership and personal state."""
-        self._online(user_id)
+        self._seerr_online(user_id)
         metadata = await self._metadata_tv(tmdb_id)
         for row in metadata["seasons"]:
             row["episodes_loaded"] = False
@@ -475,7 +479,7 @@ class TVService(MovieService):
         return self.card(user_id, self._raw(user_id, tmdb_id))
 
     async def season(self, user_id, tmdb_id, season_number):
-        self._online(user_id)
+        self._seerr_online(user_id)
         await self.detail(user_id, tmdb_id)
         metadata = self._raw(user_id, tmdb_id)
         number(season_number, 200, zero=True)

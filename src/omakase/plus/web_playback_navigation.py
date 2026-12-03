@@ -165,6 +165,7 @@ def attach_navigation(db, cards, *, user_id, library_scope=None):
 def _attach_navigation(db, cards, user_id, scope):
     from functools import lru_cache
 
+    from omakase.plus import local_library
     from omakase.plus.debrid_anime import anime_episodes
     from omakase.plus.debrid_library import account_token
 
@@ -182,6 +183,7 @@ def _attach_navigation(db, cards, user_id, scope):
         else playback_providers.shared_publication()
     )
     debrid_only = scope.kind == "personal" and selection.cloud_route
+    local_only = scope.kind == "personal" and selection.local_route
     debrid_connected = debrid_only and bool(account_token(db, user_id))
     catalog_only = selection.provider is not None and not selection.supports("play")
     for card in cards:
@@ -240,6 +242,10 @@ def _attach_navigation(db, cards, user_id, scope):
                     dict.fromkeys(anime_episodes(db, scope, monitor["id"]))
                     if debrid_connected
                     else {}
+                )
+            elif local_only:
+                candidates = dict.fromkeys(
+                    local_library.local_anime_episodes(db, user_id, monitor["id"])
                 )
             else:
                 candidates = _candidates(db, scope, monitor, publication)

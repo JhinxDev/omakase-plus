@@ -973,7 +973,7 @@ def create_player_router(
             raise HTTPException(404, "Title unavailable")
         if scope.kind == "personal":
             selection = playback_providers.select(db, user.id)
-            if selection.cloud_route:
+            if selection.direct_playback_route:
                 intent = "?play=1" if play else ""
                 return RedirectResponse(
                     f"/plus/cloud/title/anime/{monitor_id}/0/{episode_number}{intent}",
@@ -1008,7 +1008,7 @@ def create_player_router(
         except PlaybackSourceError:
             raise HTTPException(404, "Title unavailable in your library") from None
         selection = playback_providers.select(db, user.id)
-        if selection.cloud_route:
+        if selection.direct_playback_route:
             intent = "?play=1" if play else ""
             return RedirectResponse(
                 f"/plus/cloud/title/{domain}/{canonical}/{season}/{episode}{intent}",
@@ -1090,9 +1090,11 @@ def create_player_router(
             raise HTTPException(404, "Title unavailable")
         if scope.kind == "personal":
             selection = playback_providers.select(db, user.id)
-            if selection.cloud_route:
+            if selection.direct_playback_route:
                 raise HTTPException(
-                    409, "Reopen the title to play it from Real-Debrid", headers=HEADERS
+                    409,
+                    "Reopen the title to play it from your active playback source",
+                    headers=HEADERS,
                 )
             _require_publication_route(selection)
             monitor, scope = _monitor(db, user.id, body.monitor_id, scope.library_id, prepare=True)
@@ -1115,9 +1117,9 @@ def create_player_router(
             if scope.kind == "personal"
             else playback_providers.shared_publication()
         )
-        if monitor is None and selection.cloud_route:
+        if monitor is None and selection.direct_playback_route:
             raise HTTPException(
-                409, "Reopen the title to play it from Real-Debrid", headers=HEADERS
+                409, "Reopen the title to play it from your active playback source", headers=HEADERS
             )
         _require_publication_route(selection)
         for sid, item in list(handles.items()):

@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from omakase.plus import cloud_progress
+from omakase.plus import cloud_progress, local_library
 from omakase.plus import web_playback_store as store
 from omakase.plus.debrid_anime import anime_episodes, resolve_anime
 from omakase.plus.debrid_catalog import catalog_title, resolve_catalog
@@ -235,15 +235,17 @@ def create_debrid_router(
         resume = not isinstance(body, dict) or body.get("resume", True) is not False
         if not cloud_progress.valid_key(file_key):
             raise HTTPException(422, "Unknown cloud file", headers=HEADERS)
-        token = account_token(db, user.id)
-        if not token:
-            raise HTTPException(403, "Connect Real-Debrid to play cloud files", headers=HEADERS)
         scope = personal_scope(db, user.id)
+        selection = playback_providers.select(db, user.id)
         named = None
         if file_key.startswith("named:"):
             _, domain, canonical_key, season, episode = file_key.split(":")
             named = (domain, canonical_key, int(season), int(episode))
             verify_named_target(db, user, scope, *named)
+        use_local = bool(named and selection.local_route)
+        token = "" if use_local else account_token(db, user.id)
+        if not use_local and not token:
+            raise HTTPException(403, "Connect Real-Debrid to play cloud files", headers=HEADERS)
         binding = browser_binding(request, user)
         session_binding = hashlib.sha256(
             request.cookies.get("omakase_session", "").encode()
@@ -256,25 +258,60 @@ def create_debrid_router(
             and body.get("prefer_on_demand") is not False
             and isinstance(body.get("codecs"), list)
         )
+        local_direct_file = None
         try:
             async with asyncio.timeout(90):
-                source = (
-                    await resolve_named(db, scope, *named, need_transcode=not want_on_demand)
-                    if named
-                    else await library.source(token, file_key)
-                )
-                ttl = min(43200, max(1200, int(source.duration) + 600))
-                position = saved["position_seconds"] if saved else 0
-                direct = (
-                    await issue_browser_file(source, user.id, binding, ttl, body, position)
-                    if named
-                    and body.get("prefer_on_demand") is not False
-                    and 0 <= position < source.duration
-                    else None
-                )
-                if direct is None and not source.playlist:
-                    source = await library.resolve_playlists(token, source)
-                key, cookie = direct or await streams.issue(source, user.id, binding, ttl)
+                if use_local:
+                    resolved_local = local_library.resolve_local_title(db, scope, *named)
+                    if resolved_local is None:
+                        raise DebridLibraryError(
+                            "No matching file on local storage for this title.", 404
+                        )
+                    source, local_entry = resolved_local
+                    ttl = min(43200, max(1200, int(source.duration) + 600))
+                    position = saved["position_seconds"] if saved else 0
+                    direct = None
+                    if (
+                        local_entry.path.suffix.lower() == ".mkv"
+                        and want_on_demand
+                        and 0 <= position < source.duration
+                    ):
+                        direct = await issue_browser_file(
+                            source, user.id, binding, ttl, body, position
+                        )
+                    if direct is None:
+                        local_direct_file = local_entry.path
+                        captions = streams.subtitles.start(
+                            subtitle_cache_key(source), source.direct, source.duration
+                        )
+                        key, cookie = await streams.issue(
+                            source,
+                            user.id,
+                            binding,
+                            ttl,
+                            direct=local_entry.path,
+                            subtitle_key=captions.key if captions else "",
+                        )
+                    else:
+                        key, cookie = direct
+                else:
+                    source = (
+                        await resolve_named(db, scope, *named, need_transcode=not want_on_demand)
+                        if named
+                        else await library.source(token, file_key)
+                    )
+                    ttl = min(43200, max(1200, int(source.duration) + 600))
+                    position = saved["position_seconds"] if saved else 0
+                    direct = (
+                        await issue_browser_file(source, user.id, binding, ttl, body, position)
+                        if named
+                        and body.get("prefer_on_demand") is not False
+                        and 0 <= position < source.duration
+                        else None
+                    )
+                    if direct is None and not source.playlist:
+                        source = await library.resolve_playlists(token, source)
+                    key, cookie = direct or await streams.issue(source, user.id, binding, ttl)
         except DebridLibraryError as error:
             raise HTTPException(error.status, str(error), headers=HEADERS) from None
         except TimeoutError:
@@ -283,7 +320,7 @@ def create_debrid_router(
             ) from None
         finally:
             release()
-        if not secrets.compare_digest(token, account_token(db, user.id)):
+        if selection.cloud_route and not secrets.compare_digest(token, account_token(db, user.id)):
             streams.drop_pass(key)
             raise HTTPException(403, "Real-Debrid connection changed", headers=HEADERS)
         canonical = str(
@@ -308,15 +345,20 @@ def create_debrid_router(
                 "viewer_id": user.id,
                 "revision": scope.membership_revision,
             },
-            "policy": {"kind": "realdebrid-cloud", "revision": scope.policy_revision},
+            "policy": {
+                "kind": "local-storage" if selection.local_route else "realdebrid-cloud",
+                "revision": scope.policy_revision,
+            },
             "source": {
-                "kind": "debrid-cloud",
+                "kind": "local-storage" if selection.local_route else "debrid-cloud",
                 "identity": source.identity,
                 "media_version": source.media_version,
                 "file_key": file_key,
                 "title": source.title,
                 "media_pass": key,
-                "credential_generation": account_binding(token),
+                "credential_generation": (
+                    local_library.LOCAL_ACCOUNT if selection.local_route else account_binding(token)
+                ),
             },
         }
         try:
@@ -351,14 +393,29 @@ def create_debrid_router(
             }
             for track in getattr(plan.timeline if plan else None, "bitmap_subtitles", ())
         ]
-        # Use the unadorned media playlist. Captions are discovered separately
-        # so a slow or unsupported text stream cannot hold the first frame.
-        manifest = "index.m3u8" if direct or not subtitle_url else "stream.m3u8"
+        if local_direct_file is not None:
+            ext = local_direct_file.suffix.lower() or ".mp4"
+            media_types = {
+                ".mp4": "video/mp4",
+                ".m4v": "video/mp4",
+                ".mov": "video/quicktime",
+                ".webm": "video/webm",
+                ".mkv": "video/x-matroska",
+                ".ts": "video/mp2t",
+            }
+            media_url = f"/plus/cloud/media/{key}/direct{ext}"
+            media_type = media_types.get(ext, "video/mp4")
+            is_streaming = False
+        else:
+            manifest = "index.m3u8" if direct or not subtitle_url else "stream.m3u8"
+            media_url = f"/plus/cloud/media/{key}/{manifest}"
+            media_type = "application/vnd.apple.mpegurl"
+            is_streaming = True
         response = JSONResponse(
             state
             | {
-                "media_url": f"/plus/cloud/media/{key}/{manifest}",
-                "media_type": "application/vnd.apple.mpegurl",
+                "media_url": media_url,
+                "media_type": media_type,
                 "next_url": None,
                 "subtitles": [],
                 "fonts": [],
@@ -367,14 +424,18 @@ def create_debrid_router(
                 "resume_version_changed": False,
                 "preparation_required": False,
                 "prepare_url": None,
-                "streaming": True,
+                "streaming": is_streaming,
                 "subtitle_url": None,
                 "subtitle_track": None,
                 "cloud_subtitles_url": subtitle_url,
                 "bitmap_subtitles": bitmap_tracks,
                 "source": {
-                    "mode": "realdebrid-cloud",
-                    "delivery": "fragmented" if direct else "provider",
+                    "mode": "local-storage" if selection.local_route else "realdebrid-cloud",
+                    "delivery": (
+                        "direct"
+                        if local_direct_file is not None
+                        else ("fragmented" if direct else "provider")
+                    ),
                 },
             },
             status_code=201,
@@ -391,18 +452,24 @@ def create_debrid_router(
         )
         return response
 
-    def exact_title(db, scope, domain, key, season, episode):
+    def exact_title(db, scope, domain, key, season, episode, *, local_mode: bool = False):
         if (
             domain == "anime"
             and season == 0
             and re.fullmatch(r"[1-9][0-9]{0,17}", key)
             and 0 <= episode <= 5000
         ):
-            if episode in anime_episodes(db, scope, key):
-                return db.execute(
+            available_eps = (
+                set(local_library.local_anime_episodes(db, scope.viewer_id, int(key)))
+                if local_mode
+                else anime_episodes(db, scope, key)
+            )
+            if episode in available_eps:
+                row = db.execute(
                     "SELECT title FROM media_monitors WHERE user_id=? AND id=?",
                     (scope.viewer_id, key),
-                ).fetchone()[0]
+                ).fetchone()
+                return row[0] if row else None
         elif (
             domain == "movie" and re.fullmatch(r"tt[0-9]{7,10}", key) and season == episode == 0
         ) or (
@@ -418,9 +485,11 @@ def create_debrid_router(
 
     def verify_named_target(db, user, scope, domain, key, season, episode):
         selection = playback_providers.select(db, user.id)
-        if not selection.cloud_route:
+        if not selection.direct_playback_route:
             raise HTTPException(409, f"Your playback source is {selection.label}", headers=HEADERS)
-        title = exact_title(db, scope, domain, key, season, episode)
+        title = exact_title(
+            db, scope, domain, key, season, episode, local_mode=selection.local_route
+        )
         if title is None:
             raise HTTPException(404, "Title unavailable in your personal library", headers=HEADERS)
         return title
@@ -439,16 +508,19 @@ def create_debrid_router(
             raise DebridLibraryError("No matching Real-Debrid file for this title.", 404)
         return replace(candidate[0].cloud, title=candidate[1][:120])
 
-    def named_watch_context(db, scope, domain, key, season, episode):
+    def named_watch_context(db, scope, domain, key, season, episode, *, local_mode: bool = False):
         if domain == "anime":
             monitor = db.execute(
                 "SELECT * FROM media_monitors WHERE user_id=? AND id=?", (scope.viewer_id, key)
             ).fetchone()
+            candidates = (
+                set(local_library.local_anime_episodes(db, scope.viewer_id, int(key)))
+                if local_mode
+                else anime_episodes(db, scope, key)
+            )
             return {
                 "monitor_id": int(key),
-                **watch_context(
-                    db, monitor, scope, episode, candidates=anime_episodes(db, scope, key)
-                ),
+                **watch_context(db, monitor, scope, episode, candidates=candidates),
             }
         if domain == "movie":
             row = db.execute(
@@ -494,8 +566,8 @@ def create_debrid_router(
         user=Depends(require_user),
         db=Depends(get_db),
     ):
-        token = account_token(db, user.id)
-        if not token:
+        selection = playback_providers.select(db, user.id)
+        if selection.cloud_route and not account_token(db, user.id):
             return render(request, user, disconnected=True)
         scope = personal_scope(db, user.id)
         title = verify_named_target(db, user, scope, domain, key, season, episode)
@@ -519,7 +591,9 @@ def create_debrid_router(
             overview,
             episode_number=episode,
             player_native_watch_path=native_path,
-            **named_watch_context(db, scope, domain, key, season, episode),
+            **named_watch_context(
+                db, scope, domain, key, season, episode, local_mode=selection.local_route
+            ),
         )
 
     @router.api_route("/cloud/media/{key}/{asset}", methods=["GET", "HEAD"])
@@ -532,8 +606,12 @@ def create_debrid_router(
             if (
                 entry is None
                 or streams.for_client(key, browser_binding(request, user)) is not entry
-                or account_binding(account_token(db, user.id)) != entry.source.account
             ):
+                raise DebridLibraryError("Cloud playback expired", 404)
+            if entry.source.account == local_library.LOCAL_ACCOUNT:
+                if not playback_providers.select(db, user.id).local_route:
+                    raise DebridLibraryError("Local playback source is no longer active", 403)
+            elif account_binding(account_token(db, user.id)) != entry.source.account:
                 raise DebridLibraryError("Cloud playback expired", 404)
 
         try:

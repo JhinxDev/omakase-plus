@@ -238,7 +238,7 @@ def test_local_storage_is_a_first_class_choice(provider_db):
     assert selection.id == "local"
     assert selection.source == "saved"
     assert selection.supports("direct_file") is True
-    assert selection.supports("play") is False
+    assert selection.supports("play") is True
     assert playback_providers.linked_providers(provider_db, 1) == (playback_providers.get("local"),)
 
 
@@ -259,7 +259,7 @@ def test_capability_matrix_is_the_documented_one():
     matrix = {
         "realdebrid": (True, True, True, True, False, True, False),
         "plex": (True, True, True, True, False, True, True),
-        "local": (True, False, False, False, True, False, True),
+        "local": (True, True, True, True, True, False, True),
     }
     names = (
         "catalog",
@@ -708,6 +708,7 @@ def test_local_household_is_refused_by_the_plex_web_player(setup):
     viewer = playback_client(app, sessions[1])
     page = viewer.get("/plus/watch/1/1")
 
-    assert page.status_code == 409
-    assert "not available in the web player yet" in page.json()["detail"]
+    # v0.10.0 routes local storage through the Plex-free direct player rather than Plex.
+    assert page.status_code in {302, 303, 307}
+    assert page.headers["location"] == "/plus/cloud/title/anime/1/0/1"
     assert calls == []

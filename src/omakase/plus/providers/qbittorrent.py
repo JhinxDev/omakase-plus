@@ -48,6 +48,7 @@ class QBittorrentProvider:
         category: str = "omakase",
         save_root: str = "/downloads/omakase",
         allow_delete: bool = False,
+        delete_files: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = 20.0,
     ) -> None:
@@ -75,6 +76,7 @@ class QBittorrentProvider:
         self._username = username
         self._password = password
         self._logged_in = False
+        self._delete_files = bool(delete_files)
         self.capabilities = ProviderCapabilities(
             kind="qbittorrent",
             acquisition=True,
@@ -215,17 +217,18 @@ class QBittorrentProvider:
         rows = await self._torrent_rows(content_hash=None, category=self.category)
         return [self._provider_item(row, files=[]) for row in rows]
 
-    async def delete_item(self, external_id: str) -> bool:
+    async def delete_item(self, external_id: str, *, delete_files: bool | None = None) -> bool:
         if not self.capabilities.deletion:
             return False
         content_hash = _content_hash(external_id)
         row = await self._scoped_row(content_hash)
         if row is None:
             return True
+        remove_files = self._delete_files if delete_files is None else bool(delete_files)
         await self._request(
             "POST",
             "/api/v2/torrents/delete",
-            data={"hashes": content_hash, "deleteFiles": "false"},
+            data={"hashes": content_hash, "deleteFiles": "true" if remove_files else "false"},
         )
         return True
 
@@ -318,7 +321,10 @@ class QBittorrentProvider:
             )
         except httpx.HTTPError as exc:
             raise QBittorrentError("qBittorrent authentication failed") from exc
-        if response.status_code != 200 or response.text.strip() != "Ok.":
+        ok = (response.status_code == 200 and response.text.strip() == "Ok.") or (
+            response.status_code == 204
+        )
+        if not ok:
             raise QBittorrentError("qBittorrent authentication failed")
         self._logged_in = True
 

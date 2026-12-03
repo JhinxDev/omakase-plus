@@ -14,5 +14,6 @@
   <p>Use media already on a local disk or a mounted NAS share. Real-Debrid is optional in this setup.</p>
   <details class="storage-setup"><summary>How to set up local storage</summary><ol><li>Mount the disk or NAS share on the server running Omakase.</li><li>Make its media folders available to Omakase and Plex through your deployment configuration.</li><li>Start with import-only mode. Review a file import plan before adding it to the library.</li></ol><p>NAS passwords and network mounts stay on the server. This page does not create shares or change existing media paths.</p><p>Local imports currently use the anime import workflow. General movies already indexed by Plex remain available through Movies.</p></details>
   <a class="button button-secondary" href="/plus/onboarding?step=1">Review storage setup</a>
+  <a class="button button-secondary" href="/plus/receipts">Package Receipts</a>
 </section>
 <section class="storage-note"><h2>Optional download automation</h2><p>The local deployment also supports qBittorrent. It downloads to your own storage; the configured download network and Plex paths must pass the deployment checks first.</p><span class="status-chip status-neutral">{{ 'Download server configured' if storage_download_configured else 'Not required for import-only mode' }}</span></section>

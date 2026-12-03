@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from omakase.plus import avatar, households, native_watch_credit
+from omakase.plus import avatar, households, local_library, native_watch_credit
 from omakase.plus import native_tv_devices as devices
 from omakase.plus import web_playback_store as store
 from omakase.plus.anime_synopsis import cached_synopsis
@@ -1234,7 +1234,10 @@ def create_native_tv_test_router(
             if isinstance(source, DebridTitleSource):
                 if playback_provider(db, actor) == "plex":
                     raise ValueError("Playback source changed")
-                if source.domain in {"movie", "tv"}:
+                if source.cloud.account == local_library.LOCAL_ACCOUNT:
+                    if local_library.resolve_local_uri(source.cloud.direct) is None:
+                        raise ValueError("Local media file unavailable")
+                elif source.domain in {"movie", "tv"}:
                     revalidate_debrid_catalog(db, source)
                 else:
                     revalidate_anime(db, source)
@@ -1401,6 +1404,33 @@ def create_native_tv_test_router(
         return await fn(*args)
 
     async def resolve_debrid_path(db, scope, path, *, need_transcode: bool = True):
+        mode = playback_provider(db, scope.viewer_id) if scope.kind == "personal" else "plex"
+        if mode == "local":
+            resolved = None
+            if match := ANIME.fullmatch(path):
+                resolved = local_library.resolve_local_title(
+                    db, scope, "anime", match[1], 0, int(match[2])
+                )
+                domain, key, s, e = "anime", match[1], 0, int(match[2])
+            elif match := MOVIE.fullmatch(path):
+                resolved = local_library.resolve_local_title(db, scope, "movie", match[1], 0, 0)
+                domain, key, s, e = "movie", match[1], 0, 0
+            elif match := TV.fullmatch(path):
+                season, episode = int(match[2]), int(match[3])
+                if int(match[1]) <= 2_147_483_647 and season <= 200 and episode <= 1000:
+                    resolved = local_library.resolve_local_title(
+                        db, scope, "tv", match[1], season, episode
+                    )
+                    domain, key, s, e = "tv", match[1], season, episode
+            if resolved is None:
+                return None
+            cloud_src, local_file = resolved
+            return (
+                DebridTitleSource(
+                    scope, domain, key, s, e, cloud_src, cloud_src.identity, local_file.path
+                ),
+                cloud_src.title,
+            )
         if match := ANIME.fullmatch(path):
             return await _call_source(
                 resolve_debrid_anime,
@@ -1962,20 +1992,26 @@ def create_native_tv_test_router(
                 debrid_torrents, _ = await cloud_library.inventory(token) if token else ({}, {})
                 _, _, scope = requested_scope(request, db)
             if kind == "movie" and scope.kind == "personal":
-                if mode != "realdebrid":
-                    plex_movies = await personal_plex_movies(db, scope, transport=transport)
-                if mode != "plex":
-                    try:
-                        debrid_movies = await debrid_movie_ids(db, scope, cloud_library)
-                    except DebridLibraryError:
-                        if mode == "realdebrid":
-                            raise
+                if mode == "local":
+                    debrid_movies = local_library.local_movie_ids(db, scope.viewer_id)
+                else:
+                    if mode != "realdebrid":
+                        plex_movies = await personal_plex_movies(db, scope, transport=transport)
+                    if mode != "plex":
+                        try:
+                            debrid_movies = await debrid_movie_ids(db, scope, cloud_library)
+                        except DebridLibraryError:
+                            if mode == "realdebrid":
+                                raise
                 if library_for_key(db, key) is None:
                     raise HTTPException(401, "Apple TV library link expired", headers=NO_STORE)
-            if kind == "tv" and mode == "realdebrid":
-                async with asyncio.timeout(8):
-                    debrid_tv = await debrid_tv_ids(db, scope, cloud_library)
-                _, _, scope = requested_scope(request, db)
+            if kind == "tv":
+                if mode == "local":
+                    debrid_tv = local_library.local_tv_ids(db, scope.viewer_id)
+                elif mode == "realdebrid":
+                    async with asyncio.timeout(8):
+                        debrid_tv = await debrid_tv_ids(db, scope, cloud_library)
+                    _, _, scope = requested_scope(request, db)
             reply = collection(
                 db,
                 scope,
@@ -1984,7 +2020,7 @@ def create_native_tv_test_router(
                 q.strip(),
                 plex_movies=plex_movies,
                 debrid_movies=debrid_movies,
-                debrid_only=mode == "realdebrid",
+                debrid_only=mode in {"realdebrid", "local"},
                 debrid_torrents=debrid_torrents,
                 verified_only=True,
                 debrid_tv=debrid_tv,
@@ -2595,7 +2631,11 @@ def create_native_tv_test_router(
                 token = account_token(db, scope.viewer_id)
                 debrid_torrents, _ = await cloud_library.inventory(token) if token else ({}, {})
                 _, _, scope = requested_scope(request, db)
-            if kind == "tv" and mode != "plex" and re.fullmatch(r"[1-9][0-9]{0,9}", title_id):
+            if kind == "tv" and mode == "local" and re.fullmatch(r"[1-9][0-9]{0,9}", title_id):
+                debrid_episodes = local_library.local_tv_episode_ids(
+                    db, scope.viewer_id, int(title_id)
+                )
+            elif kind == "tv" and mode != "plex" and re.fullmatch(r"[1-9][0-9]{0,9}", title_id):
                 seasons = tv_episode_page_seasons(db, scope, title_id, offset, season)
                 owner_token = account_token(db, scope.viewer_id)
                 try:
@@ -2621,11 +2661,11 @@ def create_native_tv_test_router(
             if kind == "tv":
                 episode_options = {
                     "debrid_episodes": debrid_episodes,
-                    "debrid_only": mode == "realdebrid",
+                    "debrid_only": mode in {"realdebrid", "local"},
                     "debrid_partial_seasons": debrid_partial_seasons,
                     "requested_season": season,
                 }
-            elif mode == "realdebrid":
+            elif mode in {"realdebrid", "local"}:
                 episode_options = {"debrid_only": True, "debrid_torrents": debrid_torrents}
             reply = episodes(db, scope, kind, title_id, offset, **episode_options)
         except DebridLibraryError as error:
@@ -2767,7 +2807,7 @@ def create_native_tv_test_router(
                         return
                     async with asyncio.timeout(60):
                         candidate = await debrid_source(connection, scope, path)
-                        if candidate:
+                        if candidate and candidate[0].cloud.playlist:
                             await cloud_streams.prepare(candidate[0].cloud, wait_first=False)
             except (
                 DebridLibraryError,

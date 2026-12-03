@@ -105,9 +105,18 @@ def _write_private_json(path: Path, payload: dict) -> None:
             os.unlink(temporary_name)
 
 
-def _provider_for_user(db, user_id: int) -> RealDebridProvider:
+def _provider_for_user(db, user_id: int):
+    from omakase.plus import connections
+
+    if connections.qbittorrent_acquisition_preferred():
+        qbit = connections.qbittorrent_provider_for_user(db, user_id)
+        if qbit is not None:
+            return qbit
     api_key = read_secret(db, user_id, "realdebrid_api_key")
     if not api_key:
+        qbit = connections.qbittorrent_provider_for_user(db, user_id)
+        if qbit is not None:
+            return qbit
         raise ValueError("Real-Debrid credentials are unavailable for this user")
     return RealDebridProvider(api_key, **cooldown_hooks(db, user_id))
 
