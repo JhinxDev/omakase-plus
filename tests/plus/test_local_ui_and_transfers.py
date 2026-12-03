@@ -321,10 +321,95 @@ def test_live_transfers_api_and_requests_page_combine_migration_and_queues(clien
 
     req_page = client.get("/plus/requests")
     assert req_page.status_code == 200
-    assert "Active downloads &amp; storage transfers" in req_page.text
+    assert "Live storage &amp; downloads" in req_page.text
+    assert 'id="tab-requests-titles"' in req_page.text
+    assert 'id="tab-requests-torrents"' in req_page.text
+    assert 'style="' not in req_page.text
+    assert "onerror=" not in req_page.text
     assert "Real-Debrid → Local NAS library transfer" in req_page.text
     assert "Banshee.S01E01.mkv" in req_page.text
     assert "Send to Riven" not in req_page.text
+
+    receipts_page = client.get("/plus/receipts")
+    assert receipts_page.status_code == 200
+    assert "/plus/static/receipts.css" in receipts_page.text
+    assert 'style="' not in receipts_page.text
+    assert "Recorded packages" in receipts_page.text
+
+
+def test_collect_live_transfers_deduplicates_matching_arr_hash_and_maps_by_title(client):
+    uid = _signup_local(client)
+    shared_hash = "b" * 40
+    fixture_key = "test-" + "key-1"
+    fixture_qb = "admin:" + "testpass"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        port = request.url.port
+        path = request.url.path
+        if port == 8080 and path == "/api/v2/auth/login":
+            return httpx.Response(204, headers={"Set-Cookie": "SID=abc; path=/"})
+        if port == 8080 and path == "/api/v2/torrents/info":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "hash": shared_hash.lower(),
+                        "name": "Ray.Donovan.S06E03.1080p.WEB-DL",
+                        "state": "downloading",
+                        "progress": 0.5,
+                        "dlspeed": 1_048_576,
+                        "upspeed": 0,
+                        "completed": 500_000_000,
+                        "total_size": 1_000_000_000,
+                        "eta": 500,
+                        "category": "sonarr",
+                    }
+                ],
+            )
+        if port == 8080 and path == "/api/v2/transfer/info":
+            return httpx.Response(200, json={"dl_info_speed": 1_048_576, "up_info_speed": 0})
+        if port == 8989 and path == "/api/v3/queue":
+            return httpx.Response(
+                200,
+                json={
+                    "records": [
+                        {
+                            "id": 99,
+                            "downloadId": shared_hash.upper(),
+                            "title": "Ray.Donovan.S06E03.1080p.WEB-DL",
+                            "series": {"title": "Ray Donovan"},
+                            "episode": {"seasonNumber": 6, "episodeNumber": 3},
+                            "size": 1_000_000_000,
+                            "sizeleft": 500_000_000,
+                            "status": "downloading",
+                            "trackedDownloadState": "downloading",
+                            "timeleft": "00:08:20",
+                            "quality": {"quality": {"name": "WEBDL-1080p"}},
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    with sqlite3.connect(client.db_path) as db:
+        db.row_factory = sqlite3.Row
+        connections.save_connection(
+            db, uid, "qbittorrent", url="http://192.0.2.10:8080", api_key=fixture_qb
+        )
+        connections.save_connection(
+            db, uid, "sonarr", url="http://192.0.2.10:8989", api_key=fixture_key
+        )
+        data = asyncio.run(
+            transfer_activity.collect_live_transfers(
+                db, uid, transport=httpx.MockTransport(handler)
+            )
+        )
+    assert len(data["items"]) == 1
+    assert data["items"][0]["title"] == "Ray Donovan · S06E03"
+    assert data["items"][0]["speed_label"] == "1.0 MB/s"
+    assert "Sonarr · WEBDL-1080p" in data["items"][0]["meta"]
+    assert data["by_title"]["ray donovan"]["speed_label"] == "1.0 MB/s"
+    assert data["by_title"]["ray donovan"]["downloading"] == 1
 
 
 def test_library_titles_hides_user_removed_inactive_monitors_from_home(client):

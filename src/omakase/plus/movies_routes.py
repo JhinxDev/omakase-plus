@@ -675,6 +675,7 @@ def create_movies_router(
                 "categories": page["categories"],
                 "counts": page["counts"],
                 "live_transfers": live_transfers,
+                "title_norm": transfer_activity.normalize_transfer_title,
                 "local_playback": selection.local_route,
                 "csrf_token": csrf_token(request),
             },

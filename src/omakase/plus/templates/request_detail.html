@@ -27,9 +27,7 @@
       <p data-request-detail>{{ item.display_detail }}</p>
     </div>
     <div class="request-episode-progress" data-request-progress{% if not item.progress %} hidden{% endif %}>
-      <div class="request-episode-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="{{ item.progress.expected if item.progress else 100 }}" aria-valuenow="{{ item.progress.ready if item.progress else 0 }}" aria-label="{{ item.title }} episode progress">
-        <span class="request-episode-progress-fill" data-request-progress-fill style="width: {{ item.progress.percent if item.progress else 0 }}%"></span>
-      </div>
+      <progress class="om-progress" max="{{ item.progress.expected if item.progress else 100 }}" value="{{ item.progress.ready if item.progress else 0 }}" aria-label="{{ item.title }} episode progress" data-request-progress-bar></progress>
       <span class="request-episode-progress-text" data-request-progress-text>{% if item.progress %}{{ item.progress.ready }} / {{ item.progress.expected }} episodes · {{ item.progress.percent }}%{% endif %}</span>
     </div>
     <p class="requests-subline" data-request-subline-wrap{% if not item.display_subline %} hidden{% endif %}>
@@ -79,9 +77,7 @@
         <span class="request-season-summary-meta">{{ season_ready }} / {{ season_total }} ready ({{ season_pct }}%)</span>
       </summary>
       <div class="request-episode-progress request-episode-progress--compact">
-        <div class="request-episode-progress-bar" aria-hidden="true">
-          <span class="request-episode-progress-fill" style="width: {{ season_pct }}%"></span>
-        </div>
+        <progress class="om-progress" max="100" value="{{ season_pct }}" aria-hidden="true"></progress>
       </div>
       <ol class="request-episode-list">
         {% for episode in season.episodes %}

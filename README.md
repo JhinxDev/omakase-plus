@@ -7,6 +7,7 @@
 **Your anime, movies, and TV, organized in one private media hub.**
 
 [![MIT License](https://img.shields.io/badge/license-MIT-FF3B5C?style=flat-square)](LICENSE)
+![Status: Beta](https://img.shields.io/badge/status-Beta-7C5CFF?style=flat-square)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square)](https://www.python.org/)
 ![Apple TV & iOS](https://img.shields.io/badge/Apple%20TV%20%26%20iOS-SwiftUI-7C5CFF?style=flat-square)
 [![CI](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml)
@@ -20,7 +21,7 @@
 
 Omakase Plus is self-hosted personal media management, discovery, tracking, and playback software for the browser, Apple TV, and iPhone. Like Plex, it operates strictly on a **Bring Your Own Media (BYOM)** model: Omakase Plus provides the software alone, includes zero bundled or pre-downloaded media, and connects only to libraries, storage, and accounts that you own or are authorized to access.
 
-**Early release · Self-hosted · MIT software.**
+**Beta · Early release · Self-hosted · MIT software.**
 
 ![Omakase Plus Home showing sidebar navigation, featured banner, and Continue Watching row](docs/images/omakase-plus-home-v6.webp)
 
@@ -34,7 +35,7 @@ Watch the full 8-minute dev update and setup walkthrough on YouTube: [Tired of S
 
 ## Releases
 
-The quickstart uses [v0.8.0](https://github.com/JhinxDev/omakase-plus/releases/tag/v0.8.0), the latest numbered source release, alongside prebuilt container images at `ghcr.io/jhinxdev/omakase-plus` (`:latest`, `:0.8.0`, and `:0.8`). See the [changelog](CHANGELOG.md) for full release history. Back up your app data and encryption key before upgrading.
+Prebuilt multi-arch container images are published at `ghcr.io/jhinxdev/omakase-plus:latest` alongside tagged releases on [GitHub Releases](https://github.com/JhinxDev/omakase-plus/releases/latest). Omakase Plus is currently in **Beta**. See the [changelog](CHANGELOG.md) for release history and back up your app data and encryption key before upgrading.
 
 ## Interface tour
 
@@ -66,9 +67,9 @@ Start with personal planning on one container, then connect only the storage and
 | Setup path | Start here | What you bring |
 | --- | --- | --- |
 | App only | `compose.standalone.yaml` | Your own server, personal watchlists, and optional AniList sync |
-| Existing Plex or local storage | [Local Storage + Plex](docs/local-storage-plex-setup.md) | Your existing media directories, host mounts, and Plex library |
-| Authorized cloud storage (BYO) | [Media connections](docs/media-library-and-connections.md) · [Real-Debrid guide](docs/real-debrid.md) | Your own authorized cloud storage account and credentials |
-| Apple TV companion | [Apple TV guide](docs/apple-tv.md) | Your Xcode/App Store Connect team for TestFlight or local builds |
+| Local NAS storage & downloaders | [Local Storage & Downloads](docs/local-storage-plex-setup.md) | Host media folders alongside qBittorrent (behind VPN), Radarr, Sonarr, Prowlarr, Package Receipts, and live download speeds |
+| Authorized cloud storage or Plex (optional) | [Media connections](docs/media-library-and-connections.md) · [Real-Debrid guide](docs/real-debrid.md) | Optional Real-Debrid cloud playback or Plex library integration |
+| Apple TV & iPhone companion | [Apple TV guide](docs/apple-tv.md) | Your Xcode/App Store Connect team for TestFlight or local builds |
 
 ## Start with the app
 
@@ -83,7 +84,7 @@ Want Claude Code or Codex to inspect an existing host instead? [Copy the setup p
 Prefer manual source setup? Clone the repository and configure your local environment:
 
 ```sh
-git clone --branch v0.8.0 --single-branch https://github.com/JhinxDev/omakase-plus.git
+git clone https://github.com/JhinxDev/omakase-plus.git
 cd omakase-plus
 cp .env.local.example .env.local
 cp .env.local.secrets.example .env.local.secrets
