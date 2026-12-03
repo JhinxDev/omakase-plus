@@ -37,7 +37,7 @@
   <div><strong>Private to your account</strong><p>Keys are encrypted. Saved keys and addresses are never returned to this page. Choose Change key when you want to replace a key. A different server requires a replacement key.</p></div>
   <div><strong>Connect the services you use</strong><p>Seerr supplies movie and TV discovery; Riven manages supported requests. Playback uses your selected source above. Plex is optional when playing directly from Real-Debrid. Save and test each service you need; a connection test does not request media or prove a title is playable.</p></div>
 </aside>
-{% for group in [('Plex library', 'Optional playback from your own Plex server.', ['plex']), ('Discovery & requests', 'Seerr finds movie and TV titles; Riven manages supported acquisition.', ['riven','seerr']), ('Cloud playback & downloads', 'Real-Debrid file access and direct playback, separate from release search.', ['realdebrid']), ('Release search', 'Find releases across your configured indexers.', ['prowlarr'])] %}
+{% for group in [('Plex library', 'Optional playback from your own Plex server.', ['plex']), ('Local storage & automation', 'qBittorrent, Radarr, and Sonarr for local disk or NAS storage.', ['qbittorrent','radarr','sonarr']), ('Discovery & requests', 'Seerr finds movie and TV titles; Riven manages optional cloud requests.', ['riven','seerr']), ('Cloud playback & downloads', 'Real-Debrid file access and direct playback, separate from release search.', ['realdebrid']), ('Release search', 'Find releases across your configured indexers.', ['prowlarr'])] %}
 <header class="connection-group-heading"><div><h2>{{ group[0] }}</h2><p>{{ group[1] }}</p></div></header>
 <div class="connection-grid">
   {% for connection in connections %}
@@ -45,7 +45,7 @@
   {% set health = connection.health %}
   <section id="connection-{{ connection.id }}" class="editorial-panel connection-panel" aria-labelledby="connection-heading-{{ connection.id }}">
     <header class="connection-heading">
-      <div class="connection-identity"><img class="service-logo" src="/plus/static/services/{{ connection.id }}.png" alt="" width="40" height="40"><div><h2 id="connection-heading-{{ connection.id }}">{{ connection.name }}</h2><p>{{ connection.purpose }}</p></div></div>
+      <div class="connection-identity"><img class="service-logo" src="/plus/static/services/{{ connection.id }}.png" alt="" width="40" height="40" onerror="this.style.display='none'"><div><h2 id="connection-heading-{{ connection.id }}">{{ connection.name }}</h2><p>{{ connection.purpose }}</p></div></div>
       <span class="connection-state connection-state-{{ health.state }}"><span aria-hidden="true"></span>{{ connection.label }}</span>
     </header>
     {% if connection.id == 'realdebrid' and connection.key_saved %}
@@ -71,8 +71,8 @@
       {% if connection.has_url %}
       <div class="connection-field"><label for="connection-url-{{ connection.id }}">Server address <span>{{ 'Address saved' if connection.url_saved else 'Required' }}</span></label><input type="url" id="connection-url-{{ connection.id }}" name="url" maxlength="1000" placeholder="{{ 'Leave blank to keep saved address' if connection.url_saved else 'https://your-service.example' }}" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" {% if not connection.url_saved %}required{% endif %}></div>
       {% endif %}
-      <div class="connection-field connection-key-field"><label for="connection-key-{{ connection.id }}">{{ 'Plex token' if connection.id == 'plex' else 'API key' }}</label>{{ credential_input('connection-key-' ~ connection.id, 'api_key', connection.key_saved, not connection.key_saved) }}</div>
-      {% if connection.id == 'realdebrid' %}<p class="connection-help">Use your personal <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a>. Checks use the official API.</p>{% endif %}
+      <div class="connection-field connection-key-field"><label for="connection-key-{{ connection.id }}">{{ 'Plex token' if connection.id == 'plex' else ('Username:password' if connection.id == 'qbittorrent' else 'API key') }}</label>{{ credential_input('connection-key-' ~ connection.id, 'api_key', connection.key_saved, not connection.key_saved) }}</div>
+      {% if connection.id == 'realdebrid' %}<p class="connection-help">Use your personal <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a>. Checks use the official API.</p>{% elif connection.id == 'qbittorrent' %}<p class="connection-help">Enter <code>username:password</code> (or just the password for <code>admin</code>).</p>{% endif %}
       <button type="submit" class="button {{ 'button-secondary' if connection.key_saved else 'button-primary' }}" data-credential-submit data-credential-default="{{ 'Save connection details' if connection.key_saved else 'Connect ' ~ connection.name }}">{{ 'Save connection details' if connection.key_saved else 'Connect ' ~ connection.name }}</button>
     </form>
     </details>

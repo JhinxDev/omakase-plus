@@ -141,6 +141,7 @@ async def preview_movie_cleanup(
     raw_ids: list[str],
     *,
     cloud_playback: bool,
+    require_completed: bool = True,
     library=None,
 ) -> dict:
     lib = catalog_library if library is None else library
@@ -165,14 +166,15 @@ async def preview_movie_cleanup(
         except MediaCleanupBulkError as exc:
             blocked.append({"id": imdb_id, "title": imdb_id, "reason": str(exc)})
             continue
+        join_kw = "JOIN" if require_completed else "LEFT JOIN"
         row = db.execute(
-            """SELECT c.imdb_id, c.title, c.original_title, c.year, h.status
+            f"""SELECT c.imdb_id, c.title, c.original_title, c.year, h.status
                FROM movie_catalog c
-               JOIN movie_history h ON h.user_id=c.user_id AND h.imdb_id=c.imdb_id
+               {join_kw} movie_history h ON h.user_id=c.user_id AND h.imdb_id=c.imdb_id
                WHERE c.user_id=? AND c.imdb_id=?""",
             (scope.viewer_id, imdb_id),
         ).fetchone()
-        if row is None or row["status"] != "completed":
+        if row is None or (require_completed and row["status"] != "completed"):
             blocked.append(
                 {
                     "id": imdb_id,
@@ -238,6 +240,7 @@ async def preview_tv_cleanup(
     raw_ids: list[str],
     *,
     cloud_playback: bool,
+    require_completed: bool = True,
     library=None,
 ) -> dict:
     lib = catalog_library if library is None else library
@@ -263,14 +266,15 @@ async def preview_tv_cleanup(
         except MediaCleanupBulkError as exc:
             blocked.append({"id": tmdb_str, "title": tmdb_str, "reason": str(exc)})
             continue
+        join_kw = "JOIN" if require_completed else "LEFT JOIN"
         row = db.execute(
-            """SELECT c.tmdb_id, c.metadata_json, h.status
+            f"""SELECT c.tmdb_id, c.metadata_json, h.status
                FROM tv_catalog c
-               JOIN tv_history h ON h.user_id=c.user_id AND h.tmdb_id=c.tmdb_id
+               {join_kw} tv_history h ON h.user_id=c.user_id AND h.tmdb_id=c.tmdb_id
                WHERE c.user_id=? AND c.tmdb_id=?""",
             (scope.viewer_id, tmdb_id),
         ).fetchone()
-        if row is None or row["status"] != "completed":
+        if row is None or (require_completed and row["status"] != "completed"):
             blocked.append(
                 {
                     "id": tmdb_str,
@@ -337,15 +341,30 @@ async def execute_cloud_cleanup(
     kind: Literal["movie", "tv"],
     raw_ids: list[str],
     now: str,
+    require_completed: bool = True,
     library=None,
     client_factory=None,
 ) -> dict:
     lib = catalog_library if library is None else library
     factory = RealDebridClient if client_factory is None else client_factory
     preview = (
-        await preview_movie_cleanup(db, scope, raw_ids, cloud_playback=True, library=lib)
+        await preview_movie_cleanup(
+            db,
+            scope,
+            raw_ids,
+            cloud_playback=True,
+            require_completed=require_completed,
+            library=lib,
+        )
         if kind == "movie"
-        else await preview_tv_cleanup(db, scope, raw_ids, cloud_playback=True, library=lib)
+        else await preview_tv_cleanup(
+            db,
+            scope,
+            raw_ids,
+            cloud_playback=True,
+            require_completed=require_completed,
+            library=lib,
+        )
     )
     if not preview["eligible"]:
         raise MediaCleanupBulkError("No eligible Real-Debrid copies were found to remove.")

@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Package Receipts · Omakase{% endblock %}
+{% block masthead %}
+<div class="product-masthead collection-masthead" role="region" aria-label="Page overview">
+  <div>
+    <h1>Package Receipts</h1>
+    <p class="page-intro">Permanent history of every downloaded package, torrent hash, and episode map so deleted media can be re-downloaded cleanly.</p>
+  </div>
+</div>
+{% endblock %}
+{% block content %}
+<div class="watchlist-browser">
+  <form class="collection-search" method="get" action="/plus/receipts">
+    <div class="watchlist-extra-filters" style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;margin-bottom:1.25rem;">
+      <label><span>Category</span>
+        <select name="domain">
+          {% for value, label in [('all','All media'),('anime','Anime'),('anime_movie','Anime Movies'),('movie','Movies'),('tv','TV Shows')] %}
+          <option value="{{ value }}" {% if domain_filter == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label><span>Status</span>
+        <select name="status">
+          {% for value, label in [('all','All statuses'),('active','On local storage'),('deleted','Deleted (recoverable)'),('redownloading','Re-downloading')] %}
+          <option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label style="flex:1;min-width:200px;"><span>Search</span>
+        <input type="search" name="q" value="{{ query }}" placeholder="Title or ID">
+      </label>
+      <button class="button button-primary" type="submit">Filter</button>
+      <a class="button button-secondary" href="/plus/receipts">Reset</a>
+    </div>
+  </form>
+
+  {% if notice %}<p class="product-notice" role="status">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="product-notice notice-danger" role="alert">{{ error }}</p>{% endif %}
+
+  <header class="stream-section-heading">
+    <div><h2>Recorded packages</h2></div>
+    <span class="movie-result-count">{{ receipts | length }} {{ 'receipt' if receipts | length == 1 else 'receipts' }} · {{ total_size_label }} · {{ deleted_count }} deleted</span>
+  </header>
+
+  {% if receipts %}
+  <div style="display:grid;gap:1rem;">
+    {% for r in receipts %}
+    <article class="editorial-panel" style="padding:1.1rem 1.25rem;">
+      <header style="display:flex;flex-wrap:wrap;gap:.75rem;justify-content:space-between;align-items:flex-start;">
+        <div>
+          <h3 style="margin:0 0 .25rem;">{{ r.title }}{% if r.year %} <small style="opacity:.7;">({{ r.year }})</small>{% endif %}{% if r.season_number %} <small style="opacity:.7;">· Season {{ r.season_number }}</small>{% endif %}</h3>
+          <p style="margin:0;opacity:.8;font-size:.875rem;">
+            {{ r.domain | replace('_', ' ') | title }} · {{ r.canonical_id }} · {{ r.file_count }} {{ 'file' if r.file_count == 1 else 'files' }} · {{ r.size_label }} ·
+            <span class="collection-card-availability" data-status-tone="{{ 'ready' if r.status == 'active' else ('pending' if r.status == 'redownloading' else 'neutral') }}">
+              {% if r.status == 'active' %}Active on storage{% elif r.status == 'deleted' %}Deleted · receipt kept{% else %}Re-downloading{% endif %}
+            </span>
+          </p>
+        </div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
+          {% if r.has_magnets or r.domain in ['movie', 'tv'] %}
+          <form method="post" action="/plus/receipts/{{ r.id }}/redownload" data-busy-form>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button button-primary" type="submit" data-busy-label="Queuing…">Re-download</button>
+          </form>
+          {% endif %}
+          <a class="button button-secondary" href="/plus/receipts/{{ r.id }}/export">Export JSON</a>
+        </div>
+      </header>
+
+      {% if r.sources %}
+      <details style="margin-top:.85rem;">
+        <summary style="cursor:pointer;font-size:.875rem;">Torrent sources ({{ r.sources | length }})</summary>
+        <ul style="margin:.6rem 0 0;padding-left:1.2rem;display:grid;gap:.45rem;font-size:.85rem;">
+          {% for s in r.sources %}
+          <li>
+            <strong>{{ s.torrent_name or s.btih or 'Recorded source' }}</strong>
+            {% if s.resolution %} · {{ s.resolution }}{% endif %}
+            {% if s.release_group %} · {{ s.release_group }}{% endif %}
+            {% if s.indexer %} · {{ s.indexer }}{% endif %}
+            {% if s.size_label %} · {{ s.size_label }}{% endif %}
+            {% if s.btih %}<br><code style="font-size:.78rem;">BTIH: {{ s.btih }}</code>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endif %}
+
+      {% if r.files %}
+      <details style="margin-top:.5rem;">
+        <summary style="cursor:pointer;font-size:.875rem;">Mapped files ({{ r.files | length }})</summary>
+        <ul style="margin:.6rem 0 0;padding-left:1.2rem;display:grid;gap:.3rem;font-size:.82rem;">
+          {% for f in r.files %}
+          <li><code>{{ f.relative_path or f.filename }}</code> <small>({{ f.size_label }})</small></li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="product-empty product-empty-large">
+    <h2>No package receipts yet</h2>
+    <p>Packages downloaded or migrated to local storage and deleted items appear here automatically.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

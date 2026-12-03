@@ -71,7 +71,7 @@
 {% endif %}
 {% endcall %}
 
-{% if not cloud_playback %}<div class="library-count">
+{% if not direct_playback %}<div class="library-count">
   {% if plex_library.connected %}
   <span class="plex-library-status">
     {{ plex_library.title_count }} titles in Plex · synced
@@ -97,6 +97,7 @@
 <section class="library-grid watchlist-grid catalog-poster-grid" aria-label="Anime library">
   {% for item in titles %}
   <article class="library-card watchlist-card catalog-card state-border-{{ item.state }}">
+    <a class="card-quick-delete" href="/plus/library/{{ item.id }}/remove" aria-label="Delete {{ item.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>
     <a class="library-card-main" href="/plus/library/{{ item.id }}" aria-label="Open {{ item.title }}">
       <div class="library-poster poster-frame" data-fallback-title="{{ item.title }}">
         <span class="media-art-fallback" aria-hidden="true">{{ item.title[:2] | upper }}</span>
@@ -107,9 +108,9 @@
         {{ catalog_card_copy(item.title, item.year, format_label) }}
       </div>
     </a>
-    {{ progress_bar(item, show_availability=not cloud_playback) }}
-    {% if cloud_playback and item.play_url %}<p class="collection-card-availability" data-status-tone="ready">In Real-Debrid</p>{% endif %}
-    {% if not cloud_playback %}<details class="watchlist-coverage">
+    {{ progress_bar(item, show_availability=not direct_playback) }}
+    {% if cloud_playback and item.play_url %}<p class="collection-card-availability" data-status-tone="ready">In Real-Debrid</p>{% elif local_playback and (item.play_url or item.episode_play_urls) %}<p class="collection-card-availability" data-status-tone="ready">On local storage</p>{% endif %}
+    {% if not direct_playback %}<details class="watchlist-coverage">
       <summary>Availability details</summary>
     {% if item.publication_pending %}<p>Preparing for your library.</p>{% endif %}
     <div class="coverage-triptych" role="group" aria-label="Coverage for {{ item.title }}">

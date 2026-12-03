@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import replace
 from urllib.parse import urlsplit
 
-from omakase.plus import connections, household_views, households
+from omakase.plus import connections, household_views, households, local_library
 from omakase.plus.anime_synopsis import cached_synopsis
 from omakase.plus.debrid_anime import DebridTitleSource, anime_episodes
 from omakase.plus.debrid_catalog import catalog_title as debrid_catalog_title
@@ -77,18 +77,21 @@ def _anime(db, scope, *, debrid_torrents=None):
         if scope.kind == "personal"
         else playback_providers.shared_publication()
     )
-    if selection.cloud_route:
-        has_debrid = bool(account_token(db, scope.viewer_id))
+    if selection.direct_playback_route:
+        has_debrid = selection.cloud_route and bool(account_token(db, scope.viewer_id))
         for card in cards:
             card.update(play_url=None, play_episode=None, episode_play_urls={})
             if card.get("state") == "archived":
                 continue
             monitor_id = card["id"]
-            episodes = (
-                anime_episodes(db, scope, monitor_id, torrents=debrid_torrents)
-                if has_debrid
-                else set()
-            )
+            if selection.local_route:
+                episodes = set(local_library.local_anime_episodes(db, scope.viewer_id, monitor_id))
+            else:
+                episodes = (
+                    anime_episodes(db, scope, monitor_id, torrents=debrid_torrents)
+                    if has_debrid
+                    else set()
+                )
             if episodes:
                 paths = card.setdefault("episode_play_urls", {})
                 for episode in episodes:

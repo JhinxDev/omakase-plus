@@ -50,6 +50,8 @@
     <div data-fact-tone="viewing"><dt>Viewing progress</dt><dd>{{ card.watched_episodes | default(0) }} {{ "episode" if card.watched_episodes == 1 else "episodes" }} watched</dd></div>
     {% if cloud_playback %}
     <div data-fact-tone="{{ 'pending' if cloud_error or cloud_partial else 'ready' if cloud_episodes else 'neutral' }}"><dt>Real-Debrid</dt><dd>{% if cloud_error %}Could not check availability{% elif cloud_episodes %}{{ cloud_episodes | length }} {{ 'episode' if cloud_episodes | length == 1 else 'episodes' }} matched{% if cloud_partial %} · Check incomplete{% endif %}{% elif cloud_partial %}Availability check incomplete{% else %}No matched episodes{% endif %}</dd></div>
+    {% elif local_playback %}
+    <div data-fact-tone="{{ 'ready' if local_episodes else 'neutral' }}"><dt>Local storage</dt><dd>{% if local_episodes %}{{ local_episodes | length }} {{ 'episode' if local_episodes | length == 1 else 'episodes' }} on storage{% else %}No local episodes matched{% endif %}</dd></div>
     {% else %}
     <div data-fact-tone="{{ 'ready' if card.plex_snapshot_current and card.in_plex_episodes else 'neutral' }}"><dt>Plex</dt><dd>{% if card.plex_snapshot_current and card.in_plex_episodes %}{{ card.in_plex_episodes }} {{ 'episode' if card.in_plex_episodes == 1 else 'episodes' }} in library{% else %}Availability unconfirmed{% endif %}</dd></div>
     {% endif %}
@@ -67,25 +69,25 @@
       </form>
     </details>
   </section>
-  {% if featured_episode and (native_tv_test_enabled or (not cloud_playback and card.plex_url)) %}
+  {% if featured_episode and (native_tv_test_enabled or (not direct_playback and card.plex_url)) %}
   <details class="series-device-options"><summary>More ways to watch</summary>
     {{ apple_tv_link(featured_episode.url, native_tv_test_enabled, csrf_token) }}
-    {% if not cloud_playback and card.plex_url %}<a class="button button-secondary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>{% endif %}
+    {% if not direct_playback and card.plex_url %}<a class="button button-secondary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>{% endif %}
   </details>
   {% endif %}
-  {% if cloud_playback and card.status == 'completed' and cloud_episodes %}
+  {% if (cloud_playback and cloud_episodes) or (local_playback and local_episodes) %}
   <section class="movie-after-watch">
     <form method="post" action="/plus/tv/completed/cleanup/preview" data-busy-form>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="item_id" value="{{ card.tmdb_id }}">
-      <button class="button button-secondary" type="submit" data-busy-label="Checking copy…">Review copy removal</button>
-      <a class="button button-secondary" href="/plus/tv/{{ card.tmdb_id }}/remove">Rate &amp; delete copy</a>
+      {% if cloud_playback and card.status == 'completed' %}<button class="button button-secondary" type="submit" data-busy-label="Checking copy…">Review copy removal</button>{% endif %}
+      <a class="button button-secondary" href="/plus/tv/{{ card.tmdb_id }}/remove">{{ 'Rate & delete copy' if card.status == 'completed' else 'Delete copy' }}</a>
     </form>
   </section>
   {% endif %}
 {% endif %}
 {% endcall %}
-{% if not cloud_playback %}<section class="tv-availability" aria-labelledby="tv-availability-title"><div><h2 id="tv-availability-title">Plex availability</h2><p>{{ card.detail or 'Check Plex for an exact match. Catalog listings and watched history do not establish playable availability.' }}</p></div><form method="post" action="/plus/tv/{{ card.tmdb_id }}/check" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Checking Plex…">Check in Plex</button></form></section>{% elif cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
+{% if not direct_playback %}<section class="tv-availability" aria-labelledby="tv-availability-title"><div><h2 id="tv-availability-title">Plex availability</h2><p>{{ card.detail or 'Check Plex for an exact match. Catalog listings and watched history do not establish playable availability.' }}</p></div><form method="post" action="/plus/tv/{{ card.tmdb_id }}/check" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Checking Plex…">Check in Plex</button></form></section>{% elif cloud_playback and cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
 <section id="tv-seasons" class="tv-seasons" aria-labelledby="tv-seasons-title"><header class="stream-section-heading"><h2 id="tv-seasons-title">Episodes</h2></header>
 {% if cloud_partial %}<p class="product-notice" role="status">Some Real-Debrid files are still unchecked. Refresh this page to check more episodes.</p>{% endif %}
 {% if card.seasons %}
@@ -119,7 +121,7 @@
   {% for episode in season.episodes %}
   {% set number = episode.episode_number %}
   {% set episode_name = episode.title if episode.title and episode.title != 'Episode ' ~ number else '' %}
-  {% set in_source = (season.season_number, number) in cloud_episodes if cloud_playback else episode.in_plex %}
+  {% set in_source = (season.season_number, number) in cloud_episodes if cloud_playback else ((season.season_number, number) in local_episodes if local_playback else episode.in_plex) %}
   {% set episode_url = '/plus/watch/title/tv/' ~ card.tmdb_id ~ '/' ~ season.season_number ~ '/' ~ number ~ '?play=1' if watch_in_app and in_source else none %}
   {% set up_next = featured_episode and featured_episode.season == season.season_number and featured_episode.episode == number %}
   {% set state = 'Watched' if episode.watched else 'Up next' if up_next else 'Not watched' %}

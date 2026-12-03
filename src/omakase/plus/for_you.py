@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from omakase.plus import discover_hub as hub
 from omakase.plus import (
     households,
+    local_library,
     movie_fallback,
     movies_store,
     request_candidates,
@@ -166,8 +167,11 @@ def _movie_status(
 async def _movie_library(
     db, scope, *, candidates=None
 ) -> dict[str, tuple[str, str | None]] | set[str]:
-    """Return Plex index evidence or the selected Real-Debrid inventory matches."""
-    cloud_playback = playback_providers.select(db, scope.viewer_id).cloud_route
+    """Return Plex index evidence or the selected Real-Debrid/local inventory matches."""
+    selection = playback_providers.select(db, scope.viewer_id)
+    cloud_playback = selection.cloud_route
+    local_playback = selection.local_route
+    direct_playback = cloud_playback or local_playback
     if candidates is None:
         imdb_ids = [
             row[0]
@@ -185,15 +189,17 @@ async def _movie_library(
             and request["code"] != "copy_removed"
         ]
     if not imdb_ids:
-        return set() if cloud_playback else {}
+        return set() if direct_playback else {}
     try:
         async with asyncio.timeout(5):
             if cloud_playback:
                 return (await debrid_movie_ids(db, scope, catalog_library)).intersection(imdb_ids)
+            if local_playback:
+                return local_library.local_movie_ids(db, scope.viewer_id).intersection(imdb_ids)
             service = MovieService(db, movie_connections(db, scope.viewer_id))
             return await service.indexed_requests(scope.viewer_id, imdb_ids)
     except (MovieError, DebridLibraryError, PlaybackSourceError, TimeoutError):
-        return set() if cloud_playback else {}
+        return set() if direct_playback else {}
 
 
 def _anime_playable(db, scope, monitor, publication):
@@ -201,6 +207,8 @@ def _anime_playable(db, scope, monitor, publication):
     first = 0 if monitor["format"] == "MOVIE" else 1
     if selection.cloud_route and account_token(db, scope.viewer_id):
         return first in anime_episodes(db, scope, monitor["id"])
+    if selection.local_route:
+        return first in local_library.local_anime_episodes(db, scope.viewer_id, monitor["id"])
     if selection.publication_route:
         return first in _candidates(db, scope, monitor, publication)
     return False

@@ -164,6 +164,74 @@ _PLAYABLE_VIDEO = {"h264", "hevc"}
 _COPY_AUDIO = {"aac", "ac3", "eac3", "mp3"}
 
 _DIRECT = re.compile(r"https?://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.real-debrid\.com/[^\s]{1,3000}")
+
+
+def _resolve_local_source(url: str | None) -> Path | None:
+    if not isinstance(url, str) or not url.startswith("local://v1/"):
+        return None
+    from omakase.plus import local_library
+
+    return local_library.resolve_local_uri(url)
+
+
+class _LocalRangeResponse:
+    def __init__(self, status_code: int, headers: dict[str, str], body: bytes = b"") -> None:
+        self.status_code = status_code
+        self.headers = headers
+        self._body = body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def aiter_bytes(self):
+        if self._body:
+            yield self._body
+
+
+class _LocalRangeClient:
+    """Async httpx-shaped reader over one validated local file inside library_root."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.size = path.stat().st_size
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def head(self, url: str):
+        del url
+        return _LocalRangeResponse(200, {"content-length": str(self.size)})
+
+    def stream(self, method: str, url: str, headers: dict[str, str] | None = None):
+        del method, url
+        range_header = (headers or {}).get("Range", "")
+        match = re.fullmatch(r"bytes=([0-9]+)-([0-9]+)", range_header)
+        if not match:
+            return _LocalRangeResponse(416, {})
+        start = int(match[1])
+        end = min(int(match[2]), self.size - 1)
+        if start < 0 or end < start or start >= self.size:
+            return _LocalRangeResponse(416, {})
+        from omakase.plus import local_library
+
+        body = local_library.read_local_range(self.path, start, end)
+        actual_end = start + len(body) - 1
+        return _LocalRangeResponse(
+            206,
+            {
+                "content-range": f"bytes {start}-{actual_end}/{self.size}",
+                "content-length": str(len(body)),
+            },
+            body,
+        )
+
+
 _SEGMENT_SECONDS = 6.0
 _MAX_SEGMENTS = 4000
 _MAX_INDEX_BYTES = 12 * 1024 * 1024
@@ -786,16 +854,22 @@ async def build_timeline(url, duration):
     cue table. Opening a two-hour title costs kilobytes and proves whether the
     source can be remuxed at all.
     """
-    if not _DIRECT.fullmatch(url or ""):
+    local_path = _resolve_local_source(url)
+    if local_path is None and not _DIRECT.fullmatch(url or ""):
         return None
     if not isinstance(duration, (int, float)) or not 1 <= duration <= 43_200:
         return None
-    async with client_scope(
-        key="native-hls-probe",
-        timeout=httpx.Timeout(30, connect=10),
-        follow_redirects=False,
-        trust_env=False,
-    ) as client:
+    scope = (
+        _LocalRangeClient(local_path)
+        if local_path is not None
+        else client_scope(
+            key="native-hls-probe",
+            timeout=httpx.Timeout(30, connect=10),
+            follow_redirects=False,
+            trust_env=False,
+        )
+    )
+    async with scope as client:
         try:
             probe = await client.head(url)
             if probe.status_code != 200:
@@ -2460,7 +2534,11 @@ class NativeStreams:
     # -- lifecycle ----------------------------------------------------------
 
     def start(self, key, url, duration, *, subtitle_key="", warm=None, index_identity=None):
-        if not self.enabled or not key or not _DIRECT.fullmatch(url or ""):
+        if (
+            not self.enabled
+            or not key
+            or (_resolve_local_source(url) is None and not _DIRECT.fullmatch(url or ""))
+        ):
             return None
         existing = self.plans.get(key)
         if existing is not None:
@@ -3744,6 +3822,14 @@ class _RangeReader:
 
     async def _read_once(self, start, want):
         """One validated range response; may be shorter than asked, never longer."""
+        local_path = _resolve_local_source(self.url)
+        if local_path is not None:
+            from omakase.plus import local_library
+
+            self.read_calls += 1
+            return await asyncio.to_thread(
+                local_library.read_local_range, local_path, start, start + want - 1
+            )
         client = await self._client()
         stop = start + want - 1
         time.monotonic()

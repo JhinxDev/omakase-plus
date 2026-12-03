@@ -317,6 +317,10 @@ class CloudPass:
 
 def subtitle_cache_key(source):
     direct = getattr(source, "direct", "")
+    if isinstance(direct, str) and direct.startswith("local://v1/"):
+        return hashlib.sha256(
+            (direct + ":" + getattr(source, "media_version", "")).encode("utf-8")
+        ).hexdigest()
     path = urlsplit(direct).path if direct else getattr(source, "media_version", "")
     return hashlib.sha256(path.encode("utf-8")).hexdigest()
 
@@ -1028,6 +1032,22 @@ class DebridStreams:
     async def deliver(self, entry, asset, request, authorize: Callable[[], None]):
         authorize()
         request_id = diagnostic_id()
+        direct = getattr(entry, "direct", None)
+        if direct is not None and asset.startswith("direct."):
+            from pathlib import Path
+
+            from omakase.plus.web_playback_delivery import DeliveryError, open_local
+
+            if isinstance(direct, Path):
+                try:
+                    return await open_local(
+                        direct,
+                        request,
+                        authorize=authorize,
+                        etag_seed=entry.source.media_version,
+                    )
+                except DeliveryError as error:
+                    raise DebridLibraryError(str(error), error.status) from None
         native_key = getattr(entry, "native_key", "")
         if native_key and asset:
             plan = self.native.get(native_key)

@@ -47,7 +47,7 @@
 
   {% set viewer_nav = [('home', '/plus/home', 'Home', 'home'), ('library', '/plus/library', 'Anime', 'library')] %}
   {% if movies_enabled %}{% set viewer_nav = viewer_nav + [('movies', '/plus/movies', 'Movies', 'movies'), ('tv', '/plus/tv', 'TV Shows', 'tv')] %}{% endif %}
-  {% set viewer_nav = viewer_nav + [('discover', '/plus/discover', 'For You', 'discover'), ('requests', '/plus/requests', 'Requests', 'requests'), ('activity', '/plus/activity', 'History', 'history')] %}
+  {% set viewer_nav = viewer_nav + [('discover', '/plus/discover', 'For You', 'discover'), ('requests', '/plus/requests', 'Requests', 'requests'), ('receipts', '/plus/receipts', 'Receipts', 'receipt'), ('activity', '/plus/activity', 'History', 'history')] %}
 
   {% macro project_links(class_name) -%}
   <nav class="{{ class_name }} project-links" aria-label="Project links">

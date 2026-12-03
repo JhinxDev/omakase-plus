@@ -168,15 +168,22 @@
         aria-describedby="confirmation-help"
       >
     </label>
-    <p id="confirmation-help">{% if removal.eligible_provider_count %}Deleting Real-Debrid downloads cannot be undone.{% else %}Source files will be kept.{% if not removal.cloud_only %} This removes the managed Plex publication.{% endif %}{% endif %}</p>
+    <p id="confirmation-help">{% if removal.cloud_only %}A Package Receipt is saved automatically before files or downloads are deleted so you can re-download anytime.{% elif removal.eligible_provider_count %}Deleting downloads cannot be undone.{% else %}Source files will be kept. This removes the managed Plex publication.{% endif %}</p>
     <div class="removal-actions"><a class="button button-secondary" href="/plus/library/{{ removal.monitor_id }}">Back to title</a>
     <button
       class="button button-danger button-wide"
       type="submit"
       data-busy-label="Starting removal…"
-      {% if removal.shared_plex_title or removal.household_blocked | default(false) or removal.asset_count == 0 or (removal.cloud_only and removal.eligible_provider_count == 0) %}disabled{% endif %}
-    >{% if removal.cloud_only %}Remove from Real-Debrid{% else %}Remove from Plex{% if removal.eligible_provider_count %} and Real-Debrid{% endif %}{% endif %}</button></div>
+      {% if removal.shared_plex_title or removal.household_blocked | default(false) or removal.asset_count == 0 or (removal.cloud_only and removal.eligible_provider_count == 0 and removal.local_file_count | default(0) == 0) %}disabled{% endif %}
+    >{% if removal.local_only | default(false) %}Delete media copy{% elif removal.cloud_only %}Remove from Real-Debrid{% else %}Remove from Plex{% if removal.eligible_provider_count %} and provider{% endif %}{% endif %}</button></div>
   </form>
+  {% if removal.cloud_only and not removal.shared_plex_title and not (removal.household_blocked | default(false)) and (removal.eligible_provider_count > 0 or removal.local_file_count | default(0) > 0) %}
+  <form class="removal-form" method="post" action="/plus/library/{{ removal.monitor_id }}/remove" data-busy-form style="margin-top:.75rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="quick_delete" value="1">
+    <button class="button button-danger" type="submit" data-busy-label="Deleting copy…">Quick delete copy &amp; save receipt</button>
+  </form>
+  {% endif %}
   {% endif %}
   {% endif %}
   {% endif %}

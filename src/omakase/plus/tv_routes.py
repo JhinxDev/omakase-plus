@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from omakase.plus import title_reviews
+from omakase.plus import local_library, title_reviews
 from omakase.plus.artwork_delivery import optimized_artwork
 from omakase.plus.connections import movie_connections
 from omakase.plus.debrid_catalog import tv_episode_ids, tv_ids
@@ -187,8 +187,12 @@ def create_tv_router(
                 )
         cards = []
         collection_page = None
-        cloud_playback = playback_providers.select(db, user.id).cloud_route
+        selection = playback_providers.select(db, user.id)
+        cloud_playback = selection.cloud_route
+        local_playback = selection.local_route
+        direct_playback = selection.direct_playback_route
         cloud_ids = set()
+        local_ids = set()
         cloud_error = False
         if cloud_playback:
             try:
@@ -196,12 +200,15 @@ def create_tv_router(
                     cloud_ids = await tv_ids(db, personal_scope(db, user.id), catalog_library)
             except (DebridLibraryError, PlaybackSourceError, TimeoutError):
                 cloud_error = True
+        elif local_playback:
+            local_ids = local_library.local_tv_ids(db, user.id)
+        direct_ids = cloud_ids if cloud_playback else local_ids
         try:
             svc = service(db, user)
             if hasattr(svc, "collection_page"):
                 filters = {"query": q.strip()} if q else {}
-                if cloud_playback:
-                    filters["cloud_ids"] = cloud_ids
+                if direct_playback:
+                    filters["cloud_ids"] = direct_ids
                 collection_page = await svc.collection_page(
                     user.id, view=view, offset=offset, verified_only=True, **filters
                 )
@@ -216,7 +223,7 @@ def create_tv_router(
             error = exc.detail
         try:
             progress = catalog_resume_progress(
-                db, personal_scope(db, user.id), "tv", cloud=cloud_playback
+                db, personal_scope(db, user.id), "tv", cloud=direct_playback
             )
         except PlaybackSourceError:
             progress = {}
@@ -261,7 +268,10 @@ def create_tv_router(
                 **context(request, user),
                 "cards": cards,
                 "cloud_playback": cloud_playback,
+                "local_playback": local_playback,
+                "direct_playback": direct_playback,
                 "cloud_ids": cloud_ids,
+                "local_ids": local_ids,
                 "cloud_error": cloud_error,
                 "collection_page": collection_page,
                 "query": q,
@@ -398,8 +408,12 @@ def create_tv_router(
                     status_code=307,
                     headers={"Cache-Control": "private, no-store", "Vary": "Cookie"},
                 )
-        cloud_playback = playback_providers.select(db, user.id).cloud_route
+        selection = playback_providers.select(db, user.id)
+        cloud_playback = selection.cloud_route
+        local_playback = selection.local_route
+        direct_playback = selection.direct_playback_route
         cloud_episodes = set() if cloud_playback else None
+        local_episodes = None
         cloud_error = False
         cloud_partial = False
         try:
@@ -417,7 +431,7 @@ def create_tv_router(
                     ),
                     seasons[0]["season_number"],
                 )
-            if cloud_playback and season is not None:
+            if direct_playback and season is not None:
                 selected = next(row for row in seasons if row["season_number"] == season)
                 if not selected.get("episodes_loaded"):
                     try:
@@ -446,6 +460,9 @@ def create_tv_router(
                 cloud_partial = season in availability.partial_seasons
             except (DebridLibraryError, PlaybackSourceError, TimeoutError):
                 cloud_error = True
+        elif local_playback and watch_in_app:
+            local_episodes = local_library.local_tv_episode_ids(db, user.id, tmdb_id)
+        direct_episodes = local_episodes if local_playback else cloud_episodes
         back_from_discover = request.query_params.get("from") == "discover"
         return templates.TemplateResponse(
             request,
@@ -460,11 +477,14 @@ def create_tv_router(
                 "reviews": title_reviews.read(db, user.id, "tv", tmdb_id),
                 "watch_in_app": watch_in_app,
                 "cloud_playback": cloud_playback,
+                "local_playback": local_playback,
+                "direct_playback": direct_playback,
                 "cloud_episodes": cloud_episodes,
+                "local_episodes": local_episodes,
                 "cloud_error": cloud_error,
                 "cloud_partial": cloud_partial,
                 "featured_episode": _episode_navigation(
-                    db, user.id, card, cloud_episodes=cloud_episodes
+                    db, user.id, card, cloud_episodes=direct_episodes
                 )
                 if watch_in_app
                 else None,
@@ -783,16 +803,23 @@ def create_tv_router(
         error: str = "",
         status_code: int = 200,
     ):
+        from omakase.plus import package_receipts
         from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, preview_tv_cleanup
 
-        cloud_playback = playback_providers.select(db, user.id).cloud_route
+        selection = playback_providers.select(db, user.id)
+        cloud_playback = selection.cloud_route
+        local_playback = selection.local_route
         files: list[dict] = []
         blocked_reason = ""
         can_delete = False
         if cloud_playback:
             try:
                 preview = await preview_tv_cleanup(
-                    db, personal_scope(db, user.id), [str(tmdb_id)], cloud_playback=True
+                    db,
+                    personal_scope(db, user.id),
+                    [str(tmdb_id)],
+                    cloud_playback=True,
+                    require_completed=False,
                 )
                 if preview["eligible"]:
                     files = preview["eligible"][0]["files"]
@@ -801,8 +828,21 @@ def create_tv_router(
                     blocked_reason = preview["blocked"][0]["reason"]
             except MediaCleanupBulkError as exc:
                 blocked_reason = str(exc)
+        elif local_playback:
+            local_files = local_library.local_tv_files(db, user.id, tmdb_id)
+            files = [
+                {
+                    "filename": f.relpath,
+                    "bytes": f.size,
+                    "size_label": package_receipts._format_size(f.size),
+                }
+                for f in local_files
+            ]
+            can_delete = bool(files)
+            if not can_delete:
+                blocked_reason = "No matching local episodes were found to remove."
         else:
-            blocked_reason = "Real-Debrid copy deletion is available in cloud playback mode."
+            blocked_reason = "Copy deletion is available in local storage or cloud playback mode."
         reviews = title_reviews.read(db, user.id, "tv", tmdb_id)
         return templates.TemplateResponse(
             request,
@@ -817,11 +857,13 @@ def create_tv_router(
                     "artwork_url": f"/plus/tv/{tmdb_id}/artwork"
                     if card.get("poster_url")
                     else None,
+                    "is_completed": card.get("status") == "completed",
                     "rating": card.get("rating"),
                     "comment": reviews.get(0, {}).get("comment", ""),
                     "files": files,
                     "can_delete": can_delete,
                     "cloud_playback": cloud_playback,
+                    "local_playback": local_playback,
                     "blocked_reason": blocked_reason,
                     "confirmation": "",
                     "post_href": f"/plus/tv/{tmdb_id}/remove",
@@ -844,8 +886,8 @@ def create_tv_router(
         svc = service(db, user)
         metadata = svc._raw(user.id, tmdb_id)
         card = svc.card(user.id, metadata) if metadata else None
-        if not card or card.get("status") != "completed":
-            raise HTTPException(404, "Watched TV show not found")
+        if not card:
+            raise HTTPException(404, "TV show not found")
         return await _render_tv_completion_review(request, user, db, svc, tmdb_id, card)
 
     @router.post("/tv/{tmdb_id}/remove", response_class=HTMLResponse)
@@ -859,6 +901,7 @@ def create_tv_router(
         user=Depends(require_user),
         db=Depends(get_db),
     ):
+        from omakase.plus import connections, package_receipts
         from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, execute_cloud_cleanup
         from omakase.plus.movies import _iso
         from omakase.plus.notifications import dismiss_title_notifications
@@ -868,8 +911,8 @@ def create_tv_router(
         svc = service(db, user)
         metadata = svc._raw(user.id, tmdb_id)
         card = svc.card(user.id, metadata) if metadata else None
-        if not card or card.get("status") != "completed":
-            raise HTTPException(404, "Watched TV show not found")
+        if not card:
+            raise HTTPException(404, "TV show not found")
         if decision not in {"keep", "delete"}:
             return await _render_tv_completion_review(
                 request,
@@ -886,24 +929,54 @@ def create_tv_router(
             review_kwargs = (
                 {"comment": title_reviews.clean_comment(comment)} if comment is not None else {}
             )
-            await svc.save_history(
-                user.id,
-                tmdb_id=tmdb_id,
-                status="completed",
-                rating=parsed_rating,
-                **review_kwargs,
-            )
-            if decision == "delete":
-                if not playback_providers.select(db, user.id).cloud_route:
-                    raise HTTPException(409, "Real-Debrid cleanup requires cloud playback mode.")
-                await execute_cloud_cleanup(
-                    db,
-                    personal_scope(db, user.id),
-                    kind="tv",
-                    raw_ids=[str(tmdb_id)],
-                    now=_iso(svc._clock()),
+            existing_status = card.get("status")
+            if existing_status == "completed" or parsed_rating is not UNSET or review_kwargs:
+                await svc.save_history(
+                    user.id,
+                    tmdb_id=tmdb_id,
+                    status=existing_status or "unwatched",
+                    rating=parsed_rating,
+                    **review_kwargs,
                 )
-                db.commit()
+            if decision == "delete":
+                sel = playback_providers.select(db, user.id)
+                local_files = local_library.local_tv_files(db, user.id, tmdb_id)
+                package_receipts.snapshot_before_delete(
+                    db,
+                    user_id=user.id,
+                    domain="tv",
+                    canonical_id=str(tmdb_id),
+                    title=card["title"],
+                    year=card.get("year"),
+                    local_files=local_files,
+                )
+                if sel.cloud_route:
+                    await execute_cloud_cleanup(
+                        db,
+                        personal_scope(db, user.id),
+                        kind="tv",
+                        raw_ids=[str(tmdb_id)],
+                        now=_iso(svc._clock()),
+                        require_completed=False,
+                    )
+                    db.commit()
+                elif sel.local_route:
+                    if not local_files:
+                        raise MediaCleanupBulkError(
+                            "No matching local episodes were found to remove."
+                        )
+                    _, errors = local_library.delete_local_title_files(f.path for f in local_files)
+                    if errors:
+                        raise MediaCleanupBulkError("; ".join(errors))
+                    if sonarr := connections.sonarr_client_for_user(db, user.id):
+                        try:
+                            await sonarr.delete_series_by_tmdb(tmdb_id, delete_files=True)
+                        except Exception:
+                            pass
+                else:
+                    raise HTTPException(
+                        409, "Copy deletion requires local storage or cloud playback mode."
+                    )
             dismiss_title_notifications(db, user_id=user.id, media_type="tv", item_id=str(tmdb_id))
         except (ValueError, TVError, MovieError, MediaCleanupBulkError) as exc:
             detail = exc.detail if isinstance(exc, (TVError, MovieError)) else str(exc)

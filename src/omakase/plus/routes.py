@@ -150,6 +150,7 @@ from omakase.plus.product_views import (
 from omakase.plus.provider_limits import cooldown_hooks
 from omakase.plus.providers.realdebrid import RealDebridProvider
 from omakase.plus.prowlarr import ProwlarrConfigurationError, parse_positive_ids
+from omakase.plus.receipts_routes import create_receipts_router
 from omakase.plus.repairs import (
     RepairError,
     quarantine_asset,
@@ -998,6 +999,7 @@ def _product_context(request: Request, user, *, active_page: str) -> dict[str, o
 
 router.include_router(create_google_router(templates, _set_session_cookie, _product_context))
 router.include_router(create_connections_router(templates, _product_context))
+router.include_router(create_receipts_router(templates, _product_context))
 _cloud_web_streams = DebridStreams(
     subtitle_root=os.path.join(os.getenv("OMAKASE_DATA_DIR", "data"), "subtitles-web"),
     native_root=os.path.join(os.getenv("OMAKASE_DATA_DIR", "data"), "native-hls-web")
@@ -1065,13 +1067,18 @@ async def home_page(
     selected = (
         households.selected_scope(db, viewer_id=user.id) if households.feature_enabled() else None
     )
+    personal_sel = (
+        playback_providers.select(db, user.id)
+        if (selected is None or selected.kind == "personal")
+        else None
+    )
     return templates.TemplateResponse(
         request,
         "home.html",
         {
             **_product_context(request, user, active_page="home"),
-            "cloud_playback": (selected is None or selected.kind == "personal")
-            and playback_providers.select(db, user.id).cloud_route,
+            "cloud_playback": bool(personal_sel and personal_sel.cloud_route),
+            "local_playback": bool(personal_sel and personal_sel.local_route),
             **home_view(
                 db,
                 user_id=user.id,
@@ -1197,7 +1204,9 @@ async def library_page(
 ):
     from omakase.plus.providers import playback as playback_providers
 
-    cloud_playback = playback_providers.select(db, user.id).cloud_route
+    selection = playback_providers.select(db, user.id)
+    cloud_playback = selection.cloud_route
+    local_playback = selection.local_route
     selected = None
     if households.feature_enabled():
         selected = households.selected_scope(db, viewer_id=user.id)
@@ -1237,7 +1246,11 @@ async def library_page(
             and (
                 item.get("play_url")
                 or item.get("episode_play_urls")
-                or (not cloud_playback and min(item["usable"], item["plex_visible"]) > 0)
+                or (
+                    not cloud_playback
+                    and not local_playback
+                    and min(item["usable"], item["plex_visible"]) > 0
+                )
             )
         ]
     title_suggestions = [
@@ -1266,6 +1279,8 @@ async def library_page(
             "provider_filter": provider,
             "content_type_filter": content_type,
             "cloud_playback": cloud_playback,
+            "local_playback": local_playback,
+            "direct_playback": cloud_playback or local_playback,
             "plex_library": latest_plex_library_summary(db),
             "query": query,
             "title_suggestions": title_suggestions,
@@ -1516,6 +1531,8 @@ async def title_page(
             "back_href": "/plus/discover" if back_from_discover else "/plus/library",
             "back_label": "For You" if back_from_discover else "Your anime",
             "cloud_playback": playback_providers.select(db, user.id).cloud_route,
+            "local_playback": playback_providers.select(db, user.id).local_route,
+            "direct_playback": playback_providers.select(db, user.id).direct_playback_route,
             "message": message,
             "completed": completed,
             "tracker_state": tracker["sync_state"] if tracker else None,
@@ -1866,6 +1883,8 @@ def _render_title_removal(
             **_product_context(request, user, active_page="library"),
             "removal": preview,
             "cloud_playback": playback_providers.select(db, user.id).cloud_route,
+            "local_playback": playback_providers.select(db, user.id).local_route,
+            "direct_playback": playback_providers.select(db, user.id).direct_playback_route,
             "completion_review": _anime_completion_review(
                 db,
                 user_id=user.id,
@@ -2049,6 +2068,7 @@ async def remove_title_media(
     request: Request,
     monitor_id: int,
     confirmation: str = Form(""),
+    quick_delete: str = Form(""),
     completion_prompt: str = Form(""),
     decision: str = Form("delete"),
     score_ten: str = Form(""),
@@ -2067,7 +2087,7 @@ async def remove_title_media(
             user_id=user.id,
             monitor_id=monitor_id,
         )
-        effective_confirmation = confirmation
+        effective_confirmation = str(preview["title"]) if quick_delete == "1" else confirmation
         saved_rating = False
         if completion_prompt == "1":
             if decision not in {"keep", "delete"}:
@@ -2513,6 +2533,8 @@ async def activity_page(
             "activity_view": view,
             "personal_collection_history": personal_collection,
             "cloud_playback": playback_providers.select(db, user.id).cloud_route,
+            "local_playback": playback_providers.select(db, user.id).local_route,
+            "direct_playback": playback_providers.select(db, user.id).direct_playback_route,
             "watch_history": history["items"],
             "history_page": history["page"],
             "history_has_more": history["has_more"],

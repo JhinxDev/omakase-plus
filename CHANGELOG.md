@@ -8,6 +8,15 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-03
+
+### Added
+
+- Added Package Receipts (`072-package-receipts.sql`, `package_receipts.py`, `receipts_routes.py`, `receipts.html`, and `/plus/receipts`) recording BTIH hashes, magnet links, release groups, indexers, and per-episode/file mappings (including multi-torrent seasons), mirrored as JSON files under `OMAKASE_RECEIPTS_ROOT`, with 1-click Re-download and migration snapshot import.
+- Added full Plex-free local storage playback (`local_library.py`, `providers/playback.py`, `native_hls.py`, `debrid_subs.py`, `debrid_stream.py`, `debrid_routes.py`, `web_playback_routes.py`, `native_tv_library.py`, `native_tv_test.py`) so Anime, Movies, and TV Shows stored under `OMAKASE_LIBRARY_ROOT` stream via fragmented HLS or byte-range direct delivery with WebVTT subtitles while preserving Plex as an optional provider.
+- Added qBittorrent 5.3.0 WebAPI authentication compatibility (HTTP `204`), opt-in file deletion (`delete_files`), hardlink local publisher (`local_publisher.py`), Radarr/Sonarr v3 clients (`radarr_sonarr.py`), and `qbittorrent`/`radarr`/`sonarr` integrations in Settings -> Connections.
+- Added hover/focus quick-delete controls and menu actions on Home, Anime, Movies, and TV cards (`_home_components.html`, `library.html`, `_movie_components.html`, `tv.html`), unlocked `/remove` routes across all watch statuses (preserving history & ratings), and snapshotted Package Receipts automatically prior to deletion.
+
 ## 0.9.5 - 2026-12-02
 
 ### Added
