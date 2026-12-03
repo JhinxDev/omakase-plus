@@ -8,6 +8,12 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.1 - 2026-12-03
+
+### Fixed
+
+- Allow `qbittorrent`, `radarr`, and `sonarr` connections to save, inspect scopes, and persist tested health states in `user_connection_health` (`073-local-connection-health.sql`, `households.py`) when `OMAKASE_PLUS_HOUSEHOLDS_ENABLED=true`.
+
 ## 0.10.0 - 2026-12-03
 
 ### Added

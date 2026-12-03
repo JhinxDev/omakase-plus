@@ -142,3 +142,50 @@ def test_local_publisher_hardlinks_and_writes_receipt(tmp_path, monkeypatch):
     finally:
         conn.close()
     assert len(connections._INTEGRATIONS) == 8
+
+
+def test_local_connections_save_and_test_with_households_enabled(tmp_path, monkeypatch):
+    from omakase.plus import households
+
+    monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+    monkeypatch.setenv("OMAKASE_PLUS_HOUSEHOLDS_ENABLED", "true")
+    monkeypatch.setenv("OMAKASE_ALLOW_PRIVATE_CATALOG_URLS", "true")
+
+    conn = sqlite3.connect(tmp_path / "conn_hh.db")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    run_migrations(conn)
+    conn.execute("INSERT INTO users(id, email, password_hash) VALUES (1, 'o@e.invalid', 'x')")
+    conn.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/auth/login":
+            return httpx.Response(204, headers={"set-cookie": "SID=hh; Path=/"})
+        if request.url.path == "/api/v2/app/version":
+            return httpx.Response(200, text="v5.3.0")
+        if request.url.path == "/api/v3/system/status":
+            return httpx.Response(200, json={"version": "7.0.3"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    try:
+        for integration, url, key in (
+            ("qbittorrent", "http://192.168.50.140:8080", "admin:pw"),
+            ("radarr", "http://192.168.50.140:7878", "radarr-key"),
+            ("sonarr", "http://192.168.50.140:8989", "sonarr-key"),
+        ):
+            connections.save_connection(conn, 1, integration, url=url, api_key=key)
+            res = asyncio.run(
+                connections.test_connection(conn, 1, integration, transport=transport)
+            )
+            assert res["state"] == "connected"
+            scopes = households.owner_connection_scopes(
+                conn, owner_user_id=1, integration=integration
+            )
+            assert any(scope["kind"] == "personal" for scope in scopes)
+        rows = conn.execute(
+            "SELECT integration FROM user_connection_health WHERE user_id=1"
+        ).fetchall()
+        assert {row["integration"] for row in rows} == {"qbittorrent", "radarr", "sonarr"}
+    finally:
+        conn.close()

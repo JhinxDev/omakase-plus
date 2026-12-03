@@ -1149,7 +1149,8 @@ def connection_generation_changed(db, *, owner_user_id: int, integration: str) -
     must invalidate their connector-bound evidence at the same integration point.
     """
     _require(
-        integration in {"plex", "realdebrid", "prowlarr", "riven", "seerr"},
+        integration
+        in {"plex", "realdebrid", "prowlarr", "riven", "seerr", "qbittorrent", "radarr", "sonarr"},
         "Choose a valid connection.",
         422,
     )
@@ -1179,7 +1180,8 @@ def connection_generation_changed(db, *, owner_user_id: int, integration: str) -
 def owner_connection_scopes(db, *, owner_user_id: int, integration: str) -> list[dict[str, str]]:
     """Owner-only settings copy helper; never expose it in a member projection."""
     _require(
-        integration in {"plex", "realdebrid", "prowlarr", "riven", "seerr"},
+        integration
+        in {"plex", "realdebrid", "prowlarr", "riven", "seerr", "qbittorrent", "radarr", "sonarr"},
         "Choose a valid connection.",
         422,
     )
