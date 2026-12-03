@@ -58,7 +58,7 @@ Prebuilt multi-arch container images are published at `ghcr.io/jhinxdev/omakase-
 
 ## How it works
 
-![Omakase Plus workflow: discover via AniList, MyAnimeList, Seerr, and AI; organize watchlists, ratings, households, and languages; watch in the web player, Apple TV app, or Plex](docs/images/omakase-plus-setup-v4.png)
+![Omakase Plus workflow: discover via AniList, MyAnimeList, Seerr, and AI; organize collections, Package Receipts, households, and language rules; stream on Web, Apple TV, and iPhone from local NAS storage or optional connectors](docs/images/omakase-plus-setup-v4.png)
 
 Start with personal planning on one container, then connect only the storage and services you use:
 
