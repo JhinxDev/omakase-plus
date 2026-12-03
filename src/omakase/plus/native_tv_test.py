@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from omakase.plus import avatar, households, local_library, native_watch_credit
+from omakase.plus import avatar, cloud_progress, households, local_library, native_watch_credit
 from omakase.plus import native_tv_devices as devices
 from omakase.plus import web_playback_store as store
 from omakase.plus.anime_synopsis import cached_synopsis
@@ -1244,7 +1244,7 @@ def create_native_tv_test_router(
             elif (
                 grant.library_key
                 and source._scope.kind == "personal"
-                and playback_provider(db, actor) == "realdebrid"
+                and playback_provider(db, actor) in {"realdebrid", "local"}
             ):
                 raise ValueError("Playback source changed")
             elif grant.target.domain in {"movie", "tv"}:
@@ -1408,13 +1408,26 @@ def create_native_tv_test_router(
         if mode == "local":
             resolved = None
             if match := ANIME.fullmatch(path):
-                resolved = local_library.resolve_local_title(
-                    db, scope, "anime", match[1], 0, int(match[2])
+                monitor = db.execute(
+                    "SELECT * FROM media_monitors WHERE user_id=? AND id=?",
+                    (scope.viewer_id, int(match[1])),
+                ).fetchone()
+                if monitor is None:
+                    return None
+                ep = int(match[2])
+                resolved = local_library.resolve_local_title(db, scope, "anime", match[1], 0, ep)
+                is_film = (
+                    ep == 0 or monitor["format"] == "MOVIE" or monitor["season_number"] is None
                 )
-                domain, key, s, e = "anime", match[1], 0, int(match[2])
+                domain = "anime-film" if is_film else "anime"
+                key = str(monitor["anilist_id"])
+                s = 0 if is_film else int(monitor["season_number"] or 1)
+                e = 0 if is_film else ep
+                locator = (int(match[1]), resolved[1].path) if resolved else None
             elif match := MOVIE.fullmatch(path):
                 resolved = local_library.resolve_local_title(db, scope, "movie", match[1], 0, 0)
                 domain, key, s, e = "movie", match[1], 0, 0
+                locator = resolved[1].path if resolved else None
             elif match := TV.fullmatch(path):
                 season, episode = int(match[2]), int(match[3])
                 if int(match[1]) <= 2_147_483_647 and season <= 200 and episode <= 1000:
@@ -1422,13 +1435,12 @@ def create_native_tv_test_router(
                         db, scope, "tv", match[1], season, episode
                     )
                     domain, key, s, e = "tv", match[1], season, episode
+                    locator = resolved[1].path if resolved else None
             if resolved is None:
                 return None
-            cloud_src, local_file = resolved
+            cloud_src, _local_file = resolved
             return (
-                DebridTitleSource(
-                    scope, domain, key, s, e, cloud_src, cloud_src.identity, local_file.path
-                ),
+                DebridTitleSource(scope, domain, key, s, e, cloud_src, cloud_src.identity, locator),
                 cloud_src.title,
             )
         if match := ANIME.fullmatch(path):
@@ -1633,16 +1645,46 @@ def create_native_tv_test_router(
             raise HTTPException(404, "Apple TV code unavailable", headers=NO_STORE)
         return grant
 
+    def _debrid_file_key(source, target, *, anime_monitor_id: int | None = None) -> str | None:
+        if not isinstance(source, DebridTitleSource):
+            return None
+        if target.domain in {"movie", "tv"}:
+            return (
+                f"named:{target.domain}:{target.canonical_id}"
+                f":{target.season_number}:{target.episode_number}"
+            )
+        monitor_id = anime_monitor_id or (
+            source.locator[0] if isinstance(source.locator, tuple) and source.locator else None
+        )
+        if monitor_id is None:
+            return None
+        ep = target.episode_number if target.domain == "anime" else 0
+        return f"named:anime:{monitor_id}:0:{ep}"
+
     def media_reply(db, grant, ttl, *, next_path=None):
         token, media_id = secrets.token_urlsafe(32), secrets.token_hex(16)
         target = grant.target
         previous = store.get_resume(db, target=target)
         grant.resume_barrier = store.resume_watch_barrier(db, target)
         position = 0
+        barrier_cleared = False
         if previous is not None:
             grant.resume_cursor = (previous["revision"], previous["updated_at"])
             if store.native_resume_barrier(db, target) in (None, grant.resume_barrier):
                 position = previous["position_seconds"]
+            else:
+                barrier_cleared = True
+        if (
+            position == 0
+            and not barrier_cleared
+            and (
+                file_key := _debrid_file_key(
+                    grant.source, target, anime_monitor_id=grant.anime_monitor_id
+                )
+            )
+        ):
+            if saved := cloud_progress.get_position(db, target.user_id, file_key):
+                position = saved["position_seconds"]
         if isinstance(grant.hls, DebridMedia) and position > 0:
             cloud_streams.warm_position(grant.hls, position)
         resume_sync = grant.library_key is not None and bool(
@@ -3172,8 +3214,38 @@ def create_native_tv_test_router(
                     if candidate:
                         if engine == "direct":
                             direct = direct_pass(candidate[0].cloud)
-                        elif engine == "native":
-                            cloud = candidate[0].cloud
+                        elif engine == "native" or not candidate[0].cloud.playlist:
+                            src = candidate[0]
+                            cloud = src.cloud
+                            warm_pos = None
+                            if cloud.duration > 0:
+                                warm_target = store.ResolvedTarget(
+                                    library.actor,
+                                    src._scope.library_id,
+                                    src.canonical_id,
+                                    src.season_number,
+                                    src.episode_number,
+                                    src.media_version,
+                                    src.duration_ms / 1000,
+                                    domain=src.domain,
+                                )
+                                saved_warm = store.get_resume(db, target=warm_target)
+                                if (
+                                    saved_warm
+                                    and 0
+                                    < saved_warm["position_seconds"]
+                                    < warm_target.duration_seconds
+                                ):
+                                    warm_pos = saved_warm["position_seconds"]
+                                elif fk := _debrid_file_key(src, warm_target):
+                                    saved_cloud = cloud_progress.get_position(db, library.actor, fk)
+                                    if (
+                                        saved_cloud
+                                        and 0
+                                        < saved_cloud["position_seconds"]
+                                        < warm_target.duration_seconds
+                                    ):
+                                        warm_pos = saved_cloud["position_seconds"]
                             job = cloud_streams.subtitles.start(
                                 subtitle_cache_key(cloud), cloud.direct, cloud.duration
                             )
@@ -3184,7 +3256,8 @@ def create_native_tv_test_router(
                                 cloud.direct,
                                 cloud.duration,
                                 subtitle_key=subtitle_key,
-                                index_identity=(scope.viewer_id, candidate[0].media_version),
+                                warm=warm_pos,
+                                index_identity=(scope.viewer_id, src.media_version),
                             )
                             open_phases["plan"] = opened_stamp()
                             if native is None:
@@ -3221,7 +3294,7 @@ def create_native_tv_test_router(
                     cloud_streams.native.close(native.key)
                     native = None
         if resolved is None and (
-            mode == "realdebrid" or (previous and previous[1].direct is not None)
+            mode in {"realdebrid", "local"} or (previous and previous[1].direct is not None)
         ):
             if isinstance(cloud_error, (DebridLibraryError, DirectError)):
                 raise HTTPException(
@@ -3231,9 +3304,12 @@ def create_native_tv_test_router(
                 raise HTTPException(
                     504, "Real-Debrid took too long to open this file", headers=NO_STORE
                 )
-            raise HTTPException(
-                404, "No matching Real-Debrid file for this title", headers=NO_STORE
+            missing_detail = (
+                "No matching local storage file for this title"
+                if mode == "local"
+                else "No matching Real-Debrid file for this title"
             )
+            raise HTTPException(404, missing_detail, headers=NO_STORE)
         try:
             if resolved:
                 source, title = resolved
@@ -3549,6 +3625,20 @@ def create_native_tv_test_router(
         grant.resume_cursor = (saved["revision"], saved["updated_at"])
         grant.resume_receipt = (body.seq, body.position_seconds, saved["updated_at"])
         grant.resume_last_save = now
+        if file_key := _debrid_file_key(
+            grant.source, grant.target, anime_monitor_id=grant.anime_monitor_id
+        ):
+            try:
+                cloud_progress.save_position(
+                    db,
+                    user_id=library.actor,
+                    file_key=file_key,
+                    title="",
+                    position=body.position_seconds,
+                    duration=grant.target.duration_seconds,
+                )
+            except (TypeError, ValueError):
+                pass
         if grant.native_key and (
             previous_position is None or abs(body.position_seconds - previous_position) >= 0.5
         ):

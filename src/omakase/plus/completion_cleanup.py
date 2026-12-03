@@ -209,8 +209,9 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
     import time
     from datetime import datetime, timezone
 
-    from omakase.plus import connections, households
+    from omakase.plus import connections, households, local_library
     from omakase.plus.debrid_library import account_binding
+    from omakase.plus.providers import playback as playback_providers
     from omakase.plus.web_playback_store import active_media_holds, active_native_holds
 
     monitor = db.execute(
@@ -246,7 +247,12 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
         plex_cred = hashlib.sha256(token.encode()).hexdigest() if token else None
         rd_token = connections._read(db, hold["user_id"], "realdebrid_api_key")
         rd_cred = account_binding(rd_token) if rd_token else None
-        if plex_cred is None and rd_cred is None:
+        local_cred = (
+            local_library.LOCAL_ACCOUNT
+            if playback_providers.select(db, hold["user_id"]).local_route
+            else None
+        )
+        if plex_cred is None and rd_cred is None and local_cred is None:
             continue
         # Auth IDs remain local opaque values. Inspect only a bounded newest set,
         # without invoking authentication (which may renew or delete sessions).
@@ -281,10 +287,11 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
             ),
         ).fetchall()
         matched = False
+        expected_creds = {"debrid-cloud": rd_cred, "local-storage": local_cred}
         for row in valid:
             if row[0] not in bindings:
                 continue
-            expected_cred = rd_cred if row[1] == "debrid-cloud" else plex_cred
+            expected_cred = expected_creds.get(row[1], plex_cred)
             if expected_cred is not None and row[2] == expected_cred:
                 matched = True
                 break

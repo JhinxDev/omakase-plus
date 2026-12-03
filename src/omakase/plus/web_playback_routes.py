@@ -242,7 +242,7 @@ def _binding(request):
 
 
 def _cloud_snapshot(db, sid, user_id):
-    """Return the authorization snapshot for a Real-Debrid Cloud player session."""
+    """Return the authorization snapshot for a Real-Debrid Cloud or local-storage player session."""
     row = db.execute(
         "SELECT snapshot_json,closed FROM web_playback_sessions WHERE session_id=? AND user_id=?",
         (sid, user_id),
@@ -254,7 +254,7 @@ def _cloud_snapshot(db, sid, user_id):
     except (TypeError, ValueError):
         return None
     source = snapshot.get("source") if isinstance(snapshot, dict) else None
-    if not isinstance(source, dict) or source.get("kind") != "debrid-cloud":
+    if not isinstance(source, dict) or source.get("kind") not in {"debrid-cloud", "local-storage"}:
         return None
     return snapshot
 
