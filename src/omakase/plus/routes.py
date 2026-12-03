@@ -273,6 +273,7 @@ _STATIC_ASSETS = {
     "geist-variable.woff2": "font/woff2",
     "inter-variable.woff2": "font/woff2",
     "requests.css": "text/css",
+    "receipts.css": "text/css",
     "requests.js": "application/javascript",
     "listbox.js": "application/javascript",
     "dashboard.js": "application/javascript",

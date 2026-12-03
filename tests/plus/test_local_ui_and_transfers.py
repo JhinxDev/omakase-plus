@@ -555,3 +555,11 @@ def test_local_requests_tv_and_anime_progress_replace_stale_riven_labels(client,
     assert "Riven is checking" not in req_page.text
     assert "See the latest episode progress from Riven." not in req_page.text
     assert "Connect Real-Debrid in Settings" not in req_page.text
+
+
+def test_receipts_stylesheet_is_served_with_css_mime(client):
+    resp = client.get("/plus/static/receipts.css")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/css")
+    assert ".receipts-page" in resp.text
+    assert ".receipt-card" in resp.text

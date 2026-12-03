@@ -8,6 +8,12 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.5 - 2026-12-03
+
+### Fixed
+
+- Added `"receipts.css": "text/css"` to the explicit static-asset allowlist in `routes.py` so `/plus/static/receipts.css` serves with `200 text/css` instead of `404 application/json` under strict MIME checking.
+
 ## 0.10.4 - 2026-12-03
 
 ### Added
