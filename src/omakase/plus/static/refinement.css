@@ -147,3 +147,206 @@ body.product-body .household-panel .button-primary:hover {
 .pipeline-service-pill.pipeline-state-error small,.pipeline-service-pill.pipeline-state-degraded small{background:#342617;color:#f3c18b}
 .storage-hero-actions,.storage-action-row{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin-top:.35rem}
 .storage-choice-optional{opacity:.92}
+
+/* Unified deep-slate Settings & Connections surfaces (high contrast, zero pitch-black boxes). */
+body.product-body:has(.settings-workspace),
+body.product-body:is(.page-settings, .page-updates, .page-agents) {
+  --om-bg: #0f141e;
+  --om-surface: #171f30;
+  --om-surface-2: #1c2539;
+  --om-line: rgba(186, 198, 224, 0.18);
+  --om-line-soft: rgba(186, 198, 224, 0.14);
+  --stream-background: #0f141e;
+  --stream-surface: #171f30;
+  --stream-surface-quiet: #121826;
+  background: linear-gradient(180deg, #121826 0%, #0f141e 360px, #0f141e 100%);
+}
+
+.settings-workspace {
+  padding-top: 0.25rem;
+}
+
+.settings-content {
+  padding-top: 0.35rem;
+}
+
+.settings-content :is(.editorial-panel, .settings-section, .connection-panel, .connection-guidance, .storage-hero, .device-panel, .household-panel, .update-card, .settings-directory, .language-summary) {
+  background: #171f30;
+  border: 1px solid rgba(186, 198, 224, 0.14);
+  border-radius: 16px;
+  box-shadow: 0 10px 28px rgba(4, 7, 15, 0.24);
+  overflow: visible;
+}
+
+.settings-content :is(.editorial-panel, .settings-section, .connection-panel, .connection-guidance, .storage-hero, .device-panel, .household-panel, .update-card, .settings-directory, .language-summary):not(.google-account-panel):not(.settings-section-disclosure) {
+  padding: 1.35rem;
+}
+
+.settings-content .google-account-panel {
+  padding: 0;
+  overflow: hidden;
+  background: #171f30;
+}
+
+.settings-content .google-account-heading,
+.settings-content .google-account-footer {
+  border-color: rgba(186, 198, 224, 0.14);
+}
+
+.settings-content .settings-directory {
+  margin-bottom: 1rem;
+}
+
+.settings-content .settings-entry {
+  border-top-color: rgba(186, 198, 224, 0.14);
+  padding-inline: 0.65rem;
+  border-radius: 10px;
+}
+
+.settings-content .settings-entry:is(:hover, :focus-visible) {
+  background: rgba(195, 177, 255, 0.09);
+}
+
+.settings-content .panel-heading {
+  min-height: 0;
+  padding: 0 0 0.9rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid rgba(186, 198, 224, 0.14);
+}
+
+.settings-content .settings-field {
+  padding-inline: 0;
+  border-bottom-color: rgba(186, 198, 224, 0.12);
+}
+
+.settings-content :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea),
+.settings-content .app-listbox-trigger {
+  background: #111725;
+  border: 1px solid rgba(186, 198, 224, 0.2);
+  border-radius: 10px;
+  color: #f4f3f8;
+}
+
+.settings-content :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea)::placeholder {
+  color: #8f9bb2;
+  opacity: 1;
+}
+
+.settings-content :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea):focus,
+.settings-content .app-listbox-trigger:hover,
+.settings-content .app-listbox-trigger[aria-expanded="true"] {
+  border-color: rgba(195, 177, 255, 0.65);
+}
+
+.settings-content :is(.storage-capacity-card, .credential-replacement, .settings-advanced .settings-explainer, .storage-setup, .update-check-details, .connection-observation, .connection-editor, .device-empty, .household-panel fieldset, .household-request-list li, .agents-content .agent-command) {
+  background: #111725;
+  border: 1px solid rgba(186, 198, 224, 0.14);
+  border-radius: 12px;
+}
+
+.settings-content :is(.storage-setup, .update-check-details, .connection-observation, .connection-editor) {
+  margin: 0.85rem 0 0;
+  padding: 0.25rem 0.95rem;
+}
+
+.settings-content :is(.storage-setup, .update-check-details, .connection-observation, .connection-editor)[open] {
+  padding-bottom: 0.95rem;
+}
+
+.settings-content :is(.storage-setup, .update-check-details, .connection-observation, .connection-editor) > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  color: #d6c8ff;
+  font-size: 0.82rem;
+  font-weight: 550;
+}
+
+.settings-content .pipeline-service-pill {
+  background: #111725;
+  border: 1px solid rgba(186, 198, 224, 0.16);
+  border-radius: 10px;
+}
+
+.settings-content .pipeline-service-pill:hover {
+  background: #1c2539;
+  border-color: rgba(195, 177, 255, 0.5);
+}
+
+.settings-content .button {
+  border-radius: 10px;
+  min-height: 44px;
+  font-weight: 600;
+}
+
+.settings-content .button-secondary,
+.settings-content .button:not(.button-primary) {
+  background: #202a40;
+  border-color: rgba(186, 198, 224, 0.22);
+  color: #f4f3f8;
+}
+
+.settings-content .button-secondary:hover,
+.settings-content .button:not(.button-primary):hover {
+  background: #2a3652;
+  border-color: rgba(195, 177, 255, 0.45);
+  color: #ffffff;
+}
+
+.settings-content .button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.settings-content :is(.status-chip, .state-tag, .privacy-stamp, .device-count, .device-linked) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border-radius: 999px;
+  padding: 0.3rem 0.72rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.settings-content :is(.status-neutral, .privacy-stamp, .device-count) {
+  background: rgba(186, 198, 224, 0.1);
+  border: 1px solid rgba(186, 198, 224, 0.22);
+  color: #d6deed;
+}
+
+.settings-content :is(.status-good, .state-ready, .semantic-state--connected, .device-linked) {
+  background: rgba(141, 225, 188, 0.12);
+  border: 1px solid rgba(141, 225, 188, 0.32);
+  color: #9ee8c7;
+}
+
+.settings-content .status-info {
+  background: rgba(195, 177, 255, 0.14);
+  border: 1px solid rgba(195, 177, 255, 0.34);
+  color: #dfd4ff;
+}
+
+.settings-content .semantic-state--disconnected {
+  background: rgba(186, 198, 224, 0.1);
+  border: 1px solid rgba(186, 198, 224, 0.22);
+  color: #d6deed;
+}
+
+/* Open listbox stacking elevation inside settings/connections panels */
+:is(.editorial-panel, .settings-section, .connection-panel, .connection-form, .connection-field, .settings-field, .field-control, .household-panel):has(.app-listbox [aria-expanded="true"]) {
+  position: relative;
+  z-index: 80;
+}
+
+.app-listbox:has([aria-expanded="true"]) {
+  position: relative;
+  z-index: 90;
+}
+
+@media (max-width: 620px) {
+  .settings-content :is(.editorial-panel, .settings-section, .connection-panel, .connection-guidance, .storage-hero, .device-panel, .household-panel, .update-card, .settings-directory, .language-summary):not(.google-account-panel):not(.settings-section-disclosure) {
+    padding: 1.05rem;
+  }
+}

@@ -1555,8 +1555,9 @@
             },
           },
           streaming: {
-            bufferingGoal: 20,
-            rebufferingGoal: 1.5,
+            bufferingGoal: 30,
+            rebufferingGoal: 0.5,
+            bufferBehind: 25,
           },
         });
       }
@@ -1575,7 +1576,7 @@
       find('version-note').hidden = !session.resume_version_changed;
       const subtitlePreparation = watchStreamSubtitles(session);
       const cloudManifestPromise = fetchCloudSubtitleManifest(session);
-      video.preload = 'metadata';
+      video.preload = 'auto';
       await player.load(media.href, position, session.media_type || undefined);
       if (failed || leaving) return;
       const unavailable = () => Object.assign(new Error('Saved position unavailable'), { code: 'saved_position_unavailable' });

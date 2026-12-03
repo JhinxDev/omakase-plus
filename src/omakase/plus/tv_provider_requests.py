@@ -9,7 +9,7 @@ import re
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from omakase.plus import tv_fallback
+from omakase.plus import local_library, tv_fallback
 from omakase.plus.acquisition_policy import load_user_acquisition_policy
 from omakase.plus.btih import normalize_btih
 from omakase.plus.debrid_catalog import (
@@ -21,6 +21,7 @@ from omakase.plus.debrid_catalog import (
 from omakase.plus.debrid_library import DebridLibraryError, account_binding, account_token
 from omakase.plus.movies import MovieError
 from omakase.plus.providers import playback
+from omakase.plus.secrets import read_secret
 from omakase.plus.web_playback_catalog import personal_scope
 
 MAX_EPISODES = 500
@@ -47,6 +48,47 @@ _RIVEN_FILE_ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
 _PUBLICATION_BATCH = 8
 _INDEXED_GRACE = timedelta(hours=2)
 _FALLBACK_REPEAT = timedelta(hours=12)
+_STALE_RIVEN_LABELS = frozenset(
+    {
+        "Riven is checking",
+        "Waiting for Riven",
+        "Received by Riven",
+        "Queued in Riven",
+        "Sending to Riven",
+        "Awaiting Riven update",
+        "Sent to the library",
+        "Some episodes sent to the library",
+        "Checking availability",
+        "Looking for episodes",
+        "Checking releases",
+        "Transferring",
+        "Transfer reported",
+        "Queued",
+        "Awaiting update",
+        "Submission unconfirmed",
+        "No release found",
+        "Needs attention",
+    }
+)
+
+
+def _local_missing_label(db, user_id: int) -> str:
+    return (
+        "Searching in Sonarr"
+        if read_secret(db, user_id, "sonarr_url")
+        else "Checking local storage"
+    )
+
+
+def _local_status_label(
+    db, user_id: int, ready_count: int, expected_count: int, total_episodes: int = 0
+) -> str:
+    target = expected_count if expected_count > 0 else total_episodes
+    if ready_count > 0:
+        if target > 0 and ready_count >= target:
+            return "On local storage"
+        return "Some episodes on local storage"
+    return _local_missing_label(db, user_id)
 
 
 def enabled():
@@ -89,7 +131,10 @@ def expected_episodes(metadata, seasons):
 
 
 def source_binding(db, user_id, service):
-    if playback.select(db, user_id).cloud_route:
+    selection = playback.select(db, user_id)
+    if getattr(selection, "local_route", False):
+        return ("Local storage", "local")
+    if getattr(selection, "cloud_route", False):
         token = account_token(db, user_id)
         return ("Real-Debrid", account_binding(token)) if token else None
     return ("Plex", service._plex_scope()) if service.connections.enabled else None
@@ -130,6 +175,8 @@ async def _library_observation(
         except DebridLibraryError:
             return None
         available = observed.episodes
+    elif provider == "Local storage":
+        available = local_library.local_tv_episode_ids(db, user_id, int(tmdb_id))
     else:
         available = _plex_availability(db, user_id, tmdb_id, binding)
     return {
@@ -171,7 +218,44 @@ def project_library(db, user_id, service, progress, tmdb_id=None):
         }
         for row in snapshot.get("seasons", ())
     ]
-    if library and (library.get("provider"), library.get("binding")) == identity:
+    if identity == ("Local storage", "local") and tmdb_id is not None:
+        ready = local_library.local_tv_episode_ids(db, user_id, int(tmdb_id))
+        missing_label = _local_missing_label(db, user_id)
+        stored = {row["season"]: list(row["episodes"]) for row in snapshot["seasons"]}
+        for season, episode in sorted(ready):
+            entries = stored.setdefault(season, [])
+            if not any(row["episode"] == episode for row in entries):
+                entries.append({"episode": episode, "status": "On local storage"})
+        total_episodes = 0
+        projected_seasons = []
+        for season, rows in sorted(stored.items()):
+            projected_eps = []
+            for row in sorted(rows, key=lambda row: row["episode"]):
+                total_episodes += 1
+                is_ready = (season, row["episode"]) in ready
+                ep_status = row["status"]
+                if is_ready:
+                    ep_status = "On local storage"
+                elif ep_status in _STALE_RIVEN_LABELS or ep_status == "On local storage":
+                    ep_status = missing_label
+                projected_eps.append({**row, "status": ep_status, "available": is_ready})
+            projected_seasons.append(
+                {
+                    "season": season,
+                    "ready": sum(1 for row in projected_eps if row["available"]),
+                    "episodes": projected_eps,
+                }
+            )
+        snapshot["seasons"] = projected_seasons
+        snapshot["ready"] = len(ready)
+        snapshot["library_name"] = "Local storage"
+        expected_count = int(snapshot.get("expected") or 0)
+        current_status = str(snapshot.get("status") or "").strip()
+        if ready or not current_status or current_status in _STALE_RIVEN_LABELS:
+            snapshot["status"] = _local_status_label(
+                db, user_id, len(ready), expected_count, total_episodes
+            )
+    elif library and (library.get("provider"), library.get("binding")) == identity:
         ready = {tuple(row) for row in library["episodes"]}
         stored = {row["season"]: row["episodes"] for row in snapshot["seasons"]}
         for season, episode in sorted(ready):
@@ -446,6 +530,44 @@ async def refresh(db, user_id, tmdb_id, service, *, submit=False, cloud_library=
         service._save(user_id, metadata)
     existing = read(db, user_id, tmdb_id)
     seasons = existing["seasons"] if existing else exact_seasons(metadata)
+    if getattr(playback.select(db, user_id), "local_route", False):
+        if existing is None:
+            remember(db, user_id, tmdb_id, seasons, submission="observed")
+        expected = expected_episodes(metadata, seasons)
+        ready = local_library.local_tv_episode_ids(db, user_id, int(tmdb_id))
+        missing_label = _local_missing_label(db, user_id)
+        by_season: dict[int, dict[int, dict[str, object]]] = {season: {} for season in seasons}
+        for season, ep in sorted(expected):
+            by_season.setdefault(season, {})[ep] = {
+                "episode": ep,
+                "status": "On local storage" if (season, ep) in ready else missing_label,
+            }
+        for season, ep in sorted(ready):
+            by_season.setdefault(season, {})[ep] = {
+                "episode": ep,
+                "status": "On local storage",
+            }
+        snapshot_seasons = [
+            {"season": season, "episodes": [episodes[ep] for ep in sorted(episodes)]}
+            for season, episodes in sorted(by_season.items())
+        ]
+        total_episodes = sum(len(row["episodes"]) for row in snapshot_seasons)
+        matched = sorted(expected & ready) if expected else sorted(ready)
+        snapshot = {
+            "status": _local_status_label(
+                db, user_id, len(matched), len(expected), total_episodes
+            ),
+            "seasons": snapshot_seasons,
+            "expected": len(expected),
+            "library": {
+                "provider": "Local storage",
+                "binding": "local",
+                "episodes": matched,
+                "partial_seasons": [],
+            },
+        }
+        _write_snapshot(db, user_id, tmdb_id, snapshot)
+        return True
     try:
         snapshot = await inspect_riven(service, tmdb_id, metadata, seasons)
     except MovieError as error:

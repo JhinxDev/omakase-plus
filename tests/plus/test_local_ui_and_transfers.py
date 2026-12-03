@@ -325,3 +325,145 @@ def test_live_transfers_api_and_requests_page_combine_migration_and_queues(clien
     assert "Real-Debrid → Local NAS library transfer" in req_page.text
     assert "Banshee.S01E01.mkv" in req_page.text
     assert "Send to Riven" not in req_page.text
+
+
+def test_library_titles_hides_user_removed_inactive_monitors_from_home(client):
+    from omakase.plus import product_views
+
+    uid = _signup_local(client)
+    with sqlite3.connect(client.db_path) as db:
+        db.row_factory = sqlite3.Row
+        removed_id = upsert_monitor(
+            db,
+            user_id=uid,
+            anilist_id=999001,
+            title="Removed Movie",
+            format="MOVIE",
+            expected_episodes=1,
+            active=False,
+        )
+        db.execute(
+            "UPDATE media_monitors SET active=0, last_result='USER_REMOVAL_COMPLETE' WHERE id=?",
+            (removed_id,),
+        )
+        upsert_monitor(
+            db,
+            user_id=uid,
+            anilist_id=154587,
+            title="Frieren",
+            format="TV",
+            expected_episodes=28,
+            active=True,
+        )
+        db.commit()
+
+        active_cards = product_views.library_titles(db, user_id=uid)
+        assert [c["title"] for c in active_cards] == ["Frieren"]
+        all_cards = product_views.library_titles(db, user_id=uid, include_removed=True)
+        assert [c["title"] for c in all_cards] == ["Frieren", "Removed Movie"]
+
+
+def test_local_requests_tv_and_anime_progress_replace_stale_riven_labels(client, monkeypatch):
+    from omakase.plus import for_you, tv_provider_requests
+    from omakase.plus.connections import movie_connections
+    from omakase.plus.tv_service import TVService
+
+    uid = _signup_local(client)
+    with sqlite3.connect(client.db_path) as db:
+        db.row_factory = sqlite3.Row
+        # TV show 2316 ("The Office") has S01E01 on local disk from fixture.
+        metadata = {
+            "tmdb_id": 2316,
+            "title": "The Office",
+            "year": 2005,
+            "in_collection": True,
+            "seasons": [
+                {"season_number": 1, "episode_count": 2, "released": True},
+            ],
+        }
+        db.execute(
+            "INSERT INTO tv_catalog(user_id,tmdb_id,metadata_json,updated_at) VALUES(?, 2316, ?, '2026-12-03T00:00:00Z')",
+            (uid, json.dumps(metadata)),
+        )
+        db.execute(
+            "INSERT INTO for_you_requests(user_id,kind,title_id,title,created_at) VALUES(?, 'tv', '2316', 'The Office', '2026-12-03T00:00:00Z')",
+            (uid,),
+        )
+        stale_snapshot = {
+            "status": "Riven is checking",
+            "expected": 2,
+            "library": {"provider": "Plex", "binding": "old-plex", "episodes": []},
+            "seasons": [
+                {
+                    "season": 1,
+                    "episodes": [
+                        {"episode": 1, "status": "Waiting for Riven"},
+                        {"episode": 2, "status": "Received by Riven"},
+                    ],
+                }
+            ],
+        }
+        db.execute(
+            """INSERT INTO tv_provider_requests(user_id,title_id,origin,submission,seasons_json,checked_at,snapshot_json,changed_at)
+               VALUES(?, 2316, 'viewer', 'observed', '[1]', '2026-12-03T00:05:00Z', ?, '2026-12-03T00:05:00Z')""",
+            (uid, json.dumps(stale_snapshot)),
+        )
+        # Anime request on local storage (no Real-Debrid key, local_route is True).
+        upsert_monitor(
+            db,
+            user_id=uid,
+            anilist_id=999002,
+            title="Queued Local Anime",
+            format="TV",
+            expected_episodes=12,
+            active=True,
+        )
+        db.execute(
+            "INSERT INTO for_you_requests(user_id,kind,title_id,title,created_at) VALUES(?, 'anime', '999002', 'Queued Local Anime', '2026-12-03T00:00:00Z')",
+            (uid,),
+        )
+        db.commit()
+
+        service = TVService(db, movie_connections(db, uid))
+        assert tv_provider_requests.source_binding(db, uid, service) == ("Local storage", "local")
+
+        raw = tv_provider_requests.read(db, uid, 2316)
+        projected = tv_provider_requests.project_library(db, uid, service, raw, 2316)
+        snap = projected["snapshot"]
+        assert snap["library_name"] == "Local storage"
+        assert snap["ready"] == 1
+        assert snap["status"] == "Some episodes on local storage"
+        ep1, ep2 = snap["seasons"][0]["episodes"]
+        assert ep1 == {"episode": 1, "status": "On local storage", "available": True}
+        assert ep2 == {"episode": 2, "status": "Checking local storage", "available": False}
+
+        # With Sonarr configured, missing episodes report "Searching in Sonarr".
+        store_secret(db, uid, "sonarr_url", "http://192.0.2.10:8989")
+        projected_sonarr = tv_provider_requests.project_library(db, uid, service, raw, 2316)
+        assert projected_sonarr["snapshot"]["seasons"][0]["episodes"][1]["status"] == "Searching in Sonarr"
+
+        # refresh() skips inspect_riven() on local_route and writes a clean Local storage snapshot.
+        async def fail_riven(*_args, **_kwargs):
+            raise AssertionError("inspect_riven should not be called on local_route")
+
+        monkeypatch.setattr(tv_provider_requests, "inspect_riven", fail_riven)
+        assert asyncio.run(tv_provider_requests.refresh(db, uid, 2316, service)) is True
+        refreshed_raw = tv_provider_requests.read(db, uid, 2316)
+        assert refreshed_raw["snapshot"]["library"]["provider"] == "Local storage"
+        assert refreshed_raw["snapshot"]["library"]["episodes"] == [[1, 1]]
+
+        tv_model = for_you.request_status(db, uid, "tv", "2316")
+        assert tv_model["can_check"] is True
+        assert tv_model["library_source"] == "local_storage"
+        assert "Riven" not in tv_model["status_label"]
+        assert "Riven" not in tv_model["detail"]
+
+        anime_model = for_you.request_status(db, uid, "anime", "999002")
+        assert "Connect Real-Debrid" not in anime_model["detail"]
+        assert anime_model["category"] == "active"
+
+    req_page = client.get("/plus/requests")
+    assert req_page.status_code == 200
+    assert "Riven is checking" not in req_page.text
+    assert "See the latest episode progress from Riven." not in req_page.text
+    assert "Connect Real-Debrid in Settings" not in req_page.text

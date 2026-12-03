@@ -8,6 +8,18 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.3 - 2026-12-03
+
+### Changed
+
+- Unified Settings and Connections card surfaces (`#171f30` panels on `#0f141e` slate canvas), fixed Playback source custom listbox stacking above neighboring panels, standardized 2-column desktop Connection grids and row-1 header/status pill alignment, promoted `Save playback source` to primary styling, and clarified `% used` labels on `/plus/requests` and `/plus/settings/storage`.
+- Optimized local NAS media delivery and seek latency: 1 MiB ZFS-aligned streaming reads (`open_local`), 4s periodic re-authorization cadence, O(1) `by_uri` lookup with 30s scan TTL in `local_library.py`, `video.preload = 'auto'`, and faster Shaka streaming buffer targets (`rebufferingGoal: 0.5`, `bufferingGoal: 30`).
+
+### Fixed
+
+- Excluded `USER_REMOVAL_COMPLETE` inactive monitors from Home `Waiting on a few things` (`product_views.py`) so deleted titles never resurface on the home screen.
+- Added `"Local storage"` source binding, live disk episode overlay (`project_library`), and direct local refresh (`refresh`) in `tv_provider_requests.py`, `for_you.py`, and `request_status.py` so `/plus/requests` displays accurate local NAS episode progress and never falls back to stale `"Riven is checking"` status when local playback is active.
+
 ## 0.10.2 - 2026-12-03
 
 ### Fixed

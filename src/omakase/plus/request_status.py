@@ -362,6 +362,26 @@ def decorate_display(model):
     removed = bool(model.get("removed"))
     tv_provider = model.get("tv_provider") or {}
     snap = tv_provider.get("snapshot") or {}
+    is_local_tv = kind == "tv" and (
+        snap.get("library_name") == "Local storage" or model.get("library_source") == "local_storage"
+    )
+    if is_local_tv and status_label in {
+        "Riven is checking",
+        "Waiting for Riven",
+        "Received by Riven",
+        "Queued in Riven",
+        "Sending to Riven",
+    }:
+        status_label = "Checking local storage"
+        model["status_label"] = status_label
+        model["label"] = status_label
+    if is_local_tv and detail in {
+        "See the latest episode progress from Riven.",
+        "Riven accepted this request. Check status for episode progress.",
+        "This request is saved and waiting to be sent to Riven.",
+    }:
+        detail = "See the latest episode progress on local storage."
+        model["detail"] = detail
     expected = int(snap.get("expected") or 0) if kind == "tv" else 0
     progress = None
     if expected > 0:
@@ -1050,33 +1070,61 @@ def build_tv(
 ):
     """Project confirmed TV request evidence and selected-library availability."""
     created = normalize_time(created_at)
+    is_local = library_source == "local_storage"
     if provider is not None:
         snapshot = provider.get("snapshot") or {}
-        label = (
-            snapshot.get("status")
-            or {
-                "accepted": "Queued in Riven",
-                "sending": "Sending to Riven",
-                "unconfirmed": "Submission unconfirmed",
-                "observed": "Received by Riven",
-            }[provider["submission"]]
-        )
+        is_local = is_local or snapshot.get("library_name") == "Local storage"
+        if is_local:
+            label = snapshot.get("status") or "Checking local storage"
+            if label in {
+                "Riven is checking",
+                "Waiting for Riven",
+                "Received by Riven",
+                "Queued in Riven",
+                "Sending to Riven",
+            }:
+                label = "Checking local storage"
+        else:
+            label = (
+                snapshot.get("status")
+                or {
+                    "accepted": "Queued in Riven",
+                    "sending": "Sending to Riven",
+                    "unconfirmed": "Submission unconfirmed",
+                    "observed": "Received by Riven",
+                }[provider["submission"]]
+            )
         checked = provider.get("checked_at")
         ready = snapshot.get("ready", 0)
-        complete = bool(ready and ready == snapshot.get("expected"))
-        detail = "Riven accepted this request. Check status for episode progress."
-        if snapshot:
-            detail = "See the latest episode progress from Riven."
-        elif provider["submission"] == "unconfirmed":
-            detail = "Check Riven before sending this request again."
-        elif provider["submission"] == "sending":
-            detail = "Waiting for Riven to confirm receipt."
+        complete = bool(ready and ready == snapshot.get("expected")) or (
+            is_local and library_at is not None
+        )
+        if is_local:
+            detail = "Check status for local storage episode progress."
+            if snapshot:
+                detail = "See the latest episode progress on local storage."
+        else:
+            detail = "Riven accepted this request. Check status for episode progress."
+            if snapshot:
+                detail = "See the latest episode progress from Riven."
+            elif provider["submission"] == "unconfirmed":
+                detail = "Check Riven before sending this request again."
+            elif provider["submission"] == "sending":
+                detail = "Waiting for Riven to confirm receipt."
         if ready:
             article = "episode" if ready == 1 else "episodes"
-            detail = f"{ready} {article} confirmed in {snapshot['library_name']} at the last check."
+            library_label = snapshot.get("library_name") or (
+                "Local storage" if is_local else "your library"
+            )
+            detail = f"{ready} {article} confirmed in {library_label} at the last check."
         if complete:
             label = "Ready to watch"
         pending_review = label in {"Needs attention", "No release found", "Submission unconfirmed"}
+        library_done = (
+            normalize_time(library_at)
+            if (is_local and library_at is not None)
+            else (checked if complete else None)
+        )
         model = build(
             kind="tv",
             title_id=tmdb_id,
@@ -1086,10 +1134,10 @@ def build_tv(
             status_label=label,
             detail=detail,
             category="history" if complete else ("attention" if pending_review else "active"),
-            done={"saved": created, "received": checked, "library": checked if complete else None},
+            done={"saved": created, "received": checked, "library": library_done},
             supported=("saved", "received", "library"),
-            last_checked_at=checked,
-            last_confirmed_at=provider.get("changed_at") or created,
+            last_checked_at=checked or library_done,
+            last_confirmed_at=provider.get("changed_at") or library_done or created,
             can_check=can_check,
             resolved=complete,
             next_action=_next_action("check", "Check status") if can_check else None,
@@ -1097,47 +1145,69 @@ def build_tv(
             detail_href=f"/plus/requests/tv/{tmdb_id}",
         )
         model["tv_provider"] = provider
+        if library_source:
+            model["library_source"] = library_source
         return decorate_display(model)
-    if library_at is not None and not can_check:
+    if library_at is not None and (not can_check or is_local):
         done = {"saved": created, "library": normalize_time(library_at)}
-        return build(
+        model = build(
             kind="tv",
             title_id=tmdb_id,
             title=title,
             state="in_library",
             label=LABELS["in_library"],
             status_label=LABELS["in_library"],
-            detail="A verified copy of this show is in your TV library.",
+            detail=(
+                "A verified copy of this show is on local storage."
+                if is_local
+                else "A verified copy of this show is in your TV library."
+            ),
             category="history",
             done=done,
             resolved=True,
             last_checked_at=normalize_time(library_at),
             last_confirmed_at=normalize_time(library_at),
-            manual=True,
+            manual=not is_local,
             manual_note=None,
             href=f"/plus/tv/{tmdb_id}",
             detail_href=f"/plus/requests/tv/{tmdb_id}",
         )
-    return build(
+        if library_source:
+            model["library_source"] = library_source
+        return decorate_display(model) if is_local else model
+    model = build(
         kind="tv",
         title_id=tmdb_id,
         title=title,
         state="requested",
-        label=LABELS["requested"],
-        status_label=LABELS["requested"],
-        detail="Saved for review."
-        if not can_check
-        else "This request is saved and waiting to be sent to Riven.",
+        label="Checking local storage" if is_local else LABELS["requested"],
+        status_label="Checking local storage" if is_local else LABELS["requested"],
+        detail=(
+            "Checking local storage and Sonarr for episodes."
+            if is_local
+            else (
+                "Saved for review."
+                if not can_check
+                else "This request is saved and waiting to be sent to Riven."
+            )
+        ),
         category="active",
         done={"saved": created},
         last_confirmed_at=created,
         manual=not can_check,
         can_check=can_check,
-        can_retry=can_check,
-        next_action=_next_action("retry", "Send to Riven") if can_check else None,
+        can_retry=can_check and not is_local,
+        next_action=(
+            _next_action("check", "Check status")
+            if is_local and can_check
+            else (_next_action("retry", "Send to Riven") if can_check else None)
+        ),
         href=f"/plus/tv/{tmdb_id}",
         detail_href=f"/plus/requests/tv/{tmdb_id}",
     )
+    if library_source:
+        model["library_source"] = library_source
+    return decorate_display(model) if is_local else model
 
 
 # ---------------------------------------------------------------------------

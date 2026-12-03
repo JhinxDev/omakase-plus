@@ -109,6 +109,7 @@ async def open_local(path, request, *, authorize, etag_seed, on_close=lambda: No
             + '"'
         )
         headers = HEADERS | {"ETag": etag}
+        suffix = path.suffix.lower()
         media_type = {
             ".mpd": "application/dash+xml",
             ".m3u8": "application/vnd.apple.mpegurl",
@@ -122,7 +123,12 @@ async def open_local(path, request, *, authorize, etag_seed, on_close=lambda: No
             ".ass": "text/x-ssa",
             ".vtt": "text/vtt",
             ".bin": "application/octet-stream",
-        }.get(path.suffix.lower())
+        }.get(suffix)
+        chunk_size = (
+            1048576
+            if suffix in {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".ts"}
+            else 65536
+        )
         if not media_type:
             raise DeliveryError("Media resource unavailable.", 404)
         if request.headers.get("if-none-match") in {etag, "*"}:
@@ -157,10 +163,10 @@ async def open_local(path, request, *, authorize, etag_seed, on_close=lambda: No
         remaining, checked_at = length, 0.0
         try:
             while remaining:
-                if time.monotonic() - checked_at >= 1:
+                if time.monotonic() - checked_at >= 4.0:
                     await _authorize(authorize)
                     checked_at = time.monotonic()
-                chunk = await run_in_threadpool(os.read, descriptor, min(65536, remaining))
+                chunk = await run_in_threadpool(os.read, descriptor, min(chunk_size, remaining))
                 if not chunk:
                     raise DeliveryError()
                 remaining -= len(chunk)
