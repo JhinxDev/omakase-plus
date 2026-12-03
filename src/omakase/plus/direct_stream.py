@@ -115,6 +115,14 @@ class DirectSource:
         return media_type(self.container)
 
 
+def _local_path(origin: object):
+    if not isinstance(origin, str) or not origin.startswith("local://v1/"):
+        return None
+    from omakase.plus import local_library
+
+    return local_library.resolve_local_uri(origin)
+
+
 def source_for(cloud, *, size: int) -> DirectSource | None:
     """Build a direct source from a resolved cloud file, or ``None`` if unusable.
 
@@ -133,6 +141,8 @@ def source_for(cloud, *, size: int) -> DirectSource | None:
     if type(size) is not int or not 0 < size < 2**62:
         return None
     container = container_of(name if isinstance(name, str) else "")
+    if not container and (local_path := _local_path(getattr(cloud, "direct", ""))) is not None:
+        container = container_of(local_path.name)
     if not container:
         return None
     if type(duration) not in (int, float) or not duration > 0:
@@ -194,7 +204,7 @@ class DirectStream:
         }
 
     def validate(self) -> None:
-        if not _origin_url(self.origin):
+        if _local_path(self.origin) is None and not _origin_url(self.origin):
             raise DirectError("This source is unavailable.", 502)
         if type(self.source.size) is not int or self.source.size <= 0:
             raise DirectError("This source is unavailable.", 502)
@@ -393,6 +403,22 @@ async def open_direct(
     await _authorize(authorize)
     if request.method not in {"GET", "HEAD"}:
         raise DirectError("Unsupported media method.", 405)
+    if isinstance(stream.origin, str) and stream.origin.startswith("local://v1/"):
+        local_path = _local_path(stream.origin)
+        if local_path is None:
+            on_close()
+            raise DirectError("This source is unavailable.", 404)
+        stream.validate()
+        stream.requests += 1
+        from omakase.plus.web_playback_delivery import open_local
+
+        return await open_local(
+            local_path,
+            request,
+            authorize=authorize,
+            etag_seed=stream.source.version,
+            on_close=on_close,
+        )
     stream.validate()
     stream.requests += 1
     headers = HEADERS | {"ETag": stream.etag}

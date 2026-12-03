@@ -167,6 +167,7 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         let player = AVPlayer()
+        player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = true
         controller.player = player
         context.coordinator.install(
@@ -195,7 +196,12 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
         if let target = seekRequest {
             Task { @MainActor in
                 seekRequest = nil
-                _ = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+                let seekTolerance = CMTime(seconds: 1, preferredTimescale: 600)
+                _ = await player.seek(
+                    to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: seekTolerance,
+                    toleranceAfter: seekTolerance
+                )
             }
         }
     }
@@ -242,10 +248,11 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
             let mediaURL = pass.mediaURL(forResumeAt: resumeAt)
             let options: [String: Any]? = pass.mediaCookies.isEmpty ? nil : [AVURLAssetHTTPCookiesKey: pass.mediaCookies]
             let item = AVPlayerItem(asset: AVURLAsset(url: mediaURL, options: options))
+            item.preferredForwardBufferDuration = 30
 
             if let resumeAt, mediaURL.pathExtension.lowercased() == "m3u8" {
                 item.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600),
-                          toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+                          toleranceBefore: .positiveInfinity, toleranceAfter: .positiveInfinity, completionHandler: nil)
             }
 
             player.replaceCurrentItem(with: item)

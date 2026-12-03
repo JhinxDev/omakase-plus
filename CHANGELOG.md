@@ -14,6 +14,8 @@ identifier; it does not replace the public release version.
 
 - Recognized `"local-storage"` player session snapshots in `web_playback_routes._cloud_snapshot` so `/plus/api/playback/sessions/{sid}/events` and `/close` persist local-storage playback progress instead of returning `404 Not Found`.
 - Recognized active `"local-storage"` playback holds in `completion_cleanup.has_active_playback_hold` using `local_library.LOCAL_ACCOUNT`.
+- Fixed Apple TV and iPhone local-storage playback in `native_tv_test.py` and `direct_stream.py`: resolved local anime identity via `anilist_id` and `season_number`, prevented missing local files from falling through to Plex errors, added `local://v1/` container resolution and byte-range forwarding in `direct_stream.open_direct`, passed saved resume offsets to warm native HLS streams, and mirrored resume checkpoints with `cloud_progress`.
+- Updated `PhonePlayerView.swift` on iOS to set `preferredForwardBufferDuration = 30`, enable stall minimization, and use keyframe tolerance on HLS resume and skip-intro seeks.
 
 ## 0.10.5 - 2026-12-03
 
