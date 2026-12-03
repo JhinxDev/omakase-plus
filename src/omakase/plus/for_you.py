@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import UTC, datetime
 from functools import lru_cache
 
 import httpx
@@ -239,7 +240,11 @@ def _anime_model(db, scope, row, monitor, *, publication=None):
         last_run=last_run,
         playable=bool(monitor is not None and _anime_playable(db, scope, monitor, publication)),
         withdrawn=bool(monitor is not None and _monitor_withdrawn(db, monitor["id"])),
-        provider_connected=bool(read_secret(db, scope.viewer_id, "realdebrid_api_key")),
+        provider_connected=bool(
+            read_secret(db, scope.viewer_id, "realdebrid_api_key")
+            or read_secret(db, scope.viewer_id, "qbittorrent_url")
+            or getattr(playback_providers.select(db, scope.viewer_id), "local_route", False)
+        ),
     )
     if monitor is not None:
         model["poster_href"] = f"/plus/media/{monitor['anilist_id']}/poster"
@@ -247,12 +252,86 @@ def _anime_model(db, scope, row, monitor, *, publication=None):
 
 
 def _tv_model(db, scope, row):
+    local_route = bool(
+        getattr(playback_providers.select(db, scope.viewer_id), "local_route", False)
+    )
     progress = tv_provider_requests.read(db, scope.viewer_id, row["title_id"])
     if progress and progress["snapshot"]:
         service = TVService(db, movie_connections(db, scope.viewer_id))
         progress = tv_provider_requests.project_library(
             db, scope.viewer_id, service, progress, row["title_id"]
         )
+    if local_route:
+        tmdb_id = int(row["title_id"])
+        local_eps = local_library.local_tv_episode_ids(db, scope.viewer_id, tmdb_id)
+        service = TVService(db, movie_connections(db, scope.viewer_id))
+        metadata = service._raw(scope.viewer_id, tmdb_id)
+        expected_count = 0
+        if progress and progress.get("snapshot"):
+            expected_count = int(progress["snapshot"].get("expected") or 0)
+        elif metadata:
+            seasons = tv_provider_requests.exact_seasons(metadata)
+            expected_count = len(tv_provider_requests.expected_episodes(metadata, seasons))
+        complete = bool(local_eps) and (expected_count == 0 or len(local_eps) >= expected_count)
+        library_at = None
+        if complete:
+            local_files = local_library.local_tv_files(db, scope.viewer_id, tmdb_id)
+            latest_ns = max((entry.mtime_ns for entry in local_files), default=0)
+            library_at = (
+                datetime.fromtimestamp(latest_ns / 1_000_000_000, tz=UTC)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z")
+                if latest_ns > 0
+                else row["created_at"]
+            )
+        elif progress is None and local_eps and expected_count > 0:
+            seasons_list = (
+                tv_provider_requests.exact_seasons(metadata)
+                if metadata
+                else sorted({season for season, _ in local_eps})
+            )
+            expected_set = (
+                tv_provider_requests.expected_episodes(metadata, seasons_list)
+                if metadata
+                else set()
+            )
+            by_season: dict[int, list[dict[str, object]]] = {}
+            for season_num, ep_num in sorted(expected_set or local_eps):
+                by_season.setdefault(season_num, []).append(
+                    {"episode": ep_num, "status": "Checking local storage"}
+                )
+            progress = tv_provider_requests.project_library(
+                db,
+                scope.viewer_id,
+                service,
+                {
+                    "origin": "viewer",
+                    "submission": "observed",
+                    "seasons": seasons_list,
+                    "checked_at": None,
+                    "changed_at": row["created_at"],
+                    "snapshot": {
+                        "status": "Some episodes on local storage",
+                        "expected": expected_count,
+                        "seasons": [
+                            {"season": season_num, "episodes": eps}
+                            for season_num, eps in sorted(by_season.items())
+                        ],
+                    },
+                },
+                row["title_id"],
+            )
+        model = status_model.build_tv(
+            tmdb_id=row["title_id"],
+            title=row["title"],
+            created_at=row["created_at"],
+            library_at=library_at,
+            library_source="local_storage",
+            provider=progress,
+            can_check=True,
+        )
+        model["poster_href"] = f"/plus/tv/{row['title_id']}/artwork?variant=poster"
+        return model
     snapshot = db.execute(
         """SELECT complete,observed_at FROM tv_plex_snapshots
            WHERE user_id=? AND tmdb_id=? AND complete=1""",
@@ -296,8 +375,14 @@ def _request_status(
         if isinstance(movie_library, set):
             movie_card = {"imdb_id": title_id, "cloud_match": title_id in movie_library}
         elif movie_library is None and movie_card is None:
-            if playback_providers.select(db, scope.viewer_id).cloud_route:
+            selection = playback_providers.select(db, scope.viewer_id)
+            if getattr(selection, "cloud_route", False):
                 movie_card = {"imdb_id": title_id, "cloud_match": False}
+            elif getattr(selection, "local_route", False):
+                movie_card = {
+                    "imdb_id": title_id,
+                    "cloud_match": title_id in local_library.local_movie_ids(db, scope.viewer_id),
+                }
         return _movie_status(
             db,
             scope.viewer_id,
@@ -969,8 +1054,14 @@ async def refresh_request(db, user_id, kind, title_id):
     """Check provider and library state, then record fallback search evidence when needed."""
     title_id = _identity(kind, title_id)
     scope = _scope(db, user_id)
-    cloud = kind == "movie" and playback_providers.select(db, user_id).cloud_route
-    library = await _movie_library(db, scope, candidates=[title_id]) if cloud else None
+    selection = playback_providers.select(db, user_id)
+    local_route = bool(getattr(selection, "local_route", False))
+    cloud = kind == "movie" and bool(getattr(selection, "cloud_route", False))
+    library = (
+        await _movie_library(db, scope, candidates=[title_id])
+        if (cloud or (kind == "movie" and local_route))
+        else None
+    )
     status = _request_status(db, scope, kind, title_id, movie_library=library)
     if status is None:
         raise ForYouError("Request not found.", 404)
@@ -982,7 +1073,7 @@ async def refresh_request(db, user_id, kind, title_id):
                 db, user_id, int(title_id), service, cloud_library=_CLOUD_LIBRARY
             )
             provider = tv_provider_requests.read(db, user_id, int(title_id))
-            if refreshed and provider:
+            if refreshed and provider and not local_route:
                 await tv_provider_requests.search_missing_episode(
                     db,
                     user_id,
@@ -991,10 +1082,19 @@ async def refresh_request(db, user_id, kind, title_id):
                     provider["snapshot"],
                 )
         except (MovieError, TVError) as error:
-            raise ForYouError("Riven could not be checked. Try again shortly.", 503) from error
+            message = (
+                "Local storage could not be checked. Try again shortly."
+                if local_route
+                else "Riven could not be checked. Try again shortly."
+            )
+            raise ForYouError(message, 503) from error
         return _request_status(db, scope, kind, title_id)
     if kind == "movie" and status["can_check"]:
         _require_visible(db, scope, kind, title_id)
+        if local_route:
+            local_library.invalidate_cache()
+            library = await _movie_library(db, scope, candidates=[title_id])
+            return _request_status(db, scope, kind, title_id, movie_library=library)
         row = movies_store.get_request(db, scope.viewer_id, title_id)
         service = MovieService(db, movie_connections(db, user_id))
         try:
@@ -1033,8 +1133,14 @@ async def retry_request(db, user_id, kind, title_id):
     """
     title_id = _identity(kind, title_id)
     scope = _scope(db, user_id)
-    cloud = kind == "movie" and playback_providers.select(db, user_id).cloud_route
-    library = await _movie_library(db, scope, candidates=[title_id]) if cloud else None
+    selection = playback_providers.select(db, user_id)
+    local_route = bool(getattr(selection, "local_route", False))
+    cloud = kind == "movie" and bool(getattr(selection, "cloud_route", False))
+    library = (
+        await _movie_library(db, scope, candidates=[title_id])
+        if (cloud or (kind == "movie" and local_route))
+        else None
+    )
     status = _request_status(db, scope, kind, title_id, movie_library=library)
     if status is None:
         raise ForYouError("Request not found.", 404)
@@ -1048,10 +1154,19 @@ async def retry_request(db, user_id, kind, title_id):
                 db, user_id, int(title_id), service, submit=True, cloud_library=_CLOUD_LIBRARY
             )
         except (MovieError, TVError):
-            raise ForYouError("Riven could not be reached. Try again shortly.", 503) from None
+            message = (
+                "Local storage could not be checked. Try again shortly."
+                if local_route
+                else "Riven could not be reached. Try again shortly."
+            )
+            raise ForYouError(message, 503) from None
         return _request_status(db, scope, kind, title_id)
     if kind != "movie":
         return status
+    if local_route:
+        local_library.invalidate_cache()
+        library = await _movie_library(db, scope, candidates=[title_id])
+        return _request_status(db, scope, kind, title_id, movie_library=library)
     row = movies_store.get_request(db, scope.viewer_id, title_id)
     service = MovieService(db, movie_connections(db, user_id))
     try:

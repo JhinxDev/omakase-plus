@@ -127,3 +127,68 @@ def test_open_local_serves_direct_mkv_with_byte_range_and_rejects_text(tmp_path)
     req_txt = Request({"type": "http", "method": "GET", "headers": []})
     with pytest.raises(DeliveryError):
         asyncio.run(open_local(txt, req_txt, authorize=lambda: None, etag_seed="local"))
+
+
+def test_local_library_o1_uri_cache_and_ttl(local_env):
+    _, lib = local_env
+    movie_file = lib / "movies" / "Caveat (2021) {imdb-tt7917178}" / "Caveat (2021).mkv"
+    movie_file.parent.mkdir(parents=True)
+    movie_file.write_bytes(b"M" * 4096)
+
+    assert local_library._SCAN_TTL == 30.0
+    entries = local_library._scan_library()
+    assert len(entries) == 1
+    uri = entries[0].uri
+    by_uri = local_library._INDEX_CACHE["by_uri"]
+    assert isinstance(by_uri, dict)
+    assert by_uri[uri] == entries[0]
+    assert local_library.resolve_local_uri(uri) == movie_file.resolve()
+
+
+def test_open_local_streams_1mib_chunks_and_rechecks_every_4s(tmp_path, monkeypatch):
+    from starlette.requests import Request
+
+    from omakase.plus import web_playback_delivery
+
+    size = 1048576 + 512 * 1024
+    mkv = tmp_path / "Large S01E01.mkv"
+    mkv.write_bytes(b"Z" * size)
+
+    auth_calls = 0
+    times = iter([10.0, 10.5, 14.1])
+
+    def authorize():
+        nonlocal auth_calls
+        auth_calls += 1
+
+    monkeypatch.setattr(web_playback_delivery.time, "monotonic", lambda: next(times, 14.1))
+
+    req = Request({"type": "http", "method": "GET", "headers": []})
+    resp = asyncio.run(
+        web_playback_delivery.open_local(mkv, req, authorize=authorize, etag_seed="local")
+    )
+
+    async def collect():
+        return [chunk async for chunk in resp.body_iterator]
+
+    chunks = asyncio.run(collect())
+    assert [len(c) for c in chunks] == [1048576, 512 * 1024]
+    # 1 initial authorize before opening + 1 at t=10.0 (>= 4.0 from 0.0); t=10.5 skips recheck.
+    assert auth_calls == 2
+
+
+def test_web_player_js_has_tuned_shaka_buffering_and_auto_preload():
+    from pathlib import Path
+
+    js = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "omakase"
+        / "plus"
+        / "static"
+        / "web-player.js"
+    ).read_text(encoding="utf-8")
+    assert "bufferingGoal: 30" in js
+    assert "rebufferingGoal: 0.5" in js
+    assert "bufferBehind: 25" in js
+    assert "video.preload = 'auto';" in js

@@ -47,9 +47,9 @@ def parse_anime_episode(filename: str) -> int | None:
     return None
 
 
-_SCAN_TTL = 15.0
+_SCAN_TTL = 30.0
 _PROBE_CACHE: dict[tuple[str, int, int], float] = {}
-_INDEX_CACHE: dict[str, object] = {"root": "", "expires": 0.0, "entries": ()}
+_INDEX_CACHE: dict[str, object] = {"root": "", "expires": 0.0, "entries": (), "by_uri": {}}
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +98,8 @@ def import_root() -> Path | None:
 
 def invalidate_cache() -> None:
     _INDEX_CACHE["expires"] = 0.0
+    _INDEX_CACHE["entries"] = ()
+    _INDEX_CACHE["by_uri"] = {}
 
 
 def _clean_title_tokens(folder_name: str) -> tuple[tuple[str, ...], int | None]:
@@ -214,6 +216,7 @@ def _scan_library() -> tuple[LocalMediaFile, ...]:
     _INDEX_CACHE["root"] = str(root)
     _INDEX_CACHE["expires"] = now + _SCAN_TTL
     _INDEX_CACHE["entries"] = entries
+    _INDEX_CACHE["by_uri"] = {entry.uri: entry for entry in entries}
     return entries
 
 
@@ -221,10 +224,13 @@ def resolve_local_uri(uri: str) -> Path | None:
     """Resolve a ``local://v1/<sha256>`` URI strictly against ``OMAKASE_LIBRARY_ROOT``."""
     if not isinstance(uri, str) or not _URI_RE.fullmatch(uri):
         return None
-    for entry in _scan_library():
-        if entry.uri == uri:
-            return safe_local_media_path(entry.path)
-    return None
+    if not _scan_library():
+        return None
+    by_uri = _INDEX_CACHE.get("by_uri")
+    entry = by_uri.get(uri) if isinstance(by_uri, dict) else None
+    if entry is None:
+        return None
+    return safe_local_media_path(entry.path)
 
 
 def is_local_uri(uri: str) -> bool:

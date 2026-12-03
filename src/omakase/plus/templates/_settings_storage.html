@@ -23,7 +23,7 @@
   <div class="storage-capacity-card">
     <div class="storage-capacity-meta">
       <strong>{{ disk.used_label }} used</strong>
-      <span>{{ disk.free_label }} free of {{ disk.total_label }} ({{ disk.percent }}%)</span>
+      <span>{{ disk.free_label }} free of {{ disk.total_label }} ({{ disk.percent }}% used)</span>
     </div>
     <div class="storage-capacity-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ disk.percent | round(0) | int }}" aria-label="NAS storage utilization">
       <span class="storage-capacity-fill" style="width: {{ [disk.percent, 100] | min }}%"></span>

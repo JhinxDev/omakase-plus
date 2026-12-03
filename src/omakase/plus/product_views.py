@@ -282,6 +282,12 @@ def library_titles(
         excluded = (str(monitor["anilist_id"]), monitor["season_number"] or 0) in removed
         if excluded and not include_removed:
             continue
+        if (
+            not include_removed
+            and int(monitor["active"] or 0) == 0
+            and str(monitor["last_result"] or "").strip() == "USER_REMOVAL_COMPLETE"
+        ):
+            continue
         if text and text not in str(monitor["title"]).casefold():
             continue
         is_movie = str(monitor["format"]) == "MOVIE"

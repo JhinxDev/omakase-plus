@@ -48,7 +48,7 @@
       </div>
       <div class="transfers-kpi">
         <span>Local NAS storage</span>
-        <strong data-transfers-disk>{% if disk %}{{ disk.free_label }} free · {{ disk.percent }}%{% elif storage.mounted %}Mounted{% else %}Not mounted{% endif %}</strong>
+        <strong data-transfers-disk>{% if disk %}{{ disk.free_label }} free · {{ disk.percent }}% used{% elif storage.mounted %}Mounted{% else %}Not mounted{% endif %}</strong>
       </div>
     </div>
 

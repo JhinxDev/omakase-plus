@@ -176,7 +176,7 @@
       setText(transfersRoot.querySelector('[data-transfers-ul-speed]'), summary.upload_label || '0 B/s');
       setText(transfersRoot.querySelector('[data-transfers-mig-speed]'), summary.migration_label || '0 B/s');
       if (disk) {
-        setText(transfersRoot.querySelector('[data-transfers-disk]'), disk.free_label + ' free · ' + disk.percent + '%');
+        setText(transfersRoot.querySelector('[data-transfers-disk]'), disk.free_label + ' free · ' + disk.percent + '% used');
       }
 
       const migCard = transfersRoot.querySelector('[data-transfers-migration]');

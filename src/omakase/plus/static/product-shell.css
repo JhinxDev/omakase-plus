@@ -1036,10 +1036,26 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 .track-modal-actions { display: flex; flex-wrap: wrap; gap: var(--om-space-2); margin-top: var(--om-space-2); }
 .track-modal-actions .button-primary { flex: 1 1 8rem; }
 
-.app-listbox { width: 100%; }
+.app-listbox { position: relative; width: 100%; }
+.app-listbox:has([aria-expanded="true"]) { position: relative; z-index: 90; }
+:is(.editorial-panel, .settings-section, .connection-panel, .connection-form, .connection-field, .settings-field, .field-control, .household-panel):has(.app-listbox [aria-expanded="true"]) {
+  position: relative;
+  z-index: 80;
+}
+.connection-panel,
+.settings-section,
+.settings-content .editorial-panel:not(.google-account-panel),
+.editorial-panel:has(.app-listbox) {
+  overflow: visible;
+}
 .collection-search .app-listbox-trigger,
 .household-panel .app-listbox-trigger { min-height: 48px; min-block-size: 48px; }
-.app-listbox-list { z-index: 60; }
+.app-listbox-list {
+  z-index: 120;
+  background: #1c2436;
+  border-color: rgba(195, 177, 255, 0.28);
+  box-shadow: 0 18px 42px rgba(4, 6, 14, 0.72);
+}
 .app-listbox-list [role="option"].is-disabled { color: #6e7689; cursor: not-allowed; opacity: .7; }
 
 .ai-provider-strip {

@@ -30,7 +30,7 @@
       <p class="connection-note">Selected source: {{ selection.label }}. Availability is checked separately for each title.</p>
       {% endif %}
     </div>
-    <button class="button button-secondary" type="submit">Save playback source</button>
+    <button class="button button-primary" type="submit">Save playback source</button>
   </form>
 </section>
 <aside class="editorial-panel connection-guidance" aria-label="Connection privacy and setup">
@@ -45,8 +45,14 @@
   {% set health = connection.health %}
   <section id="connection-{{ connection.id }}" class="editorial-panel connection-panel" aria-labelledby="connection-heading-{{ connection.id }}">
     <header class="connection-heading">
-      <div class="connection-identity"><img class="service-logo" src="/plus/static/services/{{ connection.id }}.png" alt="" width="40" height="40" onerror="this.style.display='none'"><div><h2 id="connection-heading-{{ connection.id }}">{{ connection.name }}</h2><p>{{ connection.purpose }}</p></div></div>
-      <span class="connection-state connection-state-{{ health.state }}"><span aria-hidden="true"></span>{{ connection.label }}</span>
+      <div class="connection-heading-top">
+        <div class="connection-identity">
+          <img class="service-logo" src="/plus/static/services/{{ connection.id }}.png" alt="" width="40" height="40" onerror="this.style.display='none'">
+          <h2 id="connection-heading-{{ connection.id }}">{{ connection.name }}</h2>
+        </div>
+        <span class="connection-state connection-state-{{ health.state }}"><span aria-hidden="true"></span>{{ connection.label }}</span>
+      </div>
+      <p class="connection-purpose">{{ connection.purpose }}</p>
     </header>
     {% if connection.id == 'realdebrid' and connection.key_saved %}
     <p><a class="button button-secondary" href="/plus/cloud">Browse cloud files</a></p>
