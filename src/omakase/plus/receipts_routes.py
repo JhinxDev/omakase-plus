@@ -48,7 +48,11 @@ def create_receipts_router(templates, context_factory=None) -> APIRouter:
                 "status_filter": status,
                 "query": q,
                 "total_size_label": package_receipts._format_size(total_bytes),
+                "active_count": sum(1 for item in items if item["status"] == "active"),
                 "deleted_count": sum(1 for item in items if item["status"] == "deleted"),
+                "redownloading_count": sum(
+                    1 for item in items if item["status"] == "redownloading"
+                ),
                 "notice": notice,
                 "error": error,
                 "prowlarr_configured": bool(connections._read(db, user.id, "prowlarr_url")),

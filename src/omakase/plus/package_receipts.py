@@ -17,6 +17,23 @@ from omakase.plus.btih import normalize_btih, torrent_hash_from_magnet
 _DOMAINS = frozenset({"anime", "anime_movie", "movie", "tv"})
 _STATUSES = frozenset({"active", "deleted", "redownloading"})
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_ID_TAG_RE = re.compile(r"\s*\{(?:imdb|tmdb|tvdb)-[a-z0-9]+\}", re.I)
+_YEAR_SUFFIX_RE = re.compile(r"\s*\((\d{4})\)\s*$")
+_DOMAIN_LABELS = {
+    "anime": "Anime",
+    "anime_movie": "Anime Movie",
+    "movie": "Movie",
+    "tv": "TV Show",
+}
+
+
+def _display_title(title: str, year: int | None = None) -> str:
+    cleaned = _ID_TAG_RE.sub("", (title or "")).strip()
+    if year:
+        m = _YEAR_SUFFIX_RE.search(cleaned)
+        if m and m.group(1) == str(year):
+            cleaned = cleaned[: m.start()].strip()
+    return cleaned or (title or "Untitled")
 
 
 def _now_iso(now: str | None = None) -> str:
@@ -330,13 +347,21 @@ def _hydrate_receipt(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
             (rid,),
         ).fetchall()
     ]
+    resolutions = sorted(
+        {str(s.get("resolution") or "").strip() for s in sources if s.get("resolution")}
+    )
+    groups = sorted(
+        {str(s.get("release_group") or "").strip() for s in sources if s.get("release_group")}
+    )
     return {
         "id": rid,
         "user_id": int(row["user_id"]),
         "domain": row["domain"],
+        "domain_label": _DOMAIN_LABELS.get(row["domain"], row["domain"].replace("_", " ").title()),
         "canonical_id": row["canonical_id"],
         "monitor_id": row["monitor_id"],
         "title": row["title"],
+        "display_title": _display_title(row["title"], row["year"]),
         "year": row["year"],
         "season_number": int(row["season_number"] or 0),
         "library_path": row["library_path"],
@@ -345,6 +370,8 @@ def _hydrate_receipt(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
         "size_label": _format_size(int(row["total_bytes"] or 0)),
         "file_count": int(row["file_count"] or len(files)),
         "source_provider": row["source_provider"],
+        "resolution_label": ", ".join(resolutions[:2]),
+        "release_group_label": ", ".join(groups[:2]),
         "metadata": json.loads(row["metadata_json"] or "{}"),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],

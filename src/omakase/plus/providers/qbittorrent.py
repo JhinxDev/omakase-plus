@@ -184,8 +184,24 @@ class QBittorrentProvider:
                 "autoTMM": "false",
             },
         )
-        if response.text.strip() not in {"", "Ok."}:
-            raise QBittorrentError("qBittorrent rejected the acquisition request")
+        body_text = response.text.strip()
+        if body_text not in {"", "Ok."}:
+            accepted = False
+            try:
+                add_payload = response.json()
+            except ValueError:
+                add_payload = None
+            if (
+                isinstance(add_payload, dict)
+                and _nonnegative_int(add_payload.get("failure_count")) == 0
+                and (
+                    _nonnegative_int(add_payload.get("success_count")) >= 1
+                    or _nonnegative_int(add_payload.get("pending_count")) >= 1
+                )
+            ):
+                accepted = True
+            if not accepted:
+                raise QBittorrentError("qBittorrent rejected the acquisition request")
         observed = await self._torrent_rows(content_hash=content_hash, category=None)
         if not observed:
             raise QBittorrentError("qBittorrent did not expose the acquired item")
@@ -279,6 +295,13 @@ class QBittorrentProvider:
         size = _nonnegative_int(row.get("size"))
         completed = _nonnegative_int(row.get("completed"))
         progress = max(0.0, min(100.0, float(row.get("progress", 0) or 0) * 100))
+        raw_content_path = str(row.get("content_path", "")).strip()
+        state_key = str(row.get("state", "")).strip().casefold()
+        locator = (
+            _relative_content_locator(raw_content_path, save_root=self.save_root)
+            if raw_content_path or state_key not in _QUEUED_STATES
+            else ""
+        )
         return ProviderItem(
             external_id=content_hash,
             name=str(row.get("name", "")).strip() or content_hash,
@@ -288,10 +311,7 @@ class QBittorrentProvider:
             bytes_done=min(size, completed) if size else completed,
             files=tuple(_provider_file(item) for item in files),
             content_hash=content_hash,
-            storage_locator=_relative_content_locator(
-                str(row.get("content_path", "")),
-                save_root=self.save_root,
-            ),
+            storage_locator=locator,
         )
 
     def _require_scoped(self, row: dict) -> None:
@@ -308,8 +328,12 @@ class QBittorrentProvider:
                 error_code="OUTSIDE_OMAKASE_ROOT",
                 detail="Existing qBittorrent item is outside the Omakase save root",
             )
+        raw_content_path = str(row.get("content_path", "")).strip()
+        state_key = str(row.get("state", "")).strip().casefold()
+        if not raw_content_path and state_key in _QUEUED_STATES:
+            return
         _relative_content_locator(
-            str(row.get("content_path", "")),
+            raw_content_path,
             save_root=self.save_root,
         )
 

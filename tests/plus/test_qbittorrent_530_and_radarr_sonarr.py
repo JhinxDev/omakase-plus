@@ -189,3 +189,66 @@ def test_local_connections_save_and_test_with_households_enabled(tmp_path, monke
         assert {row["integration"] for row in rows} == {"qbittorrent", "radarr", "sonarr"}
     finally:
         conn.close()
+
+
+def test_qbittorrent_530_json_add_and_empty_content_path_queued():
+    h = "D" * 40
+    added = {"ok": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        p = request.url.path
+        if p == "/api/v2/auth/login":
+            return httpx.Response(204, headers={"Set-Cookie": "SID=530; path=/"})
+        if p == "/api/v2/torrents/categories":
+            return httpx.Response(
+                200, json={"omakase": {"name": "omakase", "savePath": "/downloads/omakase"}}
+            )
+        if p == "/api/v2/torrents/add":
+            added["ok"] = True
+            return httpx.Response(
+                200,
+                json={
+                    "added_torrent_ids": [h.lower()],
+                    "failure_count": 0,
+                    "pending_count": 0,
+                    "success_count": 1,
+                },
+            )
+        if p == "/api/v2/torrents/info":
+            rows = (
+                [
+                    {
+                        "hash": h,
+                        "name": "Queued Magnet",
+                        "category": "omakase",
+                        "save_path": "/downloads/omakase",
+                        "content_path": "",
+                        "state": "queuedDL",
+                        "progress": 0.0,
+                        "size": 0,
+                    }
+                ]
+                if added["ok"]
+                else []
+            )
+            return httpx.Response(200, json=rows)
+        return httpx.Response(404)
+
+    async def run():
+        provider = QBittorrentProvider(
+            "http://qbit.local:8080",
+            "admin",
+            "pass",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            got_hash = await provider.acquire(f"magnet:?xt=urn:btih:{h}")
+            assert got_hash == h
+            listed = await provider.list_items()
+            assert len(listed) == 1
+            assert listed[0].external_id == h
+            assert listed[0].storage_locator == ""
+        finally:
+            await provider.close()
+
+    asyncio.run(run())

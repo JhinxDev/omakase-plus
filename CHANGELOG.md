@@ -8,6 +8,19 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.4 - 2026-12-03
+
+### Added
+
+- Rebuilt `/plus/requests` around an accessible `By title` and `By torrent & file` segmented tablist with 2-column poster cards on desktop, inline per-title live transfer speed pills (`by_title`), torrent status filter chips (`All`, `Downloading`, `Queued`, `Stalled`), and a dedicated `receipts.css` stylesheet driving a responsive 2-column `/plus/receipts` card grid with clean display titles and summary KPIs.
+
+### Fixed
+
+- Deduplicated matching qBittorrent and Radarr/Sonarr queue entries by torrent hash in `transfer_activity.collect_live_transfers` so merged rows retain clean episode titles alongside live download speeds and ETAs.
+- Eliminated inline `style=` and `onerror=` attributes across `/plus/requests`, `/plus/requests/*`, and `/plus/receipts` using native `<progress>` elements and CSP-safe event listeners.
+- Updated `QBittorrentProvider` (`providers/qbittorrent.py`) for qBittorrent `v5.3.0` (`WebAPI 2.16.2`) so `acquire()` accepts the JSON `added_torrent_ids` response from `/api/v2/torrents/add` and `_require_scoped()` permits an empty `content_path` while torrents are `queuedDL` or `metaDL`.
+- Updated `README.md` with Beta status, evergreen release links, and local NAS storage documentation.
+
 ## 0.10.3 - 2026-12-03
 
 ### Changed

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -148,21 +149,29 @@ def _read_migration_progress(receipts_root: Path | None = None) -> dict[str, Any
     }
 
 
-def _qb_state_label(state: str) -> tuple[str, str]:
+def _qb_state_label(state: str) -> tuple[str, str, str]:
     clean = (state or "").lower()
     if clean in {"downloading", "forceddl"}:
-        return "Downloading", "progress"
+        return "Downloading", "progress", "downloading"
     if clean in {"metadl", "allocating", "checkingdl", "checkingresumedata"}:
-        return "Preparing", "searching"
+        return "Preparing", "searching", "downloading"
     if clean in {"queueddl"}:
-        return "Queued", "muted"
+        return "Queued", "muted", "queued"
     if clean in {"stalleddl"}:
-        return "Stalled", "attention"
+        return "Stalled", "attention", "stalled"
     if clean in {"moving"}:
-        return "Moving to NAS", "progress"
+        return "Moving to NAS", "progress", "downloading"
     if clean in {"error", "missingfiles"}:
-        return "Error", "attention"
-    return clean.replace("dl", "").title() or "Active", "ready"
+        return "Error", "attention", "stalled"
+    return clean.replace("dl", "").title() or "Active", "ready", "downloading"
+
+
+_TITLE_NORM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def normalize_transfer_title(value: str) -> str:
+    """Normalize a media title for cross-matching live downloads to request cards."""
+    return _TITLE_NORM_RE.sub(" ", (value or "").casefold()).strip()
 
 
 async def _fetch_qbittorrent(
@@ -238,20 +247,25 @@ async def _fetch_qbittorrent(
             continue
         total_size = max(0, int(row.get("total_size") or row.get("size") or 0))
         completed = max(0, int(row.get("completed") or 0))
-        label, tone = _qb_state_label(state)
+        torrent_hash = str(row.get("hash") or "").strip().upper()
+        label, tone, state_code = _qb_state_label(state)
         items.append(
             {
-                "id": f"qb:{str(row.get('hash') or '')[:16]}",
+                "id": f"qb:{torrent_hash[:16] or len(items)}",
+                "hash": torrent_hash,
                 "source": "qbittorrent",
                 "source_label": "qBittorrent",
                 "title": str(row.get("name") or "Torrent download"),
+                "title_key": "",
                 "state": label,
                 "state_tone": tone,
+                "state_code": state_code,
                 "percent": round(min(100.0, progress * 100.0), 1),
                 "downloaded_label": local_library.format_bytes(completed),
                 "total_label": local_library.format_bytes(total_size),
                 "speed_bps": dlspeed,
-                "speed_label": format_speed(dlspeed),
+                "speed_label": format_speed(dlspeed) if dlspeed > 0 else "0 B/s",
+                "upspeed_bps": upspeed,
                 "upspeed_label": format_speed(upspeed),
                 "eta_label": format_eta(row.get("eta")),
                 "meta": str(row.get("category") or "").strip() or "Torrent",
@@ -260,10 +274,10 @@ async def _fetch_qbittorrent(
     items.sort(key=lambda item: (-item["speed_bps"], -item["percent"], item["title"]))
     dl_bps = int(transfer_info.get("dl_info_speed") or sum(i["speed_bps"] for i in items))
     ul_bps = int(transfer_info.get("up_info_speed") or 0)
-    return {"ok": True, "items": items[:25], "download_bps": dl_bps, "upload_bps": ul_bps}
+    return {"ok": True, "items": items, "download_bps": dl_bps, "upload_bps": ul_bps}
 
 
-def _arr_title(kind: str, row: dict[str, Any]) -> str:
+def _arr_title(kind: str, row: dict[str, Any]) -> tuple[str, str]:
     if kind == "sonarr":
         series = row.get("series") if isinstance(row.get("series"), dict) else {}
         ep = row.get("episode") if isinstance(row.get("episode"), dict) else {}
@@ -273,8 +287,14 @@ def _arr_title(kind: str, row: dict[str, Any]) -> str:
             and ep.get("seasonNumber") is not None
             and ep.get("episodeNumber") is not None
         ):
-            return f"{series_title} · S{int(ep['seasonNumber']):02d}E{int(ep['episodeNumber']):02d}"
-    return str(row.get("title") or f"{kind.title()} queue item")
+            return (
+                f"{series_title} · S{int(ep['seasonNumber']):02d}E{int(ep['episodeNumber']):02d}",
+                normalize_transfer_title(series_title),
+            )
+    movie = row.get("movie") if isinstance(row.get("movie"), dict) else {}
+    movie_title = str(movie.get("title") or "").strip()
+    raw_title = str(row.get("title") or f"{kind.title()} queue item")
+    return raw_title, normalize_transfer_title(movie_title or raw_title)
 
 
 async def _fetch_arr(
@@ -287,7 +307,7 @@ async def _fetch_arr(
     )
     try:
         records = await asyncio.wait_for(
-            client.queue(page_size=25, include_details=(kind == "sonarr")), timeout=2.5
+            client.queue(page_size=50, include_details=(kind == "sonarr")), timeout=2.5
         )
     except (ArrError, httpx.HTTPError, OSError, TimeoutError, ValueError):
         return {"ok": False, "items": []}
@@ -299,8 +319,12 @@ async def _fetch_arr(
         done = max(0, size - sizeleft)
         pct = round(min(100.0, (done / size) * 100.0), 1) if size > 0 else 0.0
         status = str(row.get("trackedDownloadState") or row.get("status") or "downloading")
-        tone = (
-            "attention" if "warning" in status.lower() or "error" in status.lower() else "progress"
+        low = status.lower()
+        tone = "attention" if "warning" in low or "error" in low else "progress"
+        state_code = (
+            "queued"
+            if "queued" in low or "delay" in low
+            else ("stalled" if tone == "attention" else "downloading")
         )
         quality_obj = row.get("quality") if isinstance(row.get("quality"), dict) else {}
         quality_name = str(
@@ -308,25 +332,80 @@ async def _fetch_arr(
             if isinstance(quality_obj.get("quality"), dict)
             else ""
         )
+        display_title, title_key = _arr_title(kind, row)
+        download_id = str(row.get("downloadId") or "").strip().upper()
         items.append(
             {
                 "id": f"{kind}:{row.get('id') or len(items)}",
+                "hash": download_id,
                 "source": kind,
                 "source_label": "Radarr" if kind == "radarr" else "Sonarr",
-                "title": _arr_title(kind, row),
+                "title": display_title,
+                "title_key": title_key,
                 "state": status.replace("_", " ").title(),
                 "state_tone": tone,
+                "state_code": state_code,
                 "percent": pct,
                 "downloaded_label": local_library.format_bytes(done),
                 "total_label": local_library.format_bytes(size),
                 "speed_bps": 0,
                 "speed_label": "",
+                "upspeed_bps": 0,
                 "upspeed_label": "",
                 "eta_label": str(row.get("timeleft") or "").strip(),
                 "meta": quality_name or str(row.get("downloadClient") or kind.title()),
             }
         )
     return {"ok": True, "items": items}
+
+
+def _merge_transfers(
+    qb_items: list[dict[str, Any]],
+    arr_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    qb_by_hash = {item["hash"]: item for item in qb_items if item.get("hash")}
+    merged_hashes: set[str] = set()
+    combined: list[dict[str, Any]] = []
+
+    for qb in qb_items:
+        arr_matches = [a for a in arr_items if a.get("hash") and a["hash"] == qb.get("hash")]
+        if arr_matches:
+            merged_hashes.add(qb["hash"])
+            primary = arr_matches[0]
+            label = (
+                primary["title"]
+                if len(arr_matches) == 1
+                else f"{primary['title']} (+{len(arr_matches) - 1} more)"
+            )
+            qual = primary.get("meta") or qb.get("meta")
+            combined.append(
+                {
+                    **qb,
+                    "title": label,
+                    "title_key": primary.get("title_key") or qb.get("title_key") or "",
+                    "meta": f"{primary['source_label']} · {qual}"
+                    if qual
+                    else primary["source_label"],
+                }
+            )
+        else:
+            combined.append(qb)
+
+    for arr in arr_items:
+        h = arr.get("hash") or ""
+        if h and h in qb_by_hash and h in merged_hashes:
+            continue
+        combined.append(arr)
+
+    rank_map = {"downloading": 0, "stalled": 1, "queued": 2}
+    combined.sort(
+        key=lambda item: (
+            0 if int(item.get("speed_bps") or 0) > 0 else 1,
+            rank_map.get(str(item.get("state_code") or "downloading"), 2),
+            -int(item.get("speed_bps") or 0),
+        )
+    )
+    return combined[:50]
 
 
 async def collect_live_transfers(
@@ -363,7 +442,33 @@ async def collect_live_transfers(
 
     qb_items = qb_res.get("items") or []
     arr_items = (radarr_res.get("items") or []) + (sonarr_res.get("items") or [])
-    items = [*qb_items, *arr_items]
+    items = _merge_transfers(qb_items, arr_items)
+
+    by_title: dict[str, dict[str, Any]] = {}
+    downloading_count = 0
+    queued_count = 0
+    stalled_count = 0
+    for item in items:
+        code = item.get("state_code") or "downloading"
+        if code == "queued":
+            queued_count += 1
+        elif code == "stalled":
+            stalled_count += 1
+        else:
+            downloading_count += 1
+        tkey = item.get("title_key") or normalize_transfer_title(item.get("title") or "")
+        if tkey:
+            bucket = by_title.setdefault(
+                tkey,
+                {"count": 0, "downloading": 0, "queued": 0, "speed_bps": 0, "speed_label": "0 B/s"},
+            )
+            bucket["count"] += 1
+            if code == "queued":
+                bucket["queued"] += 1
+            elif int(item.get("speed_bps") or 0) > 0 or code == "downloading":
+                bucket["downloading"] += 1
+            bucket["speed_bps"] += int(item.get("speed_bps") or 0)
+            bucket["speed_label"] = format_speed(bucket["speed_bps"])
 
     download_bps = int(qb_res.get("download_bps") or 0)
     upload_bps = int(qb_res.get("upload_bps") or 0)
@@ -375,6 +480,9 @@ async def collect_live_transfers(
         "storage": storage,
         "summary": {
             "active_count": active_count,
+            "downloading_count": downloading_count,
+            "queued_count": queued_count,
+            "stalled_count": stalled_count,
             "download_bps": download_bps,
             "download_label": format_speed(download_bps),
             "upload_bps": upload_bps,
@@ -384,6 +492,7 @@ async def collect_live_transfers(
         },
         "migration": migration,
         "items": items,
+        "by_title": by_title,
         "services": {
             "qbittorrent": {
                 "configured": bool(qb_target),

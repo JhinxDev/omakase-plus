@@ -2,14 +2,109 @@
   'use strict';
   const screen = document.querySelector('[data-requests-screen]');
   if (!screen) return;
+
   const interval = 60_000;
   const spacing = 16_000;
   const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   let busy = false;
   let nextRead = Date.now() + interval;
+
   function setText(node, value) {
     if (node && typeof value === 'string' && node.textContent !== value) node.textContent = value;
   }
+
+  function normTitle(value) {
+    return String(value || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  // CSP-safe error fallback for transfer source logos rendered server-side.
+  for (const img of screen.querySelectorAll('[data-hide-on-error]')) {
+    img.addEventListener('error', () => { img.hidden = true; }, { once: true });
+  }
+
+  // View mode tablist (By title vs By torrent & file).
+  const tabRoot = screen.querySelector('[data-requests-tabs]');
+  const tabs = tabRoot ? Array.from(tabRoot.querySelectorAll('[role="tab"]')) : [];
+  const panels = tabRoot ? Array.from(tabRoot.querySelectorAll('[role="tabpanel"]')) : [];
+
+  function activateTab(nextTab, { focus = false } = {}) {
+    if (!nextTab) return;
+    const targetKey = nextTab.dataset.viewTab;
+    for (const tab of tabs) {
+      const selected = tab === nextTab;
+      tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+      tab.tabIndex = selected ? 0 : -1;
+      tab.toggleAttribute('focusgroupstart', selected);
+    }
+    for (const panel of panels) {
+      const active = panel.dataset.viewPanel === targetKey;
+      if (active) {
+        panel.removeAttribute('hidden');
+        panel.tabIndex = 0;
+      } else {
+        panel.setAttribute('hidden', 'until-found');
+        panel.removeAttribute('tabindex');
+      }
+    }
+    if (focus) nextTab.focus();
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => activateTab(tab));
+    tab.addEventListener('keydown', (event) => {
+      const idx = tabs.indexOf(tab);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = tabs.length - 1;
+      if (nextIdx >= 0) {
+        event.preventDefault();
+        activateTab(tabs[nextIdx], { focus: true });
+      }
+    });
+  }
+
+  for (const panel of panels) {
+    panel.addEventListener('beforematch', () => {
+      const matchTab = tabs.find((tab) => tab.dataset.viewTab === panel.dataset.viewPanel);
+      activateTab(matchTab);
+    });
+  }
+
+  // Torrent state filter chips inside By torrent & file panel.
+  let activeTxFilter = 'all';
+  const txFilterButtons = Array.from(screen.querySelectorAll('[data-tx-filter]'));
+
+  function applyTxFilter() {
+    const list = screen.querySelector('[data-transfers-list]');
+    if (!list) return;
+    let visible = 0;
+    for (const row of list.querySelectorAll('.transfer-item-row')) {
+      const match = activeTxFilter === 'all' || row.dataset.stateCode === activeTxFilter;
+      row.hidden = !match;
+      if (match) visible += 1;
+    }
+    const idle = screen.querySelector('[data-transfers-idle]');
+    if (idle && list.children.length > 0) {
+      idle.hidden = visible > 0;
+    }
+  }
+
+  for (const btn of txFilterButtons) {
+    btn.addEventListener('click', () => {
+      activeTxFilter = btn.dataset.txFilter || 'all';
+      for (const candidate of txFilterButtons) {
+        candidate.setAttribute('aria-pressed', candidate === btn ? 'true' : 'false');
+      }
+      applyTxFilter();
+    });
+  }
+
   function render(payload) {
     let changed = false;
     for (const category of payload.categories || []) {
@@ -34,13 +129,11 @@
         if (progressWrap) {
           if (item.progress && item.progress.expected > 0) {
             progressWrap.hidden = false;
-            const fill = progressWrap.querySelector('[data-request-progress-fill]');
-            const bar = progressWrap.querySelector('[role="progressbar"]');
+            const bar = progressWrap.querySelector('[data-request-progress-bar]');
             const txt = progressWrap.querySelector('[data-request-progress-text]');
-            if (fill) fill.style.width = item.progress.percent + '%';
             if (bar) {
-              bar.setAttribute('aria-valuemax', String(item.progress.expected));
-              bar.setAttribute('aria-valuenow', String(item.progress.ready));
+              bar.max = Number(item.progress.expected);
+              bar.value = Number(item.progress.ready);
             }
             setText(
               txt,
@@ -79,6 +172,7 @@
     }
     if (changed && !screen.contains(document.activeElement)) location.reload();
   }
+
   async function refresh() {
     const now = Date.now();
     if (busy || document.hidden || now < nextRead) return;
@@ -110,18 +204,20 @@
   const transfersUrl = transfersRoot?.dataset.transfersUrl;
   if (transfersRoot && transfersUrl) {
     let txBusy = false;
+
     function renderTransferItem(item) {
       const li = document.createElement('li');
       li.className = 'transfer-item-row';
       li.dataset.transferId = item.id || '';
+      li.dataset.stateCode = item.state_code || 'downloading';
 
       const img = document.createElement('img');
       img.className = 'transfer-source-logo';
       img.src = '/plus/static/services/' + encodeURIComponent(item.source || '') + '.png';
       img.alt = '';
-      img.width = 28;
-      img.height = 28;
-      img.onerror = () => { img.style.display = 'none'; };
+      img.width = 30;
+      img.height = 30;
+      img.addEventListener('error', () => { img.hidden = true; }, { once: true });
 
       const body = document.createElement('div');
       body.className = 'transfer-item-body';
@@ -139,12 +235,10 @@
 
       const progWrap = document.createElement('div');
       progWrap.className = 'transfer-item-progress-wrap';
-      const bar = document.createElement('div');
-      bar.className = 'request-episode-progress-bar';
-      const fill = document.createElement('span');
-      fill.className = 'request-episode-progress-fill';
-      fill.style.width = Math.min(100, Math.max(0, Number(item.percent || 0))) + '%';
-      bar.append(fill);
+      const bar = document.createElement('progress');
+      bar.className = 'om-progress';
+      bar.max = 100;
+      bar.value = Math.min(100, Math.max(0, Number(item.percent || 0)));
 
       const metrics = document.createElement('span');
       metrics.className = 'transfer-item-metrics';
@@ -163,21 +257,53 @@
       return li;
     }
 
+    function updateTitleSpeedBadges(byTitle) {
+      if (!byTitle || typeof byTitle !== 'object') return;
+      for (const row of screen.querySelectorAll('[data-request-row]')) {
+        const badge = row.querySelector('[data-request-live-speed]');
+        if (!badge) continue;
+        const hit = byTitle[normTitle(row.dataset.liveTitle)];
+        if (!hit) {
+          badge.hidden = true;
+          badge.textContent = '';
+          continue;
+        }
+        badge.hidden = false;
+        if (hit.speed_bps > 0) {
+          badge.textContent = '↓ ' + hit.speed_label + ' · ' + hit.downloading + ' downloading' + (hit.queued ? ' · ' + hit.queued + ' queued' : '');
+        } else if (hit.downloading) {
+          badge.textContent = hit.downloading + ' active in queue' + (hit.queued ? ' · ' + hit.queued + ' queued' : '');
+        } else {
+          badge.textContent = hit.count + ' queued in downloader';
+        }
+      }
+    }
+
     function renderTransfers(data) {
       const summary = data.summary || {};
       const mig = data.migration || {};
       const disk = data.storage?.disk;
       const items = Array.isArray(data.items) ? data.items : [];
 
-      setText(transfersRoot.querySelector('[data-transfers-active-count]'), (summary.active_count ?? 0) + ' active');
+      const activeBadge = summary.downloading_count
+        ? summary.downloading_count + ' downloading · ' + (summary.queued_count ?? 0) + ' queued'
+        : (summary.active_count ?? 0) + ' queued';
+      setText(transfersRoot.querySelector('[data-transfers-active-count]'), activeBadge);
       const dot = transfersRoot.querySelector('.transfers-live-dot');
-      if (dot) dot.classList.toggle('is-active', Boolean(summary.active_count));
+      if (dot) dot.classList.toggle('is-active', Boolean(summary.downloading_count || summary.active_count));
       setText(transfersRoot.querySelector('[data-transfers-dl-speed]'), summary.download_label || '0 B/s');
       setText(transfersRoot.querySelector('[data-transfers-ul-speed]'), summary.upload_label || '0 B/s');
-      setText(transfersRoot.querySelector('[data-transfers-mig-speed]'), summary.migration_label || '0 B/s');
+      const totalQueue = summary.active_count ?? items.length;
+      setText(transfersRoot.querySelector('[data-transfers-queue-count]'), totalQueue + (totalQueue === 1 ? ' item' : ' items'));
       if (disk) {
         setText(transfersRoot.querySelector('[data-transfers-disk]'), disk.free_label + ' free · ' + disk.percent + '% used');
       }
+
+      setText(screen.querySelector('[data-transfers-tab-count]'), String(items.length));
+      setText(screen.querySelector('[data-tx-count="all"]'), String(items.length));
+      setText(screen.querySelector('[data-tx-count="downloading"]'), String(summary.downloading_count ?? 0));
+      setText(screen.querySelector('[data-tx-count="queued"]'), String(summary.queued_count ?? 0));
+      setText(screen.querySelector('[data-tx-count="stalled"]'), String(summary.stalled_count ?? 0));
 
       const migCard = transfersRoot.querySelector('[data-transfers-migration]');
       if (migCard) {
@@ -190,10 +316,8 @@
             mig.transferred_label + ' / ' + mig.total_label,
           );
           setText(transfersRoot.querySelector('[data-migration-rate]'), (mig.speed_label || '0 B/s') + ' · ' + (mig.percent ?? 0) + '%');
-          const fill = transfersRoot.querySelector('[data-migration-fill]');
           const bar = transfersRoot.querySelector('[data-migration-bar]');
-          if (fill) fill.style.width = Math.min(100, Math.max(0, Number(mig.percent || 0))) + '%';
-          if (bar) bar.setAttribute('aria-valuenow', String(Math.round(Number(mig.percent || 0))));
+          if (bar) bar.value = Math.min(100, Math.max(0, Number(mig.percent || 0)));
           const curParts = [];
           if (mig.current_file) {
             curParts.push('Current: ' + (mig.current_title ? mig.current_title + ' · ' : '') + mig.current_file);
@@ -208,13 +332,15 @@
         }
       }
 
-      const list = transfersRoot.querySelector('[data-transfers-list]');
+      const list = screen.querySelector('[data-transfers-list]');
       if (list) {
         list.hidden = items.length === 0;
         list.replaceChildren(...items.map(renderTransferItem));
       }
-      const idle = transfersRoot.querySelector('[data-transfers-idle]');
+      const idle = screen.querySelector('[data-transfers-idle]');
       if (idle) idle.hidden = items.length > 0 || Boolean(mig.active);
+      applyTxFilter();
+      updateTitleSpeedBadges(data.by_title);
     }
 
     async function refreshTransfers() {
@@ -232,6 +358,7 @@
         txBusy = false;
       }
     }
+    refreshTransfers();
     setInterval(refreshTransfers, 5000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshTransfers(); });
   }
