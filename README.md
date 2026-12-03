@@ -44,10 +44,8 @@ Prebuilt multi-arch container images are published at `ghcr.io/jhinxdev/omakase-
 | ![Anime library view](docs/images/omakase-plus-library-v6.webp) | ![Movies library view](docs/images/omakase-plus-movies-v6.webp) |
 | **TV Shows** | **Requests** |
 | ![TV Shows library view](docs/images/omakase-plus-tv-v6.webp) | ![Requests pipeline view](docs/images/omakase-plus-requests-v6.webp) |
-
-### Settings Directory
-
-![Settings directory view](docs/images/omakase-plus-settings-v6.webp)
+| **Package Receipts** | **Settings & Connections** |
+| ![Package Receipts view](docs/images/omakase-plus-receipts-v6.webp) | ![Settings connections view](docs/images/omakase-plus-settings-v6.webp) |
 
 ## What works
 
