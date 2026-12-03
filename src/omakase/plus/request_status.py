@@ -363,7 +363,8 @@ def decorate_display(model):
     tv_provider = model.get("tv_provider") or {}
     snap = tv_provider.get("snapshot") or {}
     is_local_tv = kind == "tv" and (
-        snap.get("library_name") == "Local storage" or model.get("library_source") == "local_storage"
+        snap.get("library_name") == "Local storage"
+        or model.get("library_source") == "local_storage"
     )
     if is_local_tv and status_label in {
         "Riven is checking",

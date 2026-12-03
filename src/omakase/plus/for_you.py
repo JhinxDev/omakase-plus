@@ -252,7 +252,9 @@ def _anime_model(db, scope, row, monitor, *, publication=None):
 
 
 def _tv_model(db, scope, row):
-    local_route = bool(getattr(playback_providers.select(db, scope.viewer_id), "local_route", False))
+    local_route = bool(
+        getattr(playback_providers.select(db, scope.viewer_id), "local_route", False)
+    )
     progress = tv_provider_requests.read(db, scope.viewer_id, row["title_id"])
     if progress and progress["snapshot"]:
         service = TVService(db, movie_connections(db, scope.viewer_id))

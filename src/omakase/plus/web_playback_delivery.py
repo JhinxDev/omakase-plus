@@ -125,9 +125,7 @@ async def open_local(path, request, *, authorize, etag_seed, on_close=lambda: No
             ".bin": "application/octet-stream",
         }.get(suffix)
         chunk_size = (
-            1048576
-            if suffix in {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".ts"}
-            else 65536
+            1048576 if suffix in {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".ts"} else 65536
         )
         if not media_type:
             raise DeliveryError("Media resource unavailable.", 404)

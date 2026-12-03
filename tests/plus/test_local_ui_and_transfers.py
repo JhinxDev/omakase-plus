@@ -440,7 +440,10 @@ def test_local_requests_tv_and_anime_progress_replace_stale_riven_labels(client,
         # With Sonarr configured, missing episodes report "Searching in Sonarr".
         store_secret(db, uid, "sonarr_url", "http://192.0.2.10:8989")
         projected_sonarr = tv_provider_requests.project_library(db, uid, service, raw, 2316)
-        assert projected_sonarr["snapshot"]["seasons"][0]["episodes"][1]["status"] == "Searching in Sonarr"
+        assert (
+            projected_sonarr["snapshot"]["seasons"][0]["episodes"][1]["status"]
+            == "Searching in Sonarr"
+        )
 
         # refresh() skips inspect_riven() on local_route and writes a clean Local storage snapshot.
         async def fail_riven(*_args, **_kwargs):

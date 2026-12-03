@@ -554,9 +554,7 @@ async def refresh(db, user_id, tmdb_id, service, *, submit=False, cloud_library=
         total_episodes = sum(len(row["episodes"]) for row in snapshot_seasons)
         matched = sorted(expected & ready) if expected else sorted(ready)
         snapshot = {
-            "status": _local_status_label(
-                db, user_id, len(matched), len(expected), total_episodes
-            ),
+            "status": _local_status_label(db, user_id, len(matched), len(expected), total_episodes),
             "seasons": snapshot_seasons,
             "expected": len(expected),
             "library": {
