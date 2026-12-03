@@ -98,3 +98,32 @@ def test_local_playback_links_via_library_root_without_plex(local_env):
     assert selection.local_route is True
     assert selection.direct_playback_route is True
     assert selection.publication_route is False
+
+
+def test_open_local_serves_direct_mkv_with_byte_range_and_rejects_text(tmp_path):
+    from starlette.requests import Request
+
+    from omakase.plus.web_playback_delivery import DeliveryError, open_local
+
+    mkv = tmp_path / "Episode S01E01.MKV"
+    mkv.write_bytes(b"V" * 4096)
+    txt = tmp_path / "notes.txt"
+    txt.write_text("nope", encoding="utf-8")
+
+    req_mkv = Request({"type": "http", "method": "GET", "headers": [(b"range", b"bytes=0-1023")]})
+    resp = asyncio.run(open_local(mkv, req_mkv, authorize=lambda: None, etag_seed="local"))
+    assert resp.status_code == 206
+    assert resp.headers["content-type"] == "video/x-matroska"
+    assert resp.headers["content-range"] == "bytes 0-1023/4096"
+
+    async def collect():
+        chunks = []
+        async for chunk in resp.body_iterator:
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    assert asyncio.run(collect()) == b"V" * 1024
+
+    req_txt = Request({"type": "http", "method": "GET", "headers": []})
+    with pytest.raises(DeliveryError):
+        asyncio.run(open_local(txt, req_txt, authorize=lambda: None, etag_seed="local"))

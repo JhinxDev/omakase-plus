@@ -8,6 +8,13 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.2 - 2026-12-03
+
+### Fixed
+
+- Serve direct `.mkv`, `.m4v`, `.mov`, `.webm`, and `.ts` local media files in `web_playback_delivery.open_local` (normalizing `path.suffix.lower()`), fixing 404 errors when TV or anime direct local playback is selected.
+- Read `completed_bytes` (with `transferred_bytes` fallback) in `transfer_activity._read_migration_progress` so `/plus/api/transfers/live` and `/plus/requests` report live NAS migration percentages and `MB/s` transfer speeds.
+
 ## 0.10.1 - 2026-12-03
 
 ### Added

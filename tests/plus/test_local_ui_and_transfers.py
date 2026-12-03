@@ -200,7 +200,7 @@ def test_live_transfers_api_and_requests_page_combine_migration_and_queues(clien
                 "total_files": 758,
                 "completed_files": 412,
                 "total_bytes": 2_000_000_000_000,
-                "transferred_bytes": 500_000_000_000,
+                "completed_bytes": 500_000_000_000,
                 "current_title": "Banshee",
                 "current_file": "Banshee.S01E01.mkv",
                 "failed_count": 2,

@@ -90,7 +90,10 @@ def _read_migration_progress(receipts_root: Path | None = None) -> dict[str, Any
 
     status = str(raw.get("status") or "idle")
     active = status == "running"
-    transferred = max(0, int(raw.get("transferred_bytes") or 0))
+    raw_completed = raw.get("completed_bytes")
+    if raw_completed is None:
+        raw_completed = raw.get("transferred_bytes")
+    transferred = max(0, int(raw_completed or 0))
     total = max(0, int(raw.get("total_bytes") or 0))
     percent = round(min(100.0, (transferred / total) * 100.0), 1) if total > 0 else 0.0
 

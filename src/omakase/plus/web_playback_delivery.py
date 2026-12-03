@@ -114,10 +114,15 @@ async def open_local(path, request, *, authorize, etag_seed, on_close=lambda: No
             ".m3u8": "application/vnd.apple.mpegurl",
             ".m4s": "video/iso.segment",
             ".mp4": "video/mp4",
+            ".m4v": "video/mp4",
+            ".mov": "video/quicktime",
+            ".webm": "video/webm",
+            ".mkv": "video/x-matroska",
+            ".ts": "video/mp2t",
             ".ass": "text/x-ssa",
             ".vtt": "text/vtt",
             ".bin": "application/octet-stream",
-        }.get(path.suffix)
+        }.get(path.suffix.lower())
         if not media_type:
             raise DeliveryError("Media resource unavailable.", 404)
         if request.headers.get("if-none-match") in {etag, "*"}:
