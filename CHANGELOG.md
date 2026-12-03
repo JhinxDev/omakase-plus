@@ -8,6 +8,13 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.6 - 2026-12-03
+
+### Fixed
+
+- Recognized `"local-storage"` player session snapshots in `web_playback_routes._cloud_snapshot` so `/plus/api/playback/sessions/{sid}/events` and `/close` persist local-storage playback progress instead of returning `404 Not Found`.
+- Recognized active `"local-storage"` playback holds in `completion_cleanup.has_active_playback_hold` using `local_library.LOCAL_ACCOUNT`.
+
 ## 0.10.5 - 2026-12-03
 
 ### Fixed
