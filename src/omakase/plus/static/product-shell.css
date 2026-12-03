@@ -1137,3 +1137,79 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
   box-shadow: 0 0 0 1px #c3b1ff;
 }
 .cleanup-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+
+/* ------------------------------------------- unified collection chrome --- */
+body.product-body .product-masthead.collection-masthead {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 1.25rem;
+  min-inline-size: 0;
+  margin-block: 0 1rem;
+  padding-block: 1.5rem 1.15rem;
+  padding-inline: 0;
+  border-bottom: 1px solid var(--om-line-soft);
+}
+body.product-body .product-masthead.collection-masthead > div:first-child {
+  min-inline-size: 0;
+}
+body.product-body .product-masthead.collection-masthead h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, 2.5vw, 2.35rem);
+  line-height: 1.12;
+  letter-spacing: -.035em;
+  color: var(--om-ink);
+}
+body.product-body .product-masthead.collection-masthead .page-intro {
+  margin-top: .45rem;
+  margin-bottom: 0;
+  color: var(--om-muted);
+  font-size: var(--om-text-sm);
+}
+body.product-body .product-masthead.collection-masthead .masthead-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .5rem .65rem;
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+body.product-body .product-masthead .masthead-actions .button-primary {
+  background: var(--om-accent);
+  border-color: var(--om-accent);
+  color: var(--om-accent-ink);
+  font-weight: 600;
+  padding-inline: 1.15rem;
+}
+body.product-body .product-masthead .masthead-actions .button-primary:hover {
+  background: var(--om-accent-strong);
+  border-color: var(--om-accent-strong);
+  color: var(--om-accent-ink);
+}
+body.product-body .collection-card-availability[data-status-tone="ready"] {
+  color: #8ee5be;
+}
+body.product-body .collection-card-availability[data-status-tone="attention"],
+body.product-body .collection-card-availability[data-status-tone="blocked"] {
+  color: #f3c18b;
+}
+@media (max-width: 600px) {
+  body.product-body .product-masthead.collection-masthead {
+    padding-block: 1rem .8rem;
+    gap: .65rem .85rem;
+  }
+  body.product-body .product-masthead.collection-masthead h1 {
+    font-size: 1.5rem;
+  }
+  body.product-body .product-masthead.collection-masthead .masthead-actions {
+    margin-inline-start: 0;
+    justify-content: flex-start;
+  }
+  body.product-body .product-masthead .masthead-actions .button-primary {
+    padding-inline: .9rem;
+  }
+}

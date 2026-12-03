@@ -123,3 +123,27 @@ body.product-body .household-panel .button-primary:hover {
   outline: 2px solid #d2c2ff;
   outline-offset: 3px;
 }
+
+.storage-hero{display:grid;gap:1.1rem;padding:1.35rem;margin-bottom:1.15rem;border:1px solid #ffffff1c;border-radius:16px;background:linear-gradient(155deg,#151c2d,#101522)}
+.storage-hero-top{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:.85rem}
+.storage-hero-top h2{margin:.25rem 0 0;font-size:1.3rem}
+.storage-hero-subtitle{margin:.4rem 0 0;color:#b8c3d6;font-size:.86rem;line-height:1.55;max-width:62ch}
+.storage-capacity-card{display:grid;gap:.55rem;padding:.95rem 1.05rem;border:1px solid #ffffff14;border-radius:12px;background:#0c111c}
+.storage-capacity-meta{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.4rem 1rem;font-size:.86rem}
+.storage-capacity-meta strong{color:#f4f3f8;font-size:.95rem}
+.storage-capacity-meta span{color:#aeb9cd;font-variant-numeric:tabular-nums}
+.storage-capacity-bar{block-size:.55rem;border-radius:999px;background:#ffffff17;overflow:hidden}
+.storage-capacity-fill{display:block;block-size:100%;border-radius:999px;background:linear-gradient(90deg,#c3b1ff,#8ee5be)}
+.storage-metrics-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.4rem 1rem;font-size:.78rem;color:#aeb9cd}
+.storage-metrics-row strong{color:#eceaf6}
+.storage-path-note{margin:0;font-size:.76rem;color:#98a5ba}
+.storage-path-note code{color:#d3c5ff}
+.storage-pipeline-strip{display:flex;flex-wrap:wrap;gap:.55rem}
+.pipeline-service-pill{display:inline-flex;align-items:center;gap:.5rem;min-height:38px;padding:.35rem .75rem;border:1px solid #ffffff1c;border-radius:10px;background:#141a29;color:#edf0f8;text-decoration:none;font-size:.8rem;transition:border-color .15s,background-color .15s}
+.pipeline-service-pill:hover{border-color:#c3b1ff;background:#1c2336;text-decoration:none}
+.pipeline-service-pill img{border-radius:5px;object-fit:contain;flex:none}
+.pipeline-service-pill small{padding:.1rem .45rem;border-radius:999px;font-size:.68rem;font-weight:600;background:#ffffff12;color:#b8c3d6}
+.pipeline-service-pill.pipeline-state-connected small{background:#123326;color:#8ee5be}
+.pipeline-service-pill.pipeline-state-error small,.pipeline-service-pill.pipeline-state-degraded small{background:#342617;color:#f3c18b}
+.storage-hero-actions,.storage-action-row{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin-top:.35rem}
+.storage-choice-optional{opacity:.92}

@@ -959,6 +959,9 @@ async def service_identity_asset(asset_name: str, request: Request):
         "seerr.png",
         "prowlarr.png",
         "anilist.png",
+        "qbittorrent.png",
+        "radarr.png",
+        "sonarr.png",
     }:
         raise HTTPException(404)
     path = _STATIC_DIR / "services" / asset_name
@@ -2168,7 +2171,12 @@ async def remove_title_media(
             error=str(exc),
             status_code=422,
         )
-    if preview.get("cloud_only"):
+    if preview.get("local_only"):
+        message = (
+            "Media removed from local storage. A Package Receipt was saved so you can "
+            "re-download anytime. Watch history, ratings, and AniList were not changed."
+        )
+    elif preview.get("cloud_only"):
         message = (
             "Media removed from Real-Debrid where eligible. "
             "Watch history, ratings, and AniList were not changed."
@@ -3124,6 +3132,47 @@ _CATALOG_SECRET_KEYS = {
 }
 
 
+def _build_storage_summary(db, user_id: int) -> tuple[dict, dict]:
+    from omakase.plus import connections, local_library, package_receipts
+    from omakase.plus.providers import playback as playback_providers
+
+    selection = playback_providers.select(db, user_id)
+    local_info = local_library.library_storage_summary()
+    try:
+        all_receipts = package_receipts.list_receipts(db, user_id)
+    except sqlite3.Error:
+        all_receipts = []
+    receipt_summary = {
+        "total": len(all_receipts),
+        "active": sum(1 for item in all_receipts if item.get("status") == "active"),
+        "deleted": sum(1 for item in all_receipts if item.get("status") == "deleted"),
+        "redownloading": sum(1 for item in all_receipts if item.get("status") == "redownloading"),
+    }
+    summary = {
+        **local_info,
+        "active_label": selection.label
+        or ("Local storage or NAS" if selection.local_route else "Real-Debrid"),
+        "is_local": bool(selection.local_route),
+        "is_cloud": bool(selection.cloud_route),
+        "is_direct": bool(selection.direct_playback_route),
+        "services": connections.storage_pipeline_cards(db, user_id),
+        "receipts": receipt_summary,
+    }
+    flags = {
+        "storage_local_configured": bool(
+            local_info["mounted"]
+            or os.getenv("OMAKASE_LIBRARY_ROOT")
+            or os.getenv("OMAKASE_IMPORT_ROOT")
+        ),
+        "storage_download_configured": bool(
+            os.getenv("OMAKASE_QBITTORRENT_URL")
+            or connections.local_transfer_targets(db, user_id).get("qbittorrent")
+        ),
+        "storage_cloud_configured": bool(read_secret(db, user_id, "realdebrid_api_key")),
+    }
+    return summary, flags
+
+
 @router.get("/settings/security", response_class=HTMLResponse)
 @router.get("/settings/storage", response_class=HTMLResponse)
 @router.get("/settings/downloads", response_class=HTMLResponse)
@@ -3143,12 +3192,15 @@ async def settings_page(
 
     section = request.url.path.rsplit("/", 1)[-1]
     if section == "settings":
+        storage_summary, storage_flags = _build_storage_summary(db, user.id)
         return templates.TemplateResponse(
             request,
             "settings.html",
             {
                 **_product_context(request, user, active_page="settings"),
                 "settings_section": "overview",
+                **storage_flags,
+                "storage_summary": storage_summary,
                 "saved": saved,
                 "settings_error": error,
             },
@@ -3195,15 +3247,16 @@ async def settings_page(
     }
     from omakase.plus.movie_cleanup import movie_cleanup_enabled, movie_cleanup_preference
 
+    storage_summary, storage_flags = _build_storage_summary(db, user.id)
+
     return templates.TemplateResponse(
         request,
         "settings.html",
         {
             **_product_context(request, user, active_page="settings"),
             "settings_section": section,
-            "storage_local_configured": bool(os.getenv("OMAKASE_IMPORT_ROOT")),
-            "storage_download_configured": bool(os.getenv("OMAKASE_QBITTORRENT_URL")),
-            "storage_cloud_configured": bool(read_secret(db, user.id, "realdebrid_api_key")),
+            **storage_flags,
+            "storage_summary": storage_summary,
             "keys": api_keys,
             "stored": api_stored,
             "saved": saved,

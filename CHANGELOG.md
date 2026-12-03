@@ -8,6 +8,22 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.1 - 2026-12-03
+
+### Added
+
+- Added live download and NAS storage transfer telemetry (`/plus/api/transfers/live`, `transfer_activity.py`) displaying live qBittorrent download/upload speeds (`MB/s`), Radarr/Sonarr active queue items, NAS migration progress/transfer speed, and free/used capacity on `/plus/requests`.
+- Added official unmodified service logos (`qbittorrent.png`, `radarr.png`, `sonarr.png`) and visual NAS disk/pipeline cards on `/plus/settings` and `/plus/settings/storage`.
+
+### Changed
+
+- Unified `.product-masthead.collection-masthead` alignment, height, spacing, and primary CTA buttons across Anime (`/plus/library`), Movies (`/plus/movies`), TV Shows (`/plus/tv`), Requests (`/plus/requests`), and Package Receipts (`/plus/receipts`), removing the divergent TV masthead wrapper.
+- Redesigned Settings overview (`_settings_overview.html`) and Storage & downloads (`_settings_storage.html`) with live NAS disk stats and service status, reordered `/plus/settings/connections` to lead with local automation (`qBittorrent`, `Radarr`, `Sonarr`), and replaced remaining hardcoded `"Real-Debrid"` labels with local storage copy when local playback is active.
+
+### Fixed
+
+- Allow `qbittorrent`, `radarr`, and `sonarr` connections to save, inspect scopes, and persist tested health states in `user_connection_health` (`073-local-connection-health.sql`, `households.py`) when `OMAKASE_PLUS_HOUSEHOLDS_ENABLED=true`.
+
 ## 0.10.0 - 2026-12-03
 
 ### Added

@@ -6,11 +6,10 @@
 {% block page_title %}Your TV shows{% endblock %}
 {% block page_intro %}<p class="page-intro">A place for every season. Find a series and keep track of your progress.</p>{% endblock %}
 {% block masthead %}
-<div class="product-masthead collection-masthead tv-catalog-masthead" role="region" aria-label="Page overview">
-  <div class="tv-catalog-header">
-    <div class="tv-catalog-heading"><h1>Your TV shows</h1></div>
-    <div class="masthead-actions">
-      <a class="button button-secondary" href="/plus/discover?kind=tv">Explore TV shows</a>
+<div class="product-masthead collection-masthead" role="region" aria-label="Page overview">
+  <div><h1>Your TV shows</h1></div>
+  <div class="masthead-actions">
+    <a class="button button-primary" href="/plus/discover?kind=tv">Explore TV shows</a>
     {% if not direct_playback %}<details class="tv-library-tools" id="tv-library-tools">
       <summary class="button button-secondary">Library tools <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
       <div class="tv-library-panel">
@@ -49,7 +48,6 @@
         </section>
       </div>
     </details>{% endif %}
-    </div>
   </div>
 </div>
 {% endblock %}
@@ -59,7 +57,7 @@
 {% call(slot) collection_search('/plus/tv', 'tv', 'Filter this view', 'Find a TV show', query | default(''), placeholder='Title or TMDB ID', count=cards | length, collapsible=true) %}
   {% if slot == 'fields' %}<input type="hidden" name="view" value="{{ view | default('all') }}">{% endif %}
 {% endcall %}
-{% if notice in ['saved','updated','synced','cleaned'] %}<p class="product-notice" role="status">{% if notice == 'saved' %}Your watch history and rating were saved.{% elif notice == 'cleaned' %}Selected TV show copies were removed from Real-Debrid. Your watch history and ratings stay saved.{% elif notice == 'synced' %}Library sync finished. Review your collection below.{% else %}Check finished. Review the current result below.{% endif %}</p>{% endif %}
+{% if notice in ['saved','updated','synced','cleaned'] %}<p class="product-notice" role="status">{% if notice == 'saved' %}Your watch history and rating were saved.{% elif notice == 'cleaned' %}Selected TV show copies were removed from {{ 'local storage' if local_playback else 'Real-Debrid' }}.{% if local_playback %} A Package Receipt stays saved so you can re-download anytime.{% endif %} Your watch history and ratings stay saved.{% elif notice == 'synced' %}Library sync finished. Review your collection below.{% else %}Check finished. Review the current result below.{% endif %}</p>{% endif %}
 {% if sync_result and not direct_playback %}<section class="product-notice tv-sync-result" role="status"><p>Imported {{ sync_result.imported | default(0) }} shows. {{ sync_result.skipped | default(0) }} skipped.{% if sync_result.remaining %} More shows remain to check.{% else %} This sync pass is complete.{% endif %}</p>{% if sync_result.remaining %}<form method="post" action="/plus/tv/sync" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="offset" value="{{ sync_result.next_offset | default(0) }}"><button class="button button-secondary" data-busy-label="Reading Plex…" type="submit">Continue Plex sync</button></form>{% endif %}</section>{% endif %}
 {% if cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
 {% if tv_error %}<section class="utility-panel tv-connection" role="status"><h2>TV shows need a connection check</h2><p>{{ tv_error }}</p><a class="button button-secondary" href="/plus/settings/connections">Review connections</a></section>{% endif %}

@@ -33,11 +33,11 @@
     <button class="button button-secondary" type="submit">Save playback source</button>
   </form>
 </section>
-<aside class="editorial-panel connection-guidance" aria-label="Connection privacy and movie setup">
+<aside class="editorial-panel connection-guidance" aria-label="Connection privacy and setup">
   <div><strong>Private to your account</strong><p>Keys are encrypted. Saved keys and addresses are never returned to this page. Choose Change key when you want to replace a key. A different server requires a replacement key.</p></div>
-  <div><strong>Connect the services you use</strong><p>Seerr supplies movie and TV discovery; Riven manages supported requests. Playback uses your selected source above. Plex is optional when playing directly from Real-Debrid. Save and test each service you need; a connection test does not request media or prove a title is playable.</p></div>
+  <div><strong>Connect the services you use</strong><p>{% if playback_selection and playback_selection.local_route %}Your library is playing from Local storage. Connect qBittorrent, Radarr, Sonarr, Prowlarr, and Seerr for discovery and downloads; Real-Debrid and Plex remain optional.{% else %}Seerr supplies movie and TV discovery, and local NAS automation runs through qBittorrent, Radarr, and Sonarr. Playback uses your selected source above; Plex and Real-Debrid remain optional when using Local storage.{% endif %} Save and test each service you need.</p></div>
 </aside>
-{% for group in [('Plex library', 'Optional playback from your own Plex server.', ['plex']), ('Local storage & automation', 'qBittorrent, Radarr, and Sonarr for local disk or NAS storage.', ['qbittorrent','radarr','sonarr']), ('Discovery & requests', 'Seerr finds movie and TV titles; Riven manages optional cloud requests.', ['riven','seerr']), ('Cloud playback & downloads', 'Real-Debrid file access and direct playback, separate from release search.', ['realdebrid']), ('Release search', 'Find releases across your configured indexers.', ['prowlarr'])] %}
+{% for group in [('Local storage & download automation', 'qBittorrent, Radarr, and Sonarr download directly into your local NAS library.', ['qbittorrent','radarr','sonarr']), ('Discovery & release search', 'Seerr powers movie and TV discovery; Prowlarr indexes torrent releases.', ['seerr','prowlarr']), ('Optional cloud & legacy services', 'Only needed if you still use cloud caching, Riven, or a Plex media server.', ['realdebrid','plex','riven'])] %}
 <header class="connection-group-heading"><div><h2>{{ group[0] }}</h2><p>{{ group[1] }}</p></div></header>
 <div class="connection-grid">
   {% for connection in connections %}

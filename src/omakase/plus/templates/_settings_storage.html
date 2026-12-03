@@ -1,19 +1,97 @@
-<section class="storage-intro" aria-labelledby="storage-flow-heading">
-  <h2 id="storage-flow-heading">From discovery to playback</h2>
-  <ol class="storage-flow"><li><b>1</b><span>Find releases<small>Search sources</small></span></li><li><b>2</b><span>Access media<small>Cloud cache or your storage</small></span></li><li><b>3</b><span>Watch<small>Omakase web or Apple TV</small></span></li></ol>
+{% set summary = storage_summary | default({}) %}
+{% set disk = summary.disk | default(none) %}
+{% set counts = summary.counts | default({}) %}
+{% set receipts = summary.receipts | default({}) %}
+
+<section class="editorial-panel settings-section storage-hero" aria-labelledby="active-setup-heading">
+  <div class="storage-hero-top">
+    <div>
+      <span class="section-index">Active playback &amp; storage</span>
+      <h2 id="active-setup-heading">{{ summary.active_label | default('Local storage' if storage_local_configured else 'Automatic selection') }}</h2>
+      <p class="storage-hero-subtitle">
+        {% if summary.is_local %}Playing directly from your mounted NAS library in Omakase web and Apple TV. Plex and Real-Debrid are optional.
+        {% elif summary.is_cloud %}Streaming directly from Real-Debrid cloud cache.
+        {% else %}Select your preferred playback source in Connections or configure local NAS storage below.{% endif %}
+      </p>
+    </div>
+    <span class="status-chip {{ 'status-good' if summary.is_local or summary.mounted or storage_cloud_configured else 'status-neutral' }}">
+      {{ 'Active: Local NAS' if summary.is_local else ('Active: ' ~ summary.active_label if summary.active_label else 'Setup available') }}
+    </span>
+  </div>
+
+  {% if disk %}
+  <div class="storage-capacity-card">
+    <div class="storage-capacity-meta">
+      <strong>{{ disk.used_label }} used</strong>
+      <span>{{ disk.free_label }} free of {{ disk.total_label }} ({{ disk.percent }}%)</span>
+    </div>
+    <div class="storage-capacity-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ disk.percent | round(0) | int }}" aria-label="NAS storage utilization">
+      <span class="storage-capacity-fill" style="width: {{ [disk.percent, 100] | min }}%"></span>
+    </div>
+    <div class="storage-metrics-row">
+      <span><strong>{{ counts.total_files | default(0) }}</strong> local media files ({{ counts.anime | default(0) }} anime · {{ counts.movies | default(0) }} movies · {{ counts.tv | default(0) }} TV)</span>
+      {% if receipts %}<span><strong>{{ receipts.active | default(0) }}</strong> active receipts · <strong>{{ receipts.deleted | default(0) }}</strong> recoverable</span>{% endif %}
+    </div>
+    {% if summary.library_path %}<p class="storage-path-note">Library mount: <code>{{ summary.library_path }}</code></p>{% endif %}
+  </div>
+  {% elif summary.mounted %}
+  <p class="storage-path-note">Library mount active at <code>{{ summary.library_path }}</code> · {{ counts.total_files | default(0) }} indexed media files.</p>
+  {% endif %}
+
+  {% if summary.services %}
+  <div class="storage-pipeline-strip" aria-label="Connected automation and discovery services">
+    {% for svc in summary.services %}
+    <a class="pipeline-service-pill pipeline-state-{{ svc.health.state }}" href="/plus/settings/connections#connection-{{ svc.id }}">
+      <img src="/plus/static/services/{{ svc.id }}.png" alt="" width="22" height="22" onerror="this.style.display='none'">
+      <span>{{ svc.name }}</span>
+      <small>{{ svc.label }}</small>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="storage-hero-actions">
+    <a class="button button-primary" href="/plus/settings/connections#connection-playback-source">Playback source</a>
+    <a class="button button-secondary" href="/plus/requests">Live downloads &amp; transfers</a>
+    <a class="button button-secondary" href="/plus/receipts">Package Receipts{% if receipts.total %} ({{ receipts.total }}){% endif %}</a>
+  </div>
 </section>
+
 <section class="editorial-panel settings-section storage-choice">
-  <header class="storage-heading"><img class="service-logo" src="/plus/static/services/realdebrid.png" alt="" width="40" height="40"><div><h2>Cloud downloads &amp; cache</h2><p>Real-Debrid</p></div><span class="status-chip {{ 'status-good' if storage_cloud_configured else 'status-neutral' }}">{{ 'Key saved' if storage_cloud_configured else 'Optional' }}</span></header>
-  <p>Real-Debrid handles cloud downloads and file access for supported anime, movie and TV sources. Omakase can play matched files directly in the web app and Apple TV app. Plex is another playback source; it is optional for direct Real-Debrid playback.</p>
-  <p>Choose the source for your personal library in <a href="/plus/settings/connections#connection-playback-source">Playback source</a>. A saved key does not confirm that a particular title is available.</p>
+  <header class="storage-heading">
+    <svg class="storage-symbol" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="4" width="22" height="24" rx="5"/><path d="M5 12h22M5 20h22M10 8h1M10 16h1M10 24h1"/></svg>
+    <div><h2>Local or NAS storage</h2><p>Your ZFS pool, your files, direct playback</p></div>
+    <span class="status-chip {{ 'status-good' if summary.mounted or storage_local_configured else 'status-neutral' }}">{{ 'Mounted & active' if summary.mounted and summary.is_local else ('Server folder configured' if storage_local_configured else 'Available in local deployments') }}</span>
+  </header>
+  <p>Play anime, movies, and TV shows directly from your mounted disk or NAS share. New requests queue through qBittorrent, Radarr, and Sonarr behind VPN, and every downloaded or deleted title keeps a permanent Package Receipt for 1-click re-download.</p>
+  <details class="storage-setup"><summary>How local storage works</summary><ol><li>Mount your NAS library and downloads folders into Omakase via deployment environment settings.</li><li>Connect qBittorrent, Radarr, Sonarr, Prowlarr, and Seerr in <a href="/plus/settings/connections">Connections</a>.</li><li>Stream directly in Omakase web or Apple TV without requiring Plex or Real-Debrid.</li></ol><p>Host credentials and mount configuration stay on the server.</p></details>
+  <div class="storage-action-row">
+    <a class="button button-secondary" href="/plus/receipts">Package Receipts</a>
+    <a class="button button-secondary" href="/plus/settings/connections">Manage connections</a>
+    <a class="button button-secondary" href="/plus/onboarding?step=1">Review storage setup</a>
+  </div>
+</section>
+
+<section class="editorial-panel settings-section storage-choice">
+  <header class="storage-heading">
+    <img class="service-logo" src="/plus/static/services/qbittorrent.png" alt="" width="40" height="40">
+    <div><h2>Download automation</h2><p>qBittorrent, Radarr &amp; Sonarr</p></div>
+    <span class="status-chip {{ 'status-good' if storage_download_configured else 'status-neutral' }}">{{ 'Download server configured' if storage_download_configured else 'Not configured' }}</span>
+  </header>
+  <p>Downloads run on your isolated VPN downloader and land directly in local NAS storage without requiring Plex library checks.</p>
+  <div class="storage-action-row">
+    <a class="button button-secondary" href="/plus/requests">View live transfers</a>
+    <a class="button button-secondary" href="/plus/settings/connections#connection-qbittorrent">Configure downloader</a>
+  </div>
+</section>
+
+<section class="editorial-panel settings-section storage-choice storage-choice-optional">
+  <header class="storage-heading">
+    <img class="service-logo" src="/plus/static/services/realdebrid.png" alt="" width="40" height="40">
+    <div><h2>Cloud downloads &amp; cache</h2><p>Real-Debrid · {{ 'Optional backup' if summary.is_local else 'Cloud source' }}</p></div>
+    <span class="status-chip {{ 'status-neutral' if summary.is_local else ('status-good' if storage_cloud_configured else 'status-neutral') }}">{{ 'Saved · Optional' if (storage_cloud_configured and summary.is_local) else ('Key saved' if storage_cloud_configured else 'Optional') }}</span>
+  </header>
+  <p>Real-Debrid provides optional cloud-cached streaming when enabled as your playback source. Real-Debrid is completely optional when using local NAS storage.</p>
   <p class="settings-muted">Cloud cache is not a permanent backup of your media.</p>
   <a class="button button-secondary" href="/plus/settings/connections#connection-realdebrid">Manage Real-Debrid</a>
 </section>
-<section class="editorial-panel settings-section storage-choice">
-  <header class="storage-heading"><svg class="storage-symbol" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="4" width="22" height="24" rx="5"/><path d="M5 12h22M5 20h22M10 8h1M10 16h1M10 24h1"/></svg><div><h2>Local or NAS storage</h2><p>Your disks, your media</p></div><span class="status-chip status-neutral">{{ 'Server folder configured' if storage_local_configured else 'Available in local deployments' }}</span></header>
-  <p>Use media already on a local disk or a mounted NAS share. Real-Debrid is optional in this setup.</p>
-  <details class="storage-setup"><summary>How to set up local storage</summary><ol><li>Mount the disk or NAS share on the server running Omakase.</li><li>Make its media folders available to Omakase and Plex through your deployment configuration.</li><li>Start with import-only mode. Review a file import plan before adding it to the library.</li></ol><p>NAS passwords and network mounts stay on the server. This page does not create shares or change existing media paths.</p><p>Local imports currently use the anime import workflow. General movies already indexed by Plex remain available through Movies.</p></details>
-  <a class="button button-secondary" href="/plus/onboarding?step=1">Review storage setup</a>
-  <a class="button button-secondary" href="/plus/receipts">Package Receipts</a>
-</section>
-<section class="storage-note"><h2>Optional download automation</h2><p>The local deployment also supports qBittorrent. It downloads to your own storage; the configured download network and Plex paths must pass the deployment checks first.</p><span class="status-chip status-neutral">{{ 'Download server configured' if storage_download_configured else 'Not required for import-only mode' }}</span></section>

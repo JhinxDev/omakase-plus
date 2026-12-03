@@ -105,4 +105,134 @@
   }
   setInterval(refresh, 10_000);
   document.addEventListener('visibilitychange', refresh);
+
+  const transfersRoot = screen.querySelector('[data-live-transfers]');
+  const transfersUrl = transfersRoot?.dataset.transfersUrl;
+  if (transfersRoot && transfersUrl) {
+    let txBusy = false;
+    function renderTransferItem(item) {
+      const li = document.createElement('li');
+      li.className = 'transfer-item-row';
+      li.dataset.transferId = item.id || '';
+
+      const img = document.createElement('img');
+      img.className = 'transfer-source-logo';
+      img.src = '/plus/static/services/' + encodeURIComponent(item.source || '') + '.png';
+      img.alt = '';
+      img.width = 28;
+      img.height = 28;
+      img.onerror = () => { img.style.display = 'none'; };
+
+      const body = document.createElement('div');
+      body.className = 'transfer-item-body';
+
+      const head = document.createElement('div');
+      head.className = 'transfer-item-head';
+      const strong = document.createElement('strong');
+      strong.className = 'transfer-item-title';
+      strong.textContent = item.title || 'Download';
+      const pill = document.createElement('span');
+      pill.className = 'hub-request-label';
+      pill.dataset.statusTone = item.state_tone || 'progress';
+      pill.textContent = item.state || 'Active';
+      head.append(strong, pill);
+
+      const progWrap = document.createElement('div');
+      progWrap.className = 'transfer-item-progress-wrap';
+      const bar = document.createElement('div');
+      bar.className = 'request-episode-progress-bar';
+      const fill = document.createElement('span');
+      fill.className = 'request-episode-progress-fill';
+      fill.style.width = Math.min(100, Math.max(0, Number(item.percent || 0))) + '%';
+      bar.append(fill);
+
+      const metrics = document.createElement('span');
+      metrics.className = 'transfer-item-metrics';
+      const parts = [
+        (item.percent ?? 0) + '%',
+        item.total_label ? (item.downloaded_label + ' / ' + item.total_label) : (item.downloaded_label || ''),
+      ].filter(Boolean);
+      if (item.speed_label) parts.push('↓ ' + item.speed_label);
+      if (item.eta_label) parts.push('ETA ' + item.eta_label);
+      if (item.meta) parts.push(item.meta);
+      metrics.textContent = parts.join(' · ');
+
+      progWrap.append(bar, metrics);
+      body.append(head, progWrap);
+      li.append(img, body);
+      return li;
+    }
+
+    function renderTransfers(data) {
+      const summary = data.summary || {};
+      const mig = data.migration || {};
+      const disk = data.storage?.disk;
+      const items = Array.isArray(data.items) ? data.items : [];
+
+      setText(transfersRoot.querySelector('[data-transfers-active-count]'), (summary.active_count ?? 0) + ' active');
+      const dot = transfersRoot.querySelector('.transfers-live-dot');
+      if (dot) dot.classList.toggle('is-active', Boolean(summary.active_count));
+      setText(transfersRoot.querySelector('[data-transfers-dl-speed]'), summary.download_label || '0 B/s');
+      setText(transfersRoot.querySelector('[data-transfers-ul-speed]'), summary.upload_label || '0 B/s');
+      setText(transfersRoot.querySelector('[data-transfers-mig-speed]'), summary.migration_label || '0 B/s');
+      if (disk) {
+        setText(transfersRoot.querySelector('[data-transfers-disk]'), disk.free_label + ' free · ' + disk.percent + '%');
+      }
+
+      const migCard = transfersRoot.querySelector('[data-transfers-migration]');
+      if (migCard) {
+        migCard.hidden = !mig.present;
+        if (mig.present) {
+          setText(
+            transfersRoot.querySelector('[data-migration-counts]'),
+            mig.completed_titles + ' / ' + mig.total_titles + ' titles · ' +
+            mig.completed_files + ' / ' + mig.total_files + ' files · ' +
+            mig.transferred_label + ' / ' + mig.total_label,
+          );
+          setText(transfersRoot.querySelector('[data-migration-rate]'), (mig.speed_label || '0 B/s') + ' · ' + (mig.percent ?? 0) + '%');
+          const fill = transfersRoot.querySelector('[data-migration-fill]');
+          const bar = transfersRoot.querySelector('[data-migration-bar]');
+          if (fill) fill.style.width = Math.min(100, Math.max(0, Number(mig.percent || 0))) + '%';
+          if (bar) bar.setAttribute('aria-valuenow', String(Math.round(Number(mig.percent || 0))));
+          const curParts = [];
+          if (mig.current_file) {
+            curParts.push('Current: ' + (mig.current_title ? mig.current_title + ' · ' : '') + mig.current_file);
+          } else if (mig.active) {
+            curParts.push('Transferring files to local storage…');
+          } else {
+            curParts.push('Status: ' + (mig.status || 'idle'));
+          }
+          if (mig.eta_label) curParts.push('ETA ' + mig.eta_label);
+          if (mig.failed_count) curParts.push(mig.failed_count + ' unavailable upstream files skipped');
+          setText(transfersRoot.querySelector('[data-migration-current]'), curParts.join(' · '));
+        }
+      }
+
+      const list = transfersRoot.querySelector('[data-transfers-list]');
+      if (list) {
+        list.hidden = items.length === 0;
+        list.replaceChildren(...items.map(renderTransferItem));
+      }
+      const idle = transfersRoot.querySelector('[data-transfers-idle]');
+      if (idle) idle.hidden = items.length > 0 || Boolean(mig.active);
+    }
+
+    async function refreshTransfers() {
+      if (txBusy || document.hidden) return;
+      txBusy = true;
+      try {
+        const res = await fetch(transfersUrl, {
+          credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          signal: AbortSignal.timeout(4000),
+        });
+        if (res.ok) renderTransfers(await res.json());
+      } catch {
+        // Retry cleanly on next interval without disrupting UI.
+      } finally {
+        txBusy = false;
+      }
+    }
+    setInterval(refreshTransfers, 5000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshTransfers(); });
+  }
 })();

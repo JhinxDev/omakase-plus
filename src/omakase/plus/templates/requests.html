@@ -1,14 +1,107 @@
 {% extends "base.html" %}
 {% block title %}Requests · Omakase{% endblock %}
-{% block eyebrow %}{% endblock %}
-{% block page_title %}Requests{% endblock %}
+{% block masthead %}
+<div class="product-masthead collection-masthead" role="region" aria-label="Page overview">
+  <div><h1>Requests</h1></div>
+  <div class="masthead-actions">
+    <a class="button button-primary" href="/plus/discover">Explore &amp; request</a>
+    <a class="button button-secondary" href="/plus/receipts">Package Receipts</a>
+  </div>
+</div>
+{% endblock %}
 {% from "_request_card.html" import request_cover %}
 {% block extra_head %}
 <link rel="stylesheet" href="/plus/static/requests.css?v={{ asset_version }}">
 <script src="/plus/static/requests.js?v={{ asset_version }}" defer></script>
 {% endblock %}
 {% block content %}
+{% set transfers = live_transfers | default({}) %}
+{% set summary = transfers.summary | default({}) %}
+{% set mig = transfers.migration | default({}) %}
+{% set storage = transfers.storage | default({}) %}
+{% set disk = storage.disk | default(none) %}
 <section class="requests-screen" data-requests-screen data-requests-status="/plus/requests/status">
+  <section class="transfers-dashboard" data-live-transfers data-transfers-url="/plus/api/transfers/live" aria-labelledby="live-transfers-heading">
+    <div class="transfers-dashboard-header">
+      <div>
+        <h2 id="live-transfers-heading">Active downloads &amp; storage transfers</h2>
+        <p class="transfers-subtitle">Live queue speeds across qBittorrent, Radarr, Sonarr, and local NAS transfers.</p>
+      </div>
+      <span class="transfers-live-pill" data-transfers-badge>
+        <span class="transfers-live-dot{% if summary.active_count %} is-active{% endif %}" aria-hidden="true"></span>
+        <span data-transfers-active-count>{{ summary.active_count | default(0) }} active</span>
+      </span>
+    </div>
+
+    <div class="transfers-kpi-grid">
+      <div class="transfers-kpi">
+        <span>Download speed</span>
+        <strong data-transfers-dl-speed>{{ summary.download_label | default('0 B/s') }}</strong>
+      </div>
+      <div class="transfers-kpi">
+        <span>Upload speed</span>
+        <strong data-transfers-ul-speed>{{ summary.upload_label | default('0 B/s') }}</strong>
+      </div>
+      <div class="transfers-kpi">
+        <span>NAS transfer rate</span>
+        <strong data-transfers-mig-speed>{{ summary.migration_label | default('0 B/s') }}</strong>
+      </div>
+      <div class="transfers-kpi">
+        <span>Local NAS storage</span>
+        <strong data-transfers-disk>{% if disk %}{{ disk.free_label }} free · {{ disk.percent }}%{% elif storage.mounted %}Mounted{% else %}Not mounted{% endif %}</strong>
+      </div>
+    </div>
+
+    <div class="transfer-migration-card" data-transfers-migration{% if not mig.present %} hidden{% endif %}>
+      <div class="transfer-migration-head">
+        <div>
+          <strong>Real-Debrid → Local NAS library transfer</strong>
+          <span class="transfer-migration-meta" data-migration-counts>
+            {% if mig.present %}{{ mig.completed_titles }} / {{ mig.total_titles }} titles · {{ mig.completed_files }} / {{ mig.total_files }} files · {{ mig.transferred_label }} / {{ mig.total_label }}{% endif %}
+          </span>
+        </div>
+        <span class="transfer-rate-badge" data-migration-rate>{% if mig.present %}{{ mig.speed_label }} · {{ mig.percent }}%{% endif %}</span>
+      </div>
+      <div class="request-episode-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ mig.percent | default(0) | round(0) | int }}" aria-label="Local NAS library transfer progress" data-migration-bar>
+        <span class="request-episode-progress-fill" data-migration-fill style="width: {{ mig.percent | default(0) }}%"></span>
+      </div>
+      <p class="transfer-migration-current" data-migration-current>
+        {% if mig.present %}
+          {% if mig.current_file %}Current: {{ mig.current_title or '' }} · {{ mig.current_file }}{% elif mig.active %}Transferring files to local storage…{% else %}Status: {{ mig.status }}{% endif %}
+          {% if mig.eta_label %} · ETA {{ mig.eta_label }}{% endif %}
+          {% if mig.failed_count %} · {{ mig.failed_count }} unavailable upstream files skipped{% endif %}
+        {% endif %}
+      </p>
+    </div>
+
+    <ul class="transfer-items-list" data-transfers-list{% if not transfers['items'] %} hidden{% endif %}>
+      {% for item in transfers['items'] | default([]) %}
+      <li class="transfer-item-row" data-transfer-id="{{ item.id }}">
+        <img class="transfer-source-logo" src="/plus/static/services/{{ item.source }}.png" alt="" width="28" height="28" onerror="this.style.display='none'">
+        <div class="transfer-item-body">
+          <div class="transfer-item-head">
+            <strong class="transfer-item-title">{{ item.title }}</strong>
+            <span class="hub-request-label" data-status-tone="{{ item.state_tone }}">{{ item.state }}</span>
+          </div>
+          <div class="transfer-item-progress-wrap">
+            <div class="request-episode-progress-bar"><span class="request-episode-progress-fill" style="width: {{ item.percent }}%"></span></div>
+            <span class="transfer-item-metrics">
+              {{ item.percent }}% · {{ item.downloaded_label }}{% if item.total_label %} / {{ item.total_label }}{% endif %}
+              {% if item.speed_label %} · ↓ {{ item.speed_label }}{% endif %}
+              {% if item.eta_label %} · ETA {{ item.eta_label }}{% endif %}
+              {% if item.meta %} · {{ item.meta }}{% endif %}
+            </span>
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+
+    <p class="transfers-idle" data-transfers-idle{% if transfers['items'] or mig.active %} hidden{% endif %}>
+      No active downloads right now. Requests queued through qBittorrent, Radarr, Sonarr, or local NAS transfers appear here live.
+    </p>
+  </section>
+
   <nav class="requests-jump" aria-label="Requests sections">
     {% for category in categories %}
     <a class="requests-jump-pill" href="#requests-{{ category.key }}" data-category-jump="{{ category.key }}">{{ category.title }} <span>{{ category.requests | length }}</span></a>
@@ -56,7 +149,7 @@
             {% if item.can_retry %}
             <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/retry" data-busy-form data-single-flight>
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <button class="button button-secondary request-action-btn" type="submit" data-busy-label="{{ 'Sending…' if item.kind == 'tv' else 'Retrying…' }}"{% if item.next_action and item.next_action.kind == 'retry' %} data-request-next{% endif %}>{{ 'Send to Riven' if item.kind == 'tv' else 'Retry request' }}<span class="sr-only"> for {{ item.title }}</span></button>
+              <button class="button button-secondary request-action-btn" type="submit" data-busy-label="{{ 'Retrying…' if (local_playback | default(false)) else ('Sending…' if item.kind == 'tv' else 'Retrying…') }}"{% if item.next_action and item.next_action.kind == 'retry' %} data-request-next{% endif %}>{{ 'Retry request' if (local_playback | default(false)) or item.kind != 'tv' else 'Send to Riven' }}<span class="sr-only"> for {{ item.title }}</span></button>
             </form>
             {% endif %}
             {% if not item.can_check and not item.can_retry and item.next_action %}<span class="requests-next" data-request-next>{{ item.next_action.label }}</span>{% endif %}

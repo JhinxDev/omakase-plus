@@ -57,6 +57,26 @@ class _ArrClient:
             return None
         return resp.json()
 
+    async def queue(
+        self, *, page_size: int = 25, include_details: bool = False
+    ) -> list[dict[str, Any]]:
+        suffix = (
+            "&includeSeries=true&includeEpisode=true"
+            if include_details
+            else "&includeUnknownMovieItems=false"
+        )
+        payload = await self._request(
+            "GET", f"/api/v3/queue?page=1&pageSize={int(page_size)}{suffix}"
+        )
+        if not isinstance(payload, dict):
+            return []
+        records = payload.get("records")
+        return (
+            [item for item in records if isinstance(item, dict)]
+            if isinstance(records, list)
+            else []
+        )
+
 
 class RadarrClient(_ArrClient):
     async def status(self) -> dict[str, Any]:
