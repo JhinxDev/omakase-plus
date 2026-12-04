@@ -23,16 +23,22 @@
 {% set by_title = transfers.by_title | default({}) %}
 {% set tx_items = transfers['items'] | default([]) %}
 <section class="requests-screen" data-requests-screen data-requests-status="/plus/requests/status">
+  {% if notice == 'deleted' %}
+  <p class="product-notice requests-notice" role="status">Request and local files removed.</p>
+  {% endif %}
   <section class="transfers-dashboard" data-live-transfers data-transfers-url="/plus/api/transfers/live" aria-labelledby="live-transfers-heading">
     <div class="transfers-dashboard-header">
       <div>
         <h2 id="live-transfers-heading">Live storage &amp; downloads</h2>
         <p class="transfers-subtitle">Real-time queue speeds across qBittorrent, Radarr, Sonarr, and local NAS storage.</p>
       </div>
-      <span class="transfers-live-pill" data-transfers-badge>
-        <span class="transfers-live-dot{% if summary.active_count %} is-active{% endif %}" aria-hidden="true"></span>
+      {% set stalled_only = (summary.stalled_count | default(0)) > 0 and (summary.download_bps | default(0)) == 0 %}
+      <span class="transfers-live-pill" data-transfers-badge data-live-tone="{{ 'attention' if stalled_only else ('downloading' if summary.downloading_count else 'idle') }}">
+        <span class="transfers-live-dot{% if stalled_only %} is-stalled{% elif summary.active_count %} is-active{% endif %}" aria-hidden="true"></span>
         <span data-transfers-active-count>
-          {%- if summary.downloading_count -%}
+          {%- if stalled_only -%}
+            {{ summary.stalled_count }} stalled{% if summary.downloading_count %} · {{ summary.downloading_count }} downloading{% endif %}{% if summary.queued_count %} · {{ summary.queued_count }} queued{% endif %}
+          {%- elif summary.downloading_count -%}
             {{ summary.downloading_count }} downloading · {{ summary.queued_count | default(0) }} queued
           {%- else -%}
             {{ summary.active_count | default(0) }} queued
@@ -120,12 +126,17 @@
                   <h3><a href="{{ item.detail_href }}">{{ item.title }}</a></h3>
                   <span class="hub-request-label" data-request-status data-status-tone="{{ item.display_tone }}">{{ item.display_label }}</span>
                 </header>
-                <p class="requests-type">{{ 'TV Show' if item.media_kind == 'tv' else item.media_kind | title }}{% if item.release_year %} · {{ item.release_year }}{% endif %}{% if item.season is not none %} · Season {{ item.season }}{% endif %}</p>
+                <p class="requests-type"><span class="requests-type-pill" data-domain="{{ item.media_kind }}">{{ 'TV Show' if item.media_kind == 'tv' else item.media_kind | title }}</span>{% if item.release_year %} · {{ item.release_year }}{% endif %}{% if item.season is not none %} · Season {{ item.season }}{% endif %}</p>
                 <p class="hub-meta requests-description" data-request-detail>{{ item.display_detail }}</p>
-                <p class="request-live-speed" data-request-live-speed{% if not live_hit %} hidden{% endif %}>
+                {% set live_tone = ('downloading' if live_hit.speed_bps > 0 else ('danger' if live_hit.zero_seeder else ('attention' if live_hit.stalled else ('downloading' if live_hit.downloading else 'queued')))) if live_hit else 'queued' %}
+                <p class="request-live-speed" data-request-live-speed data-live-tone="{{ live_tone }}"{% if not live_hit %} hidden{% endif %}>
                   {%- if live_hit -%}
                     {%- if live_hit.speed_bps > 0 -%}
                       ↓ {{ live_hit.speed_label }} · {{ live_hit.downloading }} downloading{% if live_hit.queued %} · {{ live_hit.queued }} queued{% endif %}
+                    {%- elif live_hit.zero_seeder -%}
+                      {{ live_hit.zero_seeder }} stalled (0 seeders){% if live_hit.downloading %} · {{ live_hit.downloading }} active{% endif %}{% if live_hit.queued %} · {{ live_hit.queued }} queued{% endif %}
+                    {%- elif live_hit.stalled -%}
+                      {{ live_hit.stalled }} stalled in queue{% if live_hit.queued %} · {{ live_hit.queued }} queued{% endif %}
                     {%- elif live_hit.downloading -%}
                       {{ live_hit.downloading }} active in queue{% if live_hit.queued %} · {{ live_hit.queued }} queued{% endif %}
                     {%- else -%}
@@ -159,6 +170,25 @@
                   {% endif %}
                   {% if not item.can_check and not item.can_retry and item.next_action %}<span class="requests-next" data-request-next>{{ item.next_action.label }}</span>{% endif %}
                   <a class="requests-detail-link" href="{{ item.detail_href }}" aria-label="Request details for {{ item.title }}">Details</a>
+                  <details class="request-delete-menu">
+                    <summary class="button button-danger-ghost request-action-btn">Delete<span class="sr-only"> {{ item.title }}</span></summary>
+                    <div class="request-delete-popover">
+                      <p class="request-delete-prompt">Remove this request and any partial or downloaded files?</p>
+                      <div class="request-delete-buttons">
+                        <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <input type="hidden" name="delete_files" value="1">
+                          <button class="button button-danger-solid request-action-btn" type="submit" data-busy-label="Deleting…">Delete request &amp; files</button>
+                        </form>
+                        <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <input type="hidden" name="delete_files" value="0">
+                          <button class="button button-secondary request-action-btn" type="submit" data-busy-label="Removing…">Request only</button>
+                        </form>
+                        <button type="button" class="button button-secondary request-action-btn" data-close-delete-menu>Cancel</button>
+                      </div>
+                    </div>
+                  </details>
                 </footer>
               </article>
             </li>
@@ -183,7 +213,7 @@
 
         <ul class="transfer-items-list" data-transfers-list{% if not tx_items %} hidden{% endif %}>
           {% for item in tx_items %}
-          <li class="transfer-item-row" data-transfer-id="{{ item.id }}" data-state-code="{{ item.state_code | default('downloading') }}">
+          <li class="transfer-item-row" data-transfer-id="{{ item.id }}" data-state-code="{{ item.state_code | default('downloading') }}"{% if item.seeder_health %} data-seeder-health="{{ item.seeder_health }}"{% endif %}>
             <img class="transfer-source-logo" src="/plus/static/services/{{ item.source }}.png" alt="" width="30" height="30" data-hide-on-error>
             <div class="transfer-item-body">
               <div class="transfer-item-head">
@@ -199,6 +229,22 @@
                   {% if item.meta %} · {{ item.meta }}{% endif %}
                 </span>
               </div>
+              {% if item.seeders_total is not none or item.leechers_total is not none or (item.availability is not none and item.availability < 0.999) %}
+              <div class="transfer-peer-chips">
+                {% if item.seeders_total is not none %}
+                <span class="transfer-peer-chip" data-seeder-health="{{ item.seeder_health | default('dead') }}">{{ item.seeders_connected }}/{{ item.seeders_total }} seeders</span>
+                {% endif %}
+                {% if item.leechers_total is not none %}
+                <span class="transfer-peer-chip" data-peer-kind="leechers">{{ item.leechers_connected }}/{{ item.leechers_total }} leechers</span>
+                {% endif %}
+                {% if item.availability is not none and item.availability < 0.999 %}
+                <span class="transfer-peer-chip" data-peer-kind="availability">{{ (item.availability * 100) | round | int }}% swarm available</span>
+                {% endif %}
+              </div>
+              {% endif %}
+              {% if item.problem_reason %}
+              <p class="transfer-problem-reason" data-problem-tone="{{ 'danger' if item.seeder_health == 'dead' else 'attention' }}">{{ item.problem_reason }}</p>
+              {% endif %}
             </div>
           </li>
           {% endfor %}

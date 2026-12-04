@@ -8,7 +8,7 @@
     {{ request_cover(item, eager=true) }}
     <div><a class="request-back" href="/plus/requests">← All requests</a>
     <h1>{{ item.title }}</h1>
-    <p class="page-intro">{{ 'TV Show' if item.media_kind == 'tv' else item.media_kind | title }}{% if item.release_year %} · {{ item.release_year }}{% endif %}{% if item.season is not none %} · Season {{ item.season }}{% endif %}</p></div>
+    <p class="page-intro"><span class="requests-type-pill" data-domain="{{ item.media_kind }}">{{ 'TV Show' if item.media_kind == 'tv' else item.media_kind | title }}</span>{% if item.release_year %} · {{ item.release_year }}{% endif %}{% if item.season is not none %} · Season {{ item.season }}{% endif %}</p></div>
   </div>
 </header>
 {% endblock %}
@@ -43,7 +43,7 @@
     </dl>
     {% if item.tv_provider %}
     <dl class="requests-facts requests-facts-grid">
-      <div><dt>Source</dt><dd>Riven + Cloud Fallback</dd></div>
+      <div><dt>Source</dt><dd>{{ 'Sonarr + Local storage' if (local_playback | default(false)) else 'Riven + Cloud Fallback' }}</dd></div>
       {% if item.tv_provider.seasons %}<div><dt>Requested seasons</dt><dd>{{ item.tv_provider.seasons | join(', ') }}</dd></div>{% endif %}
       {% if item.tv_provider.origin == 'assistant' %}<div><dt>Submitted by</dt><dd>Assistant</dd></div>{% endif %}
     </dl>
@@ -58,8 +58,26 @@
       </form>
       <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/retry" data-request-retry data-busy-form data-single-flight{% if not item.can_retry %} hidden{% endif %}>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="button button-secondary request-action-btn" type="submit" data-busy-label="{{ 'Sending…' if item.kind == 'tv' else 'Retrying…' }}">{{ 'Send to Riven' if item.kind == 'tv' else 'Retry request' }}</button>
+        <button class="button button-secondary request-action-btn" type="submit" data-busy-label="{{ 'Retrying…' if (local_playback | default(false)) else ('Sending…' if item.kind == 'tv' else 'Retrying…') }}">{{ 'Retry request' if (local_playback | default(false)) or item.kind != 'tv' else 'Send to Riven' }}</button>
       </form>
+      <details class="request-delete-menu">
+        <summary class="button button-danger-ghost request-action-btn">Delete request</summary>
+        <div class="request-delete-popover">
+          <p class="request-delete-prompt">Remove this request and any partial or downloaded files?</p>
+          <div class="request-delete-buttons">
+            <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="delete_files" value="1">
+              <button class="button button-danger-solid request-action-btn" type="submit" data-busy-label="Deleting…">Delete request &amp; files</button>
+            </form>
+            <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="delete_files" value="0">
+              <button class="button button-secondary request-action-btn" type="submit" data-busy-label="Removing…">Request only</button>
+            </form>
+          </div>
+        </div>
+      </details>
       <span class="requests-facts" data-request-no-action hidden></span>
     </div>
   </section>

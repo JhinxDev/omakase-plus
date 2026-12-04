@@ -22,15 +22,15 @@
       <span>Recorded packages</span>
       <strong>{{ receipts | length }}</strong>
     </div>
-    <div class="receipts-kpi">
+    <div class="receipts-kpi" data-kpi-tone="accent">
       <span>Archived footprint</span>
       <strong>{{ total_size_label }}</strong>
     </div>
-    <div class="receipts-kpi">
+    <div class="receipts-kpi" data-kpi-tone="ready">
       <span>On local storage</span>
       <strong>{{ active_count | default(receipts | length) }}</strong>
     </div>
-    <div class="receipts-kpi">
+    <div class="receipts-kpi" data-kpi-tone="danger">
       <span>Deleted · recoverable</span>
       <strong>{{ deleted_count }}</strong>
     </div>
@@ -78,16 +78,16 @@
       <header class="receipt-card-header">
         <div class="receipt-card-heading">
           <div class="receipt-card-badges">
-            <span class="receipt-domain-pill">{{ r.domain_label | default(r.domain | replace('_', ' ') | title) }}</span>
-            {% if r.season_number %}<span class="receipt-domain-pill">Season {{ r.season_number }}</span>{% endif %}
-            {% if r.resolution_label %}<span class="receipt-domain-pill">{{ r.resolution_label }}</span>{% endif %}
+            <span class="receipt-domain-pill" data-domain="{{ r.domain }}">{{ r.domain_label | default(r.domain | replace('_', ' ') | title) }}</span>
+            {% if r.season_number %}<span class="receipt-domain-pill" data-meta-chip="season">Season {{ r.season_number }}</span>{% endif %}
+            {% if r.resolution_label %}<span class="receipt-domain-pill" data-meta-chip="res">{{ r.resolution_label }}</span>{% endif %}
           </div>
           <h3>
             {{ r.display_title | default(r.title) }}
             {% if r.year %}<span class="receipt-year">({{ r.year }})</span>{% endif %}
           </h3>
         </div>
-        <span class="hub-request-label" data-status-tone="{{ 'ready' if r.status == 'active' else ('progress' if r.status == 'redownloading' else 'attention') }}">
+        <span class="hub-request-label receipt-status-pill" data-status-tone="{{ 'ready' if r.status == 'active' else ('progress' if r.status == 'redownloading' else 'danger') }}">
           {% if r.status == 'active' %}On local storage{% elif r.status == 'deleted' %}Deleted · recoverable{% else %}Re-downloading{% endif %}
         </span>
       </header>

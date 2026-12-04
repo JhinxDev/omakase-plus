@@ -76,6 +76,17 @@
     });
   }
 
+  // Close inline delete confirmation menus on Cancel click or Escape.
+  screen.addEventListener('click', (event) => {
+    const cancel = event.target.closest('[data-close-delete-menu]');
+    if (!cancel) return;
+    const menu = cancel.closest('.request-delete-menu');
+    if (menu) {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    }
+  });
+
   // Torrent state filter chips inside By torrent & file panel.
   let activeTxFilter = 'all';
   const txFilterButtons = Array.from(screen.querySelectorAll('[data-tx-filter]'));
@@ -210,6 +221,7 @@
       li.className = 'transfer-item-row';
       li.dataset.transferId = item.id || '';
       li.dataset.stateCode = item.state_code || 'downloading';
+      if (item.seeder_health) li.dataset.seederHealth = item.seeder_health;
 
       const img = document.createElement('img');
       img.className = 'transfer-source-logo';
@@ -253,6 +265,45 @@
 
       progWrap.append(bar, metrics);
       body.append(head, progWrap);
+
+      const hasPeers = item.seeders_total !== null && item.seeders_total !== undefined;
+      const hasLeechs = item.leechers_total !== null && item.leechers_total !== undefined;
+      const hasAvail = typeof item.availability === 'number' && item.availability < 0.999;
+      if (hasPeers || hasLeechs || hasAvail) {
+        const peerRow = document.createElement('div');
+        peerRow.className = 'transfer-peer-chips';
+        if (hasPeers) {
+          const seedChip = document.createElement('span');
+          seedChip.className = 'transfer-peer-chip';
+          seedChip.dataset.seederHealth = item.seeder_health || 'dead';
+          seedChip.textContent = (item.seeders_connected ?? 0) + '/' + item.seeders_total + ' seeders';
+          peerRow.append(seedChip);
+        }
+        if (hasLeechs) {
+          const leechChip = document.createElement('span');
+          leechChip.className = 'transfer-peer-chip';
+          leechChip.dataset.peerKind = 'leechers';
+          leechChip.textContent = (item.leechers_connected ?? 0) + '/' + item.leechers_total + ' leechers';
+          peerRow.append(leechChip);
+        }
+        if (hasAvail) {
+          const availChip = document.createElement('span');
+          availChip.className = 'transfer-peer-chip';
+          availChip.dataset.peerKind = 'availability';
+          availChip.textContent = Math.round(item.availability * 100) + '% swarm available';
+          peerRow.append(availChip);
+        }
+        body.append(peerRow);
+      }
+
+      if (item.problem_reason) {
+        const prob = document.createElement('p');
+        prob.className = 'transfer-problem-reason';
+        prob.dataset.problemTone = item.seeder_health === 'dead' ? 'danger' : 'attention';
+        prob.textContent = item.problem_reason;
+        body.append(prob);
+      }
+
       li.append(img, body);
       return li;
     }
@@ -266,14 +317,24 @@
         if (!hit) {
           badge.hidden = true;
           badge.textContent = '';
+          delete badge.dataset.liveTone;
           continue;
         }
         badge.hidden = false;
         if (hit.speed_bps > 0) {
+          badge.dataset.liveTone = 'downloading';
           badge.textContent = '↓ ' + hit.speed_label + ' · ' + hit.downloading + ' downloading' + (hit.queued ? ' · ' + hit.queued + ' queued' : '');
+        } else if (hit.zero_seeder > 0) {
+          badge.dataset.liveTone = 'danger';
+          badge.textContent = hit.zero_seeder + ' stalled (0 seeders)' + (hit.downloading ? ' · ' + hit.downloading + ' active' : '') + (hit.queued ? ' · ' + hit.queued + ' queued' : '');
+        } else if (hit.stalled > 0) {
+          badge.dataset.liveTone = 'attention';
+          badge.textContent = hit.stalled + ' stalled in queue' + (hit.queued ? ' · ' + hit.queued + ' queued' : '');
         } else if (hit.downloading) {
+          badge.dataset.liveTone = 'downloading';
           badge.textContent = hit.downloading + ' active in queue' + (hit.queued ? ' · ' + hit.queued + ' queued' : '');
         } else {
+          badge.dataset.liveTone = 'queued';
           badge.textContent = hit.count + ' queued in downloader';
         }
       }
@@ -285,12 +346,26 @@
       const disk = data.storage?.disk;
       const items = Array.isArray(data.items) ? data.items : [];
 
-      const activeBadge = summary.downloading_count
-        ? summary.downloading_count + ' downloading · ' + (summary.queued_count ?? 0) + ' queued'
-        : (summary.active_count ?? 0) + ' queued';
+      const stalledOnly = (summary.stalled_count ?? 0) > 0 && (summary.download_bps ?? 0) === 0;
+      let activeBadge;
+      if (stalledOnly) {
+        const parts = [summary.stalled_count + ' stalled'];
+        if (summary.downloading_count) parts.push(summary.downloading_count + ' downloading');
+        if (summary.queued_count) parts.push(summary.queued_count + ' queued');
+        activeBadge = parts.join(' · ');
+      } else {
+        activeBadge = summary.downloading_count
+          ? summary.downloading_count + ' downloading · ' + (summary.queued_count ?? 0) + ' queued'
+          : (summary.active_count ?? 0) + ' queued';
+      }
       setText(transfersRoot.querySelector('[data-transfers-active-count]'), activeBadge);
+      const badgeWrap = transfersRoot.querySelector('[data-transfers-badge]');
+      if (badgeWrap) badgeWrap.dataset.liveTone = stalledOnly ? 'attention' : (summary.downloading_count ? 'downloading' : 'idle');
       const dot = transfersRoot.querySelector('.transfers-live-dot');
-      if (dot) dot.classList.toggle('is-active', Boolean(summary.downloading_count || summary.active_count));
+      if (dot) {
+        dot.classList.toggle('is-stalled', stalledOnly);
+        dot.classList.toggle('is-active', !stalledOnly && Boolean(summary.downloading_count || summary.active_count));
+      }
       setText(transfersRoot.querySelector('[data-transfers-dl-speed]'), summary.download_label || '0 B/s');
       setText(transfersRoot.querySelector('[data-transfers-ul-speed]'), summary.upload_label || '0 B/s');
       const totalQueue = summary.active_count ?? items.length;

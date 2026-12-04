@@ -81,6 +81,26 @@ def exchange_code(
         return resp.json()["access_token"]
 
 
+def _is_missing_media_list_entry(response: httpx.Response, payload: object) -> bool:
+    """Return True when AniList GraphQL signals that no MediaList row exists yet."""
+    if response.status_code not in {200, 404} or not isinstance(payload, dict):
+        return False
+    data = payload.get("data")
+    if data is not None and (not isinstance(data, dict) or data.get("MediaList") is not None):
+        return False
+    errors = payload.get("errors")
+    if not isinstance(errors, list) or not errors:
+        return response.status_code == 404
+    for error in errors:
+        if not isinstance(error, dict):
+            return False
+        status = error.get("status")
+        message = str(error.get("message") or "").strip().casefold()
+        if status != 404 and message not in {"not found", "not found."}:
+            return False
+    return True
+
+
 def add_to_planning(access_token: str, anilist_id: int, status: str = "PLANNING") -> dict:
     """Add an anime to the authenticated user's AniList planning list.
 
@@ -158,24 +178,37 @@ def ensure_in_planning(access_token: str, anilist_id: int) -> dict:
             },
             headers=headers,
         )
-        list_response.raise_for_status()
-        list_payload = list_response.json()
-        if not isinstance(list_payload, dict):
-            raise AniListWriteError("AniList returned an invalid list response")
-        errors = list_payload.get("errors")
-        if errors:
-            message = "AniList could not verify the existing list entry"
-            if isinstance(errors, list) and errors and isinstance(errors[0], dict):
-                candidate = errors[0].get("message")
-                if isinstance(candidate, str) and candidate.strip():
-                    message = candidate.strip()[:200]
-            raise AniListWriteError(message)
-        list_data = list_payload.get("data")
-        if not isinstance(list_data, dict) or "MediaList" not in list_data:
-            raise AniListWriteError("AniList returned an invalid list response")
-        entry = list_data["MediaList"]
-        if entry is not None and not isinstance(entry, dict):
-            raise AniListWriteError("AniList returned an invalid list response")
+        if list_response.status_code == 404:
+            try:
+                list_payload = list_response.json()
+            except ValueError:
+                list_payload = None
+            if _is_missing_media_list_entry(list_response, list_payload):
+                entry = None
+            else:
+                list_response.raise_for_status()
+        else:
+            list_response.raise_for_status()
+            list_payload = list_response.json()
+            if not isinstance(list_payload, dict):
+                raise AniListWriteError("AniList returned an invalid list response")
+            if _is_missing_media_list_entry(list_response, list_payload):
+                entry = None
+            else:
+                errors = list_payload.get("errors")
+                if errors:
+                    message = "AniList could not verify the existing list entry"
+                    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+                        candidate = errors[0].get("message")
+                        if isinstance(candidate, str) and candidate.strip():
+                            message = candidate.strip()[:200]
+                    raise AniListWriteError(message)
+                list_data = list_payload.get("data")
+                if not isinstance(list_data, dict) or "MediaList" not in list_data:
+                    raise AniListWriteError("AniList returned an invalid list response")
+                entry = list_data["MediaList"]
+                if entry is not None and not isinstance(entry, dict):
+                    raise AniListWriteError("AniList returned an invalid list response")
     known_statuses = {
         "CURRENT",
         "PLANNING",
@@ -472,8 +505,19 @@ def get_authenticated_media_entry(access_token: str, anilist_id: int) -> dict | 
             },
             headers=headers,
         )
-        list_response.raise_for_status()
-        payload = list_response.json()
+        if list_response.status_code == 404:
+            try:
+                payload = list_response.json()
+            except ValueError:
+                payload = None
+            if _is_missing_media_list_entry(list_response, payload):
+                return None
+            list_response.raise_for_status()
+        else:
+            list_response.raise_for_status()
+            payload = list_response.json()
+    if _is_missing_media_list_entry(list_response, payload):
+        return None
     if not isinstance(payload, dict):
         raise AniListWriteError("AniList returned an invalid list response")
     errors = payload.get("errors")

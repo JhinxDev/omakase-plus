@@ -8,6 +8,19 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.7 - 2026-12-04
+
+### Fixed
+
+- Handled AniList GraphQL HTTP `404` (`Not Found.`) `MediaList` responses cleanly as missing list entries (`None`) in `anilist.get_authenticated_media_entry` and `anilist.add_to_planning` so newly watched anime seasons create their initial AniList progress entry via `SaveMediaListEntry`.
+- Replaced stale cloud-transfer wording (`Cloud transfer active` / `Downloaded to cloud storage`) on local-storage requests in `request_status.decorate_display` and wired `for_you.retry_request` on `local_route` to search via Radarr/Sonarr.
+
+### Added
+
+- Pulled live qBittorrent `num_seeds`, `num_complete`, `num_leechs`, `num_incomplete`, and swarm `availability` into `transfer_activity` with explicit `seeder_health`, `problem_reason`, and Arr `errorMessage` diagnostics on `/plus/requests` (`By title` and `By torrent & file`).
+- Added `for_you.delete_request` and `POST /plus/requests/{kind}/{title_id}/delete` with an inline CSP-clean delete menu on request cards and detail pages so incomplete or partial requests (and their downloaded files) can be removed cleanly across Sonarr, Radarr, qBittorrent, NAS, and local state.
+- Added semantic color coding across `/plus/receipts` (`receipts.css` + `receipts.html`) and `/plus/requests` (`requests.css` + `requests.html` + `requests.js`) for active, deleted, re-downloading, media domain, seeder health, and stall diagnostics.
+
 ## 0.10.6 - 2026-12-03
 
 ### Fixed

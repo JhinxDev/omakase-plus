@@ -10,14 +10,17 @@ from functools import lru_cache
 import httpx
 from starlette.concurrency import run_in_threadpool
 
-from omakase.plus import discover_hub as hub
 from omakase.plus import (
+    connections,
     households,
     local_library,
     movie_fallback,
     movies_store,
     request_candidates,
     tv_provider_requests,
+)
+from omakase.plus import (
+    discover_hub as hub,
 )
 from omakase.plus import request_status as status_model
 from omakase.plus.catalog_search import AnimeCatalogSearch, CatalogSearchError, _plain
@@ -37,6 +40,7 @@ from omakase.plus.media_store import upsert_monitor
 from omakase.plus.media_sync import _monitor_withdrawn
 from omakase.plus.movies import MovieError, MovieService
 from omakase.plus.providers import playback as playback_providers
+from omakase.plus.radarr_sonarr import ArrError
 from omakase.plus.search_routes import _input, _SearchLimit, shared_catalog_search
 from omakase.plus.secrets import read_secret
 from omakase.plus.tv_service import TVError, TVService
@@ -408,8 +412,13 @@ def _request_status(
 
 
 def request_status(db, user_id, kind, title_id, *, movie_card=None):
-    title_id = _identity(kind, title_id)
-    return _request_status(db, _scope(db, user_id), kind, title_id, movie_card=movie_card)
+    scope = _scope(db, user_id)
+    model = _request_status(db, scope, kind, _identity(kind, title_id), movie_card=movie_card)
+    if model is not None:
+        local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
+        movie_fallback.attach_summaries(db, user_id, [model])
+        status_model.decorate_display(model, local_mode=local_mode)
+    return model
 
 
 def _active_request(status):
@@ -475,10 +484,11 @@ async def dashboard(db, user_id):
             model = _request_status(db, scope, kind, str(row[0]), publication=publication)
             if model is not None:
                 models.append(model)
+    local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
     request_candidates.attach_search_summaries(db, user_id, models)
     movie_fallback.attach_summaries(db, user_id, models)
     for model in models:
-        status_model.decorate_display(model)
+        status_model.decorate_display(model, local_mode=local_mode)
     return status_model.group(models)
 
 
@@ -486,6 +496,7 @@ async def request_detail(db, user_id, kind, title_id):
     """Read-only detail model for one owner-scoped request."""
     title_id = _identity(kind, title_id)
     scope = _scope(db, user_id)
+    local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
     if kind == "movie":
         library = await _movie_library(db, scope, candidates=[title_id])
         model = _request_status(
@@ -497,7 +508,7 @@ async def request_detail(db, user_id, kind, title_id):
         raise ForYouError("Request not found.", 404)
     request_candidates.attach_search_summaries(db, user_id, [model])
     movie_fallback.attach_summaries(db, user_id, [model])
-    status_model.decorate_display(model)
+    status_model.decorate_display(model, local_mode=local_mode)
     return model
 
 
@@ -625,10 +636,11 @@ async def recommendations(db, user_id, category):
             db, scope, kind, publication=publication, movie_library=movie_library
         )
     ]
+    local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
     request_candidates.attach_search_summaries(db, user_id, requests)
     movie_fallback.attach_summaries(db, user_id, requests)
     for model in requests:
-        status_model.decorate_display(model)
+        status_model.decorate_display(model, local_mode=local_mode)
     return {
         "category": category,
         "rows": _project_shelves(
@@ -1045,9 +1057,10 @@ async def _fallback_movie_search(
             ),
             on_matches=on_matches,
         )
+    local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
     request_candidates.attach_search_summaries(db, user_id, [status])
     movie_fallback.attach_summaries(db, user_id, [status])
-    status_model.decorate_display(status)
+    status_model.decorate_display(status, local_mode=local_mode)
 
 
 async def refresh_request(db, user_id, kind, title_id):
@@ -1088,13 +1101,20 @@ async def refresh_request(db, user_id, kind, title_id):
                 else "Riven could not be checked. Try again shortly."
             )
             raise ForYouError(message, 503) from error
-        return _request_status(db, scope, kind, title_id)
+        refreshed_model = _request_status(db, scope, kind, title_id)
+        if refreshed_model is not None:
+            status_model.decorate_display(refreshed_model, local_mode=local_route)
+        return refreshed_model
     if kind == "movie" and status["can_check"]:
         _require_visible(db, scope, kind, title_id)
         if local_route:
             local_library.invalidate_cache()
             library = await _movie_library(db, scope, candidates=[title_id])
-            return _request_status(db, scope, kind, title_id, movie_library=library)
+            refreshed_model = _request_status(db, scope, kind, title_id, movie_library=library)
+            if refreshed_model is not None:
+                movie_fallback.attach_summaries(db, user_id, [refreshed_model])
+                status_model.decorate_display(refreshed_model, local_mode=True)
+            return refreshed_model
         row = movies_store.get_request(db, scope.viewer_id, title_id)
         service = MovieService(db, movie_connections(db, user_id))
         try:
@@ -1148,6 +1168,11 @@ async def retry_request(db, user_id, kind, title_id):
         return status
     if kind == "tv":
         _require_visible(db, scope, kind, title_id)
+        if local_route and (sonarr := connections.sonarr_client_for_user(db, user_id)):
+            try:
+                await sonarr.request_series(int(title_id), search=True)
+            except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+                pass
         service = TVService(db, movie_connections(db, user_id))
         try:
             await tv_provider_requests.refresh(
@@ -1160,13 +1185,36 @@ async def retry_request(db, user_id, kind, title_id):
                 else "Riven could not be reached. Try again shortly."
             )
             raise ForYouError(message, 503) from None
-        return _request_status(db, scope, kind, title_id)
+        refreshed = _request_status(db, scope, kind, title_id)
+        if refreshed is not None:
+            status_model.decorate_display(refreshed, local_mode=local_route)
+        return refreshed
     if kind != "movie":
         return status
     if local_route:
+        if radarr := connections.radarr_client_for_user(db, user_id):
+            movie_row = movies_store.get_movie(db, scope.viewer_id, title_id) or {}
+            tmdb_id = movie_row.get("tmdb_id")
+            try:
+                await radarr.request_movie(
+                    title_id,
+                    tmdb_id=int(tmdb_id) if tmdb_id else None,
+                    search=True,
+                )
+            except (ArrError, httpx.HTTPError, OSError, TimeoutError) as error:
+                raise ForYouError(str(error) or "Radarr search failed.", 503) from None
+            db.execute(
+                "DELETE FROM movie_fallback_transfers WHERE user_id=? AND imdb_id=?",
+                (scope.viewer_id, title_id),
+            )
+            db.commit()
         local_library.invalidate_cache()
         library = await _movie_library(db, scope, candidates=[title_id])
-        return _request_status(db, scope, kind, title_id, movie_library=library)
+        refreshed = _request_status(db, scope, kind, title_id, movie_library=library)
+        if refreshed is not None:
+            movie_fallback.attach_summaries(db, user_id, [refreshed])
+            status_model.decorate_display(refreshed, local_mode=True)
+        return refreshed
     row = movies_store.get_request(db, scope.viewer_id, title_id)
     service = MovieService(db, movie_connections(db, user_id))
     try:
@@ -1183,3 +1231,179 @@ async def retry_request(db, user_id, kind, title_id):
     status = _request_status(db, scope, kind, title_id, movie_library=library)
     await _fallback_movie_search(db, user_id, title_id, status, card.get("code"), cloud=cloud)
     return status
+
+
+async def _delete_sonarr_queue_torrents(db, user_id: int, tmdb_id: int, sonarr) -> None:
+    """Remove matching active Sonarr queue torrents in qBittorrent before deleting a series."""
+    try:
+        series_list = await sonarr._request("GET", "/api/v3/series")
+    except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+        return
+    series_ids = {
+        int(item["id"])
+        for item in (series_list if isinstance(series_list, list) else ())
+        if isinstance(item, dict) and item.get("tmdbId") == tmdb_id and item.get("id") is not None
+    }
+    if not series_ids:
+        return
+    try:
+        queue_rows = await sonarr.queue(page_size=50, include_details=True)
+    except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+        return
+    hashes = {
+        str(row.get("downloadId") or "").strip().lower()
+        for row in queue_rows
+        if isinstance(row, dict)
+        and (row.get("series") or {}).get("id") in series_ids
+        and str(row.get("downloadId") or "").strip()
+    }
+    if not hashes:
+        return
+    qb = connections.qbittorrent_provider_for_user(
+        db, user_id, allow_delete=True, delete_files=True
+    )
+    if qb is None:
+        return
+    try:
+        for torrent_hash in hashes:
+            try:
+                await qb.delete_item(torrent_hash, delete_files=True)
+            except Exception:
+                pass
+    finally:
+        await qb.close()
+
+
+async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = True):
+    """Delete an active, partial, or completed request and optionally remove downloaded files."""
+    import json
+
+    title_id = _identity(kind, title_id)
+    scope = _scope(db, user_id)
+    now_iso = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    removed_files = 0
+
+    if kind == "tv":
+        tmdb_id = int(title_id)
+        imdb_id: str | None = None
+        cat_row = db.execute(
+            "SELECT metadata_json FROM tv_catalog WHERE user_id=? AND tmdb_id=?",
+            (scope.viewer_id, tmdb_id),
+        ).fetchone()
+        if cat_row and cat_row["metadata_json"]:
+            try:
+                raw_imdb = json.loads(cat_row["metadata_json"]).get("imdb_id")
+                if isinstance(raw_imdb, str) and raw_imdb.strip():
+                    imdb_id = raw_imdb.strip()
+            except ValueError:
+                pass
+        if delete_files:
+            if sonarr := connections.sonarr_client_for_user(db, user_id):
+                await _delete_sonarr_queue_torrents(db, user_id, tmdb_id, sonarr)
+                try:
+                    await sonarr.delete_series_by_tmdb(tmdb_id, delete_files=True)
+                except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+                    pass
+            local_files = local_library.local_tv_files(db, scope.viewer_id, tmdb_id)
+            if local_files:
+                removed, _ = local_library.delete_local_title_files(f.path for f in local_files)
+                removed_files += len(removed)
+            canonical_candidates = [str(tmdb_id)] + ([imdb_id] if imdb_id else [])
+            placeholders = ",".join("?" for _ in canonical_candidates)
+            db.execute(
+                f"UPDATE package_receipts SET status='deleted', "
+                f"deleted_at=COALESCE(deleted_at, ?), updated_at=? "
+                f"WHERE user_id=? AND domain='tv' AND canonical_id IN ({placeholders})",
+                (now_iso, now_iso, scope.viewer_id, *canonical_candidates),
+            )
+        db.execute(
+            "DELETE FROM tv_provider_requests WHERE user_id=? AND title_id=?",
+            (scope.viewer_id, tmdb_id),
+        )
+        db.execute(
+            "DELETE FROM tv_fallback_transfers WHERE user_id=? AND title_id=?",
+            (scope.viewer_id, tmdb_id),
+        )
+        db.execute(
+            "DELETE FROM tv_season_pack_transfers WHERE user_id=? AND title_id=?",
+            (scope.viewer_id, tmdb_id),
+        )
+        db.execute(
+            "DELETE FROM tv_collection_additions WHERE user_id=? AND tmdb_id=?",
+            (scope.viewer_id, tmdb_id),
+        )
+        db.execute(
+            "DELETE FROM for_you_requests WHERE user_id=? AND kind='tv' AND title_id=?",
+            (scope.viewer_id, str(tmdb_id)),
+        )
+        db.execute(
+            "DELETE FROM request_candidates WHERE user_id=? AND kind='tv' AND title_id=?",
+            (scope.viewer_id, str(tmdb_id)),
+        )
+    elif kind == "movie":
+        imdb_id = str(title_id)
+        if delete_files:
+            local_files = local_library.local_movie_files(db, scope.viewer_id, imdb_id)
+            if radarr := connections.radarr_client_for_user(db, user_id):
+                try:
+                    await radarr.delete_movie_by_imdb(imdb_id, delete_files=True)
+                except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+                    pass
+            if local_files:
+                removed, _ = local_library.delete_local_title_files(f.path for f in local_files)
+                removed_files += len(removed)
+            db.execute(
+                "UPDATE package_receipts SET status='deleted', "
+                "deleted_at=COALESCE(deleted_at, ?), updated_at=? "
+                "WHERE user_id=? AND domain='movie' AND canonical_id=?",
+                (now_iso, now_iso, scope.viewer_id, imdb_id),
+            )
+        db.execute(
+            "DELETE FROM movie_requests WHERE user_id=? AND imdb_id=?",
+            (scope.viewer_id, imdb_id),
+        )
+        db.execute(
+            "DELETE FROM movie_fallback_transfers WHERE user_id=? AND imdb_id=?",
+            (scope.viewer_id, imdb_id),
+        )
+        db.execute(
+            "DELETE FROM for_you_requests WHERE user_id=? AND kind='movie' AND title_id=?",
+            (scope.viewer_id, imdb_id),
+        )
+        db.execute(
+            "DELETE FROM request_candidates WHERE user_id=? AND kind='movie' AND title_id=?",
+            (scope.viewer_id, imdb_id),
+        )
+    elif kind == "anime":
+        anilist_id = int(title_id)
+        if delete_files:
+            monitor_rows = db.execute(
+                "SELECT id FROM media_monitors WHERE user_id=? AND anilist_id=?",
+                (scope.viewer_id, anilist_id),
+            ).fetchall()
+            for mon in monitor_rows:
+                ep_map = local_library.local_anime_episodes(db, scope.viewer_id, int(mon["id"]))
+                if ep_map:
+                    removed, _ = local_library.delete_local_title_files(
+                        entry.path for entry in ep_map.values()
+                    )
+                    removed_files += len(removed)
+        db.execute(
+            "DELETE FROM for_you_requests WHERE user_id=? AND kind='anime' AND title_id=?",
+            (scope.viewer_id, str(anilist_id)),
+        )
+        db.execute(
+            "DELETE FROM request_candidates WHERE user_id=? AND kind='anime' AND title_id=?",
+            (scope.viewer_id, str(anilist_id)),
+        )
+    else:
+        raise ForYouError("Unsupported request kind.", 422)
+
+    db.commit()
+    local_library.invalidate_cache()
+    return {
+        "deleted": True,
+        "kind": kind,
+        "title_id": title_id,
+        "deleted_files": removed_files,
+    }
