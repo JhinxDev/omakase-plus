@@ -32,6 +32,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.receipts-kpi[data-kpi-tone="accent"] strong { color: #d8b4fe; }
+.receipts-kpi[data-kpi-tone="ready"] strong { color: #9ef0cf; }
+.receipts-kpi[data-kpi-tone="danger"] strong { color: #fda4af; }
+.receipts-kpi[data-kpi-tone="ready"] { border-color: rgba(52, 211, 153, .28); }
+.receipts-kpi[data-kpi-tone="danger"] { border-color: rgba(251, 113, 133, .28); }
+
 .receipts-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -127,7 +133,21 @@
   padding: 1.15rem 1.25rem;
   border-radius: var(--om-radius, 14px);
   border: 1px solid var(--om-line-soft);
+  border-inline-start-width: 3px;
   background: linear-gradient(155deg, rgba(23, 30, 48, .96), rgba(14, 19, 31, .96));
+}
+
+.receipt-card[data-receipt-status="active"] {
+  border-inline-start-color: #34d399;
+}
+
+.receipt-card[data-receipt-status="deleted"] {
+  border-color: rgba(251, 113, 133, .22);
+  border-inline-start-color: #fb7185;
+}
+
+.receipt-card[data-receipt-status="redownloading"] {
+  border-inline-start-color: #38bdf8;
 }
 
 .receipt-card-header {
@@ -156,11 +176,95 @@
   align-items: center;
   padding: .16rem .52rem;
   border-radius: 6px;
-  border: 1px solid rgba(195, 177, 255, .2);
-  background: rgba(195, 177, 255, .09);
+  border: 1px solid rgba(195, 177, 255, .24);
+  background: rgba(195, 177, 255, .1);
   color: #d7cbff;
   font-size: .74rem;
-  font-weight: 600;
+  font-weight: 620;
+}
+
+.receipt-domain-pill[data-domain="movie"] {
+  color: #e9d5ff;
+  background: rgba(168, 85, 247, .16);
+  border-color: rgba(192, 132, 252, .34);
+}
+
+.receipt-domain-pill[data-domain="tv"] {
+  color: #bae6fd;
+  background: rgba(14, 165, 233, .16);
+  border-color: rgba(56, 189, 248, .34);
+}
+
+.receipt-domain-pill[data-domain="anime"] {
+  color: #fbcfe8;
+  background: rgba(236, 72, 153, .16);
+  border-color: rgba(244, 114, 182, .34);
+}
+
+.receipt-domain-pill[data-domain="anime_movie"] {
+  color: #fde68a;
+  background: rgba(245, 158, 11, .16);
+  border-color: rgba(251, 191, 36, .34);
+}
+
+.receipt-domain-pill[data-meta-chip="season"],
+.receipt-domain-pill[data-meta-chip="res"] {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, .12);
+  border-color: rgba(148, 163, 184, .24);
+}
+
+.receipt-status-pill,
+.receipts-page .hub-request-label {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  align-self: flex-start;
+  padding: .22rem .68rem;
+  border-radius: 999px;
+  border: 1px solid rgba(195, 177, 255, .28);
+  background: rgba(195, 177, 255, .14);
+  color: #e2d9ff;
+  font-size: .76rem;
+  font-weight: 630;
+  line-height: 1.35;
+}
+
+.receipt-status-pill::before {
+  content: "";
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.receipt-status-pill[data-status-tone="ready"],
+.receipts-page .hub-request-label[data-status-tone="ready"] {
+  color: #9ef0cf;
+  background: rgba(16, 185, 129, .16);
+  border-color: rgba(52, 211, 153, .38);
+}
+
+.receipt-status-pill[data-status-tone="danger"],
+.receipts-page .hub-request-label[data-status-tone="danger"] {
+  color: #fda4af;
+  background: rgba(244, 63, 94, .18);
+  border-color: rgba(251, 113, 133, .42);
+}
+
+.receipt-status-pill[data-status-tone="progress"],
+.receipts-page .hub-request-label[data-status-tone="progress"] {
+  color: #bae6fd;
+  background: rgba(56, 189, 248, .18);
+  border-color: rgba(56, 189, 248, .42);
+}
+
+.receipt-status-pill[data-status-tone="attention"],
+.receipts-page .hub-request-label[data-status-tone="attention"] {
+  color: #fde68a;
+  background: rgba(245, 158, 11, .16);
+  border-color: rgba(251, 191, 36, .38);
 }
 
 .product-body .receipt-card-heading h3 {

@@ -149,6 +149,53 @@ def _read_migration_progress(receipts_root: Path | None = None) -> dict[str, Any
     }
 
 
+def _seeder_health_and_reason(
+    state: str,
+    *,
+    seeders_total: int,
+    availability: float | None,
+    dlspeed: int,
+) -> tuple[str, str]:
+    clean = (state or "").lower()
+    if dlspeed > 0:
+        seeder_health = "healthy"
+    elif seeders_total == 0:
+        seeder_health = "dead"
+    elif seeders_total <= 2:
+        seeder_health = "low"
+    else:
+        seeder_health = "healthy"
+
+    if clean == "metadl" and seeders_total == 0:
+        return seeder_health, "Fetching metadata · 0 seeders"
+    if clean == "stalleddl" and seeders_total == 0:
+        if availability is not None and 0.0 < availability < 0.999:
+            return (
+                seeder_health,
+                f"No seeders in swarm · max {round(availability * 100)}% available",
+            )
+        return seeder_health, "No seeders in swarm (dead torrent)"
+    if clean == "stalleddl" and seeders_total > 0:
+        return seeder_health, "Stalled · waiting for seeders to connect"
+    if clean in {"error", "missingfiles"}:
+        return seeder_health, "Download client error"
+    return seeder_health, ""
+
+
+def _arr_problem_reason(row: dict[str, Any]) -> str:
+    err = str(row.get("errorMessage") or "").strip()
+    if err:
+        return err[:200]
+    messages = row.get("statusMessages")
+    if isinstance(messages, list):
+        for entry in messages:
+            if isinstance(entry, dict):
+                parts = [str(m).strip() for m in (entry.get("messages") or ()) if str(m).strip()]
+                if parts:
+                    return "; ".join(parts)[:200]
+    return ""
+
+
 def _qb_state_label(state: str) -> tuple[str, str, str]:
     clean = (state or "").lower()
     if clean in {"downloading", "forceddl"}:
@@ -249,6 +296,26 @@ async def _fetch_qbittorrent(
         completed = max(0, int(row.get("completed") or 0))
         torrent_hash = str(row.get("hash") or "").strip().upper()
         label, tone, state_code = _qb_state_label(state)
+        num_seeds = max(0, int(row.get("num_seeds") or 0))
+        num_complete = max(0, int(row.get("num_complete") or 0))
+        num_leechs = max(0, int(row.get("num_leechs") or 0))
+        num_incomplete = max(0, int(row.get("num_incomplete") or 0))
+        avail_raw = row.get("availability")
+        try:
+            avail_val = float(avail_raw) if avail_raw is not None else -1.0
+        except (TypeError, ValueError):
+            avail_val = -1.0
+        availability = round(avail_val, 3) if avail_val >= 0.0 else None
+        seeders_total = max(num_seeds, num_complete)
+        leechers_total = max(num_leechs, num_incomplete)
+        seeder_health, problem_reason = _seeder_health_and_reason(
+            state,
+            seeders_total=seeders_total,
+            availability=availability,
+            dlspeed=dlspeed,
+        )
+        if state.lower() in {"stalleddl", "error", "missingfiles"} and seeders_total == 0:
+            tone = "danger"
         items.append(
             {
                 "id": f"qb:{torrent_hash[:16] or len(items)}",
@@ -269,6 +336,13 @@ async def _fetch_qbittorrent(
                 "upspeed_label": format_speed(upspeed),
                 "eta_label": format_eta(row.get("eta")),
                 "meta": str(row.get("category") or "").strip() or "Torrent",
+                "seeders_connected": num_seeds,
+                "seeders_total": seeders_total,
+                "leechers_connected": num_leechs,
+                "leechers_total": leechers_total,
+                "availability": availability,
+                "seeder_health": seeder_health,
+                "problem_reason": problem_reason,
             }
         )
     items.sort(key=lambda item: (-item["speed_bps"], -item["percent"], item["title"]))
@@ -354,6 +428,13 @@ async def _fetch_arr(
                 "upspeed_label": "",
                 "eta_label": str(row.get("timeleft") or "").strip(),
                 "meta": quality_name or str(row.get("downloadClient") or kind.title()),
+                "seeders_connected": None,
+                "seeders_total": None,
+                "leechers_connected": None,
+                "leechers_total": None,
+                "availability": None,
+                "seeder_health": None,
+                "problem_reason": _arr_problem_reason(row),
             }
         )
     return {"ok": True, "items": items}
@@ -386,6 +467,9 @@ def _merge_transfers(
                     "meta": f"{primary['source_label']} · {qual}"
                     if qual
                     else primary["source_label"],
+                    "problem_reason": qb.get("problem_reason")
+                    or primary.get("problem_reason")
+                    or "",
                 }
             )
         else:
@@ -448,6 +532,7 @@ async def collect_live_transfers(
     downloading_count = 0
     queued_count = 0
     stalled_count = 0
+    zero_seeder_count = 0
     for item in items:
         code = item.get("state_code") or "downloading"
         if code == "queued":
@@ -456,17 +541,41 @@ async def collect_live_transfers(
             stalled_count += 1
         else:
             downloading_count += 1
+        is_zero_seeder = item.get("seeder_health") == "dead" and code in {"stalled", "downloading"}
+        if is_zero_seeder and item.get("seeders_total") == 0:
+            zero_seeder_count += 1
         tkey = item.get("title_key") or normalize_transfer_title(item.get("title") or "")
         if tkey:
             bucket = by_title.setdefault(
                 tkey,
-                {"count": 0, "downloading": 0, "queued": 0, "speed_bps": 0, "speed_label": "0 B/s"},
+                {
+                    "count": 0,
+                    "downloading": 0,
+                    "queued": 0,
+                    "stalled": 0,
+                    "zero_seeder": 0,
+                    "seeders_total": 0,
+                    "leechers_total": 0,
+                    "problem_reason": "",
+                    "speed_bps": 0,
+                    "speed_label": "0 B/s",
+                },
             )
             bucket["count"] += 1
             if code == "queued":
                 bucket["queued"] += 1
+            elif code == "stalled":
+                bucket["stalled"] += 1
             elif int(item.get("speed_bps") or 0) > 0 or code == "downloading":
                 bucket["downloading"] += 1
+            if is_zero_seeder:
+                bucket["zero_seeder"] += 1
+            if item.get("seeders_total") is not None:
+                bucket["seeders_total"] += int(item.get("seeders_total") or 0)
+            if item.get("leechers_total") is not None:
+                bucket["leechers_total"] += int(item.get("leechers_total") or 0)
+            if not bucket["problem_reason"] and item.get("problem_reason"):
+                bucket["problem_reason"] = str(item["problem_reason"])
             bucket["speed_bps"] += int(item.get("speed_bps") or 0)
             bucket["speed_label"] = format_speed(bucket["speed_bps"])
 
@@ -483,6 +592,7 @@ async def collect_live_transfers(
             "downloading_count": downloading_count,
             "queued_count": queued_count,
             "stalled_count": stalled_count,
+            "zero_seeder_count": zero_seeder_count,
             "download_bps": download_bps,
             "download_label": format_speed(download_bps),
             "upload_bps": upload_bps,

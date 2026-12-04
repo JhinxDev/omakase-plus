@@ -349,7 +349,7 @@ def build(
     return decorate_display(model)
 
 
-def decorate_display(model):
+def decorate_display(model, *, local_mode: bool = False):
     """Attach clean product-grade labels, tones, summaries, and TV episode progress bars."""
     if not isinstance(model, dict):
         return model
@@ -455,8 +455,12 @@ def decorate_display(model):
         if progress["ready"] >= progress["expected"] > 0:
             display_detail = f"All {progress['expected']} episodes are ready to watch."
         elif progress["ready"] > 0:
+            missing_eps = progress["expected"] - progress["ready"]
             display_detail = (
-                f"{progress['ready']} of {progress['expected']} episodes ready to watch."
+                f"{progress['ready']} of {progress['expected']} episodes ready · "
+                f"{missing_eps} missing on local storage."
+                if local_mode
+                else f"{progress['ready']} of {progress['expected']} episodes ready to watch."
             )
         else:
             display_detail = "Searching configured sources for season packs and episodes."
@@ -538,6 +542,41 @@ def decorate_display(model):
             )
         elif found > 0:
             display_subline = "Sources checked · Trying broader fallback tiers"
+
+    if (
+        local_mode
+        and kind == "movie"
+        and not resolved
+        and transfer_state
+        in {
+            "submitting",
+            "submitted",
+            "selecting",
+            "selected",
+            "downloaded",
+            "account_changed",
+        }
+    ):
+        display_tone = "attention"
+        display_label = "Needs Radarr search"
+        display_detail = (
+            "Previous cloud transfer is not on local storage. "
+            "Retry with Radarr or delete this request."
+        )
+        display_subline = "Not queued in Radarr"
+        model["category"] = "attention"
+        model["state"] = "needs_attention"
+        model["can_retry"] = True
+
+    if (
+        local_mode
+        and kind == "tv"
+        and not resolved
+        and progress
+        and 0 < progress["ready"] < progress["expected"]
+        and not transfer_state
+    ):
+        display_subline = "Check Sonarr queue or retry search for missing episodes"
 
     model["progress"] = progress
     model["display_tone"] = display_tone

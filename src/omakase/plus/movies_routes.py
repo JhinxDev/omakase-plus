@@ -657,7 +657,12 @@ def create_movies_router(
         return JSONResponse(payload, headers=headers)
 
     @router.get("/requests", response_class=HTMLResponse)
-    async def requests_page(request: Request, user=Depends(require_user), db=Depends(get_db)):
+    async def requests_page(
+        request: Request,
+        notice: str = "",
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
         from omakase.plus import for_you, transfer_activity
 
         requests_scope(db, user)
@@ -677,6 +682,7 @@ def create_movies_router(
                 "live_transfers": live_transfers,
                 "title_norm": transfer_activity.normalize_transfer_title,
                 "local_playback": selection.local_route,
+                "notice": notice if notice in {"deleted", "checked", "retried"} else "",
                 "csrf_token": csrf_token(request),
             },
             headers=_no_store(),
@@ -746,6 +752,7 @@ def create_movies_router(
             model = await for_you.request_detail(db, user.id, kind, title_id)
         except for_you.ForYouError as error:
             raise HTTPException(error.status or 404, error.detail, headers=_no_store()) from None
+        selection = playback_providers.select(db, user.id)
         return templates.TemplateResponse(
             request,
             "request_detail.html",
@@ -753,6 +760,7 @@ def create_movies_router(
                 **requests_context(request, user),
                 "item": model,
                 "request_search": request_candidates.page_block(db, user.id, kind, title_id),
+                "local_playback": selection.local_route,
                 "notice": "checked" if checked else ("retried" if retried else ""),
                 "csrf_token": csrf_token(request),
             },
@@ -815,6 +823,39 @@ def create_movies_router(
             return JSONResponse(request_payload(model), headers=_no_store())
         return RedirectResponse(
             f"/plus/requests/{kind}/{title_id}?retried=1", status_code=303, headers=_no_store()
+        )
+
+    @router.post("/requests/{kind}/{title_id}/delete")
+    async def requests_delete(
+        request: Request,
+        kind: Literal["movie", "anime", "tv"],
+        title_id: str,
+        delete_files: str = Form("1"),
+        csrf: str = Form("", alias="csrf_token"),
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
+        """Delete an incomplete or completed request and optionally remove local files."""
+        from omakase.plus import for_you
+
+        require_csrf(request, csrf)
+        requests_scope(db, user)
+        try:
+            result = await for_you.delete_request(
+                db, user.id, kind, title_id, delete_files=(delete_files != "0")
+            )
+        except for_you.ForYouError as error:
+            if wants_json(request):
+                return JSONResponse(
+                    {"detail": error.detail}, status_code=error.status, headers=_no_store()
+                )
+            raise HTTPException(error.status, error.detail, headers=_no_store()) from None
+        request_status_reads.pop(user.id, None)
+        live_transfer_reads.pop(user.id, None)
+        if wants_json(request):
+            return JSONResponse(result, headers=_no_store())
+        return RedirectResponse(
+            "/plus/requests?notice=deleted", status_code=303, headers=_no_store()
         )
 
     async def action(request, user, db, operation, **kwargs):
