@@ -258,12 +258,20 @@ async def _artwork_bytes(anilist_id, *, kind, cache_root, client) -> tuple[bytes
         except (OSError, PosterUnavailable):
             pass
     cache_path = root / f"{anilist_id}{'.banner' if kind == 'banner' else ''}.image"
+    cached_banner: tuple[bytes, str] | None = None
     try:
         with cache_path.open("rb") as stream:
             cached = stream.read(_MAX_POSTER_BYTES + 1)
         if len(cached) > _MAX_POSTER_BYTES:
             raise PosterUnavailable("Cached artwork was too large")
-        return cached, _content_type(cached)
+        cached_item = (cached, _content_type(cached))
+        if client is not None or kind != "banner":
+            return cached_item
+        fanart_missing_until = _MISSING_FANART.get(anilist_id)
+        if fanart_missing_until is not None and fanart_missing_until > time.monotonic():
+            _MISSING_FANART.move_to_end(anilist_id)
+            return cached_item
+        cached_banner = cached_item
     except (OSError, PosterUnavailable):
         pass
 
@@ -280,6 +288,8 @@ async def _artwork_bytes(anilist_id, *, kind, cache_root, client) -> tuple[bytes
                         return payload, verified_type
                     except (httpx.HTTPError, PosterUnavailable):
                         pass
+            if cached_banner is not None:
+                return cached_banner
             hint_url = _pop_artwork_hint(anilist_id, kind) if client is None else None
             if hint_url:
                 try:
@@ -315,4 +325,6 @@ async def _artwork_bytes(anilist_id, *, kind, cache_root, client) -> tuple[bytes
         _write_cached_image(cache_path, root, anilist_id, payload)
         return payload, verified_type
     except (httpx.HTTPError, AttributeError, KeyError, TypeError, ValueError) as exc:
+        if cached_banner is not None:
+            return cached_banner
         raise PosterUnavailable("Artwork is temporarily unavailable") from exc
