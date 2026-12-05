@@ -13,7 +13,7 @@
       <span class="section-index">Current setup</span>
       <h2 id="overview-storage-heading">{{ storage_summary.active_label }}</h2>
       <p class="storage-hero-subtitle">
-        {% if disk %}{{ disk.used_label }} used · {{ disk.free_label }} free of {{ disk.total_label }} · {{ counts.total_files | default(0) }} local files{% elif storage_summary.mounted %}{{ counts.total_files | default(0) }} local files indexed{% else %}Manage playback source, local NAS storage, and connected services.{% endif %}
+        {% if disk %}{{ disk.used_label }} used · {{ (disk.free_percent if disk.free_percent is defined else (100 - disk.percent)) | round | int }}% free of {{ disk.total_label }} · {{ counts.total_files | default(0) }} local files{% elif storage_summary.mounted %}{{ counts.total_files | default(0) }} local files indexed{% else %}Manage playback source, local NAS storage, and connected services.{% endif %}
       </p>
     </div>
     <span class="status-chip {{ 'status-good' if storage_summary.is_local or storage_summary.mounted else 'status-neutral' }}">
@@ -21,15 +21,13 @@
     </span>
   </div>
   {% if disk %}
-  <div class="storage-capacity-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ disk.percent | round(0) | int }}" aria-label="NAS storage utilization">
-    <span class="storage-capacity-fill" style="width: {{ [disk.percent, 100] | min }}%"></span>
-  </div>
+  <progress class="om-progress storage-capacity-progress" max="100" value="{{ [disk.percent, 100] | min }}" aria-label="NAS storage utilization"></progress>
   {% endif %}
   {% if storage_summary.services %}
   <div class="storage-pipeline-strip">
     {% for svc in storage_summary.services %}
     <a class="pipeline-service-pill pipeline-state-{{ svc.health.state }}" href="/plus/settings/connections#connection-{{ svc.id }}">
-      <img src="/plus/static/services/{{ svc.id }}.png" alt="" width="20" height="20" onerror="this.style.display='none'">
+      <img src="/plus/static/services/{{ svc.id }}.png" alt="" width="20" height="20">
       <span>{{ svc.name }}</span>
       <small>{{ svc.label }}</small>
     </a>

@@ -6,6 +6,7 @@ import re
 
 import httpx
 
+from omakase.plus.library_search import collapse_repeated_letters
 from omakase.plus.media_types import MediaTarget
 
 API_URL = "https://graphql.anilist.co"
@@ -138,6 +139,14 @@ def _aired_episode_count(media: dict) -> int:
     next_episode = next_airing.get("episode")
     if isinstance(next_episode, int) and next_episode > 0:
         return next_episode - 1
+    schedule_nodes = (media.get("airingSchedule") or {}).get("nodes") or []
+    aired = [
+        node.get("episode")
+        for node in schedule_nodes
+        if isinstance(node, dict) and isinstance(node.get("episode"), int) and node["episode"] > 0
+    ]
+    if aired:
+        return max(aired)
     episodes = media.get("episodes")
     if media.get("status") == "FINISHED" and isinstance(episodes, int) and episodes > 0:
         return episodes
@@ -223,6 +232,7 @@ def search_direct_requests(query_text: str, season: str = "") -> tuple[MediaTarg
     fields = (
         "id title { romaji english native } synonyms format status episodes season seasonYear "
         "genres nextAiringEpisode { episode airingAt } "
+        "airingSchedule(notYetAired: false, perPage: 50) { nodes { episode } } "
         "relations { edges { relationType node { "
         "id format title { romaji english native } synonyms } } }"
     )
@@ -236,8 +246,7 @@ def search_direct_requests(query_text: str, season: str = "") -> tuple[MediaTarg
         media_rows = [media] if media else []
     else:
         search = f"{text} {_season_hint_alias(season_hint)}".strip() if season_hint else text
-        data = _post(
-            f"""
+        search_query = f"""
             query ($search: String!) {{
               Page(page: 1, perPage: 5) {{
                 media(search: $search, type: ANIME, isAdult: false) {{
@@ -245,10 +254,14 @@ def search_direct_requests(query_text: str, season: str = "") -> tuple[MediaTarg
                 }}
               }}
             }}
-            """,
-            {"search": search},
-        )
+            """
+        data = _post(search_query, {"search": search})
         media_rows = ((data.get("data") or {}).get("Page") or {}).get("media") or []
+        if not media_rows:
+            collapsed = collapse_repeated_letters(search)
+            if collapsed.casefold() != search.casefold():
+                data = _post(search_query, {"search": collapsed})
+                media_rows = ((data.get("data") or {}).get("Page") or {}).get("media") or []
 
     return tuple(
         _target_from_media(

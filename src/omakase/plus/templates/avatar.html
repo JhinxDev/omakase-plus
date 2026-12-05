@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% block title %}Profile · Omakase{% endblock %}
 {% block eyebrow %}Settings{% endblock %}
 {% block page_title %}Your profile{% endblock %}
@@ -8,7 +8,8 @@
 {% block content %}
 <link rel="stylesheet" href="/plus/static/avatar.css?v={{ asset_version }}">
 <script src="/plus/static/profile.js?v={{ asset_version }}" defer></script>
-<div class="settings-workspace">{{ settings_nav('profile', households_enabled) }}<div class="settings-content">
+<div class="settings-workspace">{{ settings_nav('profile', households_enabled | default(false)) }}<div class="settings-content">
+{{ settings_subtabs('profile', households_enabled | default(false)) }}
 {% if profile_notice %}<div class="product-notice" role="status">{{ profile_notice }}</div>{% endif %}
 {% if profile_error %}<div class="product-notice profile-error" role="alert">{{ profile_error }}</div>{% endif %}
 <section class="editorial-panel profile-picture-panel" aria-labelledby="profile-name-heading">

@@ -266,6 +266,7 @@ _STATIC_ASSETS = {
     "hero-quality.js": "application/javascript",
     "shelves.js": "application/javascript",
     "discover-hub.js": "application/javascript",
+    "more-like-this.js": "application/javascript",
     "movie-plex-review.js": "application/javascript",
     "request-timeline.js": "application/javascript",
     "profile.js": "application/javascript",
@@ -2446,6 +2447,26 @@ async def discover_tv_artwork(tmdb_id: int, user=Depends(require_user)):
         payload,
         media_type=kind,
         headers={"Cache-Control": "private, max-age=3600", "Vary": "Cookie"},
+    )
+
+
+@router.get("/similar/{kind}/{media_id}", response_class=HTMLResponse)
+async def similar_titles_rail(
+    request: Request,
+    kind: Literal["anime", "tv", "movie"],
+    media_id: str,
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    if not re.fullmatch(r"(?:tt\d{1,12}|\d{1,12})", media_id):
+        raise HTTPException(400, "Invalid media identifier")
+    items = await discover_hub.similar_titles(db, user.id, kind, media_id)
+    discover_kind = "movies" if kind == "movie" else kind
+    return templates.TemplateResponse(
+        request,
+        "_similar_rail.html",
+        {"items": items, "discover_kind": discover_kind},
+        headers={"Cache-Control": "private, no-store", "Vary": "Cookie"},
     )
 
 

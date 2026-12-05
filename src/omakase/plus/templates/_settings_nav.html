@@ -1,41 +1,67 @@
-{% macro settings_link(label, href, current=false) -%}
-<a href="{{ href }}" {% if current %}aria-current="page"{% endif %}>
-  <span class="settings-nav-label">{{ label }}</span>
+{% macro settings_link(label, href, current=false, hint='') -%}
+<a href="{{ href }}"{% if current %} aria-current="page"{% endif %}>
+  <span class="settings-nav-copy">
+    <span class="settings-nav-label">{{ label }}</span>
+    {% if hint %}<small class="settings-nav-hint">{{ hint }}</small>{% endif %}
+  </span>
   <svg class="settings-nav-arrow" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
 </a>
 {%- endmacro %}
 
 {% macro settings_nav(active='preferences', household_enabled=false, devices_enabled=false) -%}
-<nav class="settings-navigation" aria-label="Settings navigation">
-  {{ settings_link('Settings home', '/plus/settings', active == 'overview') }}
-  <section aria-labelledby="settings-account-heading">
-    <h2 id="settings-account-heading">Account</h2>
-    {{ settings_link('Your profile', '/plus/settings/profile', active == 'profile') }}
-    {{ settings_link('Security', '/plus/settings/security', active == 'security') }}
-    {% if devices_enabled or (linked_devices_enabled is defined and linked_devices_enabled()) %}{{ settings_link('Devices', '/plus/settings/devices', active == 'devices') }}{% endif %}
-    {{ settings_link('Sign-in methods', '/plus/auth/google/account', active == 'signin') }}
-    {% if household_enabled | default(false) %}{{ settings_link('Household', '/plus/settings/household', active == 'household') }}{% endif %}
+{% set show_household = household_enabled | default(false) %}
+{% set account_hint = 'Profile, security, sign-in, household' if show_household else 'Profile, security, sign-in' %}
+<nav class="settings-navigation" aria-label="Settings navigation" data-settings-nav>
+  <section aria-labelledby="settings-workspace-heading">
+    <h2 id="settings-workspace-heading">Workspace</h2>
+    {{ settings_link('Overview', '/plus/settings', active == 'overview', 'Summary & quick links') }}
+    {{ settings_link('Account & Household', '/plus/settings/profile', active in ('profile', 'security', 'devices', 'signin', 'household'), account_hint) }}
+    {{ settings_link('Playback & Library', '/plus/settings/downloads', active in ('downloads', 'languages', 'tracking'), 'Quality, subtitles, watch sync') }}
+    {{ settings_link('Recommendations & AI', '/plus/settings/preferences', active in ('preferences', 'ai'), 'Discovery taste & AI provider') }}
   </section>
-  <section aria-labelledby="settings-experience-heading">
-    <h2 id="settings-experience-heading">Your experience</h2>
-    {{ settings_link('Recommendations', '/plus/settings/preferences', active == 'preferences') }}
-    {{ settings_link('Watch history', '/plus/settings/tracking', active == 'tracking') }}
-    {% if active == 'languages' or (download_language_settings_enabled is defined and download_language_settings_enabled()) %}{{ settings_link('Audio & subtitles', '/plus/settings/languages', active == 'languages') }}{% endif %}
-    {{ settings_link('Video quality & downloads', '/plus/settings/downloads', active == 'downloads') }}
-  </section>
-  <section aria-labelledby="settings-services-heading">
-    <h2 id="settings-services-heading">Your services</h2>
-    {{ settings_link('Connections', '/plus/settings/connections', active == 'connections') }}
-  </section>
-  <section aria-labelledby="settings-advanced-heading">
-    <h2 id="settings-advanced-heading">Advanced</h2>
-    {{ settings_link('Storage & downloads', '/plus/settings/storage', active == 'storage') }}
-    {{ settings_link('Source filters', '/plus/settings/sources', active == 'sources') }}
-    {{ settings_link('AI provider', '/plus/settings/ai', active == 'ai') }}
-    {{ settings_link('Service health', '/plus/health/overview') }}
-    {{ settings_link('Setup guide', '/plus/setup') }}
-    {{ settings_link('Agent tools', '/plus/settings/agents', active == 'agents') }}
-    {{ settings_link('About & updates', '/plus/settings/updates', active == 'updates') }}
+  <section aria-labelledby="settings-system-heading">
+    <h2 id="settings-system-heading">System</h2>
+    {{ settings_link('Services & Storage', '/plus/settings/connections', active in ('connections', 'storage', 'sources'), 'Plex, debrid, NAS paths, sources') }}
+    {{ settings_link('System & Health', '/plus/health/overview', active in ('health', 'setup', 'agents', 'updates'), 'Health checks, setup, agents, updates') }}
   </section>
 </nav>
+{%- endmacro %}
+
+{% macro settings_subtabs(active='preferences', household_enabled=false, devices_enabled=false) -%}
+{% set show_household = household_enabled | default(false) %}
+{% set show_devices = devices_enabled or (linked_devices_enabled is defined and linked_devices_enabled()) %}
+{% set show_languages = active == 'languages' or (download_language_settings_enabled is defined and download_language_settings_enabled()) %}
+{% if active in ('profile', 'security', 'devices', 'signin', 'household') %}
+<nav class="settings-subtabs" aria-label="Section views">
+  <a href="/plus/settings/profile"{% if active == 'profile' %} aria-current="page"{% endif %}>Your profile</a>
+  <a href="/plus/settings/security"{% if active == 'security' %} aria-current="page"{% endif %}>Security</a>
+  {% if show_devices %}<a href="/plus/settings/devices"{% if active == 'devices' %} aria-current="page"{% endif %}>Devices</a>{% endif %}
+  <a href="/plus/auth/google/account"{% if active == 'signin' %} aria-current="page"{% endif %}>Sign-in methods</a>
+  {% if show_household %}<a href="/plus/settings/household"{% if active == 'household' %} aria-current="page"{% endif %}>Household</a>{% endif %}
+</nav>
+{% elif active in ('downloads', 'languages', 'tracking') %}
+<nav class="settings-subtabs" aria-label="Section views">
+  <a href="/plus/settings/downloads"{% if active == 'downloads' %} aria-current="page"{% endif %}>Video quality & downloads</a>
+  {% if show_languages %}<a href="/plus/settings/languages"{% if active == 'languages' %} aria-current="page"{% endif %}>Audio & subtitles</a>{% endif %}
+  <a href="/plus/settings/tracking"{% if active == 'tracking' %} aria-current="page"{% endif %}>Watch history</a>
+</nav>
+{% elif active in ('preferences', 'ai') %}
+<nav class="settings-subtabs" aria-label="Section views">
+  <a href="/plus/settings/preferences"{% if active == 'preferences' %} aria-current="page"{% endif %}>Recommendations</a>
+  <a href="/plus/settings/ai"{% if active == 'ai' %} aria-current="page"{% endif %}>AI provider</a>
+</nav>
+{% elif active in ('connections', 'storage', 'sources') %}
+<nav class="settings-subtabs" aria-label="Section views">
+  <a href="/plus/settings/connections"{% if active == 'connections' %} aria-current="page"{% endif %}>Connections</a>
+  <a href="/plus/settings/storage"{% if active == 'storage' %} aria-current="page"{% endif %}>Storage & downloads</a>
+  <a href="/plus/settings/sources"{% if active == 'sources' %} aria-current="page"{% endif %}>Source filters</a>
+</nav>
+{% elif active in ('health', 'setup', 'agents', 'updates') %}
+<nav class="settings-subtabs" aria-label="Section views">
+  <a href="/plus/health/overview"{% if active == 'health' %} aria-current="page"{% endif %}>Service health</a>
+  <a href="/plus/setup"{% if active == 'setup' %} aria-current="page"{% endif %}>Setup guide</a>
+  <a href="/plus/settings/agents"{% if active == 'agents' %} aria-current="page"{% endif %}>Agent tools</a>
+  <a href="/plus/settings/updates"{% if active == 'updates' %} aria-current="page"{% endif %}>About & updates</a>
+</nav>
+{% endif %}
 {%- endmacro %}

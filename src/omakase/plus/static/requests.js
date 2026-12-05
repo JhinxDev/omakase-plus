@@ -122,6 +122,7 @@
       const section = screen.querySelector('[data-request-category="' + category.key + '"]');
       if (!section) continue;
       const requests = category.requests || [];
+      section.classList.toggle('is-empty', requests.length === 0);
       if (Number(section.dataset.requestCount) !== requests.length) changed = true;
       for (const item of requests) {
         const row = screen.querySelector('[data-request-row="' + item.identity + '"]');
@@ -371,7 +372,8 @@
       const totalQueue = summary.active_count ?? items.length;
       setText(transfersRoot.querySelector('[data-transfers-queue-count]'), totalQueue + (totalQueue === 1 ? ' item' : ' items'));
       if (disk) {
-        setText(transfersRoot.querySelector('[data-transfers-disk]'), disk.free_label + ' free · ' + disk.percent + '% used');
+        const freePct = Math.round(typeof disk.free_percent === 'number' ? disk.free_percent : Math.max(0, 100 - Number(disk.percent || 0)));
+        setText(transfersRoot.querySelector('[data-transfers-disk]'), disk.used_label + ' used · ' + freePct + '% free');
       }
 
       setText(screen.querySelector('[data-transfers-tab-count]'), String(items.length));

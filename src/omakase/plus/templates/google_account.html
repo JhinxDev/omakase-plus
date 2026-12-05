@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% block title %}Sign-in · Omakase{% endblock %}
 {% block eyebrow %}Your account{% endblock %}
 {% block page_title %}Sign-in methods{% endblock %}
 {% block page_intro %}<p class="page-intro">Manage how you sign in to your private library.</p>{% endblock %}
 {% block content %}
-<div class="settings-workspace">{{ settings_nav('signin', households_enabled) }}<div class="settings-content">
+<div class="settings-workspace">{{ settings_nav('signin', households_enabled | default(false)) }}<div class="settings-content">
+{{ settings_subtabs('signin', households_enabled | default(false)) }}
 <section class="editorial-panel google-account-panel" aria-labelledby="google-status">
   <header class="google-account-heading">
     <span class="google-account-mark" aria-hidden="true">G</span>

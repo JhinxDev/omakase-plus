@@ -1,37 +1,18 @@
 /* Semantic colors support the labels used on media and activity cards. */
 .product-body {
   --media-episode: #d6c7ff;
-  --media-complete: #a2ebc0;
-  --media-score: #f6d690;
+  --media-complete: #7ce0b3;
+  --media-score: #f1c684;
   --media-plex: #f1ca82;
   --media-apple-tv: #a7d2ff;
 }
 
-/* Put page artwork behind the workspace so headings and controls remain legible. */
-.app-main:has(.overview-masthead) {
-  position: relative;
-  isolation: isolate;
-}
-.app-main:has(.overview-masthead)::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0 0 auto;
-  block-size: min(620px, 85dvh);
-  background: linear-gradient(90deg, #0b0e18 5%, #13152a55 100%), url("overview-backdrop.webp") right top / cover;
-  mask-image: linear-gradient(#000 24%, transparent 100%);
-  filter: blur(12px);
-  clip-path: inset(0);
-  opacity: .55;
-  pointer-events: none;
-}
-html[data-dim-artwork] .app-main:has(.overview-masthead)::before { opacity: .23; }
-
+/* Unified matte obsidian canvas across every surface (no purple diagonal streak). */
 body.product-body .product-masthead.overview-masthead {
-  margin-block: clamp(.75rem, 2vw, 1.5rem) .85rem;
-  padding-block: clamp(.75rem, 2vw, 1.75rem);
+  margin-block: clamp(.5rem, 1.5vw, 1rem) .75rem;
+  padding-block: clamp(.5rem, 1.4vw, 1.1rem) 1rem;
   padding-inline: 0;
-  border: 0;
+  border-bottom: 1px solid var(--om-line-soft);
   background: transparent;
 }
 .overview-masthead .page-kicker { color: var(--media-episode); }
@@ -85,15 +66,18 @@ body.product-body .overview-masthead .page-intro { color: #c3cadc; }
 
 .discover-hub .hub-card-meta {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: .24rem .5rem;
-  color: #c0c8d9;
+  gap: .2rem .45rem;
+  color: var(--om-muted, #aeb6c7);
+  font-size: .78rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
-.hub-card-meta .hub-episode-count { color: var(--media-episode); font-weight: 600; }
-.hub-card-meta .hub-airing { color: var(--media-complete); font-weight: 620; }
-.hub-card-meta .hub-score { color: var(--media-score); font-weight: 620; }
-.discover-hub .hub-card h3 { color: #f4f2fb; }
+.hub-card-meta .hub-episode-count,
+.hub-card-meta .hub-score { color: var(--om-muted, #aeb6c7); font-weight: 500; }
+.hub-card-meta .hub-airing { color: var(--media-complete); font-weight: 600; }
+.discover-hub .hub-card h3 { color: var(--om-ink, #f4f4f8); }
 .discover-hub .hub-shelf-heading { align-items: flex-start; flex-direction: column; }
 
 @media (max-width: 440px) {

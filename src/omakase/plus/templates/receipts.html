@@ -30,7 +30,7 @@
       <span>On local storage</span>
       <strong>{{ active_count | default(receipts | length) }}</strong>
     </div>
-    <div class="receipts-kpi" data-kpi-tone="danger">
+    <div class="receipts-kpi" data-kpi-tone="neutral">
       <span>Deleted · recoverable</span>
       <strong>{{ deleted_count }}</strong>
     </div>
@@ -87,7 +87,7 @@
             {% if r.year %}<span class="receipt-year">({{ r.year }})</span>{% endif %}
           </h3>
         </div>
-        <span class="hub-request-label receipt-status-pill" data-status-tone="{{ 'ready' if r.status == 'active' else ('progress' if r.status == 'redownloading' else 'danger') }}">
+        <span class="hub-request-label receipt-status-pill" data-status-tone="{{ 'ready' if r.status == 'active' else ('progress' if r.status == 'redownloading' else 'recoverable') }}">
           {% if r.status == 'active' %}On local storage{% elif r.status == 'deleted' %}Deleted · recoverable{% else %}Re-downloading{% endif %}
         </span>
       </header>
@@ -99,59 +99,61 @@
         {% if r.release_group_label %}<span>{{ r.release_group_label }}</span>{% endif %}
       </div>
 
-      {% if r.sources or r.files %}
-      <div class="receipt-disclosures">
-        {% if r.sources %}
-        <details class="receipt-disclosure">
-          <summary>
-            <span>Torrent sources</span>
-            <span class="receipt-disclosure-count">{{ r.sources | length }}</span>
-          </summary>
-          <ul class="receipt-disclosure-list">
-            {% for s in r.sources %}
-            <li>
-              <strong class="receipt-source-name">{{ s.torrent_name or s.btih or 'Recorded source' }}</strong>
-              <span class="receipt-source-meta">
-                {%- if s.resolution %}{{ s.resolution }}{% endif -%}
-                {%- if s.release_group %} · {{ s.release_group }}{% endif -%}
-                {%- if s.indexer %} · {{ s.indexer }}{% endif -%}
-                {%- if s.size_label %} · {{ s.size_label }}{% endif -%}
-              </span>
-              {% if s.btih %}<code class="receipt-btih">BTIH: {{ s.btih }}</code>{% endif %}
-            </li>
-            {% endfor %}
-          </ul>
-        </details>
+      <div class="receipt-bottom-row">
+        {% if r.sources or r.files %}
+        <div class="receipt-disclosures">
+          {% if r.sources %}
+          <details class="receipt-disclosure">
+            <summary>
+              <span>Sources</span>
+              <span class="receipt-disclosure-count">{{ r.sources | length }}</span>
+            </summary>
+            <ul class="receipt-disclosure-list">
+              {% for s in r.sources %}
+              <li>
+                <strong class="receipt-source-name">{{ s.torrent_name or s.btih or 'Recorded source' }}</strong>
+                <span class="receipt-source-meta">
+                  {%- if s.resolution %}{{ s.resolution }}{% endif -%}
+                  {%- if s.release_group %} · {{ s.release_group }}{% endif -%}
+                  {%- if s.indexer %} · {{ s.indexer }}{% endif -%}
+                  {%- if s.size_label %} · {{ s.size_label }}{% endif -%}
+                </span>
+                {% if s.btih %}<code class="receipt-btih">BTIH: {{ s.btih }}</code>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+
+          {% if r.files %}
+          <details class="receipt-disclosure">
+            <summary>
+              <span>Files</span>
+              <span class="receipt-disclosure-count">{{ r.files | length }}</span>
+            </summary>
+            <ul class="receipt-disclosure-list">
+              {% for f in r.files %}
+              <li class="receipt-file-row">
+                <code class="receipt-file-path">{{ f.relative_path or f.filename }}</code>
+                <span class="receipt-file-size">{{ f.size_label }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+        </div>
         {% endif %}
 
-        {% if r.files %}
-        <details class="receipt-disclosure">
-          <summary>
-            <span>Mapped files</span>
-            <span class="receipt-disclosure-count">{{ r.files | length }}</span>
-          </summary>
-          <ul class="receipt-disclosure-list">
-            {% for f in r.files %}
-            <li class="receipt-file-row">
-              <code class="receipt-file-path">{{ f.relative_path or f.filename }}</code>
-              <span class="receipt-file-size">{{ f.size_label }}</span>
-            </li>
-            {% endfor %}
-          </ul>
-        </details>
-        {% endif %}
+        <footer class="receipt-card-actions">
+          {% if r.has_magnets or r.domain in ['movie', 'tv'] %}
+          <form method="post" action="/plus/receipts/{{ r.id }}/redownload" data-busy-form>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button {{ 'button-primary' if r.status == 'deleted' else 'button-secondary' }}" type="submit" data-busy-label="Queuing…">Re-download</button>
+          </form>
+          {% endif %}
+          <a class="button button-secondary" href="/plus/receipts/{{ r.id }}/export">JSON</a>
+        </footer>
       </div>
-      {% endif %}
-
-      <footer class="receipt-card-actions">
-        {% if r.has_magnets or r.domain in ['movie', 'tv'] %}
-        <form method="post" action="/plus/receipts/{{ r.id }}/redownload" data-busy-form>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="button {{ 'button-primary' if r.status == 'deleted' else 'button-secondary' }}" type="submit" data-busy-label="Queuing…">Re-download</button>
-        </form>
-        {% endif %}
-        <a class="button button-secondary" href="/plus/receipts/{{ r.id }}/export">Export JSON</a>
-      </footer>
     </article>
     {% endfor %}
   </div>

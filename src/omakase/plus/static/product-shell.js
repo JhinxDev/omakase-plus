@@ -201,53 +201,24 @@
     var controls = feature?.querySelector('[data-home-feature-controls]');
     if (!controls) return;
     var panels = Array.from(feature.querySelectorAll('[data-home-feature-panel]'));
-    var pause = controls.querySelector('[data-feature-pause]');
-    var motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    var motionKey = 'omakase.home-feature-motion';
-    var current = panels.findIndex(function (panel) {
-      return panel.dataset.homeFeaturePanel === feature.querySelector('[data-home-banner]').dataset.bannerDomain;
-    });
-    var preference = null;
-    try {
-      var saved = localStorage.getItem(motionKey);
-      if (saved === 'paused' || saved === 'playing') preference = saved;
-    } catch (_) { /* Storage may be disabled for this browsing session. */ }
-    function isStopped() { return preference === null ? motion.matches : preference === 'paused'; }
-    var timer;
-    function updatePause() {
-      var stopped = isStopped();
-      var label = stopped ? 'Play featured titles' : 'Pause featured titles';
-      pause.dataset.paused = String(stopped);
-      pause.setAttribute('aria-label', label);
-      pause.title = label;
-    }
-    function advance(step) {
-      current = (current + step + panels.length) % panels.length;
-      feature.querySelector('[data-home-banner]').replaceWith(panels[current].content.cloneNode(true));
-      document.dispatchEvent(new Event('omakase:hero-replaced'));
-    }
-    function schedule() {
-      window.clearTimeout(timer);
-      if (isStopped() || document.hidden || feature.matches(':hover, :focus-within')) return;
-      timer = window.setTimeout(function () { advance(1); schedule(); }, 8000);
-    }
+    var buttons = Array.from(controls.querySelectorAll('[data-feature-select]'));
+    if (!panels.length || !buttons.length) return;
     controls.hidden = false;
-    updatePause();
     controls.addEventListener('click', function (event) {
-      var step = event.target.closest('[data-feature-step]');
-      if (step) advance(Number(step.dataset.featureStep));
-      if (pause.contains(event.target)) {
-        preference = isStopped() ? 'playing' : 'paused';
-        try { localStorage.setItem(motionKey, preference); } catch (_) { /* Keep the page setting. */ }
-        updatePause();
-      }
-      schedule();
+      var btn = event.target.closest ? event.target.closest('[data-feature-select]') : null;
+      if (!btn) return;
+      var domain = btn.dataset.featureSelect;
+      var match = panels.find(function (panel) {
+        return panel.dataset.homeFeaturePanel === domain;
+      });
+      if (!match) return;
+      var currentBanner = feature.querySelector('[data-home-banner]');
+      if (currentBanner) currentBanner.replaceWith(match.content.cloneNode(true));
+      buttons.forEach(function (candidate) {
+        candidate.setAttribute('aria-pressed', candidate === btn ? 'true' : 'false');
+      });
+      document.dispatchEvent(new Event('omakase:hero-replaced'));
     });
-    ['pointerenter', 'pointerleave', 'focusin'].forEach(function (name) { feature.addEventListener(name, schedule); });
-    feature.addEventListener('focusout', function () { window.setTimeout(schedule, 0); });
-    document.addEventListener('visibilitychange', schedule);
-    motion.addEventListener('change', function () { updatePause(); schedule(); });
-    schedule();
   }
 
   function wireHomeCardMenus() {
@@ -361,6 +332,49 @@
     );
   }
 
+  function wireSettingsNavScroll() {
+    var nav = document.querySelector('[data-settings-nav]');
+    if (!nav) return;
+    var keyY = 'omakase.settings-nav-scroll';
+    var keyX = 'omakase.settings-nav-scroll-x';
+    var save = function () {
+      try {
+        window.sessionStorage.setItem(keyY, String(nav.scrollTop));
+        window.sessionStorage.setItem(keyX, String(nav.scrollLeft));
+      } catch (_err) {
+        /* ignore private storage limits */
+      }
+    };
+    try {
+      var savedY = Number(window.sessionStorage.getItem(keyY));
+      var savedX = Number(window.sessionStorage.getItem(keyX));
+      if (Number.isFinite(savedY) && savedY > 0) nav.scrollTop = savedY;
+      if (Number.isFinite(savedX) && savedX > 0) nav.scrollLeft = savedX;
+    } catch (_err) {
+      /* ignore private storage limits */
+    }
+    var current = nav.querySelector('[aria-current="page"]');
+    if (current && typeof current.scrollIntoView === 'function') {
+      var navRect = nav.getBoundingClientRect();
+      var itemRect = current.getBoundingClientRect();
+      var clippedY = itemRect.top < navRect.top || itemRect.bottom > navRect.bottom;
+      var clippedX = itemRect.left < navRect.left || itemRect.right > navRect.right;
+      if (clippedY || clippedX) {
+        current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    }
+    nav.addEventListener('scroll', save, { passive: true });
+    nav.addEventListener('click', function (event) {
+      if (event.target && event.target.closest('a')) save();
+    });
+    var subtabs = document.querySelector('.settings-subtabs');
+    if (subtabs) {
+      subtabs.addEventListener('click', function (event) {
+        if (event.target && event.target.closest('a')) save();
+      });
+    }
+  }
+
   function start() {
     var dialog = document.querySelector('[data-edit-home]');
     if (dialog) wireEditHome(dialog);
@@ -371,6 +385,7 @@
     wireMobilePanels();
     wireHomeFeature();
     wireHomeCardMenus();
+    wireSettingsNavScroll();
     wireCleanInputs();
   }
 

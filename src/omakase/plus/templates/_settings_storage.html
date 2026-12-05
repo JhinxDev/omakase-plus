@@ -23,11 +23,9 @@
   <div class="storage-capacity-card">
     <div class="storage-capacity-meta">
       <strong>{{ disk.used_label }} used</strong>
-      <span>{{ disk.free_label }} free of {{ disk.total_label }} ({{ disk.percent }}% used)</span>
+      <span>{{ disk.free_label }} free of {{ disk.total_label }} ({{ (disk.free_percent if disk.free_percent is defined else (100 - disk.percent)) | round | int }}% free)</span>
     </div>
-    <div class="storage-capacity-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ disk.percent | round(0) | int }}" aria-label="NAS storage utilization">
-      <span class="storage-capacity-fill" style="width: {{ [disk.percent, 100] | min }}%"></span>
-    </div>
+    <progress class="om-progress storage-capacity-progress" max="100" value="{{ [disk.percent, 100] | min }}" aria-label="NAS storage utilization"></progress>
     <div class="storage-metrics-row">
       <span><strong>{{ counts.total_files | default(0) }}</strong> local media files ({{ counts.anime | default(0) }} anime · {{ counts.movies | default(0) }} movies · {{ counts.tv | default(0) }} TV)</span>
       {% if receipts %}<span><strong>{{ receipts.active | default(0) }}</strong> active receipts · <strong>{{ receipts.deleted | default(0) }}</strong> recoverable</span>{% endif %}
@@ -42,7 +40,7 @@
   <div class="storage-pipeline-strip" aria-label="Connected automation and discovery services">
     {% for svc in summary.services %}
     <a class="pipeline-service-pill pipeline-state-{{ svc.health.state }}" href="/plus/settings/connections#connection-{{ svc.id }}">
-      <img src="/plus/static/services/{{ svc.id }}.png" alt="" width="22" height="22" onerror="this.style.display='none'">
+      <img src="/plus/static/services/{{ svc.id }}.png" alt="" width="22" height="22">
       <span>{{ svc.name }}</span>
       <small>{{ svc.label }}</small>
     </a>

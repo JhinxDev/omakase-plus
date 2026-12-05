@@ -438,6 +438,11 @@ def _web_anime(db, user_id, *, personal_navigation, exclude_local_anime=False):
         )
         card = _anime(data, personal_navigation=personal_navigation)
         if card:
-            card.update(id=f"web-anime-{row['id']}", artwork_url=None)
+            art_url = (
+                f"/plus/series/artwork/anime/{row['owned_monitor_id']}/{row['episode_number']}"
+                if row["owned_monitor_id"] and row["episode_number"]
+                else None
+            )
+            card.update(id=f"web-anime-{row['id']}", artwork_url=art_url)
             cards.append(card)
     return cards

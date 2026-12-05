@@ -1,10 +1,15 @@
 {% extends "base.html" %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% block title %}Setup · Omakase{% endblock %}
 {% block eyebrow %}Getting ready{% endblock %}
 {% block page_title %}Plex deployment checks{% endblock %}
 {% block page_intro %}<p class="page-intro">Review the server's saved checks for the optional Plex import and download workflow.</p>{% endblock %}
 {% block content %}
-<p class="product-notice">These checks describe the Plex workflow. For direct Real-Debrid playback, review your <a href="/plus/settings/connections#connection-playback-source">playback source and connections</a>. Plex setup is not required for that source.</p>
+<div class="settings-workspace">
+  {{ settings_nav('setup', households_enabled | default(false)) }}
+  <div class="settings-content">
+    {{ settings_subtabs('setup', households_enabled | default(false)) }}
+    <p class="product-notice">These checks describe the Plex workflow. For direct Real-Debrid playback, review your <a href="/plus/settings/connections#connection-playback-source">playback source and connections</a>. Plex setup is not required for that source.</p>
 <section class="setup-progress">
   <div class="progress-number"><strong>{{ setup_progress.complete }}</strong><span>/ {{ setup_progress.total }}</span></div>
   <div>
@@ -49,4 +54,6 @@
   {% endfor %}
 </div>
 <details class="operator-note"><summary>Advanced server setup</summary><p>The local storage, bundled Plex, optional downloads, upgrade and recovery guide ships with your installation at <code>docs/local-storage-plex-setup.md</code>.</p></details>
+  </div>
+</div>
 {% endblock %}

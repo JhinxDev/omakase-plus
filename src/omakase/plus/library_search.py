@@ -10,6 +10,12 @@ import unicodedata
 from typing import Any
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+_REPEAT_ASCII_RE = re.compile(r"([a-zA-Z])\1+")
+
+
+def collapse_repeated_letters(value: str) -> str:
+    """Collapse consecutive duplicate ASCII letters to recover common spelling variants."""
+    return _REPEAT_ASCII_RE.sub(r"\1", value)
 
 
 def normalize_text(value: object) -> str:

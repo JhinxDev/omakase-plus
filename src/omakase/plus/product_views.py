@@ -425,7 +425,8 @@ def library_titles(
         caught_up = bool(
             str(monitor["release_status"]) == "RELEASING"
             and required > 0
-            and progress_episodes >= required
+            and progress_episodes > 0
+            and (progress_episodes >= required or progress_episodes >= usable)
             and not new_episode_available
         )
         if watch_status == "completed" and not resurfaced:

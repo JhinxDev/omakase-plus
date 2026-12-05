@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% block title %}Audio & subtitles | Omakase Plus{% endblock %}
 {% block masthead %}{% endblock %}
 {% macro languages(name, label, help) -%}
@@ -10,7 +10,8 @@
 {%- endmacro %}
 {% block content %}
 <link rel="stylesheet" href="/plus/static/settings-language.css?v={{ asset_version }}">
-<div class="settings-workspace">{{ settings_nav('languages', households_enabled) }}<div class="settings-content language-workspace">
+<div class="settings-workspace">{{ settings_nav('languages', households_enabled | default(false)) }}<div class="settings-content language-workspace">
+{{ settings_subtabs('languages', households_enabled | default(false)) }}
 <header class="language-heading"><p class="language-kicker">Download criteria · Audio & subtitles</p><h1>Choose the languages you want</h1><p>Settings for <strong>{{ library_name }}</strong>. Future requests keep a copy of their chosen rules. Saving here never replaces existing media or changes a request already in progress.</p><a href="/plus/settings/downloads">Back to download criteria</a></header>
 {% if language_notice %}<p class="language-notice" role="status">{{ language_notice }}</p>{% endif %}
 {% if language_error %}<p class="language-notice language-error" role="alert">{{ language_error }}</p>{% endif %}

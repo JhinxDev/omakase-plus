@@ -90,7 +90,13 @@ def test_settings_navigation_keeps_optional_household_context(state, monkeypatch
         r'<nav[^>]*aria-label="Settings navigation"[^>]*>(.*?)</nav>', response.text, re.S
     )
     assert navigation is not None
-    assert ('href="/plus/settings/household"' in navigation.group(1)) == enabled
+    assert ("household" in navigation.group(1)) == enabled
+    if path in {"/plus/settings/profile", "/plus/auth/google/account"}:
+        subtabs = re.search(
+            r'<nav[^>]*aria-label="Section views"[^>]*>(.*?)</nav>', response.text, re.S
+        )
+        assert subtabs is not None
+        assert ('href="/plus/settings/household"' in subtabs.group(1)) == enabled
     assert "person2@example.invalid" in response.text
     assert "person1@example.invalid" not in response.text
 

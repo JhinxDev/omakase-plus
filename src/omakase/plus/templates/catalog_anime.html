@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_title_detail.html" import detail_back, detail_hero %}
 {% block title %}{{ card.title if card else 'Title unavailable' }} · Omakase{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block masthead %}{% endblock %}
 {% block content %}
 {% if card %}
@@ -84,5 +84,6 @@
     </details>
 {% endif %}
 {% endcall %}
+<div class="more-like-this-slot" data-similar-url="/plus/similar/anime/{{ card.anilist_id }}" aria-live="polite"></div>
 {% else %}<section class="utility-panel" role="alert"><h1>Title unavailable</h1><p>{{ search_error or 'The catalog could not load this title. Try again in a moment.' }}</p><a class="button button-secondary" href="/plus/search?kind=anime" data-nav-back>Back to search</a></section>{% endif %}
 {% endblock %}

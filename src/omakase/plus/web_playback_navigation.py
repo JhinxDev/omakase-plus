@@ -328,6 +328,30 @@ def _attach_navigation(db, cards, user_id, scope):
                     play_episode=episode,
                     playback_navigation_state="",
                 )
+            next_ep = card.get("next_episode")
+            is_movie = str(card.get("format") or "").upper() == "MOVIE"
+            has_resume = bool(card.get("episode_resume") or card.get("partial_playback"))
+            playable_next = bool(next_ep and next_ep in candidates)
+            if playable_next and not card.get("removal_status"):
+                card["new_episode_available"] = True
+                card["caught_up"] = False
+                if card.get("watch_status") == "completed" and not is_movie:
+                    card["resurfaced"] = True
+                    card["lifecycle"] = "in_progress"
+                    card["lifecycle_label"] = "New episode found"
+            elif (
+                str(card.get("release_status") or "") == "RELEASING"
+                and int(card.get("progress_episodes") or 0) > 0
+                and not has_resume
+                and card.get("watch_status") != "completed"
+                and not is_movie
+            ):
+                card["caught_up"] = True
+                card["new_episode_available"] = False
+                card["lifecycle"] = "waiting"
+                card["lifecycle_label"] = "Caught up"
+                card["status_label"] = "Caught up · Waiting for the next episode"
+                card["play_url"] = None
         except (ValueError, KeyError, TypeError, RecursionError):
             # Corrupt or stale publication remains an overview, never a capability.
             continue

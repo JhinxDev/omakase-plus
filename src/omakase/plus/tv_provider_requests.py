@@ -522,8 +522,12 @@ async def inspect_riven(service, tmdb_id, metadata, seasons):
     }
 
 
-async def refresh(db, user_id, tmdb_id, service, *, submit=False, cloud_library=None):
+async def refresh(
+    db, user_id, tmdb_id, service, *, submit=False, cloud_library=None, force_metadata=False
+):
     """Check the exact show. A write requires explicit intake and a reserved receipt."""
+    from omakase.plus.tv_service import TVError
+
     metadata = service._raw(user_id, tmdb_id)
     if metadata is None:
         metadata = await service._metadata_tv(tmdb_id)
@@ -531,8 +535,30 @@ async def refresh(db, user_id, tmdb_id, service, *, submit=False, cloud_library=
     existing = read(db, user_id, tmdb_id)
     seasons = existing["seasons"] if existing else exact_seasons(metadata)
     if getattr(playback.select(db, user_id), "local_route", False):
+        if force_metadata or not metadata.get("status"):
+            try:
+                fresh = await service._metadata_tv(tmdb_id)
+                service._save(user_id, fresh)
+                metadata = service._raw(user_id, tmdb_id) or fresh
+            except (MovieError, TVError):
+                pass
+        if force_metadata:
+            updated_seasons = sorted(set(seasons) | set(exact_seasons(metadata)))
+            if updated_seasons != seasons:
+                seasons = updated_seasons
+                if existing is not None:
+                    db.execute(
+                        "UPDATE tv_provider_requests SET seasons_json=? WHERE user_id=? AND title_id=?",
+                        (json.dumps(seasons), user_id, tmdb_id),
+                    )
+                    db.commit()
         if existing is None:
             remember(db, user_id, tmdb_id, seasons, submission="observed")
+        if force_metadata and seasons and callable(getattr(service, "season", None)):
+            try:
+                await service.season(user_id, tmdb_id, max(seasons))
+            except (MovieError, TVError):
+                pass
         expected = expected_episodes(metadata, seasons)
         ready = local_library.local_tv_episode_ids(db, user_id, int(tmdb_id))
         missing_label = _local_missing_label(db, user_id)
@@ -553,10 +579,46 @@ async def refresh(db, user_id, tmdb_id, service, *, submit=False, cloud_library=
         ]
         total_episodes = sum(len(row["episodes"]) for row in snapshot_seasons)
         matched = sorted(expected & ready) if expected else sorted(ready)
+        today = datetime.now(UTC).date().isoformat()
+        loaded_rows = db.execute(
+            """SELECT season_number, episode_number, json_extract(metadata_json, '$.air_date') AS air_date
+               FROM tv_episodes WHERE user_id=? AND tmdb_id=?""",
+            (user_id, tmdb_id),
+        ).fetchall()
+        loaded_air_dates = {
+            (int(row["season_number"]), int(row["episode_number"])): str(row["air_date"] or "")
+            for row in loaded_rows
+        }
+        missing_released = any(
+            (season, ep) not in ready
+            and (
+                (season, ep) not in loaded_air_dates
+                or not loaded_air_dates[(season, ep)]
+                or loaded_air_dates[(season, ep)] <= today
+            )
+            for season, ep in expected
+        )
+        prior_snap = (existing or {}).get("snapshot") or {}
+        sonarr_checked_at = prior_snap.get("sonarr_checked_at")
+        if missing_released:
+            last_sonarr = _provider_time(sonarr_checked_at)
+            if last_sonarr is None or last_sonarr <= datetime.now(UTC) - timedelta(hours=4):
+                import httpx
+
+                from omakase.plus import connections
+                from omakase.plus.radarr_sonarr import ArrError
+
+                if sonarr := connections.sonarr_client_for_user(db, user_id):
+                    try:
+                        await sonarr.request_series(int(tmdb_id), search=True)
+                        sonarr_checked_at = _stamp()
+                    except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+                        pass
         snapshot = {
             "status": _local_status_label(db, user_id, len(matched), len(expected), total_episodes),
             "seasons": snapshot_seasons,
             "expected": len(expected),
+            "ready": len(ready),
             "library": {
                 "provider": "Local storage",
                 "binding": "local",
@@ -564,6 +626,8 @@ async def refresh(db, user_id, tmdb_id, service, *, submit=False, cloud_library=
                 "partial_seasons": [],
             },
         }
+        if sonarr_checked_at:
+            snapshot["sonarr_checked_at"] = sonarr_checked_at
         _write_snapshot(db, user_id, tmdb_id, snapshot)
         return True
     try:
@@ -812,22 +876,118 @@ async def search_missing_episode(db, user_id, tmdb_id, service, snapshot):
 
 
 async def refresh_pending(db, *, heartbeat):
-    """Read a small batch and advance separately opted-in Real-Debrid transfers."""
-    if not enabled():
-        return
+    """Read a small batch and advance separately opted-in Real-Debrid or local TV transfers."""
     from omakase.plus.connections import movie_connections
     from omakase.plus.debrid_library import DebridLibrary
     from omakase.plus.tv_service import TVError, TVService
 
-    rows = db.execute(
-        """SELECT user_id,title_id FROM tv_provider_requests
-           WHERE attempted_at IS NULL
-              OR attempted_at<strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 minutes')
-           ORDER BY attempted_at,title_id LIMIT 4"""
+    if enabled():
+        rows = db.execute(
+            """SELECT user_id,title_id FROM tv_provider_requests
+               WHERE attempted_at IS NULL
+                  OR attempted_at<strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 minutes')
+               ORDER BY attempted_at,title_id LIMIT 4"""
+        ).fetchall()
+        library = DebridLibrary()
+        for user_id, tmdb_id in rows:
+            if getattr(playback.select(db, user_id), "local_route", False):
+                continue
+            heartbeat()
+            service = TVService(db, movie_connections(db, user_id))
+            db.execute(
+                "UPDATE tv_provider_requests SET attempted_at=? WHERE user_id=? AND title_id=?",
+                (_stamp(), user_id, tmdb_id),
+            )
+            db.commit()
+            try:
+                async with asyncio.timeout(26):
+                    if await refresh(db, user_id, tmdb_id, service, cloud_library=library):
+                        current = read(db, user_id, tmdb_id)
+                        if current is None:
+                            continue
+                        await search_missing_episode(
+                            db, user_id, tmdb_id, service, current["snapshot"]
+                        )
+            except (TVError, MovieError, TimeoutError):
+                continue
+
+    await _refresh_local_pending(db, heartbeat=heartbeat)
+
+
+async def _refresh_local_pending(db, *, heartbeat):
+    """Keep local-storage TV shows synced with newly aired episodes and Sonarr."""
+    from omakase.plus.connections import movie_connections
+    from omakase.plus.tv_service import TVError, TVService
+
+    candidate_users = [
+        int(row[0])
+        for row in db.execute(
+            "SELECT DISTINCT user_id FROM tv_provider_requests UNION SELECT DISTINCT user_id FROM tv_catalog"
+        ).fetchall()
+        if getattr(playback.select(db, int(row[0])), "local_route", False)
+    ]
+    if not candidate_users:
+        return
+    placeholders = ",".join("?" for _ in candidate_users)
+
+    # Enroll ongoing in-collection shows not yet tracked in tv_provider_requests.
+    for row in db.execute(
+        f"""SELECT c.user_id, c.tmdb_id, c.metadata_json
+            FROM tv_catalog c
+            WHERE c.user_id IN ({placeholders})
+              AND json_extract(c.metadata_json, '$.in_collection') = 1
+              AND COALESCE(json_extract(c.metadata_json, '$.status'), '') NOT IN ('Ended', 'Canceled')
+              AND NOT EXISTS (
+                  SELECT 1 FROM tv_provider_requests r
+                  WHERE r.user_id = c.user_id AND r.title_id = c.tmdb_id
+              )
+            ORDER BY c.tmdb_id LIMIT 4""",
+        candidate_users,
+    ).fetchall():
+        try:
+            meta = json.loads(row["metadata_json"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        seasons = exact_seasons(meta)
+        if seasons:
+            remember(
+                db,
+                int(row["user_id"]),
+                int(row["tmdb_id"]),
+                seasons,
+                origin="assistant",
+                submission="observed",
+            )
+
+    due_rows = db.execute(
+        f"""SELECT r.user_id, r.title_id, r.attempted_at,
+                   COALESCE(json_extract(c.metadata_json, '$.status'), '') AS show_status
+            FROM tv_provider_requests r
+            LEFT JOIN tv_catalog c ON c.user_id = r.user_id AND c.tmdb_id = r.title_id
+            WHERE r.user_id IN ({placeholders})
+              AND (
+                  r.attempted_at IS NULL
+                  OR (
+                      COALESCE(json_extract(r.snapshot_json, '$.ready'), 0)
+                      < COALESCE(json_extract(r.snapshot_json, '$.expected'), 0)
+                      AND r.attempted_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-15 minutes')
+                  )
+                  OR (
+                      COALESCE(json_extract(c.metadata_json, '$.status'), '') NOT IN ('Ended', 'Canceled')
+                      AND r.attempted_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 hours')
+                  )
+              )
+            ORDER BY r.attempted_at, r.title_id LIMIT 4""",
+        candidate_users,
     ).fetchall()
-    library = DebridLibrary()
-    for user_id, tmdb_id in rows:
+    now = datetime.now(UTC)
+    for row in due_rows:
+        user_id, tmdb_id = int(row["user_id"]), int(row["title_id"])
         heartbeat()
+        last_attempt = _provider_time(row["attempted_at"])
+        force_meta = last_attempt is None or last_attempt <= now - timedelta(hours=4)
         service = TVService(db, movie_connections(db, user_id))
         db.execute(
             "UPDATE tv_provider_requests SET attempted_at=? WHERE user_id=? AND title_id=?",
@@ -835,11 +995,13 @@ async def refresh_pending(db, *, heartbeat):
         )
         db.commit()
         try:
-            async with asyncio.timeout(26):
-                if await refresh(db, user_id, tmdb_id, service, cloud_library=library):
-                    current = read(db, user_id, tmdb_id)
-                    if current is None:
-                        continue
-                    await search_missing_episode(db, user_id, tmdb_id, service, current["snapshot"])
+            async with asyncio.timeout(20):
+                await refresh(
+                    db,
+                    user_id,
+                    tmdb_id,
+                    service,
+                    force_metadata=force_meta,
+                )
         except (TVError, MovieError, TimeoutError):
             continue

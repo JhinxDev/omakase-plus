@@ -6,7 +6,7 @@
 {% from "_season_picker.html" import season_picker %}
 {% from "_watch_status.html" import watch_status_field %}
 {% block title %}{{ card.title }} · TV Shows · Omakase{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block masthead %}{% endblock %}
 {% block content %}
 {% set reviews = reviews | default({}) %}
@@ -94,15 +94,17 @@
 {% set regular_seasons = card.seasons | rejectattr('season_number', 'equalto', 0) | list %}
 {% set default_season = regular_seasons[0] if regular_seasons else card.seasons[0] %}
 {% set chosen = selected_season | int if selected_season is defined and selected_season is not none else default_season.season_number %}
-{{ season_picker(card, chosen) }}
+{% for season in card.seasons %}{% if chosen == season.season_number %}
+<div class="tv-episodes-toolbar">
+  {{ season_picker(card, chosen) }}
+  {% if season.air_date %}<span class="tv-episodes-toolbar-meta">{% if season.released %}First aired{% else %}Expected{% endif %} <time datetime="{{ season.air_date }}">{{ season.air_date }}</time></span>{% endif %}
+</div>
 {% set pending_reviews = completed_seasons | reject('in', reviews) | sort %}
 {% if pending_reviews and chosen not in pending_reviews %}
 <nav class="season-review-links" aria-label="Finished seasons to rate">
   {% for number in pending_reviews %}<a href="/plus/tv/{{ card.tmdb_id }}?season={{ number }}#season-review">Rate Season {{ number }}</a>{% endfor %}
 </nav>
 {% endif %}
-{% for season in card.seasons %}{% if chosen == season.season_number %}
-<div class="tv-season-heading"><h3>{{ season.name or 'Season ' ~ season.season_number }}</h3>{% if season.air_date %}<span>{% if season.released %}First aired{% else %}Expected{% endif %} <time datetime="{{ season.air_date }}">{{ season.air_date }}</time></span>{% endif %}</div>
 {% if chosen in completed_seasons %}
 {% set review = reviews.get(chosen, {}) %}
 <details id="season-review" class="series-personal-controls season-review"{% if not review %} open{% endif %}>
@@ -125,7 +127,7 @@
   {% set episode_url = '/plus/watch/title/tv/' ~ card.tmdb_id ~ '/' ~ season.season_number ~ '/' ~ number ~ '?play=1' if watch_in_app and in_source else none %}
   {% set up_next = featured_episode and featured_episode.season == season.season_number and featured_episode.episode == number %}
   {% set state = 'Watched' if episode.watched else 'Up next' if up_next else 'Not watched' %}
-  {% set still = '/plus/series/artwork/tv/' ~ card.tmdb_id ~ '/' ~ season.season_number ~ '/' ~ number if episode.still_url is undefined or episode.still_url else '' %}
+  {% set still = '/plus/series/artwork/tv/' ~ card.tmdb_id ~ '/' ~ season.season_number ~ '/' ~ number if episode.still_url is undefined or episode.still_url or in_source else '' %}
   <li id="tv-episode-{{ number }}" class="series-episode{% if episode.watched %} is-watched{% elif episode.resume or up_next %} is-next{% endif %}">
     {{ episode_frame(number, state, episode.resume|default(none), episode_url, series_art, still, episode_name) }}
     <div class="series-episode-copy">
@@ -146,6 +148,7 @@
 {% else %}<div class="tv-season-empty"><p>Episode details have not been loaded for this season.</p><form method="post" action="/plus/tv/{{ card.tmdb_id }}/season/{{ season.season_number }}" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Loading episodes…">Load season episodes</button></form></div>{% endif %}
 {% endif %}{% endfor %}
 {% else %}<div class="tv-season-empty"><h3>No seasons listed yet</h3><p>Season metadata is not available for this show. You can still save your watch status and rating.</p></div>{% endif %}</section>
+<div class="more-like-this-slot" data-similar-url="/plus/similar/tv/{{ card.tmdb_id }}" aria-live="polite"></div>
 
 </div>
 {% endblock %}

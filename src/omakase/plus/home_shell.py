@@ -679,6 +679,8 @@ def anime_signals(
         available = bool(item.get("new_episode_available"))
         caught_up = bool(item.get("caught_up"))
         partial = bool(item.get("partial_playback") or item.get("native_resume_at"))
+        if str(item.get("watch_status") or "") == "completed" and not resurfaced and not partial:
+            continue
         if not (progress > 0 or resurfaced or partial or (caught_up and available)):
             continue
         identity = (int(item["anilist_id"]), int(item.get("season_number") or 0))
@@ -922,10 +924,41 @@ def _tv_watched_signals(db, *, user_id: int, moment: str) -> list[ContinueSignal
 
 def _tv_episode_states(db, *, user_id: int, tmdb_ids: list[int]) -> dict[int, tuple[dict, list]]:
     """Batch-load watched flags and playable lineups for many TV shows."""
+    from omakase.plus import local_library
+    from omakase.plus.providers import playback
+
     unique_ids = sorted(set(tmdb_ids))
     if not unique_ids:
         return {}
-    result: dict[int, tuple[dict[tuple[int, int], bool], list[tuple[int, int, str]]]] = {}
+    selection = playback.select(db, user_id)
+    local_route = bool(getattr(selection, "local_route", False))
+    cloud_route = bool(getattr(selection, "cloud_route", False))
+
+    local_by_show: dict[int, set[tuple[int, int]]] = {}
+    if local_route:
+        for show_id in unique_ids:
+            local_by_show[show_id] = local_library.local_tv_episode_ids(db, user_id, show_id)
+
+    cloud_by_show: dict[int, set[tuple[int, int]]] = {}
+    if cloud_route:
+        for offset in range(0, len(unique_ids), 200):
+            chunk = unique_ids[offset : offset + 200]
+            placeholders = ",".join("?" for _ in chunk)
+            for row in db.execute(
+                f"SELECT title_id, snapshot_json FROM tv_provider_requests "
+                f"WHERE user_id = ? AND title_id IN ({placeholders})",
+                (user_id, *chunk),
+            ).fetchall():
+                snap = _json_dict(row["snapshot_json"])
+                lib = snap.get("library")
+                if isinstance(lib, dict) and lib.get("provider") == "Real-Debrid":
+                    cloud_by_show[int(row["title_id"])] = {
+                        (int(ep[0]), int(ep[1]))
+                        for ep in lib.get("episodes") or ()
+                        if isinstance(ep, (list, tuple)) and len(ep) == 2
+                    }
+
+    db_rows_by_show: dict[int, dict[tuple[int, int], tuple[bool, bool, str]]] = {}
     for offset in range(0, len(unique_ids), 200):
         chunk = unique_ids[offset : offset + 200]
         placeholders = ",".join("?" for _ in chunk)
@@ -937,14 +970,33 @@ def _tv_episode_states(db, *, user_id: int, tmdb_ids: list[int]) -> dict[int, tu
         ).fetchall()
         for row in rows:
             show_id = int(row["tmdb_id"])
-            watched, lineup = result.setdefault(show_id, ({}, []))
             key = (int(row["season_number"]), int(row["episode_number"]))
-            watched[key] = bool(row["watched"])
             metadata = _json_dict(row["metadata_json"])
             air_date = str(metadata.get("air_date") or "")
-            lineup.append(
-                (key[0], key[1], air_date if bool(row["plex_present"]) and not watched[key] else "")
+            db_rows_by_show.setdefault(show_id, {})[key] = (
+                bool(row["watched"]),
+                bool(row["plex_present"]),
+                air_date,
             )
+
+    result: dict[int, tuple[dict[tuple[int, int], bool], list[tuple[int, int, str]]]] = {}
+    for show_id in unique_ids:
+        watched: dict[tuple[int, int], bool] = {}
+        lineup: list[tuple[int, int, str]] = []
+        ep_map = db_rows_by_show.get(show_id, {})
+        local_eps = local_by_show.get(show_id, set())
+        cloud_eps = cloud_by_show.get(show_id, set())
+        for key in sorted(set(ep_map) | local_eps | cloud_eps):
+            is_watched, plex_present, air_date = ep_map.get(key, (False, False, ""))
+            watched[key] = is_watched
+            in_source = key in local_eps or key in cloud_eps
+            present = plex_present or in_source
+            if present and not is_watched:
+                effective_air_date = air_date or ("0001-01-01" if in_source else "")
+            else:
+                effective_air_date = ""
+            lineup.append((key[0], key[1], effective_air_date))
+        result[show_id] = (watched, lineup)
     return result
 
 

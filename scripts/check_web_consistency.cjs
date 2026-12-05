@@ -206,25 +206,21 @@ async function disclosure(page, selector) {
         if (surface === 'search') evidence.disclosures.search = await disclosure(page, '.collection-search-disclosure > summary');
         if (scenario.width === 1440 && ['devices', 'household'].includes(surface)) {
           const nav = page.getByRole('navigation', {name: 'Settings navigation'});
-          const before = await nav.evaluate(element => ({windowY: scrollY, client: element.clientHeight, scroll: element.scrollHeight, overflow: getComputedStyle(element).overflowY, scrollbar: getComputedStyle(element).scrollbarWidth}));
-          assert.equal(before.overflow, 'auto');
-          assert(before.scroll > before.client);
-          assert.notEqual(before.scrollbar, 'none');
-          const advanced = nav.locator('section').last().locator('a');
-          assert.equal(await advanced.count(), 7);
-          for (const link of await advanced.all()) await link.focus();
-          const bottom = await nav.evaluate(element => {element.scrollTop = element.scrollHeight; const last = element.querySelector('section:last-child a:last-child'); return {clearance: element.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom, windowY: scrollY};});
-          assert(bottom.clearance >= 16);
-          if (!scenario.textScale) await nav.screenshot({path: path.join(output, `${surface}-advanced-bottom.png`)});
-          await nav.evaluate(element => {element.scrollTop = 0;});
-          const box = await nav.boundingBox();
-          await page.mouse.move(box.x + box.width / 2, box.y + 30);
-          const parentY = await page.evaluate(() => scrollY);
-          await page.mouse.wheel(0, 250);
-          await page.waitForTimeout(120);
-          assert((await nav.evaluate(element => element.scrollTop)) > 0);
-          assert.equal(await page.evaluate(() => scrollY), parentY);
-          evidence.rails[surface] = {before, bottom, independentWheel: true, advancedLinks: 7};
+          const navLinks = nav.locator('a');
+          assert.equal(await navLinks.count(), 6);
+          const navInfo = await nav.evaluate(element => ({
+            windowY: scrollY,
+            client: element.clientHeight,
+            scroll: element.scrollHeight,
+            overflow: getComputedStyle(element).overflowY,
+          }));
+          assert.equal(navInfo.overflow, 'auto');
+          const subtabs = page.getByRole('navigation', {name: 'Section views'});
+          assert(await subtabs.isVisible());
+          assert(await subtabs.locator('a[aria-current="page"]').count() === 1);
+          for (const link of await navLinks.all()) await link.focus();
+          if (!scenario.textScale) await nav.screenshot({path: path.join(output, `${surface}-consolidated-nav.png`)});
+          evidence.rails[surface] = {navInfo, consolidatedCategories: 6, subtabCount: await subtabs.locator('a').count()};
         }
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), surface + ' page overflow');
         if (['home', 'devices', 'household'].includes(surface)) {

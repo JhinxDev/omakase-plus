@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% macro device_icon(kind) %}
 <span class="device-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">{% if kind == 'iphone' %}<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M10 18h4"/>{% else %}<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>{% endif %}</svg></span>
 {% endmacro %}
@@ -22,6 +22,7 @@
 <div class="settings-workspace">
   {{ settings_nav('devices', households_enabled | default(false), true) }}
   <div class="settings-content devices-content">
+    {{ settings_subtabs('devices', households_enabled | default(false), true) }}
     {% set messages = {
       'linked': 'Apple TV connected. Your library will open on the TV.',
       'iphone_linked': 'iPhone connected. Your library will open in the app.',

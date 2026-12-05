@@ -46,9 +46,14 @@ def test_only_a_known_watch_timestamp_is_labelled_watched():
 
 def test_health_keeps_technical_receipts_in_disclosures():
     source = (ROOT / "templates" / "health.html").read_text(encoding="utf-8")
+    settings_nav_source = (ROOT / "templates" / "_settings_nav.html").read_text(encoding="utf-8")
     env = Environment(
         loader=DictLoader(
-            {"base.html": "{% block content %}{% endblock %}", "health.html": source}
+            {
+                "base.html": "{% block content %}{% endblock %}",
+                "_settings_nav.html": settings_nav_source,
+                "health.html": source,
+            }
         ),
         autoescape=select_autoescape(),
     )

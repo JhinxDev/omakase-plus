@@ -12,10 +12,11 @@
 <div class="home-feature" data-home-feature>
   {{ home_banner(shell.banner) }}
   {% if shell.banner_choices | length > 1 %}
-  <div class="home-feature-controls" data-home-feature-controls role="group" aria-label="Featured titles" hidden>
-    <button type="button" data-feature-step="-1" aria-label="Previous featured title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-    <button type="button" data-feature-pause aria-label="Pause featured titles" title="Pause featured titles"><svg class="feature-pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14m6-14v14"/></svg><svg class="feature-play-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 10 7-10 7z"/></svg></button>
-    <button type="button" data-feature-step="1" aria-label="Next featured title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+  {% set domain_labels = {'anime': 'Anime', 'movie': 'Movies', 'tv': 'TV Shows'} %}
+  <div class="home-feature-switcher" data-home-feature-controls role="group" aria-label="Spotlight category" hidden>
+    {% for choice in shell.banner_choices %}
+    <button type="button" data-feature-select="{{ choice.domain }}" aria-pressed="{{ 'true' if choice.domain == shell.banner.domain else 'false' }}">{{ domain_labels.get(choice.domain, choice.domain | title) }}</button>
+    {% endfor %}
   </div>
   {% for choice in shell.banner_choices %}
   <template data-home-feature-panel="{{ choice.domain }}">{{ home_banner(choice) }}</template>

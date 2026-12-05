@@ -4,7 +4,7 @@
 {% from "_title_detail.html" import detail_back, detail_hero %}
 {% from "_device_components.html" import apple_tv_link %}
 {% block title %}{{ title.title }} · Omakase{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block masthead %}{% endblock %}
 {% block eyebrow %}From your watchlist{% endblock %}
 {% block page_title %}<span class="title-page-name">{{ title.title }}</span>{% endblock %}
@@ -402,5 +402,6 @@
   {% if title.release_status == 'RELEASING' and title.active %}<p class="episode-help">New aired episodes are checked automatically.{% if title.next_check_at %} Next check: <time datetime="{{ title.next_check_at }}" data-local-datetime="{{ title.next_check_at }}">{{ title.next_check_at }} UTC</time>.{% endif %}</p>{% endif %}
   {% else %}<p class="episode-help">The episode list will appear when the title's episode count is known.</p>{% endif %}
 </section>
+<div class="more-like-this-slot" data-similar-url="/plus/similar/anime/{{ title.anilist_id }}" aria-live="polite"></div>
 
 {% endblock %}
