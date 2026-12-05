@@ -30,7 +30,7 @@
       <progress class="om-progress" max="{{ item.progress.expected if item.progress else 100 }}" value="{{ item.progress.ready if item.progress else 0 }}" aria-label="{{ item.title }} progress" data-request-progress-bar></progress>
       <span class="request-episode-progress-text" data-request-progress-text>{% if item.progress %}{% if item.progress.is_movie %}{{ item.progress.ready }} / 1 film · {{ item.progress.percent }}%{% else %}{{ item.progress.ready }} / {{ item.progress.expected }} episodes · {{ item.progress.percent }}%{% if item.progress.aired and item.progress.aired < item.progress.expected %} ({{ item.progress.aired }} aired){% endif %}{% endif %}{% endif %}</span>
     </div>
-    <div class="request-live-transfers" data-request-live-transfers data-live-title="{{ item.title }}" data-transfers-url="/plus/api/transfers/live" hidden></div>
+    <div class="request-live-transfers" data-request-live-transfers data-live-title="{{ item.title }}" data-live-aliases="{{ (item.search_titles | default([])) | join('|') }}" data-transfers-url="/plus/api/transfers/live" hidden></div>
     <p class="requests-subline" data-request-subline-wrap{% if not item.display_subline %} hidden{% endif %}>
       <span data-request-subline>{{ item.display_subline }}</span>
     </p>

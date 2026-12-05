@@ -1159,6 +1159,28 @@ def build_anime(
                     ep_status = "Pending"
                 episodes_rows.append({"episode": ep_num, "available": avail, "status": ep_status})
             model["anime_episodes"] = episodes_rows
+        raw_aliases = _row_field(monitor, "search_titles_json", "[]")
+        aliases: list[str] = []
+        seen_aliases: set[str] = set()
+        try:
+            import json
+
+            parsed_aliases = (
+                json.loads(raw_aliases)
+                if isinstance(raw_aliases, str)
+                else (raw_aliases if isinstance(raw_aliases, list) else [])
+            )
+        except (ValueError, TypeError):
+            parsed_aliases = []
+        for entry in parsed_aliases if isinstance(parsed_aliases, list) else ():
+            cleaned = str(entry or "").strip()
+            folded = cleaned.casefold()
+            if cleaned and folded not in seen_aliases:
+                seen_aliases.add(folded)
+                aliases.append(cleaned)
+            if len(aliases) >= 10:
+                break
+        model["search_titles"] = aliases
     return model
 
 
