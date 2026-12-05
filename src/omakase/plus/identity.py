@@ -42,6 +42,7 @@ _TECHNICAL_BRACKET_RE = re.compile(
     re.IGNORECASE,
 )
 _PUNCTUATION_RE = re.compile(r"[^\w]+", re.UNICODE)
+_INTRAWORD_APOSTROPHE_RE = re.compile(r"(?<=\w)'(?=\w)")
 
 
 def _season_phrase(value: str) -> str:
@@ -75,6 +76,7 @@ def _season_phrase(value: str) -> str:
 def _normalize_release_identity_cached(raw: str) -> str:
     text = unicodedata.normalize("NFKC", raw).casefold()
     text = text.replace("’", "'").replace("`", "'")
+    text = _INTRAWORD_APOSTROPHE_RE.sub("", text)
     text = _TECHNICAL_BRACKET_RE.sub(" ", text)
     text = _season_phrase(text)
     text = _PUNCTUATION_RE.sub(" ", text)
@@ -191,6 +193,6 @@ def identity_rejection_reason(
         if any(base in source for base in bases):
             return ""
 
-    if season > 1 and not markers:
+    if season > 1 and not markers and media_format != "MOVIE":
         return "AMBIGUOUS_TARGET_IDENTITY"
     return "TARGET_TITLE_MISMATCH"

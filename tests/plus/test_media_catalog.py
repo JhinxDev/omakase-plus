@@ -175,6 +175,58 @@ def test_target_identity_rejects_short_alias_spin_off():
     )
 
 
+def test_movie_candidate_from_torrent_assigns_single_film_coverage_and_accepts_seeders():
+    from omakase.plus.acquisition_policy import AcquisitionPolicy
+
+    movie_torrent = _torrent(
+        "Kurokos Basketball the Movie Last Game 2017 Hybrid 1080p "
+        "Blu-ray Remux AVC Dual-Audio TrueHD 5. 1-Arg0. mkv",
+        "A" * 40,
+        seeders=11,
+    )
+    candidate = catalog.candidate_from_torrent(
+        movie_torrent,
+        search_alias="Kuroko's Basketball: Last Game",
+        season=4,
+        expected=1,
+        anilist_id=21377,
+        catalog_kind="prowlarr",
+        media_format="MOVIE",
+    )
+    assert candidate is not None
+    assert candidate.coverage == frozenset({1})
+    assert (
+        catalog.candidate_rejection_reason(
+            candidate,
+            season=4,
+            target_title="Kuroko's Basketball: Last Game",
+            target_aliases=("Kuroko no Basket: Last Game",),
+            anilist_id=21377,
+            media_format="MOVIE",
+            policy=AcquisitionPolicy(minimum_seeders=10, preferred_seeders=20),
+            enforce_seeders=True,
+        )
+        == ""
+    )
+
+    batch_torrent = _torrent(
+        "Kuroko's Basketball [S01-S03 + Movie - Last Game] COMPLETE 1080p",
+        "B" * 40,
+        seeders=11,
+        batch=True,
+    )
+    batch_candidate = catalog.candidate_from_torrent(
+        batch_torrent,
+        search_alias="Kuroko's Basketball: Last Game",
+        season=4,
+        expected=1,
+        anilist_id=21377,
+        media_format="MOVIE",
+    )
+    assert batch_candidate is not None
+    assert batch_candidate.coverage == frozenset()
+
+
 def test_target_identity_accepts_ordinal_season_without_treating_episode_as_season():
     candidate = _candidate(
         "[Asakura] Tensei Shitara Slime Datta Ken 4th Season - 05 "

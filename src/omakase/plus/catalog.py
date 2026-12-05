@@ -14,7 +14,7 @@ from omakase.plus.coverage import (
     SLIME_S4_ANILIST_ID,
     parse_episode_coverage,
 )
-from omakase.plus.identity import identity_rejection_reason
+from omakase.plus.identity import identity_rejection_reason, release_season_markers
 from omakase.plus.language_policy import language_matches
 from omakase.plus.media_types import MediaCandidate
 from omakase.plus.nyaa import NyaaTorrent, search
@@ -136,6 +136,7 @@ def candidate_from_torrent(
     expected: int | None,
     anilist_id: int | None = None,
     catalog_kind: str = "nyaa",
+    media_format: str = "TV",
     policy: AcquisitionPolicy | None = None,
     advertised_audio_languages: tuple[str, ...] = (),
     advertised_subtitle_languages: tuple[str, ...] = (),
@@ -151,6 +152,15 @@ def candidate_from_torrent(
         expected=expected,
         anilist_id=anilist_id,
     )
+    coverage = parsed.episodes
+    if (
+        not coverage
+        and media_format.upper() == "MOVIE"
+        and expected == 1
+        and not torrent.is_batch
+        and not release_season_markers(torrent.title)
+    ):
+        coverage = frozenset({1})
     return MediaCandidate(
         torrent_hash=torrent_hash,
         source_title=torrent.title,
@@ -158,8 +168,8 @@ def candidate_from_torrent(
         seeders=max(0, torrent.seeders),
         size_bytes=max(0, torrent.size_bytes),
         quality=quality_from_title(torrent.title),
-        score=_release_score(torrent, parsed.episodes, policy),
-        coverage=parsed.episodes,
+        score=_release_score(torrent, coverage, policy),
+        coverage=coverage,
         search_alias=search_alias,
         is_trusted=torrent.is_trusted,
         is_batch=torrent.is_batch,
@@ -401,6 +411,7 @@ async def search_alias_windows(
                     expected=expected,
                     anilist_id=anilist_id,
                     catalog_kind=catalog_kind,
+                    media_format=media_format,
                     policy=policy,
                 )
                 if candidate is None:
