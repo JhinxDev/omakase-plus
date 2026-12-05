@@ -28,6 +28,10 @@
   }
   function internalHref(value, item, actionKind) {
     if (typeof value !== 'string') return null;
+    if (item.kind === 'request_issue' || actionKind === 'review_issue') {
+      return item.kind === 'request_issue' && actionKind === 'review_issue'
+        && /^\/plus\/requests(?:#requests-attention)?$/.test(value) ? value : null;
+    }
     if (item.kind === 'household_request' || actionKind === 'review_request') {
       return item.kind === 'household_request' && actionKind === 'review_request'
         && /^\/plus\/settings\/household#request-[0-9a-f]{32}$/.test(value) ? value : null;
@@ -59,7 +63,7 @@
   }
   function normalize(data) {
     if (!data || !Array.isArray(data.items) || !Number.isInteger(data.unread_count) || data.unread_count < 0 || data.unread_count > 100) throw new Error('Invalid notification response');
-    const items = data.items.slice(0, 20).filter(item => item && typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 300 && ['completed_unrated', 'removal_reminder', 'household_request'].includes(item.kind) && ['anime', 'movie', 'tv'].includes(item.media_type) && typeof item.title === 'string');
+    const items = data.items.slice(0, 20).filter(item => item && typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 300 && ['completed_unrated', 'removal_reminder', 'household_request', 'request_issue'].includes(item.kind) && ['anime', 'movie', 'tv'].includes(item.media_type) && typeof item.title === 'string');
     return { items, unread_count: data.unread_count, count_capped: data.count_capped === true };
   }
   async function request(url, options = {}) {
@@ -158,15 +162,15 @@
       image.src = artwork;
     }
     const copy = element('div', 'notification-item-copy');
-    const labels = { completed_unrated: 'Finished watching', removal_reminder: 'Media review', household_request: 'Household request' };
+    const labels = { completed_unrated: 'Finished watching', removal_reminder: 'Media review', household_request: 'Household request', request_issue: 'Request issue' };
     copy.append(element('div', 'notification-kind', labels[item.kind]), element('h3', '', item.title.slice(0, 250)));
     copy.append(element('p', 'notification-message', typeof item.message === 'string' ? item.message.slice(0, 500) : 'Review your saved title.'));
     const rating = typeof item.rating === 'number' && Number.isFinite(item.rating) && item.rating >= 0 && item.rating <= 10 ? `Your rating ${item.rating}/10` : 'Not rated yet';
-    if (item.kind !== 'household_request') copy.append(element('p', 'notification-rating', rating));
+    if (item.kind !== 'household_request' && item.kind !== 'request_issue') copy.append(element('p', 'notification-rating', rating));
     const actions = element('div', 'notification-item-actions');
     const candidates = Array.isArray(item.actions) ? item.actions.slice(0, 2) : [{ kind: item.kind === 'removal_reminder' ? 'review_media' : 'rate', href: item.href }];
     const destinations = new Set();
-    const actionLabels = { rate: 'Rate title', review_media: 'Review media', review_request: 'Review request' };
+    const actionLabels = { rate: 'Rate title', review_media: 'Review media', review_request: 'Review request', review_issue: 'Open in Requests' };
     for (const action of candidates) {
       if (!action || !Object.hasOwn(actionLabels, action.kind)) continue;
       const href = internalHref(action.href, item, action.kind);
@@ -197,7 +201,7 @@
       state(failure === 'session' ? 'Sign in to view notifications' : failure ? 'Could not load notifications' : 'Loading notifications...', failure === 'session' ? 'Refresh this page and sign in to your own account.' : failure ? 'Check your connection or try again.' : 'Your saved reminders will appear here.', failure);
       return;
     }
-    if (!feed.items.length) { state('You are all caught up', 'No saved rating or media reminders right now.'); return; }
+    if (!feed.items.length) { state('You are all caught up', 'No pending reminders or request issues right now.'); return; }
     const list = element('ul', 'notification-list');
     list.setAttribute('aria-label', 'Saved notifications');
     list.append(...feed.items.map(itemNode));

@@ -213,6 +213,31 @@ async def _movie_library(
         return set() if direct_playback else {}
 
 
+def _anime_ready_episodes(db, scope, monitor, publication) -> set[int]:
+    import json
+
+    selection = playback_providers.select(db, scope.viewer_id)
+    ready: set[int] = set()
+    if selection.cloud_route and account_token(db, scope.viewer_id):
+        ready |= set(anime_episodes(db, scope, monitor["id"]))
+    if selection.local_route:
+        ready |= set(local_library.local_anime_episodes(db, scope.viewer_id, monitor["id"]).keys())
+    if selection.publication_route:
+        ready |= set(_candidates(db, scope, monitor, publication))
+    for asset in db.execute(
+        "SELECT usable_coverage_json FROM media_assets WHERE monitor_id=? AND status='downloaded'",
+        (monitor["id"],),
+    ).fetchall():
+        try:
+            cov = json.loads(asset[0] or "[]")
+            if isinstance(cov, list):
+                ready.update(int(ep) for ep in cov if isinstance(ep, int) and ep >= 0)
+        except (ValueError, TypeError):
+            pass
+    min_ep = 0 if monitor["format"] == "MOVIE" else 1
+    return {ep for ep in ready if ep >= min_ep}
+
+
 def _anime_playable(db, scope, monitor, publication):
     selection = playback_providers.select(db, scope.viewer_id)
     first = 0 if monitor["format"] == "MOVIE" else 1
@@ -242,13 +267,23 @@ def _anime_model(db, scope, row, monitor, *, publication=None):
         if monitor is not None
         else None
     )
+    ready_eps = (
+        _anime_ready_episodes(db, scope, monitor, publication) if monitor is not None else set()
+    )
+    playable = (
+        bool((0 if monitor["format"] == "MOVIE" else 1) in ready_eps)
+        or _anime_playable(db, scope, monitor, publication)
+        if monitor is not None
+        else False
+    )
     model = status_model.build_anime(
         anilist_id=row["title_id"],
         title=row["title"],
         created_at=row["created_at"],
         monitor=monitor,
         last_run=last_run,
-        playable=bool(monitor is not None and _anime_playable(db, scope, monitor, publication)),
+        playable=playable,
+        ready_episodes=ready_eps,
         withdrawn=bool(monitor is not None and _monitor_withdrawn(db, monitor["id"])),
         provider_connected=bool(
             read_secret(db, scope.viewer_id, "realdebrid_api_key")

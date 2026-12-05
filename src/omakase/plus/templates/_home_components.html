@@ -112,6 +112,14 @@
       <div class="om-card-menu-panel">
         {% if card.play_url %}<a href="{{ card.play_url }}">{{ card.play_label }}</a>{% endif %}
         <a href="{{ card.detail_url }}">More info</a>
+        {% if card.domain in ['anime', 'movie', 'tv'] and card.key %}
+        <form class="om-card-menu-form" method="post" action="/plus/home/continue/hide" data-continue-hide-form>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="domain" value="{{ card.domain }}">
+          <input type="hidden" name="card_id" value="{{ card.key }}">
+          <button class="om-card-menu-action" type="submit">Remove from Continue Watching</button>
+        </form>
+        {% endif %}
         {% if remove_url %}<a href="{{ remove_url }}" class="om-card-menu-danger">Delete copy…</a>{% endif %}
         {% if anime and anime.playback_navigation_state %}<span class="om-card-menu-note">{{ anime.playback_navigation_state }}</span>{% endif %}
       </div>

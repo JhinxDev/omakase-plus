@@ -1183,6 +1183,37 @@ async def save_home_spotlight(
     return {"status": "ok", "spotlight_domain": saved}
 
 
+@router.post("/home/continue/hide")
+async def hide_home_continue_item(
+    request: Request,
+    domain: str = Form(""),
+    card_id: str = Form(""),
+    csrf_token: str = Form(""),
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    """Hide one card from Home Continue Watching without deleting library files or history."""
+    from omakase.plus.home_shell import HomeLayoutError, hide_continue_card
+
+    if not domain and request.headers.get("content-type", "").startswith("application/json"):
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(400, "Invalid JSON payload") from exc
+        if isinstance(body, dict):
+            domain = str(body.get("domain") or "")
+            card_id = str(body.get("card_id") or "")
+            csrf_token = csrf_token or str(body.get("csrf_token") or "")
+    _require_csrf(request, csrf_token or request.headers.get("X-CSRF-Token", ""))
+    try:
+        hide_continue_card(db, user.id, domain=domain, card_id=card_id)
+    except HomeLayoutError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True}
+    return RedirectResponse("/plus/home", status_code=303)
+
+
 @router.get("/media/{anilist_id}/poster")
 async def anime_poster(
     anilist_id: int,

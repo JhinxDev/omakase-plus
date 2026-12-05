@@ -686,10 +686,13 @@ html[data-dim-artwork] :is(
   background: var(--om-surface-2);
   box-shadow: 0 16px 32px rgba(0, 0, 0, .45);
 }
-.om-card-menu-panel a { padding: var(--om-space-2) var(--om-space-3); border-radius: 6px; color: var(--om-ink); font-size: var(--om-text-sm); text-decoration: none; }
+.om-card-menu-panel a,
+.om-card-menu-action { display: block; inline-size: 100%; padding: var(--om-space-2) var(--om-space-3); border: 0; border-radius: 6px; background: transparent; color: var(--om-ink); font: inherit; font-size: var(--om-text-sm); text-align: start; text-decoration: none; cursor: pointer; }
+.om-card-menu-form { margin: 0; }
 .om-card-menu-panel[popover] { position: fixed; inset: auto; margin: 0; max-inline-size: calc(100vw - 1rem); max-block-size: calc(100vh - 1rem); overflow: auto; }
 .om-card-menu-panel[popover]:not(:popover-open) { display: none; }
-.om-card-menu-panel a:hover { background: var(--om-surface-3); color: var(--om-accent); }
+.om-card-menu-panel a:hover,
+.om-card-menu-action:hover { background: var(--om-surface-3); color: var(--om-accent); }
 .om-card-menu-note { padding: var(--om-space-2) var(--om-space-3); color: var(--om-quiet); font-size: var(--om-text-xs); }
 
 /* ------------------------------------------------------------ edit home --- */

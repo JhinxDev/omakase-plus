@@ -126,8 +126,10 @@ def normalize_layout(raw: Any) -> list[dict[str, Any]]:
     return ordered[:MAX_ROWS]
 
 
-_LAYOUT_ROW_FIELDS = ("rows", "spotlight_domain")
+_LAYOUT_ROW_FIELDS = ("rows", "spotlight_domain", "hidden_continue")
 _SPOTLIGHT_DOMAINS = frozenset({"anime", "movie", "tv"})
+_CARD_KEY_RE = re.compile(r"^[A-Za-z0-9:._-]{1,120}$")
+_MAX_HIDDEN_CONTINUE = 48
 
 
 def _normalize_spotlight_domain(raw: Any) -> str | None:
@@ -137,30 +139,51 @@ def _normalize_spotlight_domain(raw: Any) -> str | None:
     return cleaned if cleaned in _SPOTLIGHT_DOMAINS else None
 
 
-def _unpack_layout(raw: Any) -> tuple[Any, str | None]:
+def _normalize_hidden_continue(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: list[tuple[str, str]] = []
+    for raw_key, raw_stamp in raw.items():
+        if not isinstance(raw_key, str) or ":" not in raw_key:
+            continue
+        domain, _, card_key = raw_key.partition(":")
+        if domain not in _SPOTLIGHT_DOMAINS or not _CARD_KEY_RE.fullmatch(card_key):
+            continue
+        stamp = _stamp(raw_stamp)
+        if stamp:
+            cleaned.append((f"{domain}:{card_key}", stamp))
+    cleaned.sort(key=lambda item: item[1], reverse=True)
+    return dict(cleaned[:_MAX_HIDDEN_CONTINUE])
+
+
+def _unpack_layout(raw: Any) -> tuple[Any, str | None, dict[str, str]]:
     if isinstance(raw, str):
         if len(raw) > _RESUME_FIELD_LIMIT:
-            return [], None
+            return [], None, {}
         try:
             raw = json.loads(raw)
         except (ValueError, TypeError):
-            return [], None
+            return [], None, {}
     if isinstance(raw, dict):
-        return raw.get("rows"), _normalize_spotlight_domain(raw.get("spotlight_domain"))
+        return (
+            raw.get("rows"),
+            _normalize_spotlight_domain(raw.get("spotlight_domain")),
+            _normalize_hidden_continue(raw.get("hidden_continue")),
+        )
     if isinstance(raw, list):
-        return raw, None
-    return [], None
+        return raw, None, {}
+    return [], None, {}
 
 
 def _layout_entries(raw: Any) -> list[dict[str, Any]]:
-    rows_raw, _ = _unpack_layout(raw)
+    rows_raw, _, _ = _unpack_layout(raw)
     if not isinstance(rows_raw, list):
         return []
     return [entry for entry in rows_raw if isinstance(entry, dict)]
 
 
 def load_spotlight_domain(raw: Any) -> str | None:
-    _, domain = _unpack_layout(raw)
+    _, domain, _ = _unpack_layout(raw)
     return domain
 
 
@@ -174,6 +197,7 @@ def load_layout(db, user_id: int) -> dict[str, Any]:
         return {
             "rows": default_layout(),
             "spotlight_domain": None,
+            "hidden_continue": {},
             "revision": 0,
             "updated_at": "",
             "stored": False,
@@ -181,19 +205,27 @@ def load_layout(db, user_id: int) -> dict[str, Any]:
     return {
         "rows": normalize_layout(row["rows_json"]),
         "spotlight_domain": load_spotlight_domain(row["rows_json"]),
+        "hidden_continue": _unpack_layout(row["rows_json"])[2],
         "revision": int(row["revision"]),
         "updated_at": str(row["updated_at"] or ""),
         "stored": True,
     }
 
 
-def _serialize_layout(normalized: list[dict[str, Any]], spotlight_domain: str | None) -> str:
-    if spotlight_domain is None:
+def _serialize_layout(
+    normalized: list[dict[str, Any]],
+    spotlight_domain: str | None,
+    hidden_continue: dict[str, str] | None = None,
+) -> str:
+    trimmed_hidden = _normalize_hidden_continue(hidden_continue or {})
+    if spotlight_domain is None and not trimmed_hidden:
         return json.dumps(normalized, separators=(",", ":"))
-    return json.dumps(
-        {"rows": normalized, "spotlight_domain": spotlight_domain},
-        separators=(",", ":"),
-    )
+    payload: dict[str, Any] = {"rows": normalized}
+    if spotlight_domain is not None:
+        payload["spotlight_domain"] = spotlight_domain
+    if trimmed_hidden:
+        payload["hidden_continue"] = trimmed_hidden
+    return json.dumps(payload, separators=(",", ":"))
 
 
 def save_layout(
@@ -203,6 +235,8 @@ def save_layout(
     *,
     spotlight_domain: str | None = None,
     preserve_spotlight: bool = True,
+    hidden_continue: dict[str, str] | None = None,
+    preserve_hidden: bool = True,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Persist one profile's shelf order. Only this profile's row is touched."""
@@ -211,9 +245,26 @@ def save_layout(
         raise HomeLayoutError("Choose at least one Home shelf")
     if all(entry["hidden"] for entry in normalized):
         raise HomeLayoutError("Keep at least one Home shelf visible")
+    existing_layout = (
+        load_layout(db, user_id)
+        if (
+            (spotlight_domain is None and preserve_spotlight)
+            or (hidden_continue is None and preserve_hidden)
+        )
+        else None
+    )
     chosen_domain = _normalize_spotlight_domain(spotlight_domain)
-    if spotlight_domain is None and preserve_spotlight:
-        chosen_domain = load_layout(db, user_id).get("spotlight_domain")
+    if spotlight_domain is None and preserve_spotlight and existing_layout is not None:
+        chosen_domain = existing_layout.get("spotlight_domain")
+    chosen_hidden = (
+        _normalize_hidden_continue(hidden_continue)
+        if hidden_continue is not None
+        else (
+            existing_layout.get("hidden_continue", {})
+            if preserve_hidden and existing_layout
+            else {}
+        )
+    )
     stamp = _iso(now or datetime.now(UTC))
     db.execute(
         """INSERT INTO viewer_home_layout(user_id, rows_json, revision, updated_at)
@@ -222,7 +273,7 @@ def save_layout(
              rows_json=excluded.rows_json,
              revision=viewer_home_layout.revision+1,
              updated_at=excluded.updated_at""",
-        (user_id, _serialize_layout(normalized, chosen_domain), stamp),
+        (user_id, _serialize_layout(normalized, chosen_domain, chosen_hidden), stamp),
     )
     db.commit()
     return load_layout(db, user_id)
@@ -246,9 +297,52 @@ def save_spotlight_domain(
         current["rows"],
         spotlight_domain=target,
         preserve_spotlight=False,
+        hidden_continue=current.get("hidden_continue"),
+        preserve_hidden=False,
         now=now,
     )
     return target
+
+
+def hide_continue_card(
+    db, user_id: int, *, domain: str, card_id: str, now: datetime | None = None
+) -> dict[str, Any]:
+    """Hide one Continue Watching card without deleting its files or history."""
+    cleaned_domain = str(domain or "").strip().lower()
+    cleaned_key = str(card_id or "").strip()
+    if cleaned_domain not in _SPOTLIGHT_DOMAINS or not _CARD_KEY_RE.fullmatch(cleaned_key):
+        raise HomeLayoutError("Choose a valid Continue Watching item")
+    current = load_layout(db, user_id)
+    hidden = dict(current.get("hidden_continue") or {})
+    stamp = _iso(now or datetime.now(UTC))
+    hidden[f"{cleaned_domain}:{cleaned_key}"] = stamp
+    return save_layout(
+        db,
+        user_id,
+        current["rows"],
+        spotlight_domain=current.get("spotlight_domain"),
+        preserve_spotlight=False,
+        hidden_continue=hidden,
+        preserve_hidden=False,
+        now=now,
+    )
+
+
+def _filter_hidden_signals(
+    signals: list[ContinueSignal], hidden_continue: dict[str, str]
+) -> list[ContinueSignal]:
+    if not hidden_continue:
+        return signals
+    kept: list[ContinueSignal] = []
+    for signal in signals:
+        hidden_at = hidden_continue.get(f"{signal.domain}:{signal.key}")
+        if hidden_at is None:
+            kept.append(signal)
+            continue
+        watch_stamp = _stamp(signal.last_watch_at) or ""
+        if watch_stamp and watch_stamp > hidden_at:
+            kept.append(signal)
+    return kept
 
 
 def apply_layout_action(
@@ -1127,25 +1221,37 @@ def projection(
     """Build the complete Home read model for one profile."""
     layout_record = load_layout(db, user_id)
     layout = layout_record["rows"]
+    hidden_continue = layout_record.get("hidden_continue") or {}
     if anime_titles is None:
         from omakase.plus.product_views import library_titles
 
         anime_titles = library_titles(db, user_id=user_id, library_scope=library_scope)
-    anime = fold_continue_watching(anime_signals(db, user_id=user_id, titles=anime_titles))
+    anime = fold_continue_watching(
+        _filter_hidden_signals(
+            anime_signals(db, user_id=user_id, titles=anime_titles), hidden_continue
+        )
+    )
     scope_id = library_scope.library_id if library_scope is not None else None
     if scope_id is None:
         personal = db.execute(
             "SELECT library_id FROM personal_libraries WHERE user_id=?", (user_id,)
         ).fetchone()
         scope_id = str(personal[0]) if personal else None
-    movies = fold_continue_watching(movie_signals(db, user_id=user_id, library_id=scope_id))
+    movies = fold_continue_watching(
+        _filter_hidden_signals(
+            movie_signals(db, user_id=user_id, library_id=scope_id), hidden_continue
+        )
+    )
     tv = fold_continue_watching(
-        tv_signals(
-            db,
-            user_id=user_id,
-            now=now,
-            library_id=scope_id,
-            personal=library_scope is None or library_scope.kind == "personal",
+        _filter_hidden_signals(
+            tv_signals(
+                db,
+                user_id=user_id,
+                now=now,
+                library_id=scope_id,
+                personal=library_scope is None or library_scope.kind == "personal",
+            ),
+            hidden_continue,
         )
     )
     by_row = {

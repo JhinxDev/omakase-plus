@@ -160,6 +160,56 @@ SELECT 'removal_reminder:anime:'||n.monitor_id||':'||n.created_at,
         " WHERE h.user_id=:user_id AND h.status='completed'"
         " AND h.status_source IN ('manual','plex') AND " + _TV_MEDIA_ELIGIBILITY
     ),
+    "anime_request_issue": """
+SELECT 'request_issue:anime:'||m.id||':'||COALESCE(m.last_checked_at,m.updated_at),
+       'request_issue','anime',m.title,NULL,COALESCE(m.last_checked_at,m.updated_at),
+       '/plus/requests#requests-attention',m.anilist_id
+ FROM for_you_requests r
+ JOIN media_monitors m ON m.user_id=r.user_id AND m.anilist_id=r.title_id
+ WHERE r.user_id=:user_id AND r.kind='anime'
+   AND m.active=1 AND m.consecutive_failures>=2
+   AND NOT EXISTS (
+     SELECT 1 FROM media_assets a
+     WHERE a.monitor_id=m.id AND a.status IN ('downloaded','queued','downloading')
+   )
+   AND NOT EXISTS (
+     SELECT 1 FROM media_title_removals rm
+     WHERE rm.user_id=:user_id AND rm.monitor_id=m.id
+   )
+""",
+    "movie_request_issue": """
+SELECT 'request_issue:movie:'||mr.imdb_id||':'||mr.updated_at,
+       'request_issue','movie',c.title,NULL,mr.updated_at,
+       '/plus/requests#requests-attention',c.poster_url
+ FROM movie_requests mr
+ JOIN movie_catalog c ON c.user_id=mr.user_id AND c.imdb_id=mr.imdb_id
+ WHERE mr.user_id=:user_id AND mr.state='unavailable' AND mr.code!='copy_removed'
+   AND NOT EXISTS (
+     SELECT 1 FROM movie_verifications mv
+     WHERE mv.user_id=:user_id AND mv.imdb_id=mr.imdb_id AND mv.state='verified'
+   )
+   AND NOT EXISTS (
+     SELECT 1 FROM movie_cleanup_jobs j
+     WHERE j.user_id=:user_id AND j.imdb_id=mr.imdb_id AND j.stage IN ('awaiting_plex','complete')
+   )
+""",
+    "tv_request_issue": """
+SELECT 'request_issue:tv:'||r.title_id||':'||COALESCE(tpr.changed_at,tpr.checked_at,r.created_at),
+       'request_issue','tv',r.title,NULL,COALESCE(tpr.changed_at,tpr.checked_at,r.created_at),
+       '/plus/requests#requests-attention',json_extract(c.metadata_json,'$.poster_url')
+ FROM for_you_requests r
+ JOIN tv_provider_requests tpr ON tpr.user_id=r.user_id AND tpr.title_id=r.title_id
+ LEFT JOIN tv_catalog c ON c.user_id=r.user_id AND c.tmdb_id=r.title_id
+ WHERE r.user_id=:user_id AND r.kind='tv' AND tpr.submission='unconfirmed'
+   AND NOT EXISTS (
+     SELECT 1 FROM tv_season_pack_transfers tsp
+     WHERE tsp.user_id=:user_id AND tsp.title_id=r.title_id AND tsp.state IN ('downloaded','existing_copy')
+   )
+   AND NOT EXISTS (
+     SELECT 1 FROM tv_fallback_transfers ttf
+     WHERE ttf.user_id=:user_id AND ttf.title_id=r.title_id AND ttf.state IN ('downloaded','existing_copy')
+   )
+""",
 }
 
 
@@ -263,6 +313,18 @@ def _artwork_url(row: sqlite3.Row) -> str | None:
         reference,
     ):
         return None
+    if row["kind"] == "request_issue":
+        parts = str(row["id"] or "").split(":")
+        item_ref = parts[2] if len(parts) >= 3 else ""
+        if row["media_type"] == "movie" and re.fullmatch(r"tt[0-9]{7,10}", item_ref):
+            return f"/plus/movies/{item_ref}/artwork"
+        if (
+            row["media_type"] == "tv"
+            and re.fullmatch(r"[1-9][0-9]{0,9}", item_ref)
+            and int(item_ref) <= 2_147_483_647
+        ):
+            return f"/plus/tv/{item_ref}/artwork"
+        return None
     if row["media_type"] == "movie":
         identity = re.fullmatch(
             r"/plus/movies/(tt[0-9]{7,10})(?:#movie-rating|/remove)", row["href"]
@@ -278,6 +340,21 @@ def _artwork_url(row: sqlite3.Row) -> str | None:
 def _item(row: sqlite3.Row) -> dict:
     review = row["kind"] == "removal_reminder"
     title = "".join(c for c in str(row["title"]) if ord(c) >= 32).strip()[:300]
+    if row["kind"] == "request_issue":
+        return {
+            "id": row["id"],
+            "kind": "request_issue",
+            "media_type": row["media_type"],
+            "title": title or "Untitled",
+            "message": "Could not grab a playable copy yet. Open Requests to retry or remove it.",
+            "actions": [{"kind": "review_issue", "label": "Open in Requests", "href": row["href"]}],
+            "href": row["href"],
+            "action_label": "Open in Requests",
+            "rating": None,
+            "created_at": row["created_at"],
+            "read": row["read_at"] is not None,
+            "artwork_url": _artwork_url(row),
+        }
     if row["kind"] == "household_request":
         return {
             "id": row["id"],
@@ -404,6 +481,9 @@ def set_notification_state(
         ("removal_reminder", "movie"): "movie_media",
         ("removal_reminder", "tv"): "tv_media",
         ("household_request", "title"): "household_request",
+        ("request_issue", "anime"): "anime_request_issue",
+        ("request_issue", "movie"): "movie_request_issue",
+        ("request_issue", "tv"): "tv_request_issue",
     }.get(tuple(parts[:2]))
     if source is None or (source == "household_request" and not households_enabled()):
         return False

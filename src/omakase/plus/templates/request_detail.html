@@ -27,9 +27,10 @@
       <p data-request-detail>{{ item.display_detail }}</p>
     </div>
     <div class="request-episode-progress" data-request-progress{% if not item.progress %} hidden{% endif %}>
-      <progress class="om-progress" max="{{ item.progress.expected if item.progress else 100 }}" value="{{ item.progress.ready if item.progress else 0 }}" aria-label="{{ item.title }} episode progress" data-request-progress-bar></progress>
-      <span class="request-episode-progress-text" data-request-progress-text>{% if item.progress %}{{ item.progress.ready }} / {{ item.progress.expected }} episodes · {{ item.progress.percent }}%{% endif %}</span>
+      <progress class="om-progress" max="{{ item.progress.expected if item.progress else 100 }}" value="{{ item.progress.ready if item.progress else 0 }}" aria-label="{{ item.title }} progress" data-request-progress-bar></progress>
+      <span class="request-episode-progress-text" data-request-progress-text>{% if item.progress %}{% if item.progress.is_movie %}{{ item.progress.ready }} / 1 film · {{ item.progress.percent }}%{% else %}{{ item.progress.ready }} / {{ item.progress.expected }} episodes · {{ item.progress.percent }}%{% if item.progress.aired and item.progress.aired < item.progress.expected %} ({{ item.progress.aired }} aired){% endif %}{% endif %}{% endif %}</span>
     </div>
+    <div class="request-live-transfers" data-request-live-transfers data-live-title="{{ item.title }}" data-transfers-url="/plus/api/transfers/live" hidden></div>
     <p class="requests-subline" data-request-subline-wrap{% if not item.display_subline %} hidden{% endif %}>
       <span data-request-subline>{{ item.display_subline }}</span>
     </p>
@@ -40,6 +41,12 @@
     <dl class="requests-facts requests-facts-grid">
       <div><dt>Last checked</dt><dd data-request-checked>{% if item.last_checked_at %}<time datetime="{{ item.last_checked_at }}" data-local-datetime="{{ item.last_checked_at }}">{{ item.last_checked_at }}</time>{% else %}Not yet{% endif %}</dd></div>
       <div><dt>Last confirmed update</dt><dd data-request-confirmed>{% if item.last_confirmed_at %}<time datetime="{{ item.last_confirmed_at }}" data-local-datetime="{{ item.last_confirmed_at }}">{{ item.last_confirmed_at }}</time>{% else %}Not yet{% endif %}</dd></div>
+      {% if item.anime_progress_meta and item.anime_progress_meta.release_status %}
+      <div><dt>Release status</dt><dd>{{ item.anime_progress_meta.release_status }}</dd></div>
+      {% endif %}
+      {% if item.anime_progress_meta and item.anime_progress_meta.next_airing_at %}
+      <div><dt>Next episode airs</dt><dd><time datetime="{{ item.anime_progress_meta.next_airing_at }}" data-local-datetime="{{ item.anime_progress_meta.next_airing_at }}">{{ item.anime_progress_meta.next_airing_at }}</time></dd></div>
+      {% endif %}
     </dl>
     {% if item.tv_provider %}
     <dl class="requests-facts requests-facts-grid">
@@ -81,6 +88,29 @@
       <span class="requests-facts" data-request-no-action hidden></span>
     </div>
   </section>
+
+  {% if item.anime_episodes %}
+  <section class="requests-panel request-tv-seasons" aria-labelledby="request-anime-episodes-heading">
+    <h2 id="request-anime-episodes-heading">Episode progress</h2>
+    {% set ready_total = item.progress.ready if item.progress else 0 %}
+    {% set expected_total = item.progress.expected if item.progress else (item.anime_episodes | length) %}
+    {% set pct_total = item.progress.percent if item.progress else 0 %}
+    <details class="requests-evidence"{% if ready_total < expected_total %} open{% endif %}>
+      <summary>
+        <span>Season {{ item.season or 1 }}</span>
+        <span class="request-season-summary-meta">{{ ready_total }} / {{ expected_total }} ready ({{ pct_total }}%)</span>
+      </summary>
+      <div class="request-episode-progress request-episode-progress--compact">
+        <progress class="om-progress" max="100" value="{{ pct_total }}" aria-hidden="true"></progress>
+      </div>
+      <ol class="request-episode-list">
+        {% for episode in item.anime_episodes %}
+        <li><span>Episode {{ episode.episode }}</span><span{% if episode.available %} data-status-tone="ready"{% endif %}>{{ episode.status }}</span></li>
+        {% endfor %}
+      </ol>
+    </details>
+  </section>
+  {% endif %}
 
   {% if item.tv_provider and item.tv_provider.snapshot and item.tv_provider.snapshot.seasons %}
   <section class="requests-panel request-tv-seasons" aria-labelledby="request-tv-seasons-heading">

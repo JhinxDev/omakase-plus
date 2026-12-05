@@ -959,6 +959,16 @@ def build_movie(
 # ---------------------------------------------------------------------------
 
 
+def _row_field(row, key, default=None):
+    if row is None:
+        return default
+    try:
+        value = row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if value is None else value
+
+
 def build_anime(
     *,
     anilist_id,
@@ -967,6 +977,7 @@ def build_anime(
     monitor,
     last_run=None,
     playable=False,
+    ready_episodes=None,
     withdrawn=False,
     provider_connected=True,
 ):
@@ -1050,7 +1061,7 @@ def build_anime(
     next_action = None
     if not resolved:
         next_action = _next_action("check", "Check status")
-    return build(
+    model = build(
         kind="anime",
         title_id=anilist_id,
         title=title,
@@ -1078,6 +1089,76 @@ def build_anime(
         else f"/plus/requests/anime/{anilist_id}",
         detail_href=f"/plus/requests/anime/{anilist_id}",
     )
+    if monitor is not None:
+        from datetime import UTC, datetime
+
+        fmt = str(_row_field(monitor, "format", "") or "").upper()
+        rel_status = str(_row_field(monitor, "release_status", "") or "").upper()
+        aired_count = int(_row_field(monitor, "aired_episodes", 0) or 0)
+        expected_count = int(_row_field(monitor, "expected_episodes", 0) or 0)
+        next_airing_raw = _row_field(monitor, "next_airing_at")
+        next_airing_iso = None
+        if isinstance(next_airing_raw, (int, float)) and next_airing_raw > 0:
+            next_airing_iso = (
+                datetime.fromtimestamp(float(next_airing_raw), tz=UTC)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z")
+            )
+        if fmt == "MOVIE":
+            ready_set = {
+                int(ep) for ep in (ready_episodes or ()) if isinstance(ep, int) and ep >= 0
+            }
+            if playable:
+                ready_set.add(0)
+            total_target = 1
+            ready_count = 1 if ready_set else 0
+        else:
+            ready_set = {int(ep) for ep in (ready_episodes or ()) if isinstance(ep, int) and ep > 0}
+            if playable and not ready_set:
+                ready_set.add(1)
+            total_target = max(expected_count, aired_count, max(ready_set, default=0))
+            ready_count = len(ready_set)
+        if total_target > 0:
+            percent = min(100, round(ready_count * 100 / total_target))
+            model["progress"] = {
+                "ready": ready_count,
+                "expected": total_target,
+                "aired": aired_count,
+                "percent": percent,
+                "is_movie": fmt == "MOVIE",
+            }
+        status_labels = {
+            "RELEASING": "Releasing weekly",
+            "FINISHED": "Finished airing",
+            "NOT_YET_RELEASED": "Upcoming",
+            "CANCELLED": "Cancelled",
+            "HIATUS": "On hiatus",
+        }
+        model["anime_progress_meta"] = {
+            "release_status": status_labels.get(
+                rel_status, rel_status.title() if rel_status else ""
+            ),
+            "aired_episodes": aired_count,
+            "expected_episodes": expected_count,
+            "next_airing_at": next_airing_iso,
+        }
+        if fmt != "MOVIE" and total_target > 0:
+            episodes_rows = []
+            for ep_num in range(1, min(total_target, 200) + 1):
+                avail = ep_num in ready_set
+                if avail:
+                    ep_status = "Ready to watch"
+                elif aired_count > 0 and ep_num <= aired_count:
+                    ep_status = "Aired · searching"
+                elif rel_status in {"RELEASING", "NOT_YET_RELEASED"} and (
+                    aired_count > 0 or rel_status == "NOT_YET_RELEASED"
+                ):
+                    ep_status = "Not aired yet"
+                else:
+                    ep_status = "Pending"
+                episodes_rows.append({"episode": ep_num, "available": avail, "status": ep_status})
+            model["anime_episodes"] = episodes_rows
+    return model
 
 
 def accepted_count(last_run):

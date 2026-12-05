@@ -75,6 +75,22 @@
       subline.textContent = subtext;
       sublineWrap.hidden = !subtext;
     }
+    const progressWrap = node('[data-request-progress]');
+    const progressBar = node('[data-request-progress-bar]');
+    const progressText = node('[data-request-progress-text]');
+    if (progressWrap && progressBar && progressText && status.progress) {
+      const maxVal = Number(status.progress.expected || 100);
+      const curVal = Number(status.progress.ready || 0);
+      progressBar.max = maxVal > 0 ? maxVal : 100;
+      progressBar.value = curVal;
+      const pct = Number(status.progress.percent || 0);
+      const aired = Number(status.progress.aired || 0);
+      progressText.textContent = status.progress.is_movie
+        ? `${curVal} / 1 film · ${pct}%`
+        : `${curVal} / ${status.progress.expected} episodes · ${pct}%` +
+          (aired > 0 && aired < Number(status.progress.expected || 0) ? ` (${aired} aired)` : '');
+      progressWrap.hidden = false;
+    }
     renderTime(node('[data-request-checked]'), status.last_checked_at, 'Not yet');
     renderTime(node('[data-request-confirmed]'), status.last_confirmed_at, 'Not yet');
     const searchPanel = node('[data-request-search]');
@@ -207,4 +223,73 @@
   document.addEventListener('toggle', event => {
     if (event.target.matches('.request-progress[open]')) refresh();
   }, true);
+
+  const liveTransfersBox = document.querySelector('[data-request-live-transfers]');
+  if (liveTransfersBox) {
+    const transfersUrl = liveTransfersBox.dataset.transfersUrl || '/plus/api/transfers/live';
+    const rawTitle = liveTransfersBox.dataset.liveTitle || '';
+    const normTitle = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const looseTitle = value => normTitle(value).replace(/(.)\1+/g, '$1');
+    const titleKey = normTitle(rawTitle);
+    const looseKey = looseTitle(rawTitle);
+
+    const matchesRequestTitle = itemName => {
+      if (!titleKey) return false;
+      const candidate = normTitle(itemName);
+      if (candidate.startsWith(titleKey + ' ') || candidate === titleKey || candidate.includes(titleKey)) return true;
+      const candidateLoose = looseTitle(itemName);
+      return Boolean(looseKey && (candidateLoose.startsWith(looseKey + ' ') || candidateLoose.includes(looseKey)));
+    };
+
+    const el = (tag, cls, textValue) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (textValue !== undefined) n.textContent = textValue;
+      return n;
+    };
+
+    const renderTransfers = payload => {
+      const allItems = Array.isArray(payload?.items) ? payload.items : [];
+      const matching = allItems.filter(row => matchesRequestTitle(row.title) || matchesRequestTitle(row.name));
+      if (!matching.length) {
+        liveTransfersBox.hidden = true;
+        liveTransfersBox.replaceChildren();
+        return;
+      }
+      const fragment = document.createDocumentFragment();
+      const head = el('div', 'request-live-transfers-head');
+      head.append(el('strong', '', 'Active download' + (matching.length > 1 ? 's' : '') + ` (${matching.length})`));
+      fragment.append(head);
+      for (const tx of matching.slice(0, 6)) {
+        const card = el('div', 'request-live-transfer-row');
+        const top = el('div', 'request-live-transfer-top');
+        top.append(
+          el('span', 'request-live-transfer-name', String(tx.name || tx.title || 'Downloading')),
+          el('span', 'request-live-transfer-state', String(tx.state_label || 'Downloading') + (Number.isFinite(Number(tx.percent)) ? ` · ${Math.round(Number(tx.percent))}%` : ''))
+        );
+        const bar = document.createElement('progress');
+        bar.className = 'om-progress';
+        bar.max = 100;
+        bar.value = Math.max(0, Math.min(100, Number(tx.percent || 0)));
+        const metaParts = [tx.size_label, tx.dlspeed_label ? `${tx.dlspeed_label}/s`.replace('/s/s', '/s') : '', tx.eta_label ? `ETA ${tx.eta_label}` : '', tx.meta].filter(Boolean);
+        card.append(top, bar);
+        if (metaParts.length) card.append(el('div', 'request-live-transfer-meta', metaParts.join(' · ')));
+        fragment.append(card);
+      }
+      liveTransfersBox.replaceChildren(fragment);
+      liveTransfersBox.hidden = false;
+    };
+
+    const pollTransfers = async () => {
+      if (document.hidden) return;
+      try {
+        const res = await fetch(transfersUrl, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(6000) });
+        if (res.ok && liveTransfersBox.isConnected) renderTransfers(await res.json());
+      } catch {
+        // Keep last live transfer readout until next poll.
+      }
+    };
+    void pollTransfers();
+    setInterval(pollTransfers, 5_000);
+  }
 })();

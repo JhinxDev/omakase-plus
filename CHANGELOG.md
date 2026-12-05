@@ -22,6 +22,9 @@ identifier; it does not replace the public release version.
 ### Added
 
 - Added persistent default Home Spotlight category selection (`Auto`, `Anime`, `TV Shows`, `Movies`) saved per viewer in `viewer_home_layout` via `POST /plus/home/spotlight`, Home pill clicks, and the Edit Home dialog.
+- Added `Remove from Continue Watching` to Home card 3-dot menus (`POST /plus/home/continue/hide`) without deleting library files or watch history.
+- Removed the Home `Waiting on a few things` and `Recent changes` strips in favor of high-signal `Request issue` alerts in the top-right Notification Center for persistently failing requests.
+- Enhanced Request Detail pages (`request_detail.html`, `request-timeline.js`, `request_status.py`) with live active-download progress bars, speeds, ETAs, airing metadata, and per-episode status checklists for anime requests.
 
 ## 0.10.8 - 2026-12-05
 
