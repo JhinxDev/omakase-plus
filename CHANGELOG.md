@@ -8,6 +8,16 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.14 - 2026-12-05
+
+### Fixed
+
+- Formatted Radarr/Sonarr queue states with clean spacing and accurate status classification in `transfer_activity.py` (`Import blocked` when `.exe`/warnings block import instead of `Importpending`, `Import pending` when awaiting normal import, spaced `Client unavailable`), and marked long-stuck `metaDL` magnets with 0 connected seeders as stalled.
+
+### Changed
+
+- Added `scripts/select_tests.py` and tiered change detection (`changes` + `CI Gate`) in `.github/workflows/ci.yml` so scoped PRs run only affected gates and targeted pytest suites while `main` pushes and core-infra PRs run the full matrix and coverage check.
+
 ## 0.10.13 - 2026-12-05
 
 ### Fixed

@@ -461,3 +461,154 @@ def test_local_mode_replaces_stale_cloud_copy_and_deletes_incomplete_requests(
     }
     cloud_model = request_status.decorate_display(dict(sample), local_mode=False)
     assert cloud_model["display_subline"] == "Cloud transfer active"
+
+
+def test_transfer_activity_formats_arr_states_with_spacing_and_flags_blocked_imports(
+    client: TestClient,
+):
+    import time
+
+    uid = _signup_local(client)
+    now = int(time.time())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/v2/auth/login":
+            return httpx.Response(200, text="Ok.")
+        if path == "/api/v2/transfer/info":
+            return httpx.Response(200, json={"dl_info_speed": 0, "up_info_speed": 0})
+        if path == "/api/v2/torrents/info":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "name": "33a9b43db2c30c2fb396df6b43f4505f0bc9af3b",
+                        "category": "omakase",
+                        "state": "metaDL",
+                        "progress": 0.0,
+                        "total_size": 0,
+                        "completed": 0,
+                        "dlspeed": 0,
+                        "upspeed": 0,
+                        "eta": 8640000,
+                        "num_seeds": 0,
+                        "num_complete": 2,
+                        "num_leechs": 12,
+                        "num_incomplete": 207,
+                        "added_on": now - 720,
+                    },
+                    {
+                        "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                        "name": "MobLand.S02E10.1080p",
+                        "category": "sonarr",
+                        "state": "queuedUP",
+                        "progress": 1.0,
+                        "total_size": 1_100_000_000,
+                        "completed": 1_100_000_000,
+                        "dlspeed": 0,
+                        "upspeed": 0,
+                        "eta": 0,
+                    },
+                ],
+            )
+        if path == "/api/v3/queue":
+            return httpx.Response(
+                200,
+                json={
+                    "records": [
+                        {
+                            "id": 301,
+                            "downloadId": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+                            "series": {"title": "MobLand"},
+                            "episode": {"seasonNumber": 2, "episodeNumber": 10},
+                            "size": 1_100_000_000,
+                            "sizeleft": 0,
+                            "timeleft": "00:00:00",
+                            "status": "completed",
+                            "trackedDownloadStatus": "warning",
+                            "trackedDownloadState": "importPending",
+                            "statusMessages": [
+                                {
+                                    "messages": [
+                                        "Caution: Found executable file with extension: '.exe'"
+                                    ]
+                                }
+                            ],
+                            "quality": {"quality": {"name": "WEBDL-1080p"}},
+                        },
+                        {
+                            "id": 302,
+                            "downloadId": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+                            "series": {"title": "Banshee"},
+                            "episode": {"seasonNumber": 1, "episodeNumber": 2},
+                            "size": 1_000_000_000,
+                            "sizeleft": 0,
+                            "timeleft": "00:00:00",
+                            "status": "completed",
+                            "trackedDownloadStatus": "ok",
+                            "trackedDownloadState": "importPending",
+                            "statusMessages": [],
+                            "quality": {"quality": {"name": "WEBDL-1080p"}},
+                        },
+                        {
+                            "id": 303,
+                            "downloadId": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+                            "series": {"title": "Mr Inbetween"},
+                            "episode": {"seasonNumber": 1, "episodeNumber": 1},
+                            "size": 1_000_000_000,
+                            "sizeleft": 500_000_000,
+                            "timeleft": "00:05:00",
+                            "status": "warning",
+                            "trackedDownloadStatus": "warning",
+                            "trackedDownloadState": "downloadClientUnavailable",
+                            "statusMessages": [],
+                            "quality": {"quality": {"name": "WEBDL-1080p"}},
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    fixture_qb = "test-" + "qb-creds"
+    fixture_key = "test-" + "sonarr-key"
+    with sqlite3.connect(client.db_path) as db:
+        db.row_factory = sqlite3.Row
+        connections.save_connection(
+            db, uid, "qbittorrent", url="http://192.0.2.10:8080", api_key=fixture_qb
+        )
+        connections.save_connection(
+            db, uid, "sonarr", url="http://192.0.2.10:8989", api_key=fixture_key
+        )
+        data = asyncio.run(
+            transfer_activity.collect_live_transfers(
+                db, uid, transport=httpx.MockTransport(handler)
+            )
+        )
+
+    by_hash = {item["hash"]: item for item in data["items"]}
+    blocked = by_hash["BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"]
+    assert blocked["state"] == "Import blocked"
+    assert blocked["state_tone"] == "danger"
+    assert blocked["state_code"] == "stalled"
+    assert ".exe" in blocked["problem_reason"]
+
+    pending = by_hash["CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"]
+    assert pending["state"] == "Import pending"
+    assert pending["state_tone"] == "progress"
+    assert pending["state_code"] == "downloading"
+
+    client_issue = by_hash["DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"]
+    assert client_issue["state"] == "Client unavailable"
+    assert client_issue["state_tone"] == "attention"
+    assert client_issue["state_code"] == "stalled"
+
+    stuck_meta = by_hash["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
+    assert stuck_meta["state_code"] == "stalled"
+    assert stuck_meta["state_tone"] == "attention"
+    assert "Stuck fetching metadata" in stuck_meta["problem_reason"]
+
+    # Blocked import + stuck metaDL + client unavailable -> 3 stalled, 1 downloading, 0 Importpending
+    assert data["summary"]["stalled_count"] == 3
+    assert data["summary"]["downloading_count"] == 1
+    assert "Importpending" not in str(data)
