@@ -44,9 +44,9 @@ struct HomeCard: Decodable, Identifiable {
         case lastWatchAt = "last_watch_at"
     }
 
-    var entry: LiveLibraryEntry {
+    private var validatedWatchPath: String? {
         let components = playURL.flatMap { URLComponents(string: $0) }
-        let path = components.flatMap { target -> String? in
+        return components.flatMap { target -> String? in
             guard target.scheme == nil, target.host == nil, target.fragment == nil,
                   target.path.range(
                     of: #"^/plus/watch/(?:[1-9][0-9]{0,17}/[0-9]{1,4}|title/movie/tt[0-9]{7,10}|title/tv/[1-9][0-9]{0,9}/[0-9]{1,3}/[1-9][0-9]{0,3})$"#,
@@ -54,6 +54,10 @@ struct HomeCard: Decodable, Identifiable {
                   ) != nil else { return nil }
             return target.path
         }
+    }
+
+    var entry: LiveLibraryEntry {
+        let path = validatedWatchPath
         let artworkID = artwork.landscape.flatMap { value in
             value.hasPrefix("artwork/") ? value.split(separator: "/").dropFirst().first.map(String.init) : nil
         }
@@ -70,7 +74,7 @@ struct HomeCard: Decodable, Identifiable {
         if let episodeArtwork, !episodeArtwork.isEmpty { return episodeArtwork }
         guard domain == .anime, let season = episode?.season, (1...99).contains(season),
               let number = episode?.episode, (1...5000).contains(number),
-              entry.watchPath == "/plus/watch/\(titleID)/\(number)" else { return nil }
+              validatedWatchPath == "/plus/watch/\(titleID)/\(number)" else { return nil }
         return "episode-artwork/anime/\(titleID)/\(season)/\(number)"
     }
 }

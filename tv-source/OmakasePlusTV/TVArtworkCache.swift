@@ -7,7 +7,7 @@ import UIKit
 final class TVArtworkCache {
     static let shared = TVArtworkCache()
 
-    private static let diskLimitBytes = 80 * 1024 * 1024
+    nonisolated private static let diskLimitBytes = 80 * 1024 * 1024
 
     private let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()

@@ -28,7 +28,7 @@ extension Color {
 final class PhoneArtworkCache {
     static let shared = PhoneArtworkCache()
 
-    private static let diskLimitBytes = 150 * 1024 * 1024
+    nonisolated private static let diskLimitBytes = 150 * 1024 * 1024
 
     private let cache: NSCache<NSString, UIImage> = {
         let store = NSCache<NSString, UIImage>()
