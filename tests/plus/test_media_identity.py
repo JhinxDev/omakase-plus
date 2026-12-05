@@ -409,3 +409,35 @@ def test_normalization_unifies_common_season_spellings():
 
     assert values == {"show season 4 episode 3"}
     assert release_season_markers("Show S04E03 (Other 3rd Season)") == frozenset({3, 4})
+
+
+def test_accepts_elided_apostrophe_for_movie_with_higher_season():
+    title = (
+        "Kurokos Basketball the Movie Last Game 2017 Hybrid 1080p "
+        "Blu-ray Remux AVC Dual-Audio TrueHD 5. 1-Arg0. mkv"
+    )
+    assert (
+        identity_rejection_reason(
+            title,
+            target_title="Kuroko's Basketball: Last Game",
+            target_aliases=("Kuroko no Basket: Last Game",),
+            season=4,
+            anilist_id=21377,
+            media_format="MOVIE",
+        )
+        == ""
+    )
+
+
+def test_unrelated_release_for_movie_returns_mismatch_instead_of_ambiguous():
+    assert (
+        identity_rejection_reason(
+            "Another Unrelated Film 2020 [1080p]",
+            target_title="Kuroko's Basketball: Last Game",
+            target_aliases=("Kuroko no Basket: Last Game",),
+            season=4,
+            anilist_id=21377,
+            media_format="MOVIE",
+        )
+        == "TARGET_TITLE_MISMATCH"
+    )

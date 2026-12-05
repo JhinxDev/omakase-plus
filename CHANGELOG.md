@@ -8,6 +8,13 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.11 - 2026-12-05
+
+### Fixed
+
+- Preserved intraword apostrophes across release-title normalization (`identity.py`) so targets with possessive punctuation such as `Kuroko's Basketball: Last Game` match releases spelling `Kurokos`, and exempted `MOVIE` monitors with `season > 1` from `AMBIGUOUS_TARGET_IDENTITY`.
+- Passed `media_format` into `candidate_from_torrent` during catalog search (`catalog.py`) so single feature-film releases without episode numbers receive `frozenset({1})` coverage when non-batch and free of season markers.
+
 ## 0.10.10 - 2026-12-05
 
 ### Fixed
