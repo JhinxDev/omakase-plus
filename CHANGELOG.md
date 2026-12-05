@@ -8,6 +8,12 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.9 - 2026-12-05
+
+### Fixed
+
+- Guarded `tv_provider_requests.refresh()` and `_refresh_local_pending()` against `tv_provider_requests` foreign-key failures on ongoing `tv_catalog` shows that have no parent `for_you_requests` row, keeping scheduled local TV episode checks and Sonarr search triggers healthy without creating phantom request rows.
+
 ## 0.10.8 - 2026-12-05
 
 ### Fixed

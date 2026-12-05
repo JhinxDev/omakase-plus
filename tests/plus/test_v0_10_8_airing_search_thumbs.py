@@ -774,3 +774,85 @@ def test_local_episode_frame_thumbnails_for_anime_tv_and_native(db, monkeypatch,
     assert native_id == episode_image_identity(db, scope, "anime", m_id, 1, 1)
     native_bytes, media_type = asyncio.run(history_artwork.episode_artwork(db, native_id))
     assert media_type == "image/webp" and len(native_bytes) > 0
+
+
+def test_local_pending_refreshes_unrequested_tv_catalog_without_fk_failure(db, monkeypatch):
+    from omakase.plus import connections
+
+    db.execute(
+        "INSERT INTO tv_catalog(user_id, tmdb_id, metadata_json, updated_at) VALUES (1, 999, ?, '2026-12-01T00:00:00Z')",
+        (
+            json.dumps(
+                {
+                    "tmdb_id": 999,
+                    "title": "Ongoing Series",
+                    "in_collection": True,
+                    "status": "Returning Series",
+                    "seasons": [{"season_number": 1, "episode_count": 2, "released": True}],
+                }
+            ),
+        ),
+    )
+    db.execute(
+        "INSERT INTO tv_episodes(user_id, tmdb_id, season_number, episode_number, metadata_json, watched, watch_source, plex_present, updated_at) VALUES (1, 999, 1, 2, ?, 0, 'none', 0, '2026-12-01T00:00:00Z')",
+        (json.dumps({"season_number": 1, "episode_number": 2, "air_date": "2026-12-01"}),),
+    )
+    db.commit()
+
+    monkeypatch.setattr(
+        tv_provider_requests.playback,
+        "select",
+        lambda _db, _uid: SimpleNamespace(local_route=True, cloud_route=False),
+    )
+    monkeypatch.setattr(
+        connections,
+        "movie_connections",
+        lambda _db, _uid: MovieConnections(
+            enabled=False,
+            seerr_enabled=True,
+            seerr_url="http://seerr.test",
+            seerr_api_key="k",
+        ),
+    )
+    sonarr_calls: list[tuple[int, bool]] = []
+
+    class FakeSonarr:
+        async def request_series(self, tmdb_id: int, *, search: bool = False):
+            sonarr_calls.append((tmdb_id, search))
+
+    monkeypatch.setattr(connections, "sonarr_client_for_user", lambda _db, _uid: FakeSonarr())
+    monkeypatch.setattr(
+        tv_provider_requests.local_library,
+        "local_tv_episode_ids",
+        lambda _db, _uid, _tid: {(1, 1)},
+    )
+    meta_refreshes: list[int] = []
+    season_refreshes: list[tuple[int, int]] = []
+
+    async def fake_meta_tv(_self, tid: int):
+        meta_refreshes.append(tid)
+        return {
+            "tmdb_id": tid,
+            "title": "Ongoing Series",
+            "in_collection": True,
+            "status": "Returning Series",
+            "seasons": [{"season_number": 1, "episode_count": 2, "released": True}],
+        }
+
+    async def fake_season(_self, _uid: int, tid: int, season_num: int):
+        season_refreshes.append((tid, season_num))
+
+    monkeypatch.setattr(TVService, "_metadata_tv", fake_meta_tv)
+    monkeypatch.setattr(TVService, "season", fake_season)
+
+    asyncio.run(tv_provider_requests._refresh_local_pending(db, heartbeat=lambda: None))
+
+    assert meta_refreshes == [999]
+    assert season_refreshes == [(999, 1)]
+    assert sonarr_calls == [(999, True)]
+    assert db.execute("SELECT COUNT(*) FROM for_you_requests").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM tv_provider_requests").fetchone()[0] == 0
+    updated_at = db.execute(
+        "SELECT updated_at FROM tv_catalog WHERE user_id=1 AND tmdb_id=999"
+    ).fetchone()[0]
+    assert updated_at > "2026-12-01T00:00:00Z"
