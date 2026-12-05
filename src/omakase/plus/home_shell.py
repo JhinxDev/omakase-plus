@@ -126,17 +126,42 @@ def normalize_layout(raw: Any) -> list[dict[str, Any]]:
     return ordered[:MAX_ROWS]
 
 
-def _layout_entries(raw: Any) -> list[dict[str, Any]]:
+_LAYOUT_ROW_FIELDS = ("rows", "spotlight_domain")
+_SPOTLIGHT_DOMAINS = frozenset({"anime", "movie", "tv"})
+
+
+def _normalize_spotlight_domain(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().lower()
+    return cleaned if cleaned in _SPOTLIGHT_DOMAINS else None
+
+
+def _unpack_layout(raw: Any) -> tuple[Any, str | None]:
     if isinstance(raw, str):
         if len(raw) > _RESUME_FIELD_LIMIT:
-            return []
+            return [], None
         try:
             raw = json.loads(raw)
         except (ValueError, TypeError):
-            return []
-    if not isinstance(raw, list):
+            return [], None
+    if isinstance(raw, dict):
+        return raw.get("rows"), _normalize_spotlight_domain(raw.get("spotlight_domain"))
+    if isinstance(raw, list):
+        return raw, None
+    return [], None
+
+
+def _layout_entries(raw: Any) -> list[dict[str, Any]]:
+    rows_raw, _ = _unpack_layout(raw)
+    if not isinstance(rows_raw, list):
         return []
-    return [entry for entry in raw if isinstance(entry, dict)]
+    return [entry for entry in rows_raw if isinstance(entry, dict)]
+
+
+def load_spotlight_domain(raw: Any) -> str | None:
+    _, domain = _unpack_layout(raw)
+    return domain
 
 
 def load_layout(db, user_id: int) -> dict[str, Any]:
@@ -146,22 +171,49 @@ def load_layout(db, user_id: int) -> dict[str, Any]:
         (user_id,),
     ).fetchone()
     if row is None:
-        return {"rows": default_layout(), "revision": 0, "updated_at": "", "stored": False}
+        return {
+            "rows": default_layout(),
+            "spotlight_domain": None,
+            "revision": 0,
+            "updated_at": "",
+            "stored": False,
+        }
     return {
         "rows": normalize_layout(row["rows_json"]),
+        "spotlight_domain": load_spotlight_domain(row["rows_json"]),
         "revision": int(row["revision"]),
         "updated_at": str(row["updated_at"] or ""),
         "stored": True,
     }
 
 
-def save_layout(db, user_id: int, rows: Any, *, now: datetime | None = None) -> dict[str, Any]:
+def _serialize_layout(normalized: list[dict[str, Any]], spotlight_domain: str | None) -> str:
+    if spotlight_domain is None:
+        return json.dumps(normalized, separators=(",", ":"))
+    return json.dumps(
+        {"rows": normalized, "spotlight_domain": spotlight_domain},
+        separators=(",", ":"),
+    )
+
+
+def save_layout(
+    db,
+    user_id: int,
+    rows: Any,
+    *,
+    spotlight_domain: str | None = None,
+    preserve_spotlight: bool = True,
+    now: datetime | None = None,
+) -> dict[str, Any]:
     """Persist one profile's shelf order. Only this profile's row is touched."""
     normalized = normalize_layout(rows)
     if not normalized:
         raise HomeLayoutError("Choose at least one Home shelf")
     if all(entry["hidden"] for entry in normalized):
         raise HomeLayoutError("Keep at least one Home shelf visible")
+    chosen_domain = _normalize_spotlight_domain(spotlight_domain)
+    if spotlight_domain is None and preserve_spotlight:
+        chosen_domain = load_layout(db, user_id).get("spotlight_domain")
     stamp = _iso(now or datetime.now(UTC))
     db.execute(
         """INSERT INTO viewer_home_layout(user_id, rows_json, revision, updated_at)
@@ -170,10 +222,33 @@ def save_layout(db, user_id: int, rows: Any, *, now: datetime | None = None) -> 
              rows_json=excluded.rows_json,
              revision=viewer_home_layout.revision+1,
              updated_at=excluded.updated_at""",
-        (user_id, json.dumps(normalized, separators=(",", ":")), stamp),
+        (user_id, _serialize_layout(normalized, chosen_domain), stamp),
     )
     db.commit()
     return load_layout(db, user_id)
+
+
+def save_spotlight_domain(
+    db, user_id: int, domain: str | None, *, now: datetime | None = None
+) -> str | None:
+    """Persist one profile's default Home Spotlight domain without altering shelf order."""
+    cleaned = str(domain or "").strip().lower()
+    if cleaned in {"", "auto"}:
+        target: str | None = None
+    elif cleaned in _SPOTLIGHT_DOMAINS:
+        target = cleaned
+    else:
+        raise HomeLayoutError("Unsupported Home spotlight domain")
+    current = load_layout(db, user_id)
+    save_layout(
+        db,
+        user_id,
+        current["rows"],
+        spotlight_domain=target,
+        preserve_spotlight=False,
+        now=now,
+    )
+    return target
 
 
 def apply_layout_action(
@@ -269,6 +344,7 @@ class ContinueSignal:
     play_url: str | None = None
     detail_url: str = ""
     landscape: str | None = None
+    banner: str | None = None
     poster: str | None = None
     subtitle: str = ""
     meta: dict[str, Any] = field(default_factory=dict, compare=False)
@@ -386,7 +462,7 @@ def _card_from_fold(folded: _Fold) -> dict[str, Any] | None:
         "play_label": label,
         "play_action": action,
         "detail_url": lead.detail_url,
-        "artwork": {"landscape": lead.landscape, "poster": lead.poster},
+        "artwork": {"landscape": lead.landscape, "banner": lead.banner, "poster": lead.poster},
         "last_watch_at": last_watch,
         "hidden": False,
         # Anime keeps the readiness fields the shared card needs for its
@@ -546,8 +622,10 @@ def _banner_rank(card: dict[str, Any]) -> tuple[str, str]:
     return card["last_watch_at"], card.get("sort_key", "")
 
 
-def select_banner_choices(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One newest playable title for each available media type."""
+def select_banner_choices(
+    rows: list[dict[str, Any]], *, preferred_domain: str | None = None
+) -> list[dict[str, Any]]:
+    """One newest playable title for each available media type, honoring user domain preference."""
     newest: dict[str, dict[str, Any]] = {}
     for row in rows:
         for card in row.get("cards") or []:
@@ -559,9 +637,15 @@ def select_banner_choices(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             current = newest.get(domain)
             if current is None or _banner_rank(card) > _banner_rank(current):
                 newest[domain] = card
-    return [
+    choices = [
         _banner_from_card(card) for card in sorted(newest.values(), key=_banner_rank, reverse=True)
     ]
+    preferred = _normalize_spotlight_domain(preferred_domain)
+    if preferred:
+        idx = next((i for i, item in enumerate(choices) if item.get("domain") == preferred), None)
+        if idx is not None and idx > 0:
+            choices.insert(0, choices.pop(idx))
+    return choices
 
 
 def select_banner(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -714,7 +798,12 @@ def anime_signals(
                 resume_minutes_left=resume.get("minutes_left"),
                 play_url=play_url,
                 detail_url=str(item.get("detail_url") or f"/plus/library/{title_id}#overview"),
-                landscape=f"/plus/media/{int(item['anilist_id'])}/banner?display=hero-v3",
+                landscape=(
+                    f"/plus/series/artwork/anime/{title_id}/{int(play_episode)}"
+                    if play_episode and title_id.isdigit()
+                    else f"/plus/media/{int(item['anilist_id'])}/banner?display=hero-v3"
+                ),
+                banner=f"/plus/media/{int(item['anilist_id'])}/banner?display=hero-v3",
                 poster=f"/plus/media/{int(item['anilist_id'])}/poster",
                 meta={"lifecycle": item.get("lifecycle"), "resurface": resurfaced, "item": item},
             )
@@ -837,7 +926,8 @@ def tv_signals(
                 if not completed or next_episode
                 else None,
                 detail_url=f"/plus/tv/{tmdb_id}?season={play_season}",
-                landscape=f"/plus/tv/{tmdb_id}/artwork?variant=backdrop"
+                landscape=f"/plus/series/artwork/tv/{tmdb_id}/{play_season}/{play_episode}",
+                banner=f"/plus/tv/{tmdb_id}/artwork?variant=backdrop"
                 if metadata.get("backdrop_url")
                 else None,
                 poster=f"/plus/tv/{tmdb_id}/artwork?variant=poster"
@@ -909,7 +999,8 @@ def _tv_watched_signals(db, *, user_id: int, moment: str) -> list[ContinueSignal
                 completed=True,
                 play_url=f"/plus/watch/title/tv/{tmdb_id}/{next_season}/{next_number}?play=1",
                 detail_url=f"/plus/tv/{tmdb_id}?season={next_season}",
-                landscape=f"/plus/tv/{tmdb_id}/artwork?variant=backdrop"
+                landscape=f"/plus/series/artwork/tv/{tmdb_id}/{next_season}/{next_number}",
+                banner=f"/plus/tv/{tmdb_id}/artwork?variant=backdrop"
                 if metadata.get("backdrop_url")
                 else None,
                 poster=f"/plus/tv/{tmdb_id}/artwork?variant=poster"
@@ -1081,14 +1172,20 @@ def projection(
                 "cards": items,
             }
         )
-    banner_choices = select_banner_choices(rows)
+    banner_choices = select_banner_choices(
+        rows, preferred_domain=layout_record.get("spotlight_domain")
+    )
     banner = banner_choices[0] if banner_choices else select_banner(rows) or neutral_banner()
     return {
         "profile": {"user_id": user_id},
         "banner": banner,
         "banner_choices": banner_choices,
         "rows": rows,
-        "layout": {"rows": edit_rows(layout), "updated_at": layout_record["updated_at"]},
+        "layout": {
+            "rows": edit_rows(layout),
+            "spotlight_domain": layout_record.get("spotlight_domain"),
+            "updated_at": layout_record["updated_at"],
+        },
         "addable": missing_rows(layout),
         "hidden": {
             "continue-anime": anime["hidden"],

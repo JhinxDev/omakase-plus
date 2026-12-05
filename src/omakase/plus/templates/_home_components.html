@@ -3,8 +3,13 @@
 <section class="cinema-hero" aria-labelledby="featured-title" data-home-banner{% if banner.neutral %} data-banner-neutral{% endif %} data-banner-domain="{{ banner.domain or 'neutral' }}">
   {% if banner.artwork.landscape or banner.artwork.poster %}<span class="home-banner-ambient" aria-hidden="true"></span>{% endif %}
   {% if banner.artwork.landscape %}
-  <picture class="cinema-hero-art home-banner-art" data-hero-quality{% if banner.artwork.poster %} data-hero-poster="{{ banner.artwork.poster }}"{% endif %}>
+  <picture class="cinema-hero-art home-banner-art" data-hero-quality{% if banner.artwork.banner %} data-hero-banner="{{ banner.artwork.banner }}"{% endif %}{% if banner.artwork.poster %} data-hero-poster="{{ banner.artwork.poster }}"{% endif %}>
     <img src="{{ banner.artwork.landscape }}" alt="" fetchpriority="high" data-banner-landscape>
+  </picture>
+  <span class="home-banner-scrim" aria-hidden="true"></span>
+  {% elif banner.artwork.banner %}
+  <picture class="cinema-hero-art home-banner-art" data-hero-quality{% if banner.artwork.poster %} data-hero-poster="{{ banner.artwork.poster }}"{% endif %}>
+    <img src="{{ banner.artwork.banner }}" alt="" fetchpriority="high" data-banner-landscape>
   </picture>
   <span class="home-banner-scrim" aria-hidden="true"></span>
   {% elif banner.artwork.poster %}
@@ -63,8 +68,11 @@
     <span class="media-art-fallback om-card-art om-card-art--empty" data-fallback-title="{{ card.title }}" data-artwork-missing aria-hidden="true"><span>{{ card.title }}</span></span>
     <a class="om-card-link" href="{{ card.detail_url or card.play_url }}" aria-label="{{ card.title }} — More info">
       {% if card.artwork.landscape %}
-      {% set landscape_src = card.artwork.landscape ~ ('&size=card' if '?' in card.artwork.landscape else '?size=card') %}
-      <img class="om-card-art" src="{{ landscape_src }}" alt="" loading="lazy" decoding="async" data-artwork data-fallback="poster" data-poster="{{ card.artwork.poster or '' }}">
+      {% set is_episode_art = card.artwork.landscape.startswith('/plus/series/artwork/') %}
+      {% set landscape_src = card.artwork.landscape if is_episode_art else (card.artwork.landscape ~ ('&size=card' if '?' in card.artwork.landscape else '?size=card')) %}
+      <img class="om-card-art" src="{{ landscape_src }}" alt="" loading="lazy" decoding="async" data-artwork data-fallback="{{ 'banner' if card.artwork.banner else 'poster' }}" data-banner="{{ card.artwork.banner or '' }}" data-poster="{{ card.artwork.poster or '' }}">
+      {% elif card.artwork.banner %}
+      <img class="om-card-art" src="{{ card.artwork.banner }}" alt="" loading="lazy" decoding="async" data-artwork data-fallback="poster" data-poster="{{ card.artwork.poster or '' }}">
       {% elif card.artwork.poster %}
       <img class="om-card-art om-card-art--poster" src="{{ card.artwork.poster }}" alt="" loading="lazy" decoding="async" data-artwork data-fallback="none">
       {% endif %}
@@ -126,7 +134,7 @@
 </section>
 {%- endmacro %}
 
-{% macro edit_home_dialog(rows, addable, csrf_token, action_url='/plus/home/layout', heading='Edit Home', subtitle='Reorder, hide, or add rows. Saved for this profile on every device.', dialog_id='edit-home', extra_fields=none) -%}
+{% macro edit_home_dialog(rows, addable, csrf_token, action_url='/plus/home/layout', heading='Edit Home', subtitle='Reorder, hide, or add rows. Saved for this profile on every device.', dialog_id='edit-home', extra_fields=none, spotlight_domain=none) -%}
 {% set order = namespace(rows=rows) %}
 {% set row_ids = rows | map(attribute='id') | list %}
 {% for row in addable if row.id not in row_ids %}
@@ -142,6 +150,17 @@
       <div><h2 id="{{ dialog_id }}-heading">{{ heading }}</h2><p>{{ subtitle }}</p></div>
       <button type="button" class="edit-home-close" aria-label="Close {{ heading }}" data-edit-home-close><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </header>
+    {% if action_url == '/plus/home/layout' %}
+    <div class="edit-home-spotlight">
+      <label for="{{ dialog_id }}-spotlight">Default spotlight banner</label>
+      <select id="{{ dialog_id }}-spotlight" name="spotlight_domain">
+        <option value="auto"{% if not spotlight_domain %} selected{% endif %}>Auto (most recently watched)</option>
+        <option value="anime"{% if spotlight_domain == 'anime' %} selected{% endif %}>Anime</option>
+        <option value="tv"{% if spotlight_domain == 'tv' %} selected{% endif %}>TV Shows</option>
+        <option value="movie"{% if spotlight_domain == 'movie' %} selected{% endif %}>Movies</option>
+      </select>
+    </div>
+    {% endif %}
     <ol class="edit-home-rows" data-edit-home-rows>
       {% for row in order.rows %}
       <li class="edit-home-row{% if row.hidden %} is-hidden{% endif %}" data-row-id="{{ row.id }}">

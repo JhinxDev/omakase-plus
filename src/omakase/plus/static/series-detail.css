@@ -5,6 +5,7 @@ body.product-body .movie-detail-hero.series-hero {
   --series-art-height: clamp(270px, 28vw, 370px);
   position: relative;
   isolation: isolate;
+  overflow: visible;
   display: block;
   grid-template-columns: none;
   gap: 0;
@@ -112,16 +113,44 @@ body.product-body .movie-detail-hero.series-hero::after {
 .series-management .watch-actions { display: grid; gap: 1rem; }
 .series-management .watch-actions > form { min-width: 0; }
 .series-management :is(input, select) { max-width: 100%; }
-.series-hero-facts .series-management { margin: .75rem 0 0; }
+.series-hero-facts {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
+  min-width: 0;
+}
+:is(.series-hero, .series-hero-details, .series-hero-facts, .series-personal-controls):has(.app-listbox [aria-expanded="true"]) {
+  position: relative;
+  z-index: 80;
+  overflow: visible;
+}
+.series-hero-facts .series-management { margin: .25rem 0 0; }
 .series-hero-facts .tv-history,
-.series-hero-facts .movie-watch-controls { margin: .75rem 0 0; padding: 0; background: none; border: 0; }
+.series-hero-facts .movie-watch-controls { margin: .25rem 0 0; padding: 0; background: none; border: 0; }
 .series-hero-facts .tv-history .panel-heading { padding: 0; border: 0; }
 .series-hero-facts .tv-history .product-form,
-.series-hero-facts .series-personal-controls .product-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .6rem; padding: .65rem 0 0; }
+.series-hero-facts .series-personal-controls .product-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .95rem .9rem;
+  padding: .85rem 0 0;
+  border-top: 1px solid rgba(255, 255, 255, .07);
+}
+.series-hero-facts .series-personal-controls .field-help {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: .78rem;
+  line-height: 1.45;
+  color: var(--om-muted, #aeb6c7);
+}
 .series-hero-facts .tv-history :is(input, select),
 .series-hero-facts .series-personal-controls :is(input, select, textarea) { width: 100%; min-inline-size: 0; }
 .series-hero-facts .tv-history .button,
-.series-hero-facts .series-personal-controls .button { justify-self: start; align-self: end; }
+.series-hero-facts .series-personal-controls .button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-width: 6.5rem;
+}
 .series-hero-facts .movie-availability { margin: 0; padding: 0; border: 0; background: none; }
 .series-hero-facts .movie-availability > h2 { display: none; }
 .series-hero-facts .movie-request-progress { margin-top: .75rem; }
@@ -161,9 +190,9 @@ body.product-body .movie-detail-hero.series-hero::after {
 .series-hero :is(.series-personal-controls, .series-device-options, .title-watch-controls) {
   min-width: 0;
   border: 1px solid var(--om-line-soft, rgba(255, 255, 255, .07));
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--om-surface, #12151e);
-  padding: 0 .9rem;
+  padding: 0 1.15rem;
 }
 .series-hero :is(.series-personal-controls, .series-device-options, .title-watch-controls) > summary {
   min-height: 44px;
@@ -177,7 +206,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-.series-hero :is(.series-personal-controls, .series-device-options, .title-watch-controls)[open] { padding-bottom: .85rem; }
+.series-hero :is(.series-personal-controls, .series-device-options, .title-watch-controls)[open] { padding-bottom: 1.15rem; }
 .series-hero :is(.series-personal-controls, .series-device-options, .title-watch-controls) > summary:focus-visible { outline: 2px solid #c3b1ff; outline-offset: 3px; border-radius: 4px; }
 .series-device-options { margin-top: .75rem; }
 .series-device-options .apple-tv-link-form { margin: .5rem 0; }

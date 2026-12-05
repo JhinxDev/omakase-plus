@@ -68,5 +68,5 @@
   </ol>
 </section>
 {% endif %}
-{% if shell %}{{ edit_home_dialog(shell.layout.rows, shell.addable, csrf_token) }}{% endif %}
+{% if shell %}{{ edit_home_dialog(shell.layout.rows, shell.addable, csrf_token, spotlight_domain=shell.layout.spotlight_domain) }}{% endif %}
 {% endblock %}

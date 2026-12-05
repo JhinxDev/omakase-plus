@@ -5,6 +5,7 @@
     const image = picture.querySelector("img");
     if (!image) return;
     const events = new AbortController();
+    let bannerFallbackAttempted = false;
     let fallbackAttempted = false;
     let frame = 0;
     let lastSource = "";
@@ -72,8 +73,16 @@
     }
 
     function fallback() {
+      const bannerUrl = picture.dataset.heroBanner;
+      const currentUrl = new URL(image.currentSrc || image.src, location.href).href;
+      if (bannerUrl && !bannerFallbackAttempted && currentUrl !== new URL(bannerUrl, location.href).href) {
+        bannerFallbackAttempted = true;
+        picture.querySelectorAll("source").forEach((source) => source.removeAttribute("srcset"));
+        image.src = bannerUrl;
+        return;
+      }
       const url = picture.dataset.heroPoster;
-      if (fallbackAttempted || !url || new URL(image.currentSrc || image.src, location.href).href === new URL(url, location.href).href) return;
+      if (fallbackAttempted || !url || currentUrl === new URL(url, location.href).href) return;
       fallbackAttempted = true;
       picture.dataset.heroState = "contained";
       picture.querySelectorAll("source").forEach((source) => source.removeAttribute("srcset"));

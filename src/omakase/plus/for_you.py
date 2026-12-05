@@ -45,6 +45,7 @@ from omakase.plus.media_store import upsert_monitor
 from omakase.plus.media_sync import _monitor_withdrawn
 from omakase.plus.movies import MovieError, MovieService
 from omakase.plus.providers import playback as playback_providers
+from omakase.plus.providers.qbittorrent import QBittorrentError
 from omakase.plus.radarr_sonarr import ArrError
 from omakase.plus.search_routes import _input, _SearchLimit, shared_catalog_search
 from omakase.plus.secrets import read_secret
@@ -918,7 +919,7 @@ def _enroll_anime(db, user_id, target):
             (user_id, target.anilist_id, target.title),
         ).lastrowid
     )
-    upsert_monitor(
+    monitor_id = upsert_monitor(
         db,
         user_id=user_id,
         anilist_id=target.anilist_id,
@@ -933,6 +934,10 @@ def _enroll_anime(db, user_id, target):
         aired_episodes=target.aired_episodes,
         next_airing_at=target.next_airing_at,
         active=True,
+    )
+    db.execute(
+        "INSERT OR IGNORE INTO legacy_language_monitors (monitor_id) VALUES (?)",
+        (monitor_id,),
     )
 
 
@@ -1257,43 +1262,136 @@ async def retry_request(db, user_id, kind, title_id):
     return status
 
 
-async def _delete_sonarr_queue_torrents(db, user_id: int, tmdb_id: int, sonarr) -> None:
-    """Remove matching active Sonarr queue torrents in qBittorrent before deleting a series."""
-    try:
-        series_list = await sonarr._request("GET", "/api/v3/series")
-    except (ArrError, httpx.HTTPError, OSError, TimeoutError):
-        return
-    series_ids = {
-        int(item["id"])
-        for item in (series_list if isinstance(series_list, list) else ())
-        if isinstance(item, dict) and item.get("tmdbId") == tmdb_id and item.get("id") is not None
-    }
-    if not series_ids:
-        return
-    try:
-        queue_rows = await sonarr.queue(page_size=50, include_details=True)
-    except (ArrError, httpx.HTTPError, OSError, TimeoutError):
-        return
-    hashes = {
-        str(row.get("downloadId") or "").strip().lower()
-        for row in queue_rows
-        if isinstance(row, dict)
-        and (row.get("series") or {}).get("id") in series_ids
-        and str(row.get("downloadId") or "").strip()
-    }
-    if not hashes:
-        return
+def _torrent_matches_title(torrent_name: str, title: str, kind: str) -> bool:
+    clean_name = re.sub(r"[^\w]+", " ", str(torrent_name or "")).strip().casefold()
+    clean_title = re.sub(r"[^\w]+", " ", str(title or "")).strip().casefold()
+    if not clean_name or not clean_title:
+        return False
+    if clean_name == clean_title:
+        return True
+    if kind == "tv":
+        pattern = (
+            rf"^{re.escape(clean_title)}"
+            rf"(?:\s+(?:s\d{{1,2}}(?:e\d{{1,3}}(?:e\d{{1,3}})?)?|\d{{1,2}}x\d+|season|complete|series|\d{{4}}))(?:\s|$)"
+        )
+    else:
+        pattern = (
+            rf"^{re.escape(clean_title)}"
+            rf"(?:\s+(?:\d{{4}}|1080p|2160p|720p|480p|web|bluray|remux|bdrip|dvdrip))(?:\s|$)"
+        )
+    return bool(re.match(pattern, clean_name))
+
+
+async def delete_arr_and_qb_torrents(
+    db,
+    user_id: int,
+    *,
+    kind: str,
+    title: str = "",
+    tmdb_id: int | None = None,
+    imdb_id: str | None = None,
+    sonarr=None,
+    radarr=None,
+) -> int:
+    """Remove matching active queue torrents and orphaned Arr-category torrents in qBittorrent."""
+    hashes: set[str] = set()
+    resolved_title = str(title or "").strip()
+
+    if (
+        kind == "tv"
+        and sonarr is not None
+        and tmdb_id is not None
+        and callable(getattr(sonarr, "_request", None))
+    ):
+        try:
+            series_list = await sonarr._request("GET", "/api/v3/series")
+        except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+            series_list = []
+        series_ids: set[int] = set()
+        for item in series_list if isinstance(series_list, list) else ():
+            if isinstance(item, dict) and item.get("tmdbId") == tmdb_id:
+                if item.get("id") is not None:
+                    series_ids.add(int(item["id"]))
+                if not resolved_title and isinstance(item.get("title"), str):
+                    resolved_title = item["title"].strip()
+        if series_ids and callable(getattr(sonarr, "queue", None)):
+            try:
+                queue_rows = await sonarr.queue(page_size=100, include_details=True)
+            except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+                queue_rows = []
+            for row in queue_rows:
+                if (
+                    isinstance(row, dict)
+                    and (row.get("series") or {}).get("id") in series_ids
+                    and str(row.get("downloadId") or "").strip()
+                ):
+                    hashes.add(str(row["downloadId"]).strip().lower())
+    elif (
+        kind == "movie"
+        and radarr is not None
+        and imdb_id
+        and callable(getattr(radarr, "_request", None))
+    ):
+        try:
+            movies_list = await radarr._request("GET", "/api/v3/movie")
+        except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+            movies_list = []
+        movie_ids: set[int] = set()
+        for item in movies_list if isinstance(movies_list, list) else ():
+            if isinstance(item, dict) and str(item.get("imdbId") or "").strip() == imdb_id:
+                if item.get("id") is not None:
+                    movie_ids.add(int(item["id"]))
+                if not resolved_title and isinstance(item.get("title"), str):
+                    resolved_title = item["title"].strip()
+        if movie_ids and callable(getattr(radarr, "queue", None)):
+            try:
+                queue_rows = await radarr.queue(page_size=100, include_details=True)
+            except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+                queue_rows = []
+            for row in queue_rows:
+                if (
+                    isinstance(row, dict)
+                    and (row.get("movie") or {}).get("id") in movie_ids
+                    and str(row.get("downloadId") or "").strip()
+                ):
+                    hashes.add(str(row["downloadId"]).strip().lower())
+
     qb = connections.qbittorrent_provider_for_user(
         db, user_id, allow_delete=True, delete_files=True
     )
     if qb is None:
-        return
+        return 0
     try:
+        base_cats = {"sonarr", "tv-sonarr"} if kind == "tv" else {"radarr", "movies-radarr"}
+        if getattr(qb, "category", None):
+            base_cats.add(str(qb.category).strip().lower())
+        if resolved_title and callable(getattr(qb, "list_category_rows", None)):
+            try:
+                cat_rows = await qb.list_category_rows(base_cats)
+            except (QBittorrentError, httpx.HTTPError, OSError, TimeoutError):
+                cat_rows = []
+            for row in cat_rows:
+                row_hash = str(row.get("hash") or "").strip().lower()
+                row_name = str(row.get("name") or "")
+                if row_hash and _torrent_matches_title(row_name, resolved_title, kind):
+                    hashes.add(row_hash)
+        if not hashes:
+            return 0
+        if callable(getattr(qb, "delete_category_items", None)):
+            try:
+                return await qb.delete_category_items(
+                    hashes, allowed_categories=base_cats, delete_files=True
+                )
+            except (QBittorrentError, httpx.HTTPError, OSError, TimeoutError):
+                return 0
+        removed = 0
         for torrent_hash in hashes:
             try:
-                await qb.delete_item(torrent_hash, delete_files=True)
-            except Exception:
+                if await qb.delete_item(torrent_hash, delete_files=True):
+                    removed += 1
+            except (QBittorrentError, httpx.HTTPError, OSError, TimeoutError):
                 pass
+        return removed
     finally:
         await qb.close()
 
@@ -1310,20 +1408,35 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
     if kind == "tv":
         tmdb_id = int(title_id)
         imdb_id: str | None = None
+        tv_title = ""
         cat_row = db.execute(
             "SELECT metadata_json FROM tv_catalog WHERE user_id=? AND tmdb_id=?",
             (scope.viewer_id, tmdb_id),
         ).fetchone()
         if cat_row and cat_row["metadata_json"]:
             try:
-                raw_imdb = json.loads(cat_row["metadata_json"]).get("imdb_id")
+                parsed_meta = json.loads(cat_row["metadata_json"])
+                raw_imdb = parsed_meta.get("imdb_id")
                 if isinstance(raw_imdb, str) and raw_imdb.strip():
                     imdb_id = raw_imdb.strip()
+                raw_title = parsed_meta.get("title")
+                if isinstance(raw_title, str) and raw_title.strip():
+                    tv_title = raw_title.strip()
             except ValueError:
                 pass
+        if not tv_title:
+            req_row = db.execute(
+                "SELECT title FROM for_you_requests WHERE user_id=? AND kind='tv' AND title_id=?",
+                (scope.viewer_id, str(tmdb_id)),
+            ).fetchone()
+            if req_row and req_row["title"]:
+                tv_title = str(req_row["title"]).strip()
         if delete_files:
-            if sonarr := connections.sonarr_client_for_user(db, user_id):
-                await _delete_sonarr_queue_torrents(db, user_id, tmdb_id, sonarr)
+            sonarr = connections.sonarr_client_for_user(db, user_id)
+            await delete_arr_and_qb_torrents(
+                db, user_id, kind="tv", title=tv_title, tmdb_id=tmdb_id, sonarr=sonarr
+            )
+            if sonarr is not None:
                 try:
                     await sonarr.delete_series_by_tmdb(tmdb_id, delete_files=True)
                 except (ArrError, httpx.HTTPError, OSError, TimeoutError):
@@ -1366,9 +1479,18 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
         )
     elif kind == "movie":
         imdb_id = str(title_id)
+        movie_row = db.execute(
+            "SELECT title FROM movie_catalog WHERE user_id=? AND imdb_id=?",
+            (scope.viewer_id, imdb_id),
+        ).fetchone()
+        movie_title = str(movie_row["title"]).strip() if movie_row and movie_row["title"] else ""
         if delete_files:
             local_files = local_library.local_movie_files(db, scope.viewer_id, imdb_id)
-            if radarr := connections.radarr_client_for_user(db, user_id):
+            radarr = connections.radarr_client_for_user(db, user_id)
+            await delete_arr_and_qb_torrents(
+                db, user_id, kind="movie", title=movie_title, imdb_id=imdb_id, radarr=radarr
+            )
+            if radarr is not None:
                 try:
                     await radarr.delete_movie_by_imdb(imdb_id, delete_files=True)
                 except (ArrError, httpx.HTTPError, OSError, TimeoutError):

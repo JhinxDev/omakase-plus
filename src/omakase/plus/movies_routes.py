@@ -1258,18 +1258,35 @@ def create_movies_router(
                     )
                     db.commit()
                 elif sel.local_route:
-                    if not local_files:
+                    from omakase.plus import for_you
+
+                    radarr = connections.radarr_client_for_user(db, user.id)
+                    qb_removed = await for_you.delete_arr_and_qb_torrents(
+                        db,
+                        user.id,
+                        kind="movie",
+                        title=movie["title"],
+                        imdb_id=imdb_id,
+                        radarr=radarr,
+                    )
+                    radarr_removed = False
+                    if radarr is not None:
+                        try:
+                            radarr_removed = bool(
+                                await radarr.delete_movie_by_imdb(imdb_id, delete_files=True)
+                            )
+                        except Exception:
+                            pass
+                    if not local_files and qb_removed == 0 and not radarr_removed:
                         raise MediaCleanupBulkError(
                             "No matching local movie file was found to remove."
                         )
-                    _, errors = local_library.delete_local_title_files(f.path for f in local_files)
-                    if errors:
-                        raise MediaCleanupBulkError("; ".join(errors))
-                    if radarr := connections.radarr_client_for_user(db, user.id):
-                        try:
-                            await radarr.delete_movie_by_imdb(imdb_id, delete_files=True)
-                        except Exception:
-                            pass
+                    if local_files:
+                        _, errors = local_library.delete_local_title_files(
+                            f.path for f in local_files
+                        )
+                        if errors:
+                            raise MediaCleanupBulkError("; ".join(errors))
                 else:
                     confirm_movie_cleanup(svc, user.id, imdb_id, confirmation)
             dismiss_title_notifications(db, user_id=user.id, media_type="movie", item_id=imdb_id)
