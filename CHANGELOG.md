@@ -8,6 +8,12 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.13 - 2026-12-05
+
+### Fixed
+
+- Upgraded anime detail banner lookups (`posters.banner_bytes`) to check `api.ani.zip` for 16:9 Fanart backdrops and persist `.backdrop.image` even when a cropped `{anilist_id}.banner.image` is already cached on disk, falling back cleanly to the cached banner when no Fanart is available.
+
 ## 0.10.12 - 2026-12-05
 
 ### Added

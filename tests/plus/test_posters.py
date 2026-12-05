@@ -142,3 +142,63 @@ def test_banner_prefers_cached_backdrop_and_validates_fanart_hosts(tmp_path):
     assert _trusted_fanart_url("https://image.tmdb.org/t/p/original/abc.jpg")
     assert not _trusted_fanart_url("https://example.invalid/fanart.jpg")
     assert not _trusted_artwork_url("https://artworks.thetvdb.com/banners/v4/x.jpg")
+
+
+def test_banner_upgrades_cached_anilist_banner_and_falls_back_when_fanart_missing(
+    tmp_path, monkeypatch
+):
+    from contextlib import asynccontextmanager
+
+    import omakase.plus.posters as posters
+
+    monkeypatch.setattr(posters, "_MISSING_FANART", posters.OrderedDict())
+    monkeypatch.setattr(posters, "_MISSING_BANNERS", posters.OrderedDict())
+    legacy_banner = b"\x89PNG\r\n\x1a\nlegacy-1900x400"
+    fanart_16x9 = b"\xff\xd8\xff\xe0fanart-1920x1080"
+    (tmp_path / "204389.banner.image").write_bytes(legacy_banner)
+    (tmp_path / "999999.banner.image").write_bytes(legacy_banner)
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        if request.url.host == "api.ani.zip":
+            if request.url.params.get("anilist_id") == "204389":
+                return httpx.Response(
+                    200,
+                    json={
+                        "images": [
+                            {
+                                "coverType": "Fanart",
+                                "url": "https://artworks.thetvdb.com/banners/v4/series/453694/backgrounds/67a9e6b804431.jpg",
+                            }
+                        ]
+                    },
+                )
+            return httpx.Response(200, json={"images": []})
+        if request.url.host == "artworks.thetvdb.com":
+            return httpx.Response(200, content=fanart_16x9, headers={"content-type": "image/jpeg"})
+        raise AssertionError(f"Unexpected request: {request.url}")
+
+    @asynccontextmanager
+    async def fake_poster_client(_client):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
+            yield mock_client
+
+    monkeypatch.setattr(posters, "_poster_client", fake_poster_client)
+
+    assert asyncio.run(posters.banner_bytes(204389, cache_root=tmp_path)) == (
+        fanart_16x9,
+        "image/jpeg",
+    )
+    assert (tmp_path / "204389.backdrop.image").read_bytes() == fanart_16x9
+
+    assert asyncio.run(posters.banner_bytes(999999, cache_root=tmp_path)) == (
+        legacy_banner,
+        "image/png",
+    )
+    requests_before_cached = len(requests)
+    assert asyncio.run(posters.banner_bytes(999999, cache_root=tmp_path)) == (
+        legacy_banner,
+        "image/png",
+    )
+    assert len(requests) == requests_before_cached
