@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% from "_credential_fields.html" import credential_input %}
 {% block title %}Connections · Omakase{% endblock %}
 {% block eyebrow %}Settings{% endblock %}
@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/plus/static/credentials.css?v={{ asset_version }}">
 <script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>
 <div class="settings-workspace">{{ settings_nav('connections', households_enabled | default(false)) }}<div class="settings-content">
+{{ settings_subtabs('connections', households_enabled | default(false)) }}
 {% if connections_notice %}<div class="product-notice" role="status">{{ connections_notice }}</div>{% endif %}
 {% if connections_error %}<div class="product-notice connection-error" role="alert">{{ connections_error }}</div>{% endif %}
 <section id="connection-playback-source" class="editorial-panel connection-panel" aria-labelledby="playback-source-heading">

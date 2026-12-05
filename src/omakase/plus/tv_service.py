@@ -342,11 +342,25 @@ class TVService(MovieService):
                 }
             )
         first = air_date(data.get("firstAirDate"))
+        next_ep_raw = data.get("nextEpisodeToAir")
+        next_ep = None
+        if isinstance(next_ep_raw, dict):
+            try:
+                next_ep = {
+                    "season_number": number(next_ep_raw.get("seasonNumber"), 200, zero=True),
+                    "episode_number": number(next_ep_raw.get("episodeNumber"), 1000),
+                    "air_date": air_date(next_ep_raw.get("airDate")),
+                }
+            except TVError:
+                next_ep = None
         return {
             "tmdb_id": tmdb_id,
             "imdb_id": imdb,
             "title": plain(_text(data.get("name"), 300, required=True), 300),
             "year": int(first[:4]) if first else None,
+            "status": plain(data.get("status"), 60) or None,
+            "in_production": bool(data.get("inProduction")),
+            "next_episode_to_air": next_ep,
             "overview": plain(data.get("overview")),
             "poster_url": _art(data.get("posterPath"), "w342"),
             "backdrop_url": _art(data.get("backdropPath"), "w1280"),
@@ -521,7 +535,7 @@ class TVService(MovieService):
         with self.db:
             for episode in parsed:
                 self.db.execute(
-                    "INSERT INTO tv_episodes(user_id,tmdb_id,season_number,episode_number,metadata_json,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,tmdb_id,season_number,episode_number) DO UPDATE SET metadata_json=excluded.metadata_json,updated_at=excluded.updated_at",
+                    "INSERT INTO tv_episodes(user_id,tmdb_id,season_number,episode_number,metadata_json,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,tmdb_id,season_number,episode_number) DO UPDATE SET metadata_json=excluded.metadata_json",
                     (
                         user_id,
                         tmdb_id,

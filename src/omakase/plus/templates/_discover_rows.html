@@ -17,10 +17,11 @@
           <div class="hub-poster poster-frame">
             {% if card.poster %}<img src="{{ card.poster }}" width="342" height="513" alt="" data-poster loading="{{ 'eager' if is_first_shelf and loop.index <= 6 else 'lazy' }}"{% if is_first_shelf and loop.index <= 6 %} fetchpriority="high"{% endif %} decoding="async">{% endif %}
             {% if card.badge %}<span class="hub-badge">{{ card.badge }}</span>{% endif %}
+            {% if card.airing %}<span class="hub-airing-pill"><span class="hub-airing-dot" aria-hidden="true"></span>Airing</span>{% endif %}
           </div>
           <h3>{{ card.title }}</h3>
         </a>
-        <p class="hub-meta hub-card-meta"><span>{{ card.format }}</span>{% if card.year %}<span>{{ card.year }}</span>{% endif %}{% if card.episodes and card.episodes > 1 %}<span class="hub-episode-count">{{ card.episodes }} episodes</span>{% endif %}{% if card.airing %}<span class="hub-airing">Airing</span>{% endif %}{% if card.score %}<span class="hub-score">{{ card.score }}% {{ card.score_label or 'Score' }}</span>{% endif %}</p>
+        <p class="hub-meta hub-card-meta">{% if card.year %}<span>{{ card.year }}</span>{% endif %}{% if card.episodes and card.episodes > 1 %}<span class="hub-episode-count">{% if card.year %}· {% endif %}{{ card.episodes }} eps</span>{% elif card.format %}<span>{% if card.year %}· {% endif %}{{ card.format }}</span>{% endif %}{% if card.score %}<span class="hub-score">· {{ card.score }}%</span>{% endif %}</p>
         {% if personal_requests and card.request %}
         <p class="hub-request-label">{{ card.request.label }}</p>
         {% endif %}

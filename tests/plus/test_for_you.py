@@ -570,7 +570,7 @@ def test_movie_and_tv_feedback_actions_save_and_exclude_locally(client, monkeypa
     monkeypatch.setattr(for_you, "_movie_library", AsyncMock(return_value={}))
     rows_html = client.get("/plus/discover/rows?kind=movies").text
     assert "Keep Movie" in rows_html
-    assert "84% TMDB" in rows_html
+    assert "· 84%" in rows_html
     assert 'data-trailer-id="dQw4w9WgXcQ"' in rows_html
     assert 'data-hub-source="movie"' in rows_html
     assert 'data-feedback="not_for_me"' in rows_html

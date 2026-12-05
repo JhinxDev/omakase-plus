@@ -1,0 +1,33 @@
+{% if items %}
+<section class="more-like-this" aria-labelledby="more-like-heading">
+  <header class="stream-section-heading">
+    <div>
+      <h2 id="more-like-heading">More Like This</h2>
+      <p class="more-like-note">Personalized · excludes titles you’ve watched</p>
+    </div>
+    <a href="/plus/discover{% if discover_kind %}?kind={{ discover_kind }}{% endif %}">Explore For You</a>
+  </header>
+  <div class="media-rail more-like-rail" role="group" aria-label="More Like This">
+    {% for card in items %}
+    <article class="more-like-card">
+      <a class="more-like-link" href="{{ card.href }}">
+        <div class="more-like-poster poster-frame">
+          {% if card.poster %}
+          <img src="{{ card.poster }}" alt="" width="342" height="513" loading="lazy" decoding="async" data-poster>
+          {% else %}
+          <span class="more-like-fallback" aria-hidden="true">{{ card.title }}</span>
+          {% endif %}
+          {% if card.airing %}<span class="hub-badge">Airing</span>{% endif %}
+        </div>
+        <h3>{{ card.title }}</h3>
+      </a>
+      <p class="more-like-meta">
+        {% if card.year %}<span>{{ card.year }}</span>{% endif %}
+        {% if card.episodes and card.episodes > 1 %}<span>· {{ card.episodes }} eps</span>{% elif card.format %}<span>· {{ card.format }}</span>{% endif %}
+        {% if card.score %}<span>· {{ card.score }}%</span>{% endif %}
+      </p>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}

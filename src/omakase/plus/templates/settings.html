@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% set section = settings_section | default('preferences') %}
 {% set titles = {'overview':'Settings','preferences':'Recommendations','tracking':'Watch history','downloads':'Video quality & downloads','sources':'Source filters','ai':'AI provider','storage':'Storage & downloads','security':'Password & sessions'} %}
 {% block title %}{{ titles[section] }} · Omakase{% endblock %}
@@ -10,6 +10,7 @@
 {% if section == 'ai' %}<link rel="stylesheet" href="/plus/static/credentials.css?v={{ asset_version }}"><script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>{% endif %}
 {% set backend_labels = {'openai':'OpenAI','anthropic':'Anthropic','gemini':'Google Gemini','deepseek':'DeepSeek','openrouter':'OpenRouter','groq':'Groq','together':'Together AI','ollama':'Ollama','codex':'Codex subscription'} %}
 <div class="settings-workspace">{{ settings_nav(section, households_enabled | default(false), native_tv_library_enabled | default(false)) }}<div class="settings-content">
+{{ settings_subtabs(section, households_enabled | default(false), native_tv_library_enabled | default(false)) }}
 {% if saved %}<div class="product-notice" role="status">{{ saved }}</div>{% endif %}
 {% if settings_error %}<div class="product-notice notice-danger semantic-notice--error" role="alert">{{ settings_error }}</div>{% endif %}
 {% if section == 'overview' %}{% include '_settings_overview.html' %}{% elif section == 'storage' %}{% include '_settings_storage.html' %}{% elif section == 'security' %}{% include '_settings_security.html' %}{% else %}

@@ -9,6 +9,8 @@ import ipaddress
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -20,6 +22,7 @@ from xml.etree import ElementTree
 import httpx
 from PIL import Image
 
+from omakase.plus import local_library
 from omakase.plus.artwork_delivery import optimized_artwork
 from omakase.plus.connections import (
     _read,
@@ -35,7 +38,8 @@ from omakase.plus.tv_service import episode_runtime, episode_still_url, plain
 
 _METADATA_LIMIT = 512 * 1024
 _IMAGE_LIMIT = 6 * 1024 * 1024
-_CACHE_BYTES = 16 * 1024 * 1024
+_CACHE_BYTES = 64 * 1024 * 1024
+_LOCAL_CACHE_TTL = 30 * 86400
 _CACHE = OrderedDict()
 _INFLIGHT = {}
 _SERIES_ROWS = OrderedDict()
@@ -77,16 +81,73 @@ class EpisodeIdentity:
     canonical_title: str | None = field(default=None, repr=False)
     saved_still: str | None = field(default=None, repr=False)
     detail: bool = False
+    monitor_id: int | None = None
+    local_path: str | None = field(default=None, repr=False)
+    local_version: str | None = field(default=None, repr=False)
+
+
+def _local_frame_offset(duration: float, *, seed_key: str) -> float:
+    digest = hashlib.sha256(seed_key.encode("utf-8")).digest()
+    fraction = int.from_bytes(digest[:4], "big") / 0x100000000
+    ratio = 0.22 + fraction * 0.26
+    if duration >= 180.0:
+        return min(max(60.0, duration * ratio), max(60.0, duration - 30.0))
+    return max(2.0, duration * 0.35)
+
+
+def _extract_local_frame(path_str: str, *, seed_key: str) -> bytes:
+    safe = local_library.safe_local_media_path(path_str)
+    _require(safe is not None)
+    ffmpeg_bin = shutil.which("ffmpeg")
+    _require(ffmpeg_bin is not None)
+    duration = local_library.probe_local_duration(safe, default=1440.0)
+    offset = _local_frame_offset(duration, seed_key=seed_key)
+    for seek, vf in (
+        (offset, "thumbnail=30,scale=640:-2:flags=lanczos"),
+        (max(1.0, duration * 0.30), "scale=640:-2:flags=lanczos"),
+    ):
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    f"{seek:.2f}",
+                    "-i",
+                    str(safe),
+                    "-vf",
+                    vf,
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "-q:v",
+                    "4",
+                    "pipe:1",
+                ],
+                capture_output=True,
+                timeout=8,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode == 0 and 0 < len(proc.stdout) <= _IMAGE_LIMIT:
+            return proc.stdout
+    raise EpisodeArtworkUnavailable()
 
 
 def anime_identity(db, user_id, event_id):
     row = db.execute(
-        "SELECT e.*,w.anilist_id,w.season_number,m.title FROM watch_events e "
+        "SELECT e.*,w.monitor_id,w.anilist_id,w.season_number,m.title FROM watch_events e "
         "JOIN watch_entries w ON w.id=e.watch_entry_id AND w.user_id=e.user_id "
         "JOIN media_monitors m ON m.id=w.monitor_id AND m.user_id=w.user_id "
         "AND m.anilist_id=w.anilist_id AND COALESCE(m.season_number,0)=w.season_number "
         "WHERE e.id=? AND e.user_id=? AND e.disposition='accepted' "
-        "AND e.kind IN ('progress','completed') AND e.source IN ('plex','apple_tv','anilist','manual') "
+        "AND e.kind IN ('progress','completed') AND e.source IN ('plex','apple_tv','anilist','manual','web_player') "
         "AND e.confidence IN ('exact','manual') AND e.reason!='completion_score_updated' "
         "AND lower(e.event_key) NOT LIKE '%bulk%' AND lower(e.event_key) NOT LIKE '%migration%'",
         (event_id, user_id),
@@ -96,16 +157,64 @@ def anime_identity(db, user_id, event_id):
     _require(
         type(season) is int and 1 <= season <= 99 and type(episode) is int and 1 <= episode <= 5000
     )
+    local_eps = local_library.local_anime_episodes(db, user_id, int(row["monitor_id"]))
+    if episode in local_eps:
+        local_file = local_eps[episode]
+        return EpisodeIdentity(
+            user_id,
+            "anime",
+            row["anilist_id"],
+            season,
+            episode,
+            event_id,
+            None,
+            row["title"],
+            monitor_id=int(row["monitor_id"]),
+            local_path=str(local_file.path),
+            local_version=local_file.version,
+        )
     return _anime_identity(db, user_id, row, episode, event_id=event_id)
 
 
 def anime_series_identity(db, user_id, monitor_id, episode=0):
     row = db.execute(
-        "SELECT anilist_id,season_number,title FROM media_monitors WHERE id=? AND user_id=?",
+        "SELECT id,anilist_id,season_number,title FROM media_monitors WHERE id=? AND user_id=?",
         (monitor_id, user_id),
     ).fetchone()
     _require(row is not None and type(episode) is int and 0 <= episode <= 5000)
+    local_eps = local_library.local_anime_episodes(db, user_id, int(monitor_id))
     season = row["season_number"]
+    if local_eps:
+        eff_season = int(season or 1)
+        _require(1 <= eff_season <= 99)
+        _require(
+            not local_removed(db, user_id=user_id, anilist_id=row["anilist_id"], season=eff_season)
+        )
+        if episode == 0:
+            return EpisodeIdentity(
+                user_id,
+                "anime",
+                row["anilist_id"],
+                eff_season,
+                0,
+                canonical_title=row["title"],
+                detail=True,
+                monitor_id=int(monitor_id),
+            )
+        if episode in local_eps:
+            local_file = local_eps[episode]
+            return EpisodeIdentity(
+                user_id,
+                "anime",
+                row["anilist_id"],
+                eff_season,
+                episode,
+                canonical_title=row["title"],
+                detail=True,
+                monitor_id=int(monitor_id),
+                local_path=str(local_file.path),
+                local_version=local_file.version,
+            )
     _require(type(season) is int and 1 <= season <= 99)
     _require(not local_removed(db, user_id=user_id, anilist_id=row["anilist_id"], season=season))
     return _anime_identity(db, user_id, row, episode, detail=True)
@@ -166,20 +275,49 @@ def tv_identity(db, user_id, media_id, season, episode, *, detail=False):
         "AND (? OR (e.watched=1 AND e.watch_source IN ('manual','plex')))",
         (user_id, media_id, season, episode, detail),
     ).fetchone()
-    _require(row is not None)
-    metadata = _json(row["metadata_json"])
-    _require(
-        metadata.get("episode_number", episode) == episode
-        and metadata.get("season_number", season) == season
-    )
+    saved_still = None
+    if row is not None:
+        metadata = _json(row["metadata_json"])
+        _require(
+            metadata.get("episode_number", episode) == episode
+            and metadata.get("season_number", season) == season
+        )
+        saved_still = episode_still_url(metadata.get("still_url"))
+    else:
+        _require(detail)
+        catalog = db.execute(
+            "SELECT 1 FROM tv_catalog WHERE user_id=? AND tmdb_id=?",
+            (user_id, media_id),
+        ).fetchone()
+        _require(catalog is not None)
+
+    local_path = None
+    local_version = None
+    if not saved_still:
+        local_match = next(
+            (
+                f
+                for f in local_library.local_tv_files(db, user_id, media_id)
+                if f.season == season and f.episode == episode
+            ),
+            None,
+        )
+        if local_match is not None:
+            local_path = str(local_match.path)
+            local_version = local_match.version
+        elif row is None:
+            raise EpisodeArtworkUnavailable()
+
     return EpisodeIdentity(
         user_id,
         "tv",
         media_id,
         season,
         episode,
-        saved_still=episode_still_url(metadata.get("still_url")),
+        saved_still=saved_still,
         detail=detail,
+        local_path=local_path,
+        local_version=local_version,
     )
 
 
@@ -460,9 +598,21 @@ async def _load_detail_rows(reader, identity, inflight_key, key):
 
 
 async def anime_series_metadata(db, identity, *, transport=None, resolver=None):
-    rows = await _detail_rows(
-        _Reader(_source(db, identity), transport=transport, resolver=resolver), identity
+    local_eps = (
+        local_library.local_anime_episodes(db, identity.user_id, identity.monitor_id)
+        if identity.monitor_id is not None
+        else {}
     )
+    if identity.show_key is None:
+        return {number: {"title": "", "artwork": True} for number in sorted(local_eps)}
+    try:
+        rows = await _detail_rows(
+            _Reader(_source(db, identity), transport=transport, resolver=resolver), identity
+        )
+    except EpisodeArtworkUnavailable:
+        if local_eps:
+            return {number: {"title": "", "artwork": True} for number in sorted(local_eps)}
+        raise
     episodes = {}
     by_number = {}
     for row in rows:
@@ -478,7 +628,7 @@ async def anime_series_metadata(db, identity, *, transport=None, resolver=None):
             _plex_thumb(row)
             artwork = True
         except EpisodeArtworkUnavailable:
-            artwork = False
+            artwork = number in local_eps
         title = " ".join(row.get("title", "").split())[:300]
         try:
             title = plain(title, 300)
@@ -493,6 +643,9 @@ async def anime_series_metadata(db, identity, *, transport=None, resolver=None):
             episodes[number]["summary"] = summary
         if duration := episode_runtime(row.get("duration"), unit="milliseconds"):
             episodes[number]["duration_seconds"] = duration
+    for number in sorted(local_eps):
+        if number not in episodes:
+            episodes[number] = {"title": "", "artwork": True}
     return episodes
 
 
@@ -503,7 +656,7 @@ def _disk_root(user_id):
     return root
 
 
-def _disk_read(user_id, fingerprint):
+def _disk_read(user_id, fingerprint, *, max_age_seconds: int = 86400):
     try:
         path = _disk_root(user_id) / (fingerprint + ".webp")
         if not path.is_file() or path.is_symlink():
@@ -512,7 +665,7 @@ def _disk_read(user_id, fingerprint):
         if (
             stat.st_nlink != 1
             or not 0 < stat.st_size <= _IMAGE_LIMIT
-            or time.time() - stat.st_mtime > 86400
+            or time.time() - stat.st_mtime > max_age_seconds
         ):
             return None
         payload = path.read_bytes()
@@ -553,7 +706,7 @@ def _disk_write(user_id, fingerprint, payload):
         total = 0
         for index, (_, path, size) in enumerate(entries):
             total += size
-            if index >= 64 or total > _CACHE_BYTES:
+            if index >= 512 or total > _CACHE_BYTES:
                 path.unlink()
     except OSError:
         pass
@@ -567,27 +720,48 @@ def _disk_write(user_id, fingerprint, payload):
 
 async def episode_artwork(db, identity, *, transport=None, resolver=None):
     """Only call after a fresh owned-row lookup, including before cache hits."""
-    source = _source(db, identity)
-    fingerprint = hashlib.sha256(
-        repr(
-            (
-                source.origin,
-                source.key,
-                source.machine,
-                identity.user_id,
-                identity.media_type,
-                identity.media_id,
-                identity.season,
-                identity.episode,
-                identity.show_key,
-                identity.canonical_title,
-                identity.saved_still,
-                identity.detail,
-            )
-        ).encode()
-    ).hexdigest()
+    if identity.local_path and not identity.saved_still:
+        fingerprint = hashlib.sha256(
+            repr(
+                (
+                    "local-frame-v1",
+                    identity.user_id,
+                    identity.media_type,
+                    identity.media_id,
+                    identity.season,
+                    identity.episode,
+                    identity.local_version,
+                    identity.detail,
+                )
+            ).encode()
+        ).hexdigest()
+        ttl = _LOCAL_CACHE_TTL
+        source = None
+    else:
+        source = _source(db, identity)
+        fingerprint = hashlib.sha256(
+            repr(
+                (
+                    source.origin,
+                    source.key,
+                    source.machine,
+                    identity.user_id,
+                    identity.media_type,
+                    identity.media_id,
+                    identity.season,
+                    identity.episode,
+                    identity.show_key,
+                    identity.canonical_title,
+                    identity.saved_still,
+                    identity.detail,
+                )
+            ).encode()
+        ).hexdigest()
+        ttl = 86400
     cache_key = (identity.user_id, fingerprint)
-    persisted = await asyncio.to_thread(_disk_read, identity.user_id, fingerprint)
+    persisted = await asyncio.to_thread(
+        _disk_read, identity.user_id, fingerprint, max_age_seconds=ttl
+    )
     if persisted is not None:
         return persisted, "image/webp"
     now = time.monotonic()
@@ -607,7 +781,9 @@ async def episode_artwork(db, identity, *, transport=None, resolver=None):
                     _RESOLVE_GATES.pop(old_loop, None)
             gate = _RESOLVE_GATES.setdefault(loop, asyncio.Semaphore(4))
             task = loop.create_task(
-                _resolve(source, identity, cache_key, transport, resolver, gate)
+                _resolve_local(identity, cache_key, gate)
+                if source is None
+                else _resolve(source, identity, cache_key, transport, resolver, gate)
             )
             _INFLIGHT[inflight_key] = task
             task.add_done_callback(lambda done: _forget(inflight_key))
@@ -617,6 +793,43 @@ async def episode_artwork(db, identity, *, transport=None, resolver=None):
 def _forget(key):
     with _LOCK:
         _INFLIGHT.pop(key, None)
+
+
+async def _resolve_local(identity, cache_key, gate):
+    payload = None
+    try:
+        async with asyncio.timeout(12):
+            async with gate:
+                seed_key = (
+                    f"{identity.media_type}:{identity.media_id}:{identity.season}:{identity.episode}:"
+                    f"{identity.local_version or ''}"
+                )
+                raw = await asyncio.to_thread(
+                    _extract_local_frame, identity.local_path, seed_key=seed_key
+                )
+                payload, kind = await asyncio.to_thread(
+                    optimized_artwork, raw, kind="episode" if identity.detail else "banner"
+                )
+                await asyncio.to_thread(_disk_write, identity.user_id, cache_key[1], payload)
+    except (
+        EpisodeArtworkUnavailable,
+        PosterUnavailable,
+        TimeoutError,
+        ValueError,
+        TypeError,
+        OSError,
+    ):
+        raise EpisodeArtworkUnavailable() from None
+    finally:
+        with _LOCK:
+            _CACHE[cache_key] = (
+                time.monotonic() + (_LOCAL_CACHE_TTL if payload else 300),
+                payload,
+            )
+            _CACHE.move_to_end(cache_key)
+            while len(_CACHE) > 64 or sum(len(v[1] or b"") for v in _CACHE.values()) > _CACHE_BYTES:
+                _CACHE.popitem(last=False)
+    return payload, kind
 
 
 async def _resolve(source, identity, cache_key, transport, resolver, gate):

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% block title %}Health · Omakase{% endblock %}
 {% block eyebrow %}System check{% endblock %}
 {% block page_title %}Health{% endblock %}
@@ -24,7 +25,11 @@
 {%- endmacro %}
 {% block content %}
 <link rel="stylesheet" href="/plus/static/health-actions.css?v={{ asset_version }}">
-<div class="status-clarity-health">
+<div class="settings-workspace">
+  {{ settings_nav('health', households_enabled | default(false)) }}
+  <div class="settings-content">
+    {{ settings_subtabs('health', households_enabled | default(false)) }}
+    <div class="status-clarity-health">
 <section class="health-banner health-{{ overall }}">
   <span class="health-orb" aria-hidden="true"></span>
   <div><span>Overall status</span><h2>{{ 'Needs attention' if overall == 'attention' else 'Setup needed' if overall == 'setup' else overall | title }}</h2><p>{% if monitor_failures %}{{ monitor_failures }} monitored {{ 'title needs' if monitor_failures == 1 else 'titles need' }} attention.{% elif overall == 'healthy' %}Current service checks look healthy.{% elif overall == 'setup' %}Connect your media services to get started.{% else %}Review the service checks below.{% endif %}</p></div>
@@ -72,5 +77,7 @@
 <section class="editorial-panel health-affected" id="health-affected-titles" aria-labelledby="health-affected-heading"><h2 id="health-affected-heading">Titles with failed checks</h2><p>Review each title's saved status before deciding what to do next. These checks are not attributed to a particular source.</p><ul>{% for title in affected_titles['items'] %}<li><a href="{{ title.href }}">{{ title.title }}</a><span>{{ 'Review the latest check' if title.active else 'Not being checked automatically' }}</span></li>{% endfor %}</ul>{% if affected_titles.total > affected_titles['items'] | length %}<p>Showing {{ affected_titles['items'] | length }} of {{ affected_titles.total }}. <a href="/plus/library">Open your anime library</a></p>{% endif %}</section>
 {% endif %}
 <details class="operator-note"><summary>Advanced diagnostics</summary><p>App revision: <code>{{ revision }}</code></p><p>Your server administrator can run <code>omakase plus doctor</code> to check storage capacity, media tools, Plex connectivity and any configured download network.</p></details>
+    </div>
+  </div>
 </div>
 {% endblock %}

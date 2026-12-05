@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav %}
+{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% block title %}Household · Omakase{% endblock %}
 {% block eyebrow %}Settings{% endblock %}
 {% block page_title %}{{ 'Join a household' if household_page == 'join' else 'Create a household' if household_page == 'create' else 'Household' }}{% endblock %}
@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/plus/static/household.css?v={{ asset_version }}">
 <script src="/plus/static/household.js?v={{ asset_version }}" defer></script>
 <div class="settings-workspace">{{ settings_nav('household', true) }}<div class="settings-content household-content">
+{{ settings_subtabs('household', true) }}
 {% if household_error %}<div class="product-notice notice-danger" role="alert">{{ household_error }}</div>{% endif %}
 {% if household_page == 'create' %}
 <section class="editorial-panel household-panel"><h2>Choose what to share</h2><p>Media titles and availability can be shared. History, ratings, trackers, preferences and keys stay personal.</p>

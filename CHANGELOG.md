@@ -8,6 +8,29 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.8 - 2026-12-05
+
+### Fixed
+
+- Added spelling and double-letter query recovery across global search, library search, and AniList search (`library_search.py`, `catalog_search.py`, `direct.py`, `search_routes.py`) so queries such as `The Vermilion Mask` reliably locate matching titles (`The Vermillion Mask`).
+- Wired airing anime episode checks, periodic releasing checks, and `local_publisher.publish_local_download()` inside `media_sync.py` (alongside TV and Sonarr checks in `tv_service.py` and `tv_provider_requests.py`) so ongoing series fetch and publish new episodes to local storage cleanly.
+- Fixed Continue Watching lifecycle on caught-up airing series so titles clear once the viewer catches up and resurface in exact `last_watch_at` order as soon as a newly aired episode is playable (`web_playback_navigation.py`, `product_views.py`, `home_shell.py`).
+- Fixed `discover_hub.similar_titles(kind="movie")` exclusion SQL to query `movie_requests`, `movie_verifications`, and `movie_plex_history` cleanly.
+- Reordered local NAS storage capacity labels in `local_library.py`, `requests.html`, `requests.js`, and settings panels to show space used first followed by percentage free.
+
+### Added
+
+- Added local FFmpeg episode frame thumbnail extraction (`history_artwork.py`) sampling 22% to 48% frames across Anime, TV, History, and native clients.
+- Added the personalized `More Like This` rail (`/plus/similar/{kind}/{media_id}`, `_similar_rail.html`, `more-like-this.js`) on Anime, TV, and Movie detail pages while excluding already watched, owned, and dismissed titles.
+- Added horizontal sub-tabs (`settings_subtabs`) and `sessionStorage` sidebar scroll position retention across Settings (`_settings_nav.html`, `product-shell.js`).
+
+### Changed
+
+- Rolled out the Obsidian Cinema dark visual system (`#090b10` canvas, `#12151e` card surfaces, 1px hairline borders, `#c3b1ff` primary actions, flat backdrop) across the web app (`product-shell.css`, `atmosphere.css`, `overview.css`).
+- Replaced the rotating Home hero controls with a static Up Next Spotlight banner and manual domain switcher pills (`Anime`, `Movies`, `TV Shows`).
+- Redesigned Anime, TV, and Movie detail pages with a borderless dissolving hero banner, two-column synopsis and facts row, and an integrated inline TV season picker toolbar (`series-detail.css`, `_season_picker.html`).
+- Refined Package Receipts to use calm neutral slate styling on recoverable items (`data-status-tone="recoverable"`, compact two-zone cards), collapsed zero-count Request categories (`.requests-category.is-empty`), removed redundant 100% progress bars on Request history cards, and consolidated Settings into 6 categories (`Workspace` and `System`).
+
 ## 0.10.7 - 2026-12-04
 
 ### Fixed

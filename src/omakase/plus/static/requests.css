@@ -10,8 +10,8 @@
   gap: .95rem;
   padding: 1.1rem 1.25rem;
   border: 1px solid var(--om-line-soft);
-  border-radius: var(--om-radius, 14px);
-  background: linear-gradient(155deg, rgba(22, 28, 46, .95), rgba(14, 18, 29, .95));
+  border-radius: var(--om-radius, 12px);
+  background: var(--om-surface, #12151e);
 }
 
 .transfers-dashboard-header {
@@ -426,6 +426,19 @@ progress.om-progress::-moz-progress-bar {
 .requests-category { --request-tone: var(--om-accent, #c3b1ff); min-inline-size: 0; }
 .requests-category[data-request-category="attention"] { --request-tone: #f1c28f; }
 .requests-category[data-request-category="history"] { --request-tone: #97dec1; }
+.requests-category.is-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem 1rem;
+  padding: .65rem .95rem;
+  border-radius: 10px;
+  border: 1px solid var(--om-line-soft);
+  background: var(--om-surface, #12151e);
+}
+.requests-category.is-empty .requests-category-heading { margin-block-end: 0; }
+.requests-category.is-empty .requests-empty { margin: 0; font-size: .8rem; color: var(--om-quiet, #8790a3); }
 
 .requests-jump {
   display: flex;
@@ -527,8 +540,8 @@ progress.om-progress::-moz-progress-bar {
   margin: 0;
   padding: .95rem 1.05rem;
   border: 1px solid var(--om-line-soft);
-  border-radius: var(--om-radius, 14px);
-  background: linear-gradient(155deg, rgba(22, 28, 44, .95), rgba(14, 18, 29, .94));
+  border-radius: var(--om-radius, 12px);
+  background: var(--om-surface, #12151e);
 }
 
 .request-cover {
@@ -795,9 +808,9 @@ progress.om-progress::-moz-progress-bar {
 }
 
 .button-danger-ghost {
-  color: #fda4af;
-  border: 1px solid rgba(251, 113, 133, .36);
-  background: rgba(244, 63, 94, .1);
+  color: var(--om-muted, #aeb6c7);
+  border: 1px solid var(--om-line-soft, rgba(255, 255, 255, .07));
+  background: transparent;
   cursor: pointer;
   list-style: none;
 }
@@ -806,9 +819,11 @@ progress.om-progress::-moz-progress-bar {
   display: none;
 }
 
-.button-danger-ghost:hover {
-  border-color: rgba(251, 113, 133, .65);
-  background: rgba(244, 63, 94, .2);
+.button-danger-ghost:hover,
+.button-danger-ghost:focus-visible {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, .45);
+  background: rgba(244, 63, 94, .12);
 }
 
 .button-danger-solid {

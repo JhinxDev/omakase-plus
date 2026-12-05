@@ -62,7 +62,7 @@
       </div>
       <div class="transfers-kpi">
         <span>Local NAS storage</span>
-        <strong data-transfers-disk>{% if disk %}{{ disk.free_label }} free · {{ disk.percent }}% used{% elif storage.mounted %}Mounted{% else %}Not mounted{% endif %}</strong>
+        <strong data-transfers-disk>{% if disk %}{{ disk.used_label }} used · {{ (disk.free_percent if disk.free_percent is defined else (100 - disk.percent)) | round | int }}% free{% elif storage.mounted %}Mounted{% else %}Not mounted{% endif %}</strong>
       </div>
     </div>
 
@@ -109,7 +109,7 @@
         </nav>
 
         {% for category in categories %}
-        <section class="requests-category" data-request-category="{{ category.key }}" data-request-count="{{ category.requests | length }}" aria-labelledby="requests-{{ category.key }}">
+        <section class="requests-category{% if not category.requests %} is-empty{% endif %}" data-request-category="{{ category.key }}" data-request-count="{{ category.requests | length }}" aria-labelledby="requests-{{ category.key }}">
           <div class="requests-category-heading">
             <h2 id="requests-{{ category.key }}">{{ category.title }}</h2>
             <span class="requests-count" aria-label="{{ category.requests | length }} requests">{{ category.requests | length }}</span>
@@ -145,8 +145,10 @@
                   {%- endif -%}
                 </p>
                 <div class="request-episode-progress" data-request-progress{% if not item.progress %} hidden{% endif %}>
+                  {% if category.key != 'history' %}
                   <progress class="om-progress" max="{{ item.progress.expected if item.progress else 100 }}" value="{{ item.progress.ready if item.progress else 0 }}" aria-label="{{ item.title }} episode progress" data-request-progress-bar></progress>
-                  <span class="request-episode-progress-text" data-request-progress-text>{% if item.progress %}{{ item.progress.ready }} / {{ item.progress.expected }} episodes · {{ item.progress.percent }}%{% endif %}</span>
+                  {% endif %}
+                  <span class="request-episode-progress-text" data-request-progress-text>{% if item.progress %}{{ item.progress.ready }} / {{ item.progress.expected }} episodes{% if category.key != 'history' %} · {{ item.progress.percent }}%{% endif %}{% endif %}</span>
                 </div>
                 <p class="requests-subline" data-request-subline-wrap{% if not item.display_subline %} hidden{% endif %}>
                   <span data-request-subline>{{ item.display_subline }}</span>

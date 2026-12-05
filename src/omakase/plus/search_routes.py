@@ -18,7 +18,12 @@ from fastapi.routing import APIRoute
 from omakase.plus.catalog_search import AnimeCatalogSearch, CatalogSearchError, _plain
 from omakase.plus.connections import movie_connections
 from omakase.plus.deps import get_db
-from omakase.plus.library_search import normalize_text, score_title_match, search_local_library
+from omakase.plus.library_search import (
+    collapse_repeated_letters,
+    normalize_text,
+    score_title_match,
+    search_local_library,
+)
 from omakase.plus.middleware import require_user
 from omakase.plus.movie_history import MovieHistoryService
 from omakase.plus.movies import MovieError, MovieService
@@ -387,14 +392,23 @@ def create_search_router(
             # provider returned zero matches without failing, query the clean local title
             # once so sequels/related remote entries also appear.
             q_norm = normalize_text(query)
+            collapsed = collapse_repeated_letters(query)
             recovered = []
             for category, (records, warning) in zip(categories, outcomes, strict=True):
-                if not records and warning is None and local_by_category.get(category):
-                    best_title = local_by_category[category][0][1]["title"]
-                    if normalize_text(best_title) != q_norm:
+                if not records and warning is None:
+                    if local_by_category.get(category):
+                        best_title = local_by_category[category][0][1]["title"]
+                        if normalize_text(best_title) != q_norm:
+                            try:
+                                records = await asyncio.wait_for(
+                                    cards_for(db, user, best_title, category), 6.0
+                                )
+                            except Exception:
+                                records = []
+                    elif category in {"movies", "tv"} and collapsed.casefold() != query.casefold():
                         try:
                             records = await asyncio.wait_for(
-                                cards_for(db, user, best_title, category), 6.0
+                                cards_for(db, user, collapsed, category), 6.0
                             )
                         except Exception:
                             records = []
@@ -423,11 +437,17 @@ def create_search_router(
                     combined["watch_status"] = local_card["watch_status"]
                 if not combined.get("poster_url") and local_card.get("poster_url"):
                     combined["poster_url"] = local_card["poster_url"]
-                score = max(local_score, score_title_match(query, [combined["title"]]))
+                score = max(
+                    local_score,
+                    score_title_match(query, [combined["title"], *combined.get("aliases", ())]),
+                )
                 return combined, score
             card = remote_card if remote_card is not None else local_card
             assert card is not None
-            score = max(local_score, score_title_match(query, [card["title"]]))
+            score = max(
+                local_score,
+                score_title_match(query, [card["title"], *card.get("aliases", ())]),
+            )
             return card, score
 
         for row in zip_longest(*(cards for cards, _ in outcomes)):

@@ -35,7 +35,12 @@ from omakase.plus.debrid_library import (
 )
 from omakase.plus.direct import resolve_direct_request
 from omakase.plus.household_media import personal_legacy_visible
-from omakase.plus.library_search import normalize_text, score_title_match, search_local_library
+from omakase.plus.library_search import (
+    collapse_repeated_letters,
+    normalize_text,
+    score_title_match,
+    search_local_library,
+)
 from omakase.plus.media_store import upsert_monitor
 from omakase.plus.media_sync import _monitor_withdrawn
 from omakase.plus.movies import MovieError, MovieService
@@ -660,6 +665,7 @@ async def _search_cards(db, scope, query, category):
             {
                 "id": record["id"],
                 "title": record["title"],
+                "aliases": record.get("aliases") or [],
                 "poster_url": record.get("catalog_poster_url"),
                 "summary": record.get("description"),
                 "owned": bool(record.get("library_id")),
@@ -751,13 +757,22 @@ async def search(db, user_id, query, category="all"):
         raise ForYouError(error.detail, error.status_code, retry_after=error.retry_after) from None
 
     q_norm = normalize_text(query)
+    collapsed = collapse_repeated_letters(query)
     recovered_outcomes = []
     for key, (records, warning) in zip(categories, outcomes, strict=True):
-        if not records and warning is None and local_by_category.get(key):
-            best_title = local_by_category[key][0][1]["title"]
-            if normalize_text(best_title) != q_norm:
+        if not records and warning is None:
+            if local_by_category.get(key):
+                best_title = local_by_category[key][0][1]["title"]
+                if normalize_text(best_title) != q_norm:
+                    try:
+                        records = await asyncio.wait_for(
+                            _search_cards(db, scope, best_title, key), 6.0
+                        )
+                    except Exception:
+                        records = []
+            elif key in {"movies", "tv"} and collapsed.casefold() != query.casefold():
                 try:
-                    records = await asyncio.wait_for(_search_cards(db, scope, best_title, key), 6.0)
+                    records = await asyncio.wait_for(_search_cards(db, scope, collapsed, key), 6.0)
                 except Exception:
                     records = []
         recovered_outcomes.append((records, warning))
@@ -830,7 +845,9 @@ async def search(db, user_id, query, category="all"):
                     -round(
                         max(
                             local_scores.get(item[0], 0.0),
-                            score_title_match(query, [item[1]["title"]]),
+                            score_title_match(
+                                query, [item[1]["title"], *item[1].get("aliases", ())]
+                            ),
                         ),
                         3,
                     ),
@@ -942,7 +959,8 @@ async def _submit_local(db, scope, kind, title_id):
                ON CONFLICT(user_id,kind,title_id) DO NOTHING""",
             (user_id, kind, title_id, title.strip()[:300]),
         )
-        if inserted.rowcount and kind == "tv" and tv_provider_requests.enabled():
+        local_route = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
+        if inserted.rowcount and kind == "tv" and (local_route or tv_provider_requests.enabled()):
             service._save(user_id, metadata, commit=False)
         if inserted.rowcount and kind == "anime":
             try:
@@ -963,7 +981,13 @@ async def submit_request(db, user_id, kind, title_id):
             await _submit_movie(db, scope, title_id)
         else:
             await _submit_local(db, scope, kind, title_id)
-        if kind == "tv" and tv_provider_requests.enabled():
+        local_route = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
+        if kind == "tv" and (local_route or tv_provider_requests.enabled()):
+            if local_route and (sonarr := connections.sonarr_client_for_user(db, user_id)):
+                try:
+                    await sonarr.request_series(int(title_id), search=True)
+                except (ArrError, httpx.HTTPError, OSError, TimeoutError):
+                    pass
             service = TVService(db, movie_connections(db, user_id))
             try:
                 await tv_provider_requests.refresh(

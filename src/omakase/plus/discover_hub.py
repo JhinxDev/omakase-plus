@@ -98,6 +98,8 @@ _catalog: tuple[dict, ...] = ()
 _catalog_due = 0.0
 _catalog_task: asyncio.Task | None = None
 _seed_recs: OrderedDict[int, tuple[float, list[dict]]] = OrderedDict()
+_similar_cache: OrderedDict[tuple[str, int], tuple[float, list[dict]]] = OrderedDict()
+_tv_art_cache: OrderedDict[tuple[int, int], str] = OrderedDict()
 _screen_rows = OrderedDict()
 _screen_tasks: dict[tuple[int, str], asyncio.Task] = {}
 _history = OrderedDict()
@@ -1115,14 +1117,332 @@ async def _cached_screen_shelf(db, user_id, signature, kind):
 
 def television_artwork(user_id, media_id):
     cached = _screen_rows.get((user_id, "tv"))
-    if not cached:
-        return None
-    return next(
-        (
-            card["artwork"]
-            for row in cached[2]
-            for card in row["cards"]
-            if card.get("id") == media_id and card.get("artwork")
-        ),
-        None,
-    )
+    if cached:
+        hit = next(
+            (
+                card["artwork"]
+                for row in cached[2]
+                for card in row["cards"]
+                if card.get("id") == media_id and card.get("artwork")
+            ),
+            None,
+        )
+        if hit:
+            return hit
+    return _tv_art_cache.get((user_id, media_id))
+
+
+def _record_tv_art(user_id: int, media_id: int, artwork: str) -> None:
+    _tv_art_cache[(user_id, media_id)] = artwork
+    _tv_art_cache.move_to_end((user_id, media_id))
+    if len(_tv_art_cache) > 256:
+        _tv_art_cache.popitem(last=False)
+
+
+async def similar_titles(
+    db, user_id: int, kind: str, media_id: str, *, limit: int = 12
+) -> list[dict]:
+    """Return personalized More Like This recommendations excluding watched and owned titles."""
+    if kind == "anime":
+        try:
+            seed_id = int(media_id)
+        except (TypeError, ValueError):
+            return []
+        if seed_id <= 0:
+            return []
+        raw_cards = await anime_seed_recommendations(seed_id)
+        if not raw_cards:
+            return []
+        excluded = {seed_id}
+        excluded_titles: set[str] = set()
+        for source_name in ("anilist", "anime"):
+            fb_ids, fb_titles = _feedback_exclusions(db, user_id, source_name)
+            excluded |= fb_ids
+            excluded_titles |= fb_titles
+        for row in viewer_monitors(db, user_id):
+            excluded.add(int(row["anilist_id"]))
+        excluded.update(
+            row[0]
+            for row in db.execute(
+                """SELECT anilist_id FROM watch_entries
+                     WHERE user_id=? AND (status IN ('watching','completed','dropped','paused') OR progress_episodes>0)
+                   UNION SELECT anilist_id FROM web_playback_watch
+                     WHERE user_id=? AND covered_seconds>0
+                   UNION SELECT anilist_id FROM anilist_plannings
+                     WHERE user_id=? AND status IN ('COMPLETED','CURRENT','REPEATING','DROPPED','PAUSED')""",
+                (user_id, user_id, user_id),
+            )
+        )
+        try:
+            tracker_watched = await tracker_watched_ids(db, user_id)
+        except Exception:
+            tracker_watched = None
+        if tracker_watched:
+            excluded.update(tracker_watched)
+        picked: list[dict] = []
+        seen_ids: set[int] = set()
+        for card in raw_cards:
+            cid = card.get("id")
+            title = str(card.get("title") or "").strip()
+            if (
+                type(cid) is not int
+                or cid in seen_ids
+                or cid in excluded
+                or not title
+                or title.casefold() in excluded_titles
+            ):
+                continue
+            seen_ids.add(cid)
+            picked.append(
+                {
+                    "id": cid,
+                    "kind": "anime",
+                    "title": title,
+                    "href": f"/plus/catalog/anime/{cid}?from=detail",
+                    "poster": card.get("poster") or f"/plus/media/{cid}/poster",
+                    "year": card.get("year"),
+                    "format": card.get("format") or "Anime",
+                    "episodes": card.get("episodes"),
+                    "airing": bool(card.get("airing")),
+                    "score": card.get("score"),
+                    "score_label": card.get("score_label") or "AniList",
+                }
+            )
+            if len(picked) >= limit:
+                break
+        return picked
+
+    svc = MovieService(db, movie_connections(db, user_id))
+    now = time.monotonic()
+
+    if kind == "tv":
+        try:
+            seed_tmdb = int(media_id)
+        except (TypeError, ValueError):
+            return []
+        if seed_tmdb <= 0:
+            return []
+        cache_key = ("tv", seed_tmdb)
+        cached = _similar_cache.get(cache_key)
+        if cached and cached[0] > now:
+            raw_results = cached[1]
+        else:
+            raw_results = []
+            for endpoint in (
+                f"/api/v1/tv/{seed_tmdb}/recommendations",
+                f"/api/v1/tv/{seed_tmdb}/similar",
+            ):
+                try:
+                    data = await svc._json("seerr", endpoint, params={"page": "1"})
+                except MovieError:
+                    continue
+                rows = data.get("results")
+                if isinstance(rows, list):
+                    for item in rows:
+                        if isinstance(item, dict) and not item.get("adult"):
+                            raw_results.append(item)
+                if len(raw_results) >= limit * 2:
+                    break
+            _similar_cache[cache_key] = (now + (1800 if raw_results else 60), raw_results)
+            _similar_cache.move_to_end(cache_key)
+            if len(_similar_cache) > 64:
+                _similar_cache.popitem(last=False)
+
+        excluded_ids, excluded_titles = _feedback_exclusions(db, user_id, "tv")
+        excluded_ids.add(seed_tmdb)
+        for row in db.execute(
+            "SELECT tmdb_id FROM tv_history WHERE user_id=? AND status IN ('completed','dropped','watching')",
+            (user_id,),
+        ):
+            excluded_ids.add(int(row["tmdb_id"]))
+        for row in db.execute(
+            "SELECT DISTINCT tmdb_id FROM tv_episodes WHERE user_id=? AND (watched=1 OR plex_present=1)",
+            (user_id,),
+        ):
+            excluded_ids.add(int(row["tmdb_id"]))
+        for row in db.execute(
+            "SELECT tmdb_id, metadata_json FROM tv_catalog WHERE user_id=?", (user_id,)
+        ):
+            try:
+                meta = json.loads(row["metadata_json"])
+            except (ValueError, TypeError):
+                continue
+            if isinstance(meta, dict) and meta.get("in_collection"):
+                excluded_ids.add(int(row["tmdb_id"]))
+
+        picked = []
+        seen_ids = set()
+        for item in raw_results:
+            tid = item.get("id")
+            title = str(item.get("name") or item.get("title") or "").strip()
+            if (
+                type(tid) is not int
+                or tid <= 0
+                or tid in seen_ids
+                or tid in excluded_ids
+                or not title
+                or title.casefold() in excluded_titles
+            ):
+                continue
+            try:
+                artwork = _art(item.get("posterPath"), "w342")
+            except MovieError:
+                artwork = None
+            if artwork:
+                _record_tv_art(user_id, tid, artwork)
+            first_air = item.get("firstAirDate")
+            year = (
+                int(first_air[:4])
+                if isinstance(first_air, str) and len(first_air) >= 4 and first_air[:4].isdigit()
+                else None
+            )
+            vote_avg = item.get("voteAverage")
+            score = (
+                round(float(vote_avg) * 10)
+                if type(vote_avg) in {int, float} and vote_avg > 0
+                else None
+            )
+            seen_ids.add(tid)
+            picked.append(
+                {
+                    "id": tid,
+                    "kind": "tv",
+                    "title": title[:240],
+                    "href": f"/plus/tv/{tid}?from=detail",
+                    "poster": f"/plus/discover/tv-art/{tid}" if artwork else None,
+                    "year": year,
+                    "format": "TV series",
+                    "episodes": None,
+                    "airing": False,
+                    "score": score,
+                    "score_label": "TMDB",
+                }
+            )
+            if len(picked) >= limit:
+                break
+        return picked
+
+    if kind == "movie":
+        seed_tmdb = None
+        if str(media_id).isdigit():
+            seed_tmdb = int(media_id)
+        else:
+            row = db.execute(
+                "SELECT tmdb_id FROM movie_catalog WHERE user_id=? AND imdb_id=?",
+                (user_id, str(media_id)),
+            ).fetchone()
+            if row and row["tmdb_id"]:
+                seed_tmdb = int(row["tmdb_id"])
+        if not seed_tmdb or seed_tmdb <= 0:
+            return []
+
+        excluded_ids, excluded_titles = _feedback_exclusions(db, user_id, "movie")
+        excluded_ids.add(seed_tmdb)
+        for row in db.execute(
+            "SELECT tmdb_id FROM movie_history WHERE user_id=? AND status IN ('completed','dropped','watching')",
+            (user_id,),
+        ):
+            if row["tmdb_id"]:
+                excluded_ids.add(int(row["tmdb_id"]))
+        for row in db.execute(
+            """SELECT mc.tmdb_id FROM movie_catalog mc
+                 JOIN movie_requests mr ON mr.user_id=mc.user_id AND mr.imdb_id=mc.imdb_id
+               WHERE mc.user_id=? AND mc.tmdb_id IS NOT NULL
+                 AND mr.state NOT IN ('removed','failed')
+               UNION SELECT mc.tmdb_id FROM movie_catalog mc
+                 JOIN movie_verifications mv ON mv.user_id=mc.user_id AND mv.imdb_id=mc.imdb_id
+               WHERE mc.user_id=? AND mc.tmdb_id IS NOT NULL AND mv.state='verified'
+               UNION SELECT tmdb_id FROM movie_plex_history
+               WHERE user_id=? AND tmdb_id IS NOT NULL""",
+            (user_id, user_id, user_id),
+        ):
+            if row["tmdb_id"]:
+                excluded_ids.add(int(row["tmdb_id"]))
+
+        cache_key = ("movie", seed_tmdb)
+        cached = _similar_cache.get(cache_key)
+        if cached and cached[0] > now:
+            raw_results = cached[1]
+        else:
+            raw_results = []
+            for endpoint in (
+                f"/api/v1/movie/{seed_tmdb}/recommendations",
+                f"/api/v1/movie/{seed_tmdb}/similar",
+            ):
+                try:
+                    data = await svc._json("seerr", endpoint, params={"page": "1"})
+                except MovieError:
+                    continue
+                rows = data.get("results")
+                if isinstance(rows, list):
+                    for item in rows:
+                        if isinstance(item, dict) and not item.get("adult"):
+                            raw_results.append(item)
+                if len(raw_results) >= limit * 2:
+                    break
+            _similar_cache[cache_key] = (now + (1800 if raw_results else 60), raw_results)
+            _similar_cache.move_to_end(cache_key)
+            if len(_similar_cache) > 64:
+                _similar_cache.popitem(last=False)
+
+        candidates = []
+        seen_tids: set[int] = set()
+        for item in raw_results:
+            tid = item.get("id")
+            title = str(item.get("title") or "").strip()
+            if (
+                type(tid) is not int
+                or tid <= 0
+                or tid in seen_tids
+                or tid in excluded_ids
+                or not title
+                or title.casefold() in excluded_titles
+            ):
+                continue
+            seen_tids.add(tid)
+            candidates.append((tid, item))
+            if len(candidates) >= limit + 4:
+                break
+
+        discovery = MovieDiscoveryService(svc)
+        semaphore = asyncio.Semaphore(4)
+
+        async def resolve_movie(tid: int, row: dict) -> dict | None:
+            async with semaphore:
+                try:
+                    meta, _ = await discovery._cache("detail", tid, lambda: svc._metadata(tid))
+                except MovieError:
+                    return None
+            if not meta.get("imdb_id"):
+                return None
+            try:
+                movies_store.upsert_movie(db, user_id, meta, now=_iso(svc._clock()))
+            except ValueError:
+                pass
+            card = svc._card(user_id, meta)
+            vote_avg = row.get("voteAverage")
+            score = (
+                round(float(vote_avg) * 10)
+                if type(vote_avg) in {int, float} and vote_avg > 0
+                else None
+            )
+            return {
+                "id": card["imdb_id"],
+                "kind": "movie",
+                "title": card["title"],
+                "href": f"/plus/movies/{card['imdb_id']}?from=detail",
+                "poster": f"/plus/movies/{card['imdb_id']}/artwork"
+                if card.get("poster_url")
+                else None,
+                "year": card.get("year"),
+                "format": "Movie",
+                "episodes": None,
+                "airing": False,
+                "score": score,
+                "score_label": "TMDB",
+            }
+
+        resolved = await asyncio.gather(*(resolve_movie(tid, row) for tid, row in candidates))
+        return [card for card in resolved if card is not None][:limit]
+
+    return []

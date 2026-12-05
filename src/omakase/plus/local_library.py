@@ -697,6 +697,7 @@ def library_storage_summary() -> dict[str, object]:
     try:
         usage = shutil.disk_usage(root)
         percent = round((usage.used / usage.total) * 100, 1) if usage.total > 0 else 0.0
+        free_percent = round((usage.free / usage.total) * 100, 1) if usage.total > 0 else 0.0
         disk = {
             "total_bytes": usage.total,
             "used_bytes": usage.used,
@@ -705,6 +706,7 @@ def library_storage_summary() -> dict[str, object]:
             "used_label": format_bytes(usage.used),
             "free_label": format_bytes(usage.free),
             "percent": percent,
+            "free_percent": free_percent,
         }
     except OSError:
         disk = None

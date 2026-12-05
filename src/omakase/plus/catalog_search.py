@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 from cryptography.exceptions import InvalidTag
 
+from omakase.plus.library_search import collapse_repeated_letters, score_title_match
 from omakase.plus.movies_store import require_user
 from omakase.plus.outbound import OutboundError, pin_destination
 from omakase.plus.secrets import read_secret
@@ -111,6 +112,45 @@ def _retry(value: str | None) -> int:
     except (ValueError, TypeError, OverflowError):
         pass
     return 60
+
+
+_ARTICLE_PREFIX_RE = re.compile(r"^(?:the|a|an)\s+", re.IGNORECASE)
+_PUNCT_SPACE_RE = re.compile(r"[:'\u2019-]+")
+_STOPWORDS = frozenset({"the", "and", "for", "with", "from", "season", "part"})
+
+
+def _query_fallbacks(query: str) -> list[str]:
+    """Build at most two bounded spelling/punctuation recovery queries."""
+    cleaned = " ".join(query.split()).strip()
+    if len(cleaned) < 2:
+        return []
+    candidates: list[str] = []
+    seen = {cleaned.casefold()}
+
+    def _add(candidate: str) -> None:
+        normalized = " ".join(candidate.split()).strip()
+        key = normalized.casefold()
+        if len(normalized) >= 2 and key not in seen:
+            seen.add(key)
+            candidates.append(normalized)
+
+    collapsed = collapse_repeated_letters(cleaned)
+    _add(collapsed)
+    punct_free = " ".join(_PUNCT_SPACE_RE.sub(" ", cleaned).split())
+    stripped = _ARTICLE_PREFIX_RE.sub("", punct_free).strip()
+    _add(stripped)
+    _add(collapse_repeated_letters(stripped))
+
+    words = [
+        word
+        for word in re.findall(r"[A-Za-z0-9]{4,}", punct_free)
+        if word.casefold() not in _STOPWORDS
+    ]
+    if len(cleaned.split()) > 1 and words:
+        longest = max(words, key=len)
+        _add(collapse_repeated_letters(longest))
+
+    return candidates[:2]
 
 
 class AnimeCatalogSearch:
@@ -231,6 +271,13 @@ class AnimeCatalogSearch:
         )
         if not name:
             raise CatalogSearchError("invalid_response")
+        aliases: list[str] = []
+        for key in ("english", "romaji", "native"):
+            val = title.get(key)
+            if val:
+                cleaned = _plain(val, 300)
+                if cleaned and cleaned not in aliases:
+                    aliases.append(cleaned)
         start_date = raw.get("startDate")
         if start_date is not None and not isinstance(start_date, dict):
             raise CatalogSearchError("invalid_response")
@@ -262,6 +309,7 @@ class AnimeCatalogSearch:
             "id": media_id,
             "anilist_id": media_id,
             "title": name,
+            "aliases": aliases,
             "year": year,
             "format": _plain(raw.get("format"), 30) or None,
             "episode_total": episodes,
@@ -440,7 +488,47 @@ class AnimeCatalogSearch:
             or any(ord(char) < 32 for char in q)
         ):
             raise CatalogSearchError("invalid_query")
-        return await self._lookup(query=q.strip())
+        query_text = q.strip()
+        cards = await self._lookup(query=query_text)
+
+        def _card_score(card: dict) -> float:
+            titles = [card["title"], *card.get("aliases", ())]
+            return score_title_match(query_text, titles)
+
+        max_score = max((_card_score(card) for card in cards), default=0.0)
+        collapsed = collapse_repeated_letters(query_text)
+        needs_fallback = (
+            not cards
+            or max_score < 0.72
+            or (
+                collapsed.casefold() != query_text.casefold() and max_score < 1.0 and len(cards) < 8
+            )
+        )
+        if not needs_fallback:
+            return cards
+
+        merged: dict[int, tuple[int, dict]] = {
+            card["id"]: (index, card) for index, card in enumerate(cards)
+        }
+        next_index = len(merged)
+        for variant in _query_fallbacks(query_text):
+            try:
+                variant_cards = await self._lookup(query=variant)
+            except CatalogSearchError:
+                break
+            for card in variant_cards:
+                if card["id"] not in merged:
+                    merged[card["id"]] = (next_index, card)
+                    next_index += 1
+            if variant_cards and max((_card_score(c) for c in variant_cards), default=0.0) >= 0.72:
+                if collapsed.casefold() == variant.casefold() or len(merged) >= 8:
+                    break
+
+        ordered = sorted(
+            merged.values(),
+            key=lambda item: (-round(_card_score(item[1]), 3), item[0]),
+        )
+        return [item[1] for item in ordered[:8]]
 
     async def detail(self, media_id: int) -> dict:
         return (await self._lookup(media_id=_id(media_id)))[0]

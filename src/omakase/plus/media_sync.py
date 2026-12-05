@@ -318,6 +318,79 @@ def _rd_source_folder(item: ProviderItem | object) -> str:
     return _provider_source_folder(item)
 
 
+def _publish_local_downloaded_asset(
+    db: sqlite3.Connection,
+    monitor: sqlite3.Row,
+    *,
+    storage_locator: str,
+    torrent_hash: str,
+    source_title: str,
+    quality: str,
+    provider_kind: str,
+    provider_asset_id: str,
+    usable: frozenset[int] | set[int],
+    now: str,
+) -> None:
+    """Hardlink a completed local/qBittorrent download into ``OMAKASE_LIBRARY_ROOT``."""
+    from omakase.plus import local_library, local_publisher
+
+    if not usable or not storage_locator:
+        return
+    lib_root = local_library.library_root()
+    imp_root = local_library.import_root()
+    if lib_root is None or imp_root is None:
+        return
+    rel = storage_locator.replace("\\", "/").strip().lstrip("/")
+    if not rel or rel in {".", ".."} or ".." in PurePosixPath(rel).parts:
+        return
+    candidate = imp_root / rel
+    try:
+        if candidate.is_symlink():
+            return
+        resolved = candidate.resolve(strict=True)
+    except OSError:
+        return
+    if not resolved.is_relative_to(imp_root):
+        return
+    if resolved.is_file():
+        files = [resolved] if resolved.suffix.lower() in _MEDIA_SUFFIXES else []
+    elif resolved.is_dir():
+        files = sorted(
+            path
+            for path in resolved.rglob("*")
+            if not path.is_symlink()
+            and path.is_file()
+            and path.suffix.lower() in _MEDIA_SUFFIXES
+            and path.resolve(strict=True).is_relative_to(resolved)
+        )
+    else:
+        return
+    if not files:
+        return
+    try:
+        local_publisher.publish_local_download(
+            db,
+            user_id=int(monitor["user_id"]),
+            monitor_id=int(monitor["id"]),
+            source_paths=files,
+            torrent_sources=[
+                {
+                    "btih": torrent_hash,
+                    "torrent_name": source_title,
+                    "resolution": quality,
+                    "provider_kind": provider_kind,
+                    "provider_item_id": provider_asset_id,
+                    "episodes": sorted(usable),
+                }
+            ],
+            now=now,
+        )
+    except (OSError, ValueError):
+        logging.getLogger(__name__).warning(
+            "Local download publication failed for monitor %s", monitor["id"]
+        )
+
+
 def _provider_context(
     db: sqlite3.Connection,
     monitor: sqlite3.Row,
@@ -874,6 +947,19 @@ async def _attempt_candidate(
     _refresh_shared_references(db, candidate.torrent_hash)
 
     if item.status == "downloaded" and usable:
+        if storage_backend == "local":
+            _publish_local_downloaded_asset(
+                db,
+                monitor,
+                storage_locator=storage_locator,
+                torrent_hash=candidate.torrent_hash,
+                source_title=candidate.source_title,
+                quality=candidate.quality,
+                provider_kind=provider_kind,
+                provider_asset_id=provider_asset_id,
+                usable=usable,
+                now=now,
+            )
         reason = (
             "BURNED_IN_SUBTITLE_FALLBACK"
             if is_hardsub_release(candidate.source_title)
@@ -1838,6 +1924,7 @@ async def _refresh_existing_assets(
             )
             excluded = _excluded_asset_episodes(row)
             usable = inventory.episodes - excluded
+            storage_locator = item.storage_locator or _provider_source_folder(item)
             upsert_asset(
                 db,
                 monitor_id=monitor_id,
@@ -1845,7 +1932,7 @@ async def _refresh_existing_assets(
                 source_title=row["source_title"],
                 provider_id=provider_id,
                 storage_backend=storage_backend,
-                storage_locator=item.storage_locator or _provider_source_folder(item),
+                storage_locator=storage_locator,
                 source_folder=_provider_source_folder(item),
                 usable_coverage=usable,
                 numbering_override=inventory.numbering_override,
@@ -1858,6 +1945,21 @@ async def _refresh_existing_assets(
                 ),
                 **rebound,
             )
+            if (
+                storage_backend == "local" or str(row["storage_backend"] or "") == "local"
+            ) and usable:
+                _publish_local_downloaded_asset(
+                    db,
+                    monitor,
+                    storage_locator=storage_locator,
+                    torrent_hash=str(row["torrent_hash"]),
+                    source_title=str(row["source_title"]),
+                    quality=str(row["quality"] or ""),
+                    provider_kind=provider_kind,
+                    provider_asset_id=str(rebound_id or external_id),
+                    usable=usable,
+                    now=now,
+                )
         else:
             upsert_asset(
                 db,
@@ -1874,6 +1976,41 @@ async def _refresh_existing_assets(
         observations.append((int(row["id"]), status, item.bytes_done, item.progress))
 
     refreshed_coverage = covered_episodes(db, monitor_id)
+    from omakase.plus import local_library
+
+    if (
+        storage_backend == "local"
+        and local_library.library_root() is not None
+        and local_library.import_root() is not None
+    ):
+        local_eps = local_library.local_anime_episodes(db, int(monitor["user_id"]), monitor_id)
+        for row in rows:
+            if (
+                row["status"] != "downloaded"
+                or not row["inventory_verified_at"]
+                or not row["storage_locator"]
+            ):
+                continue
+            try:
+                row_usable = {int(ep) for ep in json.loads(row["usable_coverage_json"] or "[]")}
+            except (TypeError, ValueError, json.JSONDecodeError):
+                row_usable = set()
+            if row_usable and not row_usable.issubset(local_eps):
+                _publish_local_downloaded_asset(
+                    db,
+                    monitor,
+                    storage_locator=str(row["storage_locator"]),
+                    torrent_hash=str(row["torrent_hash"]),
+                    source_title=str(row["source_title"]),
+                    quality=str(row["quality"] or ""),
+                    provider_kind=provider_kind,
+                    provider_asset_id=str(row["provider_asset_id"] or row["rd_torrent_id"]),
+                    usable=row_usable,
+                    now=now,
+                )
+                local_eps = local_library.local_anime_episodes(
+                    db, int(monitor["user_id"]), monitor_id
+                )
     complete_sync_run(
         db,
         sync_run_id=run_id,
@@ -2498,28 +2635,46 @@ def schedule_monitor(
         raise ValueError("media monitor not found")
     finished = row["release_status"] == "FINISHED"
     complete = sync_result.required <= sync_result.covered
+    has_inflight = (
+        db.execute(
+            """SELECT 1 FROM media_assets
+               WHERE monitor_id = ?
+                 AND status IN ('requested', 'queued', 'waiting_files', 'downloading')
+               LIMIT 1""",
+            (monitor_id,),
+        ).fetchone()
+        is not None
+    )
     if finished and complete:
         active = 0
         next_check_at = None
         failures = 0
     elif finished:
         active = 1
-        next_check_at = _plus_hours(now, 12)
+        next_check_at = _plus_minutes(now, 15) if has_inflight else _plus_hours(now, 12)
         failures = 0
     elif sync_result.outcome == "complete" or sync_result.covered:
         active = 1
-        next_check_at = _airing_check_at(
-            now,
-            row["next_airing_at"],
-            complete=complete,
+        next_check_at = (
+            _plus_minutes(now, 15)
+            if not complete and has_inflight
+            else _airing_check_at(
+                now,
+                row["next_airing_at"],
+                complete=complete,
+            )
         )
         failures = 0
     else:
         active = 1
-        next_check_at = _airing_check_at(
-            now,
-            row["next_airing_at"],
-            complete=False,
+        next_check_at = (
+            _plus_minutes(now, 15)
+            if has_inflight
+            else _airing_check_at(
+                now,
+                row["next_airing_at"],
+                complete=False,
+            )
         )
         failures = min(int(row["consecutive_failures"] or 0) + 1, 96)
     db.execute(
@@ -2804,6 +2959,11 @@ async def run_media_sync(
                 season_hint = f"Season {season_number}" if season_number else ""
                 target = identity_resolver(str(monitor["anilist_id"]), season_hint)
                 _guard_withdrawal(db, monitor_id)
+                effective_aired = (
+                    max(target.aired_episodes, int(monitor["aired_episodes"] or 0))
+                    if target.status == "RELEASING"
+                    else target.aired_episodes
+                )
                 upsert_monitor(
                     db,
                     user_id=int(monitor["user_id"]),
@@ -2816,7 +2976,7 @@ async def run_media_sync(
                     release_status=target.status,
                     season_number=target.season_number,
                     expected_episodes=target.episodes,
-                    aired_episodes=target.aired_episodes,
+                    aired_episodes=effective_aired,
                     next_airing_at=target.next_airing_at,
                 )
                 db.commit()
