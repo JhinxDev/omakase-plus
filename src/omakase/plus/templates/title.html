@@ -86,7 +86,9 @@
   series_backdrop=series_art,
   copy_class='title-view-progress'
 ) %}
-{% if slot == 'header_extra' %}
+{% if slot == 'poster' %}
+    <img class="movie-poster" src="{{ series_art }}" alt="" width="78" height="117" decoding="async">
+{% elif slot == 'header_extra' %}
     <div class="detail-meta">{% if title.season_number %}<span>Season {{ title.season_number }}</span>{% endif %}<span>{{ title.release_status_label }}</span>{% if title.episode_total %}<span>{{ title.episode_total }} episodes</span>{% endif %}<span class="state-tag state-{{ title.lifecycle }}">{{ title.lifecycle_label }}</span><a href="https://anilist.co/anime/{{ title.anilist_id }}/" target="_blank" rel="noopener noreferrer">AniList ↗</a></div>
     {% if title.genres %}
     <ul class="title-genres" aria-label="Genres">{% for genre in title.genres %}<li data-genre="{{ genre | lower }}">{{ genre }}</li>{% endfor %}</ul>
@@ -126,7 +128,7 @@
     {% set plex_removal = not direct_playback and title.removal and title.removal.scope == 'plex_only' %}
     {% if title.state == 'archived' %}<p>{{ title.status_label }} · Your watch history and rating are saved.</p>{% elif plex_removal %}<p>{{ 'Removed from Plex' if title.removal.status == 'complete' else 'Removing from Plex' }}</p>{% endif %}
     <dl class="series-facts">
-      <div class="series-viewing-summary" data-fact-tone="viewing"><dt class="series-fact-label">Viewing progress</dt><dd>{{ progress_bar(title, show_availability=false) }}</dd></div>
+      <div class="series-viewing-summary" data-fact-tone="viewing"><dt class="series-fact-label">Viewing progress</dt><dd>{{ progress_bar(title, show_availability=false) }}{% if title.next_episode %}<p class="series-up-next">Up next: episode {{ title.next_episode }}</p>{% endif %}</dd></div>
       {% if title.state != 'archived' and not plex_removal %}
       <div class="series-source-summary" data-fact-tone="{{ 'ready' if direct_playback and (title.episode_play_urls or title.play_url) else 'neutral' }}">
         <dt class="series-fact-label">{{ 'Real-Debrid' if cloud_playback else ('Local storage' if local_playback else 'Plex availability') }}</dt>
@@ -136,7 +138,6 @@
     </dl>
     {% if not direct_playback and title.publication_pending and title.state != 'archived' and not plex_removal %}<p class="title-availability-copy">Preparing for your library.</p>{% endif %}
     {% if title.fallback_episodes %}<p class="title-availability-copy">720p fallback on {% if title.fallback_episodes | length == 1 %}episode {{ title.fallback_episodes[0] }}{% else %}episodes {{ title.fallback_episodes | join(', ') }}{% endif %}. <a href="#episode-heading">See episode quality</a>.</p>{% endif %}
-    {% if title.next_episode %}<p class="title-progress-source">Up next: episode {{ title.next_episode }}</p>{% endif %}
 
     {% if tracker_state in ('failed', 'conflict') %}
     <p class="title-progress-source" role="status">{% if tracker_state == 'failed' %}AniList sync needs attention. Your progress is saved and Omakase will retry. Check your AniList connection in Account.{% else %}AniList has newer progress. Your local update is saved. Review your AniList entry.{% endif %}</p>

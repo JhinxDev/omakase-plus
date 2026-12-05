@@ -77,17 +77,32 @@ struct PhoneRequestDetailView: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(Color.appMuted)
 
-                Text(item.displayStatus)
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Color.appAccent.opacity(0.18), in: Capsule())
-                    .foregroundStyle(Color.appAccent)
+                HStack(spacing: 8) {
+                    Text(item.displayStatus)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.appAccent.opacity(0.18), in: Capsule())
+                        .foregroundStyle(Color.appAccent)
+                    if let releaseLabel = releaseStatusLabel(item.releaseStatus) {
+                        Text(releaseLabel)
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.appRaised, in: Capsule())
+                            .foregroundStyle(Color.appMuted)
+                    }
+                }
 
                 if !item.detail.isEmpty {
                     Text(item.detail)
                         .font(.subheadline)
                         .foregroundStyle(Color.appText)
+                }
+                if let airing = formattedAiringDate(item.nextAiringAt) {
+                    Text("Next episode airs \(airing)")
+                        .font(.caption)
+                        .foregroundStyle(Color.appAccent)
                 }
                 if let reason = item.reasonText, !reason.isEmpty, reason != item.detail {
                     Text(reason)
@@ -278,6 +293,22 @@ struct PhoneRequestDetailView: View {
         case "stopped": Color.appWarning
         default: Color.appMuted.opacity(0.6)
         }
+    }
+
+    private func releaseStatusLabel(_ raw: String?) -> String? {
+        switch raw?.uppercased() {
+        case "RELEASING": "Releasing weekly"
+        case "FINISHED": "Completed run"
+        case "NOT_YET_RELEASED": "Upcoming"
+        case "HIATUS": "On hiatus"
+        default: nil
+        }
+    }
+
+    private func formattedAiringDate(_ epoch: Int?) -> String? {
+        guard let epoch, epoch > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(epoch))
+            .formatted(date: .abbreviated, time: .shortened)
     }
 
     private func formattedDate(_ value: String?) -> String? {

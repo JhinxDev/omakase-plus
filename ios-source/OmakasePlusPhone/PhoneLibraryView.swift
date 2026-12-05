@@ -276,6 +276,14 @@ struct PhoneLibraryView: View {
             } else {
                 items = loaded.items
             }
+            let prefetchTargets = loaded.items.prefix(18).map { entry in
+                (
+                    key: "grid:\(selectedKind.rawValue):\(entry.id)",
+                    maxPixelSize: 420,
+                    source: PhoneArtworkSource.entry(client, entry, false)
+                )
+            }
+            PhoneArtworkCache.shared.prefetch(prefetchTargets)
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch is CancellationError {

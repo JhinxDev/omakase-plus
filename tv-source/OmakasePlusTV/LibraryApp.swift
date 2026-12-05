@@ -9,13 +9,13 @@ enum TVMotion {
 
 extension Color {
     // Omakase Plus viewer colors from cinema.css and the shared streaming tokens.
-    static let tvBackground = Color(omakaseHex: 0x090B12)
-    static let tvSurface = Color(omakaseHex: 0x121620)
-    static let tvRaised = Color(omakaseHex: 0x1B2130)
-    static let tvKeyline = Color(omakaseHex: 0x282F40)
+    static let tvBackground = Color(omakaseHex: 0x090B10)
+    static let tvSurface = Color(omakaseHex: 0x111520)
+    static let tvRaised = Color(omakaseHex: 0x181E2D)
+    static let tvKeyline = Color(omakaseHex: 0x262D3E)
     static let tvText = Color(omakaseHex: 0xF4F3F8)
     static let tvMuted = Color(omakaseHex: 0xBDC4D1)
-    static let tvAccent = Color(omakaseHex: 0xC3B1FF)
+    static let tvAccent = Color(omakaseHex: 0xC4B5FD)
     static let tvFocus = Color(omakaseHex: 0xD2C2FF)
     static let tvFocusBorder = Color(omakaseHex: 0xAF8DF6)
     static let tvFocusSurface = Color(omakaseHex: 0x2A2140)

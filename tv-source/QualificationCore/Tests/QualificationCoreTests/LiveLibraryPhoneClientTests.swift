@@ -215,6 +215,37 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(tracked.removeFromForYou, true)
     }
 
+    func testHomeSpotlightContinueHideTMDBSizingAndEpisodeArtwork() async throws {
+        let resized = LiveLibraryClient.sizedTMDBURL("https://image.tmdb.org/t/p/original/abc_123.jpg", width: "w500")
+        XCTAssertEqual(resized?.absoluteString, "https://image.tmdb.org/t/p/w500/abc_123.jpg")
+        XCTAssertNil(LiveLibraryClient.sizedTMDBURL("https://example.invalid/t/p/original/abc.jpg", width: "w500"))
+
+        let session = StubProtocol.session(host: "homeactions") { request in
+            if request.url?.path.hasSuffix("/home/layout") == true {
+                return .init(status: 200, body: #"{"layout":{"rows":[],"spotlight_domain":"anime"}}"#)
+            }
+            if request.url?.path.hasSuffix("/home/continue/hide") == true {
+                return .init(status: 200, body: #"{"ok":true}"#)
+            }
+            return .init(status: 200, body: "webp-bytes")
+        }
+        let api = try client(host: "homeactions", session: session, lifetime: 1000)
+        _ = try await api.setSpotlightDomain("anime")
+        try await api.hideContinueWatching(domain: "anime", cardID: "continue-anime-7697")
+        let epData = try await api.homeArtwork("episode-artwork/anime/7697/2/5")
+        XCTAssertEqual(epData, Data("webp-bytes".utf8))
+
+        let seen = StubProtocol.requests(host: "homeactions")
+        XCTAssertTrue(seen.contains { $0.method == "POST" && $0.url.path.hasSuffix("/home/layout") })
+        XCTAssertTrue(seen.contains { $0.method == "POST" && $0.url.path.hasSuffix("/home/continue/hide") })
+        XCTAssertTrue(seen.contains { $0.url.path.hasSuffix("/episode-artwork/anime/7697/2/5") })
+
+        let reqJSON = #"{"identity":"anime:195571:1","kind":"anime","title_id":"195571","title":"Mask","state":"searching","label":"Requested","detail":"Waiting","release_status":"RELEASING","next_airing_at":1796459400}"#
+        let req = try JSONDecoder().decode(LiveTitleRequest.self, from: Data(reqJSON.utf8))
+        XCTAssertEqual(req.releaseStatus, "RELEASING")
+        XCTAssertEqual(req.nextAiringAt, 1796459400)
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))

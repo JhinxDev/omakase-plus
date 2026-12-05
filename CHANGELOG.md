@@ -8,6 +8,20 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.12 - 2026-12-05
+
+### Added
+
+- Upgraded the iPhone (`OmakasePlusPhone`) and Apple TV (`OmakasePlusTV`) apps and `QualificationCore` with persistent CryptoKit SHA-256 disk artwork caching, in-flight request coalescing, foreground shelf/grid/episode prefetching, compact `w500`/`w1280` TMDB sizing, Obsidian Cinema palette alignment, persistent Home Spotlight category selection (`Auto`, `Anime`, `Movies`, `TV Shows`), Continue Watching removal (`POST /home/continue/hide`), and Request release/airing details.
+- Backfilled anime episode titles, summaries, and runtimes from `api.ani.zip` alongside local/Plex storage lookups, and sourced crisp 16:9 Fanart backdrops for anime detail banners (`posters.py`).
+
+### Fixed
+
+- Separated concurrent native artwork downloads (`Semaphore(16)`) from FFmpeg local frame extraction (`Semaphore(4)`), converted large native `/artwork/` and `/watchlist/` responses to compact WebP (`optimized_artwork`), and translated Continue Watching `episode_artwork` paths in `native_tv_test.py`.
+- Prevented queued local FFmpeg frame extractions from expiring behind active workers by scoping per-slot timeouts inside the semaphore, adding `-threads 2` and faster `thumbnail=6` scaling, and lowering timeout negative cooldowns to 5 seconds so every episode in a season loads reliably.
+- Enriched `More Like This` anime recommendations (`discover_hub.py`) with prequel and shared-genre catalog fallbacks so sequel and seasonal detail views stay populated after watched/library exclusions.
+- Compacted the anime detail hero and Viewing Progress / Watch on Apple TV action controls (`title.html`, `series-detail.css`), added a crisp poster thumbnail in the hero header, and styled restored episode titles cleanly.
+
 ## 0.10.11 - 2026-12-05
 
 ### Fixed

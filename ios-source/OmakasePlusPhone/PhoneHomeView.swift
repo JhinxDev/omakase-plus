@@ -34,11 +34,13 @@ struct PhoneHomeCard: Decodable, Identifiable {
     let rating: Double?
     let anilistID: Int?
     let tmdbID: Int?
+    let episode: Int?
+    let episodeArtwork: String?
     let progressEpisodes: Int?
     let episodeTotal: Int?
 
     enum CodingKeys: String, CodingKey {
-        case id, domain, title, subtitle, progress, artwork, summary, year, genres, rating
+        case id, domain, title, subtitle, progress, artwork, summary, year, genres, rating, episode
         case titleID = "title_id"
         case detailLabel = "detail_label"
         case playURL = "play_url"
@@ -46,6 +48,7 @@ struct PhoneHomeCard: Decodable, Identifiable {
         case watchStatus = "watch_status"
         case anilistID = "anilist_id"
         case tmdbID = "tmdb_id"
+        case episodeArtwork = "episode_artwork"
         case progressEpisodes = "progress_episodes"
         case episodeTotal = "episode_total"
     }
@@ -71,6 +74,7 @@ struct PhoneHomeCard: Decodable, Identifiable {
             artworkID: artworkID,
             posterURL: artwork.poster.flatMap(URL.init(string:)),
             backdropURL: artwork.landscape.flatMap(URL.init(string:)),
+            episodeArtwork: episodeArtwork,
             progress: progress.percent.map { Double($0) / 100 },
             summary: summary,
             watchStatus: watchStatus,
@@ -111,11 +115,17 @@ struct PhoneHomeProjection: Decodable {
         }
 
         let rows: [Row]
+        let spotlightDomain: String?
+
+        enum CodingKeys: String, CodingKey {
+            case rows
+            case spotlightDomain = "spotlight_domain"
+        }
     }
 
     let banner: Banner
-    let rows: [PhoneHomeRow]
-    let layout: Layout?
+    var rows: [PhoneHomeRow]
+    var layout: Layout?
 }
 
 struct PhoneHomeView: View {
@@ -182,7 +192,12 @@ struct PhoneHomeView: View {
             }
             .sheet(isPresented: $showEditor) {
                 if let layout = projection?.layout {
-                    PhoneHomeEditor(store: store, client: client, rows: layout.rows) {
+                    PhoneHomeEditor(
+                        store: store,
+                        client: client,
+                        rows: layout.rows,
+                        spotlightDomain: layout.spotlightDomain
+                    ) {
                         await loadHome()
                     }
                 }
@@ -200,20 +215,43 @@ struct PhoneHomeView: View {
         }
     }
 
+    private func domainKey(_ domain: LiveLibraryKind) -> String {
+        domain == .movie ? "movies" : domain.rawValue
+    }
+
+    private func spotlightCard(for key: String, in projection: PhoneHomeProjection?) -> PhoneHomeCard? {
+        guard let projection else { return nil }
+        return projection.rows.lazy.compactMap { row in
+            row.cards.first { $0.entry.watchPath != nil && domainKey($0.domain) == key }
+        }.first
+    }
+
+    private var activeSpotlightDomain: String? {
+        projection?.layout?.spotlightDomain
+    }
+
     private var heroCard: PhoneHomeCard? {
-        projection?.rows.lazy.compactMap { $0.cards.first(where: { $0.entry.watchPath != nil }) }.first
+        if let selected = activeSpotlightDomain, let match = spotlightCard(for: selected, in: projection) {
+            return match
+        }
+        return projection?.rows.lazy.compactMap { $0.cards.first(where: { $0.entry.watchPath != nil }) }.first
     }
 
     private func heroSection(_ projection: PhoneHomeProjection) -> some View {
         let featured = heroCard
         let artPath = featured?.artwork.landscape ?? projection.banner.artwork.landscape
+        let spotlightOptions: [(key: String, label: String)] = [
+            ("anime", "Anime"),
+            ("movies", "Movies"),
+            ("tv", "TV Shows"),
+        ].filter { spotlightCard(for: $0.key, in: projection) != nil }
         return ZStack(alignment: .bottomLeading) {
             PhoneArtworkView(
                 cacheKey: "home:\(artPath ?? projection.banner.title)",
                 source: artPath.map { .home(client, $0) },
                 maxPixelSize: 1200
             )
-            .frame(height: 260)
+            .frame(height: 268)
             .frame(maxWidth: .infinity)
             .overlay(
                 LinearGradient(
@@ -224,6 +262,27 @@ struct PhoneHomeView: View {
             )
 
             VStack(alignment: .leading, spacing: 8) {
+                if spotlightOptions.count > 1 {
+                    HStack(spacing: 6) {
+                        ForEach(spotlightOptions, id: \.key) { option in
+                            let selected = (activeSpotlightDomain ?? featured.map { domainKey($0.domain) }) == option.key
+                            Button {
+                                Task { await updateSpotlight(option.key) }
+                            } label: {
+                                Text(option.label)
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        selected ? Color.appAccent : Color.appSurface.opacity(0.85),
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(selected ? Color.appBackground : Color.appText)
+                            }
+                            .buttonStyle(PhonePressButtonStyle())
+                        }
+                    }
+                }
                 Text(featured?.title ?? projection.banner.title)
                     .font(.title2.bold())
                     .lineLimit(2)
@@ -313,15 +372,21 @@ struct PhoneHomeView: View {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(row.cards) { card in
                         let entry = card.entry
-                        let artPath = card.artwork.landscape ?? card.artwork.poster
+                        let isContinueRow = row.id.hasPrefix("continue-")
+                        let cardArt = isContinueRow
+                            ? (card.episodeArtwork ?? card.artwork.landscape ?? card.artwork.poster)
+                            : (card.artwork.landscape ?? card.artwork.poster)
+                        let usesPosterFallback = (card.episodeArtwork == nil && card.artwork.landscape == nil && card.artwork.poster != nil)
                         VStack(alignment: .leading, spacing: 6) {
                             ZStack(alignment: .bottom) {
                                 Button {
                                     selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)
                                 } label: {
                                     PhoneArtworkView(
-                                        cacheKey: "home-card:\(card.id):\(artPath ?? "")",
-                                        source: artPath.map { .home(client, $0) }
+                                        cacheKey: "home-card:\(card.id):\(cardArt ?? "")",
+                                        source: cardArt.map { .home(client, $0) },
+                                        maxPixelSize: 520,
+                                        contentMode: usesPosterFallback ? .fit : .fill
                                     )
                                     .frame(width: 210, height: 118)
                                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -331,6 +396,29 @@ struct PhoneHomeView: View {
                                     )
                                 }
                                 .buttonStyle(PhonePressButtonStyle())
+
+                                if isContinueRow {
+                                    VStack {
+                                        HStack {
+                                            Spacer()
+                                            Menu {
+                                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
+                                                    Task { await hideContinueCard(card, row: row) }
+                                                }
+                                            } label: {
+                                                Image(systemName: "ellipsis")
+                                                    .font(.caption.bold())
+                                                    .foregroundStyle(.white)
+                                                    .frame(width: 28, height: 28)
+                                                    .background(Color.black.opacity(0.6), in: Circle())
+                                            }
+                                            .accessibilityLabel("Options for \(card.title)")
+                                            .padding(6)
+                                        }
+                                        Spacer()
+                                    }
+                                    .frame(width: 210, height: 118)
+                                }
 
                                 if entry.watchPath != nil {
                                     HStack {
@@ -397,6 +485,11 @@ struct PhoneHomeView: View {
                                     Task { await store.play(entry) }
                                 }
                             }
+                            if row.id.hasPrefix("continue-") {
+                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
+                                    Task { await hideContinueCard(card, row: row) }
+                                }
+                            }
                         }
                     }
                 }
@@ -404,6 +497,38 @@ struct PhoneHomeView: View {
                 .padding(.horizontal, 16)
             }
             .scrollTargetBehavior(.viewAligned)
+        }
+    }
+
+    private func updateSpotlight(_ target: String) async {
+        do {
+            _ = try await client.setSpotlightDomain(target)
+            await loadHome()
+        } catch FixtureConnectionError.unauthorized {
+            store.handleUnauthorized()
+        } catch {
+            store.errorMessage = "Couldn't update Home spotlight."
+        }
+    }
+
+    private func hideContinueCard(_ card: PhoneHomeCard, row: PhoneHomeRow) async {
+        do {
+            try await client.hideContinueWatching(domain: domainKey(card.domain), cardID: card.titleID)
+            if var updated = projection {
+                updated.rows = updated.rows.map { existing in
+                    guard existing.id == row.id else { return existing }
+                    return PhoneHomeRow(
+                        id: existing.id,
+                        label: existing.label,
+                        cards: existing.cards.filter { $0.id != card.id }
+                    )
+                }
+                projection = updated
+            }
+        } catch FixtureConnectionError.unauthorized {
+            store.handleUnauthorized()
+        } catch {
+            store.errorMessage = "Couldn't remove this item from Continue Watching."
         }
     }
 
@@ -423,7 +548,33 @@ struct PhoneHomeView: View {
         loadError = nil
         defer { loading = false }
         do {
-            projection = try await client.homeProjection(as: PhoneHomeProjection.self)
+            let loaded = try await client.homeProjection(as: PhoneHomeProjection.self)
+            projection = loaded
+            var prefetchItems: [(key: String, maxPixelSize: Int, source: PhoneArtworkSource)] = []
+            if let bannerArt = loaded.banner.artwork.landscape {
+                prefetchItems.append((
+                    key: "home:\(bannerArt)",
+                    maxPixelSize: 1200,
+                    source: .home(client, bannerArt)
+                ))
+            }
+            for row in loaded.rows {
+                let isContinueRow = row.id.hasPrefix("continue-")
+                for card in row.cards {
+                    let artPath = isContinueRow
+                        ? (card.episodeArtwork ?? card.artwork.landscape ?? card.artwork.poster)
+                        : (card.artwork.landscape ?? card.artwork.poster)
+                    guard let artPath else { continue }
+                    prefetchItems.append((
+                        key: "home-card:\(card.id):\(artPath)",
+                        maxPixelSize: 520,
+                        source: .home(client, artPath)
+                    ))
+                    if prefetchItems.count >= 14 { break }
+                }
+                if prefetchItems.count >= 14 { break }
+            }
+            PhoneArtworkCache.shared.prefetch(prefetchItems)
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch is CancellationError {

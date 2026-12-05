@@ -16,6 +16,7 @@ struct PhoneHomeEditor: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var rows: [EditableRow]
+    @State private var spotlightDomain: String
     @State private var saving = false
     @State private var errorText: String?
 
@@ -23,12 +24,14 @@ struct PhoneHomeEditor: View {
         store: PhoneSessionStore,
         client: LiveLibraryClient,
         rows: [PhoneHomeProjection.Layout.Row],
+        spotlightDomain: String? = nil,
         onSaved: @escaping () async -> Void
     ) {
         self.store = store
         self.client = client
         self.onSaved = onSaved
         _rows = State(initialValue: rows.map { EditableRow(id: $0.id, label: $0.label, hidden: $0.hidden) })
+        _spotlightDomain = State(initialValue: spotlightDomain ?? "auto")
     }
 
     private var visibleCount: Int { rows.filter { !$0.hidden }.count }
@@ -36,6 +39,16 @@ struct PhoneHomeEditor: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Default spotlight") {
+                    Picker("Spotlight focus", selection: $spotlightDomain) {
+                        Text("Auto (most recent)").tag("auto")
+                        Text("Anime").tag("anime")
+                        Text("Movies").tag("movies")
+                        Text("TV Shows").tag("tv")
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.appSurface)
+                }
                 Section {
                     ForEach($rows) { $row in
                         HStack(spacing: 12) {
@@ -106,7 +119,10 @@ struct PhoneHomeEditor: View {
         errorText = nil
         defer { saving = false }
         do {
-            try await client.saveHomeLayout(rows: rows.map { ($0.id, $0.hidden) })
+            try await client.saveHomeLayout(
+                rows: rows.map { ($0.id, $0.hidden) },
+                spotlightDomain: spotlightDomain
+            )
             await onSaved()
             dismiss()
         } catch FixtureConnectionError.unauthorized {

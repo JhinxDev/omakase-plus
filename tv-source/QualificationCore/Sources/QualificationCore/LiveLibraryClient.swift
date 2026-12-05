@@ -109,6 +109,7 @@ public struct LiveLibraryEntry: Decodable, Identifiable, Sendable {
     public init(
         homeTitleID: String, title: String, note: String, watchPath: String?,
         artworkID: String? = nil, posterURL: URL? = nil, backdropURL: URL? = nil,
+        episodeArtwork: String? = nil,
         progress: Double? = nil, summary: String? = nil,
         watchStatus: String? = nil, rating: Double? = nil, year: Int? = nil,
         genres: [String]? = nil, anilistID: Int? = nil, tmdbID: Int? = nil,
@@ -126,7 +127,7 @@ public struct LiveLibraryEntry: Decodable, Identifiable, Sendable {
         featuredPath = nil
         featuredEpisode = nil
         watched = nil
-        episodeArtwork = nil
+        self.episodeArtwork = episodeArtwork
         durationSeconds = nil
         isFolder = nil
         watchlistArtwork = nil
@@ -248,6 +249,8 @@ public struct LiveTitleRequest: Decodable, Identifiable, Sendable {
     public let libraryID: String?
     public let episodesReady: Int?
     public let episodesExpected: Int?
+    public let releaseStatus: String?
+    public let nextAiringAt: Int?
 
     public struct Action: Decodable, Sendable {
         public let kind: String
@@ -311,6 +314,7 @@ public struct LiveTitleRequest: Decodable, Identifiable, Sendable {
         case fallbackSearch = "fallback_search", fallbackTransfer = "fallback_transfer"
         case releaseYear = "release_year", libraryID = "library_id"
         case episodesReady = "episodes_ready", episodesExpected = "episodes_expected"
+        case releaseStatus = "release_status", nextAiringAt = "next_airing_at"
     }
 }
 
@@ -750,25 +754,65 @@ public struct LiveLibraryClient: Sendable {
     }
 
     /// Save a complete Home layout: order is the array order, `hidden` hides a shelf.
-    public func saveHomeLayout(rows: [(id: String, hidden: Bool)]) async throws {
+    public func saveHomeLayout(rows: [(id: String, hidden: Bool)], spotlightDomain: String? = nil) async throws {
         struct Row: Encodable { let id: String; let hidden: Bool }
-        struct Layout: Encodable { let rows: [Row] }
-        let body = try JSONEncoder().encode(Layout(rows: rows.map { Row(id: $0.id, hidden: $0.hidden) }))
+        struct Layout: Encodable {
+            let rows: [Row]
+            let spotlight_domain: String?
+        }
+        let body = try JSONEncoder().encode(
+            Layout(rows: rows.map { Row(id: $0.id, hidden: $0.hidden) }, spotlight_domain: spotlightDomain)
+        )
         _ = try await send(scoped(Self.endpoint(origin, "home/layout")), method: "POST", body: body,
                            maxBytes: 16_384, timeout: 12)
+    }
+
+    /// Persist the viewer's default Home spotlight category (`auto`, `anime`, `movies`, or `tv`).
+    @discardableResult
+    public func setSpotlightDomain(_ domain: String) async throws -> Data {
+        let body = try JSONSerialization.data(withJSONObject: ["action": "spotlight", "target": domain])
+        return try await send(scoped(Self.endpoint(origin, "home/layout")), method: "POST", body: body,
+                              maxBytes: 16_384, timeout: 12)
+    }
+
+    /// Hide one Continue Watching card on Home without deleting media files or watch history.
+    public func hideContinueWatching(domain: String, cardID: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["domain": domain, "card_id": cardID])
+        _ = try await send(scoped(Self.endpoint(origin, "home/continue/hide")), method: "POST", body: body,
+                           maxBytes: 4096, timeout: 12)
+    }
+
+    /// Rewrite full-resolution TMDB `/t/p/original/` URLs to bounded thumbnails (`w500` or `w1280`).
+    public static func sizedTMDBURL(_ raw: String, width: String) -> URL? {
+        guard let url = URL(string: raw), url.scheme == "https", url.host == "image.tmdb.org",
+              url.port == nil, url.user == nil, url.password == nil, url.query == nil,
+              url.fragment == nil, !url.pathComponents.contains(".."),
+              url.path.range(
+                  of: #"^/t/p/(?:w[0-9]{2,4}|original)/[A-Za-z0-9_-]{1,96}\.(?:jpg|png|webp)\z"#,
+                  options: .regularExpression
+              ) != nil else { return nil }
+        return sizedTMDBURL(url, width: width)
+    }
+
+    public static func sizedTMDBURL(_ url: URL, width: String) -> URL {
+        guard url.host == "image.tmdb.org",
+              url.path.hasPrefix("/t/p/original/"),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.path = "/t/p/\(width)/" + url.path.dropFirst("/t/p/original/".count)
+        return components.url ?? url
     }
 
     /// The poster for a request, fetched only from targets the server and this client both trust.
     public func requestArtwork(_ request: LiveTitleRequest) async throws -> Data? {
         guard let poster = request.poster else { return nil }
-        return try await homeArtwork(poster, scoped: false)
+        return try await homeArtwork(poster, scoped: false, tmdbWidth: "w500")
     }
 
-    public func homeArtwork(_ path: String) async throws -> Data? {
-        try await homeArtwork(path, scoped: true)
+    public func homeArtwork(_ path: String, tmdbWidth: String = "w780") async throws -> Data? {
+        try await homeArtwork(path, scoped: true, tmdbWidth: tmdbWidth)
     }
 
-    private func homeArtwork(_ path: String, scoped useScope: Bool) async throws -> Data? {
+    private func homeArtwork(_ path: String, scoped useScope: Bool, tmdbWidth: String = "w780") async throws -> Data? {
         if path.range(of: #"^artwork/[1-9][0-9]{0,17}/(banner|poster)\z"#,
                       options: .regularExpression) != nil {
             let target = Self.endpoint(origin, path)
@@ -780,20 +824,21 @@ public struct LiveLibraryClient: Sendable {
             return try await send(useScope ? try scoped(target) : target,
                                   maxBytes: 4 * 1024 * 1024, timeout: 12)
         }
-        guard let url = URL(string: path), url.scheme == "https", url.host == "image.tmdb.org",
-              url.port == nil, url.user == nil, url.password == nil, url.query == nil,
-              url.fragment == nil, !url.pathComponents.contains(".."),
-              url.path.range(
-                  of: #"^/t/p/(?:w[0-9]{2,4}|original)/[A-Za-z0-9_-]{1,96}\.(?:jpg|png|webp)\z"#,
-                  options: .regularExpression
-              ) != nil else { return nil }
+        if path.range(of: #"^episode-artwork/(anime|tv)/[1-9][0-9]{0,9}/[0-9]{1,3}/[1-9][0-9]{0,4}\z"#,
+                      options: .regularExpression) != nil {
+            let target = Self.endpoint(origin, path)
+            return try await send(useScope ? try scoped(target) : target,
+                                  maxBytes: 6 * 1024 * 1024, timeout: 14)
+        }
+        guard let url = Self.sizedTMDBURL(path, width: tmdbWidth) else { return nil }
         return try await Self.load(URLRequest(url: url, timeoutInterval: 12),
                                    session: session, maxBytes: 6 * 1024 * 1024)
     }
 
     public func recommendationArtwork(_ card: LiveRecommendation) async throws -> Data? {
-        guard let url = card.posterURL, url.scheme == "https", url.port == nil,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
+        guard let raw = card.posterURL, raw.scheme == "https", raw.port == nil,
+              raw.user == nil, raw.password == nil, raw.query == nil, raw.fragment == nil else { return nil }
+        let url = Self.sizedTMDBURL(raw, width: "w500")
         switch url.host {
         case "image.tmdb.org" where url.path.hasPrefix("/t/p/"): break
         case "s4.anilist.co", "s.anilist.co":
@@ -1043,9 +1088,10 @@ public struct LiveLibraryClient: Sendable {
                                   maxBytes: 4 * 1024 * 1024, timeout: 12)
         }
         let candidate = banner ? entry.backdropURL : entry.posterURL
-        guard let url = candidate, url.scheme == "https", url.host == "image.tmdb.org",
-              url.port == nil, url.user == nil, url.password == nil, url.query == nil,
-              url.fragment == nil, url.path.hasPrefix("/t/p/") else { return nil }
+        guard let raw = candidate, raw.scheme == "https", raw.host == "image.tmdb.org",
+              raw.port == nil, raw.user == nil, raw.password == nil, raw.query == nil,
+              raw.fragment == nil, raw.path.hasPrefix("/t/p/") else { return nil }
+        let url = Self.sizedTMDBURL(raw, width: banner ? "w1280" : "w500")
         return try await Self.load(URLRequest(url: url), session: session, maxBytes: 6 * 1024 * 1024)
     }
 
@@ -1053,6 +1099,7 @@ public struct LiveLibraryClient: Sendable {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
+        configuration.httpMaximumConnectionsPerHost = 10
         configuration.timeoutIntervalForResource = 120
         return URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
     }
