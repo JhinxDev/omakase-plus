@@ -69,6 +69,13 @@ query ($id: Int) {
   Media(id: $id, type: ANIME) {
     id
     title { english romaji }
+    genres
+    relations {
+      edges {
+        relationType
+        node { id type }
+      }
+    }
     recommendations(perPage: 18, sort: RATING_DESC) {
       nodes {
         rating
@@ -667,32 +674,82 @@ async def tracker_top_seed(db, user_id):
     return None
 
 
-async def anime_seed_recommendations(seed_id: int) -> list[dict]:
-    """Fetch bounded AniList collaborative recommendations for ``seed_id``."""
+async def anime_seed_recommendations(seed_id: int, *, _allow_prequel: bool = True) -> list[dict]:
+    """Fetch bounded AniList collaborative recommendations for ``seed_id``, with prequel and genre backfill."""
     now = time.monotonic()
     cached = _seed_recs.get(seed_id)
     if cached and cached[0] > now:
         return cached[1]
     cards: list[dict] = []
+    seen_ids: set[int] = {seed_id}
+    seed_genres: set[str] = set()
+    prequel_ids: list[int] = []
     try:
         async with (
             asyncio.timeout(5),
             client_scope(key="discover-hub", timeout=4, client_cls=httpx.AsyncClient) as client,
         ):
             data = await _anilist_query(client, _SEED_RECS_QUERY, {"id": seed_id})
-        nodes = ((data.get("Media") or {}).get("recommendations") or {}).get("nodes") or []
+        media = data.get("Media") or {}
+        seed_genres = {g for g in (media.get("genres") or []) if isinstance(g, str) and g}
+        for edge in (media.get("relations") or {}).get("edges") or []:
+            if not isinstance(edge, dict) or edge.get("relationType") != "PREQUEL":
+                continue
+            node = edge.get("node") or {}
+            nid = node.get("id")
+            if node.get("type") == "ANIME" and type(nid) is int and nid > 0:
+                prequel_ids.append(nid)
+        nodes = (media.get("recommendations") or {}).get("nodes") or []
         for node in nodes:
             if not isinstance(node, dict):
                 continue
             card = _parse_anilist_card(node.get("mediaRecommendation") or {})
-            if card is None:
+            if card is None or card["id"] in seen_ids:
                 continue
+            seen_ids.add(card["id"])
             rec_rating = node.get("rating")
             if type(rec_rating) is int and rec_rating > 0:
                 card["_rec_rating"] = rec_rating
             cards.append(card)
     except (ValueError, TimeoutError, httpx.HTTPError, TypeError, AttributeError):
         cards = []
+
+    if _allow_prequel and len(cards) < 20 and prequel_ids:
+        for pid in prequel_ids[:1]:
+            seen_ids.add(pid)
+            for pcard in await anime_seed_recommendations(pid, _allow_prequel=False):
+                cid = pcard.get("id")
+                if type(cid) is int and cid not in seen_ids:
+                    seen_ids.add(cid)
+                    cards.append(pcard)
+                if len(cards) >= 24:
+                    break
+
+    if len(cards) < 24 and seed_genres:
+        try:
+            catalog = await anime_catalog()
+        except Exception:
+            catalog = ()
+        min_shared = 1 if len(seed_genres) <= 1 else 2
+        genre_matches: list[tuple[int, int, dict]] = []
+        for item in catalog:
+            cid = item.get("id")
+            if type(cid) is not int or cid in seen_ids:
+                continue
+            item_genres = set(item.get("genres") or ())
+            shared = len(seed_genres & item_genres)
+            if shared >= min_shared:
+                score = item.get("score") if type(item.get("score")) is int else 0
+                genre_matches.append((shared, score, item))
+        genre_matches.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        for _, _, item in genre_matches:
+            cid = item["id"]
+            if cid not in seen_ids:
+                seen_ids.add(cid)
+                cards.append(dict(item))
+            if len(cards) >= 30:
+                break
+
     _seed_recs[seed_id] = (now + (1800 if cards else 60), cards)
     _seed_recs.move_to_end(seed_id)
     if len(_seed_recs) > 64:

@@ -129,3 +129,16 @@ def test_artwork_stops_reading_oversize_stream(tmp_path, monkeypatch):
         asyncio.run(run())
     assert len(consumed) <= 2
     assert not (tmp_path / "21.image").exists()
+
+
+def test_banner_prefers_cached_backdrop_and_validates_fanart_hosts(tmp_path):
+    from omakase.plus.posters import _trusted_artwork_url, _trusted_fanart_url, banner_bytes
+
+    backdrop = b"\x89PNG\r\n\x1a\nfanart-16x9"
+    (tmp_path / "204389.backdrop.image").write_bytes(backdrop)
+    assert asyncio.run(banner_bytes(204389, cache_root=tmp_path)) == (backdrop, "image/png")
+
+    assert _trusted_fanart_url("https://artworks.thetvdb.com/banners/v4/series/1/backgrounds/x.jpg")
+    assert _trusted_fanart_url("https://image.tmdb.org/t/p/original/abc.jpg")
+    assert not _trusted_fanart_url("https://example.invalid/fanart.jpg")
+    assert not _trusted_artwork_url("https://artworks.thetvdb.com/banners/v4/x.jpg")

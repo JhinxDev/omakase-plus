@@ -674,3 +674,67 @@ def test_anime_request_detail_builds_episode_progress_and_live_transfers_hook(cl
     ).read_text(encoding="utf-8")
     assert "data-request-live-transfers" in detail_tpl
     assert "item.anime_episodes" in detail_tpl
+
+
+def test_anime_seed_recommendations_backfills_prequel_and_genre_catalog(monkeypatch):
+    from omakase.plus import discover_hub
+
+    discover_hub._seed_recs.clear()
+
+    async def fake_query(_client, _query, variables):
+        if variables["id"] == 204389:
+            return {
+                "Media": {
+                    "id": 204389,
+                    "genres": ["Action", "Fantasy"],
+                    "relations": {
+                        "edges": [
+                            {"relationType": "PREQUEL", "node": {"id": 180523, "type": "ANIME"}}
+                        ]
+                    },
+                    "recommendations": {
+                        "nodes": [
+                            {
+                                "rating": 5,
+                                "mediaRecommendation": {
+                                    "id": 5001,
+                                    "title": {"english": "Direct Pick"},
+                                    "genres": ["Action", "Fantasy"],
+                                    "averageScore": 82,
+                                },
+                            }
+                        ]
+                    },
+                }
+            }
+        return {
+            "Media": {
+                "id": 180523,
+                "genres": ["Action", "Fantasy"],
+                "relations": {"edges": []},
+                "recommendations": {
+                    "nodes": [
+                        {
+                            "rating": 9,
+                            "mediaRecommendation": {
+                                "id": 5002,
+                                "title": {"english": "Prequel Pick"},
+                                "genres": ["Action", "Fantasy"],
+                                "averageScore": 84,
+                            },
+                        }
+                    ]
+                },
+            }
+        }
+
+    catalog_stub = (
+        {"id": 5003, "title": "Catalog Match", "genres": ("Action", "Fantasy"), "score": 88},
+        {"id": 5004, "title": "Off Genre", "genres": ("Sports",), "score": 90},
+    )
+    monkeypatch.setattr(discover_hub, "_anilist_query", fake_query)
+    monkeypatch.setattr(discover_hub, "anime_catalog", AsyncMock(return_value=catalog_stub))
+
+    cards = asyncio.run(discover_hub.anime_seed_recommendations(204389))
+    assert [c["id"] for c in cards] == [5001, 5002, 5003]
+    discover_hub._seed_recs.clear()

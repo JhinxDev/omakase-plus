@@ -1,16 +1,17 @@
+import CryptoKit
 import ImageIO
 import QualificationCore
 import SwiftUI
 import UIKit
 
 extension Color {
-    static let appBackground = Color(omakaseHex: 0x090B12)
-    static let appSurface = Color(omakaseHex: 0x121620)
-    static let appRaised = Color(omakaseHex: 0x1B2130)
-    static let appKeyline = Color(omakaseHex: 0x282F40)
+    static let appBackground = Color(omakaseHex: 0x090B10)
+    static let appSurface = Color(omakaseHex: 0x111520)
+    static let appRaised = Color(omakaseHex: 0x181E2D)
+    static let appKeyline = Color(omakaseHex: 0x262D3E)
     static let appText = Color(omakaseHex: 0xF4F3F8)
     static let appMuted = Color(omakaseHex: 0xBDC4D1)
-    static let appAccent = Color(omakaseHex: 0xC3B1FF)
+    static let appAccent = Color(omakaseHex: 0xC4B5FD)
     static let appWarning = Color(omakaseHex: 0xE9B565)
 
     private init(omakaseHex value: UInt32) {
@@ -27,12 +28,28 @@ extension Color {
 final class PhoneArtworkCache {
     static let shared = PhoneArtworkCache()
 
+    nonisolated private static let diskLimitBytes = 150 * 1024 * 1024
+
     private let cache: NSCache<NSString, UIImage> = {
         let store = NSCache<NSString, UIImage>()
-        store.countLimit = 180
-        store.totalCostLimit = 64 * 1024 * 1024
+        store.countLimit = 220
+        store.totalCostLimit = 72 * 1024 * 1024
         return store
     }()
+
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
+    private var writesSincePrune = 0
+
+    private static var diskDirectory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("OmakaseArtwork", isDirectory: true)
+    }
+
+    private nonisolated static func diskURL(for key: String, directory: URL) -> URL {
+        let digest = SHA256.hash(data: Data(key.utf8))
+        let name = digest.map { String(format: "%02x", $0) }.joined()
+        return directory.appendingPathComponent("\(name).img", isDirectory: false)
+    }
 
     func image(for key: String) -> UIImage? {
         cache.object(forKey: key as NSString)
@@ -43,8 +60,127 @@ final class PhoneArtworkCache {
         cache.setObject(image, forKey: key as NSString, cost: max(1, bytes))
     }
 
+    func load(key: String, maxPixelSize: Int = 640, source: PhoneArtworkSource) async -> UIImage? {
+        if let memoryHit = image(for: key) {
+            return memoryHit
+        }
+        if let existing = inFlight[key] {
+            return await existing.value
+        }
+        let directory = Self.diskDirectory
+        let shouldPrune = writesSincePrune >= 24
+        if shouldPrune { writesSincePrune = 0 }
+        let task = Task<UIImage?, Never> {
+            let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+                if let directory {
+                    let fileURL = Self.diskURL(for: key, directory: directory)
+                    if let cachedData = try? Data(contentsOf: fileURL),
+                       let diskImage = Self.decodeImage(from: cachedData, maxPixelSize: maxPixelSize) {
+                        return diskImage
+                    }
+                }
+                return nil
+            }.value
+            if let decoded {
+                store(decoded, for: key)
+                return decoded
+            }
+            guard let data = try? await source.fetch(), !Task.isCancelled else { return nil }
+            let rendered = await Task.detached(priority: .userInitiated) {
+                if let directory {
+                    Self.writeDisk(data: data, key: key, directory: directory, prune: shouldPrune)
+                }
+                return Self.decodeImage(from: data, maxPixelSize: maxPixelSize)
+            }.value
+            if let rendered {
+                writesSincePrune += 1
+                store(rendered, for: key)
+            }
+            return rendered
+        }
+        inFlight[key] = task
+        let result = await task.value
+        inFlight.removeValue(forKey: key)
+        return result
+    }
+
+    func prefetch(_ items: [(key: String, maxPixelSize: Int, source: PhoneArtworkSource)]) {
+        let pending = items.filter { image(for: $0.key) == nil }
+        guard !pending.isEmpty else { return }
+        Task(priority: .utility) {
+            await withTaskGroup(of: Void.self) { group in
+                var iterator = pending.makeIterator()
+                for _ in 0..<6 {
+                    guard let next = iterator.next() else { break }
+                    group.addTask { [weak self] in
+                        _ = await self?.load(key: next.key, maxPixelSize: next.maxPixelSize, source: next.source)
+                    }
+                }
+                while await group.next() != nil {
+                    guard let next = iterator.next() else { continue }
+                    group.addTask { [weak self] in
+                        _ = await self?.load(key: next.key, maxPixelSize: next.maxPixelSize, source: next.source)
+                    }
+                }
+            }
+        }
+    }
+
     func clear() {
+        for task in inFlight.values {
+            task.cancel()
+        }
+        inFlight.removeAll()
         cache.removeAllObjects()
+        if let directory = Self.diskDirectory {
+            Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+    }
+
+    private nonisolated static func writeDisk(data: Data, key: String, directory: URL, prune: Bool) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let target = diskURL(for: key, directory: directory)
+        try? data.write(to: target, options: .atomic)
+        guard prune,
+              let files = try? fm.contentsOfDirectory(
+                  at: directory,
+                  includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+                  options: .skipsHiddenFiles
+              ) else { return }
+        var entries: [(url: URL, size: Int, date: Date)] = []
+        var total = 0
+        for file in files {
+            guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                  let size = values.fileSize else { continue }
+            total += size
+            entries.append((file, size, values.contentModificationDate ?? .distantPast))
+        }
+        guard total > diskLimitBytes else { return }
+        entries.sort { $0.date < $1.date }
+        for entry in entries where total > diskLimitBytes {
+            try? fm.removeItem(at: entry.url)
+            total -= entry.size
+        }
+    }
+
+    nonisolated static func decodeImage(from data: Data, maxPixelSize: Int) -> UIImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize),
+        ]
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
+            return UIImage(cgImage: cgImage)
+        }
+        return UIImage(data: data)
     }
 }
 
@@ -103,21 +239,44 @@ extension View {
 struct PhoneArtworkView: View {
     let cacheKey: String
     let source: PhoneArtworkSource?
-    var fallbackIcon = "film"
-    var maxPixelSize: Int = 640
+    let fallbackIcon: String
+    let maxPixelSize: Int
+    let contentMode: ContentMode
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
+
+    init(
+        cacheKey: String,
+        source: PhoneArtworkSource?,
+        fallbackIcon: String = "film",
+        maxPixelSize: Int = 640,
+        contentMode: ContentMode = .fill
+    ) {
+        self.cacheKey = cacheKey
+        self.source = source
+        self.fallbackIcon = fallbackIcon
+        self.maxPixelSize = maxPixelSize
+        self.contentMode = contentMode
+        _image = State(initialValue: PhoneArtworkCache.shared.image(for: cacheKey))
+    }
 
     var body: some View {
         Rectangle()
             .fill(Color.appRaised)
             .overlay {
                 if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .transition(.opacity)
+                    if contentMode == .fit {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .transition(.opacity)
+                    } else {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .transition(.opacity)
+                    }
                 } else {
                     Image(systemName: fallbackIcon)
                         .font(.title2)
@@ -125,39 +284,21 @@ struct PhoneArtworkView: View {
                 }
             }
             .clipped()
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: image != nil)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: image != nil)
             .task(id: cacheKey) {
-            if let cached = PhoneArtworkCache.shared.image(for: cacheKey) {
-                image = cached
-                return
+                if let cached = PhoneArtworkCache.shared.image(for: cacheKey) {
+                    image = cached
+                    return
+                }
+                image = nil
+                guard let source else { return }
+                let loaded = await PhoneArtworkCache.shared.load(
+                    key: cacheKey,
+                    maxPixelSize: maxPixelSize,
+                    source: source
+                )
+                guard !Task.isCancelled, let loaded else { return }
+                image = loaded
             }
-            image = nil
-            guard let source else { return }
-            guard let data = try? await source.fetch(), !Task.isCancelled else { return }
-            let limit = maxPixelSize
-            let decoded = await Task.detached(priority: .userInitiated) {
-                Self.decodeImage(from: data, maxPixelSize: limit)
-            }.value
-            guard !Task.isCancelled, let decoded else { return }
-            PhoneArtworkCache.shared.store(decoded, for: cacheKey)
-            image = decoded
-        }
-    }
-
-    private nonisolated static func decodeImage(from data: Data, maxPixelSize: Int) -> UIImage? {
-        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
-            return UIImage(data: data)
-        }
-        let thumbOptions: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize),
-        ]
-        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
-            return UIImage(cgImage: cgImage)
-        }
-        return UIImage(data: data)
     }
 }

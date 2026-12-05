@@ -32,6 +32,7 @@ struct HomeCard: Decodable, Identifiable {
     let playURL: String?
     let playLabel: String
     let artwork: HomeArtwork
+    let episodeArtwork: String?
     let lastWatchAt: String?
     let episode: Episode?
 
@@ -39,12 +40,13 @@ struct HomeCard: Decodable, Identifiable {
         case id, domain, title, subtitle, progress, artwork, episode
         case titleID = "title_id", detailLabel = "detail_label"
         case playURL = "play_url", playLabel = "play_label"
+        case episodeArtwork = "episode_artwork"
         case lastWatchAt = "last_watch_at"
     }
 
-    var entry: LiveLibraryEntry {
+    private var validatedWatchPath: String? {
         let components = playURL.flatMap { URLComponents(string: $0) }
-        let path = components.flatMap { target -> String? in
+        return components.flatMap { target -> String? in
             guard target.scheme == nil, target.host == nil, target.fragment == nil,
                   target.path.range(
                     of: #"^/plus/watch/(?:[1-9][0-9]{0,17}/[0-9]{1,4}|title/movie/tt[0-9]{7,10}|title/tv/[1-9][0-9]{0,9}/[0-9]{1,3}/[1-9][0-9]{0,3})$"#,
@@ -52,6 +54,10 @@ struct HomeCard: Decodable, Identifiable {
                   ) != nil else { return nil }
             return target.path
         }
+    }
+
+    var entry: LiveLibraryEntry {
+        let path = validatedWatchPath
         let artworkID = artwork.landscape.flatMap { value in
             value.hasPrefix("artwork/") ? value.split(separator: "/").dropFirst().first.map(String.init) : nil
         }
@@ -59,14 +65,16 @@ struct HomeCard: Decodable, Identifiable {
             homeTitleID: titleID, title: title, note: subtitle, watchPath: path,
             artworkID: artworkID, posterURL: artwork.poster.flatMap(URL.init(string:)),
             backdropURL: artwork.landscape.flatMap(URL.init(string:)),
+            episodeArtwork: episodeArtwork ?? animeEpisodeArtworkPath,
             progress: progress.percent.map { Double($0) / 100 }
         )
     }
 
     var animeEpisodeArtworkPath: String? {
+        if let episodeArtwork, !episodeArtwork.isEmpty { return episodeArtwork }
         guard domain == .anime, let season = episode?.season, (1...99).contains(season),
               let number = episode?.episode, (1...5000).contains(number),
-              entry.watchPath == "/plus/watch/\(titleID)/\(number)" else { return nil }
+              validatedWatchPath == "/plus/watch/\(titleID)/\(number)" else { return nil }
         return "episode-artwork/anime/\(titleID)/\(season)/\(number)"
     }
 }
@@ -100,11 +108,17 @@ struct HomeProjection: Decodable {
         }
 
         let rows: [Row]
+        let spotlightDomain: String?
+
+        enum CodingKeys: String, CodingKey {
+            case rows
+            case spotlightDomain = "spotlight_domain"
+        }
     }
 
     let banner: Banner
-    let rows: [HomeRow]
-    let layout: Layout
+    var rows: [HomeRow]
+    var layout: Layout
 }
 
 @MainActor
@@ -168,6 +182,7 @@ struct HomeScreen: View {
         .fullScreenCover(isPresented: $editing, onDismiss: { focus.wrappedValue = "home-edit" }) {
             HomeLayoutEditor(
                 rows: projection?.layout.rows ?? [],
+                spotlightDomain: projection?.layout.spotlightDomain ?? "auto",
                 saving: saving,
                 editError: editError,
                 onAction: { action, row in save(action, row) },
@@ -223,6 +238,11 @@ struct HomeScreen: View {
                             onDetails(selected, focus.wrappedValue ?? "home-hero-info")
                         }
                     }
+                    if let selected, let row = continueRow(for: selected, in: projection) {
+                        action("Remove", key: "home-hero-remove") {
+                            hideContinue(selected, row: row)
+                        }
+                    }
                     action("Edit Home", key: "home-edit") {
                         editError = false
                         editing = true
@@ -249,10 +269,12 @@ struct HomeScreen: View {
                     ForEach(row.cards) { card in
                         let key = row.focusKey(for: card)
                         let focused = focus.wrappedValue == key
+                        let isContinueRow = row.id.hasPrefix("continue-")
                         let animeResume = row.id == "continue-anime" && card.domain == .anime
-                        let framing: NativeHomeArtwork.Framing = if animeResume {
-                            .episode(card.animeEpisodeArtworkPath)
-                        } else if row.id.hasPrefix("continue-") {
+                        let seriesStillPath = card.episodeArtwork ?? (animeResume ? card.animeEpisodeArtworkPath : nil)
+                        let framing: NativeHomeArtwork.Framing = if animeResume || (isContinueRow && seriesStillPath != nil) {
+                            .episode(seriesStillPath)
+                        } else if isContinueRow {
                             .fit
                         } else {
                             .fill
@@ -305,6 +327,37 @@ struct HomeScreen: View {
         .focusSection()
     }
 
+    private func domainKey(_ domain: LiveLibraryKind) -> String {
+        domain == .movie ? "movies" : domain.rawValue
+    }
+
+    private func continueRow(for card: HomeCard, in projection: HomeProjection) -> HomeRow? {
+        projection.rows.first { $0.id.hasPrefix("continue-") && $0.cards.contains(where: { $0.id == card.id }) }
+    }
+
+    private func hideContinue(_ card: HomeCard, row: HomeRow) {
+        Task {
+            do {
+                try await client.hideContinueWatching(domain: domainKey(card.domain), cardID: card.titleID)
+                if var updated = projection {
+                    updated.rows = updated.rows.map { existing in
+                        guard existing.id == row.id else { return existing }
+                        return HomeRow(
+                            id: existing.id,
+                            label: existing.label,
+                            cards: existing.cards.filter { $0.id != card.id }
+                        )
+                    }
+                    projection = updated
+                }
+            } catch FixtureConnectionError.unauthorized {
+                expired()
+            } catch {
+                editError = true
+            }
+        }
+    }
+
     private func save(_ action: String, _ row: String = "") {
         Task {
             guard !saving else { return }
@@ -312,7 +365,11 @@ struct HomeScreen: View {
             editError = false
             defer { saving = false }
             do {
-                try await client.editHome(action: action, target: row)
+                if action == "spotlight" {
+                    _ = try await client.setSpotlightDomain(row)
+                } else {
+                    try await client.editHome(action: action, target: row)
+                }
                 projection = try await client.homeProjection(as: HomeProjection.self)
                 if let selected = settled, findCard(focus.wrappedValue)?.id != selected.id {
                     settled = nil
@@ -339,12 +396,44 @@ struct HomeScreen: View {
                 settled = card
                 return
             }
-            let first = loaded.rows.lazy.compactMap { row in
+            let preferred = loaded.layout.spotlightDomain.flatMap { target -> (card: HomeCard, key: String)? in
+                guard ["anime", "movies", "tv"].contains(target) else { return nil }
+                return loaded.rows.lazy.compactMap { row in
+                    row.cards.first(where: { $0.entry.watchPath != nil && domainKey($0.domain) == target }).map {
+                        (card: $0, key: row.focusKey(for: $0))
+                    }
+                }.first
+            }
+            let first = preferred ?? loaded.rows.lazy.compactMap { row in
                 row.cards.first(where: { $0.entry.watchPath != nil }).map {
                     (card: $0, key: row.focusKey(for: $0))
                 }
             }.first
             settled = first?.card
+
+            var prefetchItems: [(key: String, maxPixelSize: Int, fetch: @Sendable () async throws -> Data?)] = []
+            for row in loaded.rows {
+                let isContinueRow = row.id.hasPrefix("continue-")
+                for card in row.cards {
+                    if isContinueRow, let stillPath = card.episodeArtwork ?? card.animeEpisodeArtworkPath {
+                        prefetchItems.append((
+                            key: "details:\(stillPath)",
+                            maxPixelSize: 960,
+                            fetch: { try await client.detailsArtwork(path: stillPath) }
+                        ))
+                    } else if let path = card.artwork.landscape ?? card.artwork.poster {
+                        prefetchItems.append((
+                            key: "home:\(path)",
+                            maxPixelSize: 640,
+                            fetch: { try await client.homeArtwork(path) }
+                        ))
+                    }
+                    if prefetchItems.count >= 10 { break }
+                }
+                if prefetchItems.count >= 10 { break }
+            }
+            TVArtworkCache.shared.prefetch(prefetchItems)
+
             if focus.wrappedValue == nil || focus.wrappedValue == "home-entry"
                 || (focus.wrappedValue == "home-hero-play" && first == nil) {
                 await Task.yield()
@@ -384,11 +473,19 @@ struct HomeScreen: View {
 @MainActor
 private struct HomeLayoutEditor: View {
     let rows: [HomeProjection.Layout.Row]
+    let spotlightDomain: String
     let saving: Bool
     let editError: Bool
     let onAction: (String, String) -> Void
     let onDismiss: () -> Void
     @FocusState private var editFocus: String?
+
+    private static let spotlightOptions: [(key: String, label: String)] = [
+        ("auto", "Auto"),
+        ("anime", "Anime"),
+        ("movies", "Movies"),
+        ("tv", "TV Shows"),
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -398,6 +495,20 @@ private struct HomeLayoutEditor: View {
                 Spacer()
                 editAction("Reset", key: "reset") { onAction("reset", "") }
                 editAction("Done", key: "done", run: onDismiss)
+            }
+            .focusSection()
+            HStack(spacing: 14) {
+                Text("Default spotlight").font(.callout.weight(.semibold)).foregroundStyle(Color.tvMuted)
+                ForEach(Self.spotlightOptions, id: \.key) { option in
+                    let isSelected = spotlightDomain == option.key
+                    Button(option.label) {
+                        onAction("spotlight", option.key)
+                    }
+                    .buttonStyle(TVActionStyle(focused: editFocus == "spotlight-\(option.key)", compact: true, selected: isSelected))
+                    .focusEffectDisabled()
+                    .focused($editFocus, equals: "spotlight-\(option.key)")
+                    .accessibilityIdentifier("home-edit-spotlight-\(option.key)")
+                }
             }
             .focusSection()
             if editError { Text("Couldn’t save this Home layout.").foregroundStyle(Color.tvWarning) }
@@ -498,12 +609,9 @@ private struct NativeHomeArtwork: View {
             for path in paths.compactMap({ $0 }) {
                 guard !Task.isCancelled else { return }
                 let key = "home:\(path)"
-                if let cached = TVArtworkCache.shared.cached(for: key) {
-                    image = cached
-                    return
-                }
-                if let data = try? await client.homeArtwork(path),
-                   let loaded = await TVArtworkCache.shared.decodeAndStore(data, key: key, maxPixelSize: 640) {
+                if let loaded = await TVArtworkCache.shared.load(key: key, maxPixelSize: 640, fetch: {
+                    try await client.homeArtwork(path)
+                }) {
                     if !Task.isCancelled { image = loaded }
                     return
                 }
@@ -513,14 +621,9 @@ private struct NativeHomeArtwork: View {
             episodeImage = nil
             guard let path = episodePath else { return }
             let key = "details:\(path)"
-            if let cached = TVArtworkCache.shared.cached(for: key) {
-                episodeImage = (path, cached)
-                return
-            }
-            guard let data = try? await client.detailsArtwork(path: path),
-                  !Task.isCancelled,
-                  let still = await TVArtworkCache.shared.decodeAndStore(data, key: key, maxPixelSize: 960),
-                  !Task.isCancelled else { return }
+            guard let still = await TVArtworkCache.shared.load(key: key, maxPixelSize: 960, fetch: {
+                try await client.detailsArtwork(path: path)
+            }), !Task.isCancelled else { return }
             episodeImage = (path, still)
         }
     }

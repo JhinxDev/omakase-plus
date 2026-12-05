@@ -3050,3 +3050,42 @@ def test_playback_diagnostic_route_logs_only_the_validated_shape(system, monkeyp
     assert "rejected payload shape" in logged
     assert "engine=avplayer trigger=error" in logged
     assert "item_error=AVFoundationErrorDomain/-11800" in logged
+
+
+def test_native_home_spotlight_hide_continue_and_request_airing_fields(system, monkeypatch):
+    app, _, sessions, _ = system
+    monkeypatch.setenv("OMAKASE_NATIVE_TV_LIBRARY", "1")
+    owner, csrf = browser(app, sessions[1])
+    device = TestClient(app, base_url=ORIGIN)
+    issued = owner.post(LIBRARY_PAGE, data={"csrf_token": csrf, "action": "issue"})
+    link = re.search(r"https://testserver#library-([A-F0-9]{20})", issued.text)[1]
+    paired = device.post(LIBRARY_API + "/redeem", json={"code": link})
+    device.headers["Authorization"] = "Bearer " + paired.json()["token"]
+
+    spotlight = device.post(
+        LIBRARY_API + "/home/layout",
+        json={"action": "spotlight", "target": "anime"},
+    )
+    assert spotlight.status_code == 200, spotlight.text
+    assert spotlight.json()["layout"]["spotlight_domain"] == "anime"
+
+    hidden = device.post(
+        LIBRARY_API + "/home/continue/hide",
+        json={"domain": "anime", "card_id": "1"},
+    )
+    assert hidden.status_code == 200, hidden.text
+    assert hidden.json() == {"ok": True}
+
+    projected = native_tv_test.native_request_status(
+        {
+            "identity": "anime:195571:1",
+            "kind": "anime",
+            "title_id": "195571",
+            "title": "The Vermilion Mask",
+            "release_status": "RELEASING",
+            "next_airing_at": 1796459400,
+            "stages": [],
+        }
+    )
+    assert projected["release_status"] == "RELEASING"
+    assert projected["next_airing_at"] == 1796459400

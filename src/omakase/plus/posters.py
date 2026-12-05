@@ -20,8 +20,10 @@ from omakase.plus.http_pool import client_scope
 
 _MAX_POSTER_BYTES = 6 * 1024 * 1024
 _ALLOWED_HOSTS = frozenset({"s4.anilist.co"})
+_FANART_HOSTS = frozenset({"artworks.thetvdb.com", "image.tmdb.org"})
 _CONTENT_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 _MISSING_BANNERS: OrderedDict[int, float] = OrderedDict()
+_MISSING_FANART: OrderedDict[int, float] = OrderedDict()
 _MISSING_BANNER_TTL = 900.0
 _MISSING_BANNER_LIMIT = 512
 _ARTWORK_HINTS: OrderedDict[tuple[int, str], tuple[float, str]] = OrderedDict()
@@ -121,6 +123,53 @@ def _trusted_artwork_url(url: str) -> bool:
     )
 
 
+def _trusted_fanart_url(url: str) -> bool:
+    parsed = urlsplit(url)
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname in _FANART_HOSTS
+        and not parsed.username
+        and not parsed.password
+        and parsed.port in (None, 443)
+        and len(url) <= 2048
+    )
+
+
+async def _anizip_fanart_url(http: httpx.AsyncClient, anilist_id: int) -> str | None:
+    expiry = _MISSING_FANART.get(anilist_id)
+    if expiry is not None:
+        if expiry > time.monotonic():
+            _MISSING_FANART.move_to_end(anilist_id)
+            return None
+        _MISSING_FANART.pop(anilist_id, None)
+    try:
+        async with asyncio.timeout(4):
+            response = await http.get(
+                "https://api.ani.zip/mappings",
+                params={"anilist_id": anilist_id},
+                headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        images = payload.get("images") if isinstance(payload, dict) else None
+        if isinstance(images, list):
+            for entry in images:
+                if not isinstance(entry, dict):
+                    continue
+                if str(entry.get("coverType") or "").strip().lower() != "fanart":
+                    continue
+                candidate = str(entry.get("url") or "").strip()
+                if candidate and _trusted_fanart_url(candidate):
+                    return candidate
+    except (httpx.HTTPError, TimeoutError, ValueError, TypeError, AttributeError):
+        pass
+    _MISSING_FANART[anilist_id] = time.monotonic() + _MISSING_BANNER_TTL
+    _MISSING_FANART.move_to_end(anilist_id)
+    if len(_MISSING_FANART) > _MISSING_BANNER_LIMIT:
+        _MISSING_FANART.popitem(last=False)
+    return None
+
+
 def remember_artwork_url(anilist_id: int, kind: str, url: str | None) -> None:
     """Cache a validated AniList CDN image URL to skip redundant GraphQL poster lookups."""
     if type(anilist_id) is not int or not 0 < anilist_id <= 2_147_483_647:
@@ -199,6 +248,15 @@ async def _artwork_bytes(anilist_id, *, kind, cache_root, client) -> tuple[bytes
                 raise PosterUnavailable("Banner artwork unavailable")
             _MISSING_BANNERS.pop(anilist_id, None)
     root = cache_root or poster_cache_root()
+    if client is None and kind == "banner":
+        backdrop_path = root / f"{anilist_id}.backdrop.image"
+        try:
+            with backdrop_path.open("rb") as stream:
+                cached_backdrop = stream.read(_MAX_POSTER_BYTES + 1)
+            if len(cached_backdrop) <= _MAX_POSTER_BYTES:
+                return cached_backdrop, _content_type(cached_backdrop)
+        except (OSError, PosterUnavailable):
+            pass
     cache_path = root / f"{anilist_id}{'.banner' if kind == 'banner' else ''}.image"
     try:
         with cache_path.open("rb") as stream:
@@ -212,6 +270,16 @@ async def _artwork_bytes(anilist_id, *, kind, cache_root, client) -> tuple[bytes
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     try:
         async with _poster_client(client) as http:
+            if client is None and kind == "banner":
+                fanart_url = await _anizip_fanart_url(http, anilist_id)
+                if fanart_url:
+                    try:
+                        backdrop_path = root / f"{anilist_id}.backdrop.image"
+                        payload, verified_type = await _download_verified_image(http, fanart_url)
+                        _write_cached_image(backdrop_path, root, anilist_id, payload)
+                        return payload, verified_type
+                    except (httpx.HTTPError, PosterUnavailable):
+                        pass
             hint_url = _pop_artwork_hint(anilist_id, kind) if client is None else None
             if hint_url:
                 try:

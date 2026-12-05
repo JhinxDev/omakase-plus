@@ -2316,14 +2316,17 @@ private struct TVRecommendationPoster: View {
         }
         .accessibilityHidden(true)
         .task(id: card.posterURL) {
-            image = nil
             let key = "rec:\(card.key):\(card.posterURL?.absoluteString ?? "")"
             if let cached = TVArtworkCache.shared.cached(for: key) {
                 image = cached
                 return
             }
-            if let bytes = try? await client.recommendationArtwork(card), !Task.isCancelled {
-                image = await TVArtworkCache.shared.decodeAndStore(bytes, key: key, maxPixelSize: 640)
+            image = nil
+            let loaded = await TVArtworkCache.shared.load(key: key, maxPixelSize: 640) {
+                try await client.recommendationArtwork(card)
+            }
+            if !Task.isCancelled {
+                image = loaded
             }
         }
     }

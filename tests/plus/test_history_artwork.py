@@ -728,3 +728,45 @@ def test_distinct_history_cards_queue_with_at_most_four_active_resolutions(db, m
     results = asyncio.run(resolve_all())
     assert len(results) == 8 and all(kind == "image/webp" for _, kind in results)
     assert sorted(resolved) == list(range(1, 9)) and peak == 4
+
+
+def test_local_anime_metadata_backfills_anizip_titles_and_timeout_short_cooldown(db, monkeypatch):
+    import omakase.plus.history_artwork as art
+
+    db.execute(
+        "INSERT INTO media_monitors(id,user_id,anilist_id,title,season_number) VALUES(90,1,204389,'Local Boss S2',2)"
+    )
+    db.commit()
+    monkeypatch.setattr(
+        art.local_library,
+        "local_anime_episodes",
+        lambda _db, _uid, _mid: {1: type("Ep", (), {"path": "/media/ep1.mkv", "version": "v1"})()},
+    )
+    monkeypatch.setattr(
+        art,
+        "_fetch_anizip_episodes",
+        lambda _aid: asyncio.sleep(
+            0, result={1: {"title": "Mobile Capital", "duration_seconds": 1440}}
+        ),
+    )
+    ident = art.anime_series_identity(db, 1, 90, 0)
+    meta = asyncio.run(art.anime_series_metadata(db, ident))
+    assert meta[1]["title"] == "Mobile Capital"
+    assert meta[1]["artwork"] is True
+    assert meta[1]["duration_seconds"] == 1440
+
+    ep_ident = art.anime_series_identity(db, 1, 90, 1)
+
+    def raise_timeout(_path, *, seed_key):
+        raise TimeoutError("ffmpeg timed out")
+
+    monkeypatch.setattr(art, "_extract_local_frame", raise_timeout)
+    with pytest.raises(art.EpisodeArtworkUnavailable):
+        asyncio.run(art.episode_artwork(db, ep_ident))
+
+    # A timeout uses a short 5s retry cooldown rather than locking artwork for 300s.
+    with art._LOCK:
+        cached = [v for k, v in art._CACHE.items() if k[0] == 1 and v[1] is None]
+    assert cached
+    remaining = cached[-1][0] - art.time.monotonic()
+    assert remaining <= 6.0

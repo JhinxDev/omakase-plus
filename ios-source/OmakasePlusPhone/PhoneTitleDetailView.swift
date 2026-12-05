@@ -273,7 +273,8 @@ struct PhoneTitleDetailView: View {
                 PhoneArtworkView(
                     cacheKey: "ep:\(episode.id):\(episode.episodeArtwork ?? "")",
                     source: .entry(client, episode, true),
-                    fallbackIcon: "play.rectangle"
+                    fallbackIcon: "play.rectangle",
+                    maxPixelSize: 480
                 )
                 .frame(width: 112, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -337,6 +338,14 @@ struct PhoneTitleDetailView: View {
             if selectedSeason == nil, let firstSeason = loaded.availability?.seasons?.first {
                 selectedSeason = firstSeason
             }
+            let epPrefetch = loaded.items.prefix(12).map { episode in
+                (
+                    key: "ep:\(episode.id):\(episode.episodeArtwork ?? "")",
+                    maxPixelSize: 480,
+                    source: PhoneArtworkSource.entry(client, episode, true)
+                )
+            }
+            PhoneArtworkCache.shared.prefetch(epPrefetch)
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch is CancellationError {

@@ -732,6 +732,11 @@ def test_local_episode_frame_thumbnails_for_anime_tv_and_native(db, monkeypatch,
         return SimpleNamespace(returncode=0, stdout=_jpeg_bytes(color), stderr=b"")
 
     monkeypatch.setattr(history_artwork.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        history_artwork,
+        "_fetch_anizip_episodes",
+        lambda _aid: asyncio.sleep(0, result={}),
+    )
 
     app = FastAPI()
     app.include_router(history_artwork_routes.create_history_artwork_router(), prefix="/plus")

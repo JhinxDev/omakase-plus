@@ -44,6 +44,7 @@ _CACHE = OrderedDict()
 _INFLIGHT = {}
 _SERIES_ROWS = OrderedDict()
 _SERIES_INFLIGHT = {}
+_ANIZIP_EPISODES: OrderedDict[int, tuple[float, dict[int, dict[str, object]]]] = OrderedDict()
 _RESOLVE_GATES = {}
 _LOCK = threading.Lock()
 
@@ -103,8 +104,8 @@ def _extract_local_frame(path_str: str, *, seed_key: str) -> bytes:
     duration = local_library.probe_local_duration(safe, default=1440.0)
     offset = _local_frame_offset(duration, seed_key=seed_key)
     for seek, vf in (
-        (offset, "thumbnail=30,scale=640:-2:flags=lanczos"),
-        (max(1.0, duration * 0.30), "scale=640:-2:flags=lanczos"),
+        (offset, "thumbnail=6,scale=640:-2:flags=fast_bilinear"),
+        (max(1.0, duration * 0.30), "scale=640:-2:flags=fast_bilinear"),
     ):
         try:
             proc = subprocess.run(
@@ -113,6 +114,8 @@ def _extract_local_frame(path_str: str, *, seed_key: str) -> bytes:
                     "-hide_banner",
                     "-loglevel",
                     "error",
+                    "-threads",
+                    "2",
                     "-ss",
                     f"{seek:.2f}",
                     "-i",
@@ -130,7 +133,7 @@ def _extract_local_frame(path_str: str, *, seed_key: str) -> bytes:
                     "pipe:1",
                 ],
                 capture_output=True,
-                timeout=8,
+                timeout=10,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
@@ -191,6 +194,12 @@ def anime_series_identity(db, user_id, monitor_id, episode=0):
             not local_removed(db, user_id=user_id, anilist_id=row["anilist_id"], season=eff_season)
         )
         if episode == 0:
+            try:
+                plex_ident = _anime_identity(db, user_id, row, 0, detail=True)
+            except EpisodeArtworkUnavailable:
+                plex_ident = None
+            if plex_ident is not None:
+                return replace(plex_ident, season=eff_season, monitor_id=int(monitor_id))
             return EpisodeIdentity(
                 user_id,
                 "anime",
@@ -597,55 +606,142 @@ async def _load_detail_rows(reader, identity, inflight_key, key):
                 _SERIES_ROWS.popitem(last=False)
 
 
+async def _fetch_anizip_episodes(anilist_id: int) -> dict[int, dict[str, object]]:
+    """Fetch bounded public English episode titles/summaries for an AniList ID via api.ani.zip."""
+    if type(anilist_id) is not int or not 0 < anilist_id <= 2_147_483_647:
+        return {}
+    now = time.monotonic()
+    with _LOCK:
+        cached = _ANIZIP_EPISODES.get(anilist_id)
+        if cached and cached[0] > now:
+            _ANIZIP_EPISODES.move_to_end(anilist_id)
+            return cached[1]
+    parsed: dict[int, dict[str, object]] = {}
+    try:
+        from omakase.plus.http_pool import client_scope
+
+        async with (
+            asyncio.timeout(4),
+            client_scope(
+                key="anizip-episodes", timeout=3.5, client_cls=httpx.AsyncClient
+            ) as client,
+        ):
+            response = await client.get(
+                "https://api.ani.zip/mappings",
+                params={"anilist_id": anilist_id},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        raw_episodes = payload.get("episodes") if isinstance(payload, dict) else None
+        if isinstance(raw_episodes, dict):
+            for key, entry in raw_episodes.items():
+                key_str = str(key).strip()
+                if not re.fullmatch(r"[1-9][0-9]{0,3}", key_str):
+                    continue
+                number = int(key_str)
+                if not 1 <= number <= 5000 or not isinstance(entry, dict):
+                    continue
+                titles = entry.get("title") if isinstance(entry.get("title"), dict) else {}
+                raw_title = str(titles.get("en") or titles.get("x-jat") or "").strip()
+                try:
+                    clean_title = plain(raw_title, 300) if raw_title else ""
+                except ValueError:
+                    clean_title = ""
+                item: dict[str, object] = {}
+                if clean_title and not re.fullmatch(r"Episode\s+\d+", clean_title, re.IGNORECASE):
+                    item["title"] = clean_title
+                raw_summary = str(entry.get("summary") or entry.get("overview") or "").strip()
+                try:
+                    clean_summary = plain(raw_summary, 650) if raw_summary else ""
+                except ValueError:
+                    clean_summary = ""
+                if clean_summary:
+                    item["summary"] = clean_summary
+                raw_length = entry.get("length")
+                duration = (
+                    episode_runtime(int(round(float(raw_length) * 60)), unit="seconds")
+                    if isinstance(raw_length, (int, float))
+                    else None
+                )
+                if duration:
+                    item["duration_seconds"] = duration
+                if item:
+                    parsed[number] = item
+    except (httpx.HTTPError, TimeoutError, ValueError, TypeError, AttributeError, KeyError):
+        parsed = {}
+    with _LOCK:
+        _ANIZIP_EPISODES[anilist_id] = (now + (21600 if parsed else 300), parsed)
+        _ANIZIP_EPISODES.move_to_end(anilist_id)
+        while len(_ANIZIP_EPISODES) > 128:
+            _ANIZIP_EPISODES.popitem(last=False)
+    return parsed
+
+
 async def anime_series_metadata(db, identity, *, transport=None, resolver=None):
     local_eps = (
         local_library.local_anime_episodes(db, identity.user_id, identity.monitor_id)
         if identity.monitor_id is not None
         else {}
     )
-    if identity.show_key is None:
-        return {number: {"title": "", "artwork": True} for number in sorted(local_eps)}
-    try:
-        rows = await _detail_rows(
-            _Reader(_source(db, identity), transport=transport, resolver=resolver), identity
-        )
-    except EpisodeArtworkUnavailable:
-        if local_eps:
-            return {number: {"title": "", "artwork": True} for number in sorted(local_eps)}
-        raise
-    episodes = {}
-    by_number = {}
-    for row in rows:
-        number = row.get("index", "")
-        if re.fullmatch(r"[1-9][0-9]{0,3}", number) and int(number) <= 5000:
-            by_number.setdefault(int(number), []).append(row)
-    for number, matches in by_number.items():
+    episodes: dict[int, dict] = {}
+    if identity.show_key is not None:
         try:
-            row = _plex_episode(matches, replace(identity, episode=number))
+            rows = await _detail_rows(
+                _Reader(_source(db, identity), transport=transport, resolver=resolver), identity
+            )
         except EpisodeArtworkUnavailable:
-            continue
-        try:
-            _plex_thumb(row)
-            artwork = True
-        except EpisodeArtworkUnavailable:
-            artwork = number in local_eps
-        title = " ".join(row.get("title", "").split())[:300]
-        try:
-            title = plain(title, 300)
-        except ValueError:
-            title = ""
-        episodes[number] = {"title": title, "artwork": artwork}
-        try:
-            summary = plain(row.get("summary", ""), 650)
-        except ValueError:
-            summary = ""
-        if summary:
-            episodes[number]["summary"] = summary
-        if duration := episode_runtime(row.get("duration"), unit="milliseconds"):
-            episodes[number]["duration_seconds"] = duration
+            if not local_eps:
+                raise
+            rows = []
+        by_number = {}
+        for row in rows:
+            number = row.get("index", "")
+            if re.fullmatch(r"[1-9][0-9]{0,3}", number) and int(number) <= 5000:
+                by_number.setdefault(int(number), []).append(row)
+        for number, matches in by_number.items():
+            try:
+                row = _plex_episode(matches, replace(identity, episode=number))
+            except EpisodeArtworkUnavailable:
+                continue
+            try:
+                _plex_thumb(row)
+                artwork = True
+            except EpisodeArtworkUnavailable:
+                artwork = number in local_eps
+            title = " ".join(row.get("title", "").split())[:300]
+            try:
+                title = plain(title, 300)
+            except ValueError:
+                title = ""
+            episodes[number] = {"title": title, "artwork": artwork}
+            try:
+                summary = plain(row.get("summary", ""), 650)
+            except ValueError:
+                summary = ""
+            if summary:
+                episodes[number]["summary"] = summary
+            if duration := episode_runtime(row.get("duration"), unit="milliseconds"):
+                episodes[number]["duration_seconds"] = duration
     for number in sorted(local_eps):
         if number not in episodes:
             episodes[number] = {"title": "", "artwork": True}
+    if (
+        transport is None
+        and resolver is None
+        and episodes
+        and any(not str(info.get("title") or "").strip() for info in episodes.values())
+    ):
+        anizip = await _fetch_anizip_episodes(identity.media_id)
+        for number, info in episodes.items():
+            meta = anizip.get(number)
+            if not meta:
+                continue
+            if not str(info.get("title") or "").strip() and meta.get("title"):
+                info["title"] = meta["title"]
+            if not info.get("summary") and meta.get("summary"):
+                info["summary"] = meta["summary"]
+            if not info.get("duration_seconds") and meta.get("duration_seconds"):
+                info["duration_seconds"] = meta["duration_seconds"]
     return episodes
 
 
@@ -797,24 +893,28 @@ def _forget(key):
 
 async def _resolve_local(identity, cache_key, gate):
     payload = None
+    timed_out = False
     try:
-        async with asyncio.timeout(12):
+        async with asyncio.timeout(45):
             async with gate:
-                seed_key = (
-                    f"{identity.media_type}:{identity.media_id}:{identity.season}:{identity.episode}:"
-                    f"{identity.local_version or ''}"
-                )
-                raw = await asyncio.to_thread(
-                    _extract_local_frame, identity.local_path, seed_key=seed_key
-                )
-                payload, kind = await asyncio.to_thread(
-                    optimized_artwork, raw, kind="episode" if identity.detail else "banner"
-                )
-                await asyncio.to_thread(_disk_write, identity.user_id, cache_key[1], payload)
+                async with asyncio.timeout(15):
+                    seed_key = (
+                        f"{identity.media_type}:{identity.media_id}:{identity.season}:{identity.episode}:"
+                        f"{identity.local_version or ''}"
+                    )
+                    raw = await asyncio.to_thread(
+                        _extract_local_frame, identity.local_path, seed_key=seed_key
+                    )
+                    payload, kind = await asyncio.to_thread(
+                        optimized_artwork, raw, kind="episode" if identity.detail else "banner"
+                    )
+                    await asyncio.to_thread(_disk_write, identity.user_id, cache_key[1], payload)
+    except TimeoutError:
+        timed_out = True
+        raise EpisodeArtworkUnavailable() from None
     except (
         EpisodeArtworkUnavailable,
         PosterUnavailable,
-        TimeoutError,
         ValueError,
         TypeError,
         OSError,
@@ -822,8 +922,9 @@ async def _resolve_local(identity, cache_key, gate):
         raise EpisodeArtworkUnavailable() from None
     finally:
         with _LOCK:
+            cooldown = 5 if timed_out else 300
             _CACHE[cache_key] = (
-                time.monotonic() + (_LOCAL_CACHE_TTL if payload else 300),
+                time.monotonic() + (_LOCAL_CACHE_TTL if payload else cooldown),
                 payload,
             )
             _CACHE.move_to_end(cache_key)

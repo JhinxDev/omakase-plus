@@ -28,6 +28,7 @@ from omakase.plus import avatar, cloud_progress, households, local_library, nati
 from omakase.plus import native_tv_devices as devices
 from omakase.plus import web_playback_store as store
 from omakase.plus.anime_synopsis import cached_synopsis
+from omakase.plus.artwork_delivery import optimized_artwork
 from omakase.plus.auth import authenticate_session
 from omakase.plus.catalog_completion import credit_movie_completion, credit_tv_completion
 from omakase.plus.connections import private_connections_enabled
@@ -730,6 +731,8 @@ _NATIVE_REQUEST_FIELDS = (
     "resolved",
     "removed",
     "candidates_rejected",
+    "release_status",
+    "next_airing_at",
 )
 
 _YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -850,7 +853,8 @@ def create_native_tv_test_router(
     # Native HLS reads video, separate audio, and captions in parallel and
     # can fetch multiple windows within one minute of repeated seeks.
     admission = Admission(clock, read_rate_limit=360)
-    artwork_slots = asyncio.Semaphore(5)
+    artwork_slots = asyncio.Semaphore(16)
+    episode_extract_slots = asyncio.Semaphore(4)
     hls_slots = asyncio.Semaphore(2)
     cloud_library = DebridLibrary(transport, clock)
     cloud_streams = DebridStreams(
@@ -2454,6 +2458,25 @@ def create_native_tv_test_router(
         for card in cards:
             artwork = card["artwork"]
             key = str(card.get("title_id") or "")
+            raw_landscape = artwork.get("landscape")
+            if isinstance(raw_landscape, str):
+                anime_ep = re.fullmatch(
+                    r"/plus/series/artwork/anime/([1-9][0-9]{0,9})/([1-9][0-9]{0,4})",
+                    urlsplit(raw_landscape).path,
+                )
+                if anime_ep and not card.get("episode_artwork"):
+                    season_num = card.get("season") if isinstance(card.get("season"), int) else 1
+                    card["episode_artwork"] = (
+                        f"episode-artwork/anime/{anime_ep.group(1)}/{max(1, season_num)}/{anime_ep.group(2)}"
+                    )
+                tv_ep = re.fullmatch(
+                    r"/plus/series/artwork/tv/([1-9][0-9]{0,9})/([0-9]{1,3})/([1-9][0-9]{0,4})",
+                    urlsplit(raw_landscape).path,
+                )
+                if tv_ep and not card.get("episode_artwork"):
+                    card["episode_artwork"] = (
+                        f"episode-artwork/tv/{tv_ep.group(1)}/{tv_ep.group(2)}/{tv_ep.group(3)}"
+                    )
             if card.get("domain") == "anime":
                 if card.get("id", "").startswith("watchlist-") and re.fullmatch(
                     r"[1-9][0-9]{0,9}", key
@@ -2466,16 +2489,28 @@ def create_native_tv_test_router(
                     )
                     continue
             for style in ("landscape", "poster"):
-                artwork[style] = translate(artwork[style], style)
+                source_art = artwork[style]
+                if (
+                    style == "landscape"
+                    and isinstance(source_art, str)
+                    and urlsplit(source_art).path.startswith("/plus/series/artwork/tv/")
+                ):
+                    source_art = (
+                        f"/plus/tv/{key}/artwork?variant=backdrop"
+                        if re.fullmatch(r"[1-9][0-9]{0,9}", key)
+                        else source_art
+                    )
+                artwork[style] = translate(source_art, style)
 
     @router.post(LIBRARY_API + "/home/layout")
     async def library_home_layout(request: Request, db=Depends(get_db)):
-        """Edit Home from the remote: move, hide, restore or reset one profile."""
+        """Edit Home from the remote: move, hide, restore, spotlight or reset one profile."""
         from omakase.plus.home_shell import (
             HomeLayoutError,
             apply_layout_action,
             load_layout,
             save_layout,
+            save_spotlight_domain,
         )
 
         _, library, _ = requested_scope(request, db)
@@ -2488,18 +2523,44 @@ def create_native_tv_test_router(
         action = body.get("action") if isinstance(body.get("action"), str) else ""
         target = body.get("target") if isinstance(body.get("target"), str) else ""
         try:
-            if action in {"reset", "move-up", "move-down", "add", "remove"}:
+            if action == "spotlight":
+                save_spotlight_domain(db, library.actor, target)
+                layout = load_layout(db, user_id=library.actor)
+            elif action in {"reset", "move-up", "move-down", "add", "remove"}:
                 current = load_layout(db, user_id=library.actor)["rows"]
                 layout = save_layout(
                     db, library.actor, apply_layout_action(current, action, target)
                 )
             elif isinstance(body.get("rows"), list):
                 layout = save_layout(db, library.actor, body["rows"])
+                if "spotlight_domain" in body:
+                    save_spotlight_domain(db, library.actor, body.get("spotlight_domain"))
+                    layout = load_layout(db, user_id=library.actor)
             else:
                 raise HTTPException(400, "Choose a Home edit", headers=NO_STORE)
         except HomeLayoutError as error:
             raise HTTPException(422, str(error), headers=NO_STORE) from None
         return JSONResponse({"layout": layout}, headers=NO_STORE)
+
+    @router.post(LIBRARY_API + "/home/continue/hide")
+    async def library_home_continue_hide(request: Request, db=Depends(get_db)):
+        """Hide one Continue Watching card from Home without deleting media or history."""
+        from omakase.plus.home_shell import HomeLayoutError, hide_continue_card
+
+        _, library, _ = requested_scope(request, db)
+        try:
+            body = await request.json()
+        except (ValueError, UnicodeError):
+            body = None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Choose a Continue Watching item", headers=NO_STORE)
+        domain = body.get("domain") if isinstance(body.get("domain"), str) else ""
+        card_id = body.get("card_id") if isinstance(body.get("card_id"), str) else ""
+        try:
+            hide_continue_card(db, library.actor, domain=domain, card_id=card_id)
+        except HomeLayoutError as error:
+            raise HTTPException(422, str(error), headers=NO_STORE) from None
+        return JSONResponse({"ok": True}, headers=NO_STORE)
 
     @router.get(LIBRARY_API + "/for-you")
     async def native_for_you(
@@ -2618,6 +2679,11 @@ def create_native_tv_test_router(
                 data, media_type = await poster_bytes(title_id)
         except (PosterUnavailable, TimeoutError):
             raise HTTPException(404, "Artwork unavailable", headers=NO_STORE) from None
+        if len(data) > 4096 and media_type in {"image/jpeg", "image/png", "image/webp"}:
+            try:
+                data, media_type = await asyncio.to_thread(optimized_artwork, data, kind="poster")
+            except PosterUnavailable:
+                pass
         authorize()
         return Response(data, media_type=media_type, headers=NO_STORE)
 
@@ -2643,6 +2709,13 @@ def create_native_tv_test_router(
                 data, media_type = await fetch(anilist_id)
         except (PosterUnavailable, TimeoutError):
             raise HTTPException(404, "Artwork unavailable", headers=NO_STORE) from None
+        if len(data) > 4096 and media_type in {"image/jpeg", "image/png", "image/webp"}:
+            try:
+                data, media_type = await asyncio.to_thread(
+                    optimized_artwork, data, kind="banner" if style == "banner" else "poster"
+                )
+            except PosterUnavailable:
+                pass
         _, _, current = requested_scope(request, db)
         if anime_artwork_id(db, current, title_id) != anilist_id:
             raise HTTPException(404, "Artwork unavailable", headers=NO_STORE)
@@ -2763,7 +2836,7 @@ def create_native_tv_test_router(
         _, _, scope = requested_scope(request, db)
         try:
             identity = episode_image_identity(db, scope, kind, title_id, season, episode)
-            async with asyncio.timeout(10), artwork_slots:
+            async with asyncio.timeout(10), episode_extract_slots:
                 data, media_type = await episode_artwork(db, identity)
         except (EpisodeArtworkUnavailable, households.HouseholdError, TimeoutError):
             raise HTTPException(404, "Artwork unavailable", headers=NO_STORE) from None
