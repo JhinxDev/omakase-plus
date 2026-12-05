@@ -764,6 +764,46 @@ progress.om-progress::-moz-progress-bar {
   font-variant-numeric: tabular-nums;
 }
 
+.request-live-transfers {
+  display: grid;
+  gap: .55rem;
+  margin-block: .85rem .25rem;
+  padding: .75rem .9rem;
+  border: 1px solid rgba(167, 139, 250, .28);
+  border-radius: 12px;
+  background: rgba(167, 139, 250, .06);
+}
+.request-live-transfers-head strong {
+  color: var(--om-ink);
+  font-size: .86rem;
+}
+.request-live-transfer-row {
+  display: grid;
+  gap: .32rem;
+}
+.request-live-transfer-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem .75rem;
+  font-size: .84rem;
+}
+.request-live-transfer-name {
+  color: var(--om-ink);
+  font-weight: 560;
+  word-break: break-word;
+}
+.request-live-transfer-state {
+  color: var(--om-accent-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.request-live-transfer-meta {
+  color: var(--om-muted);
+  font-size: .76rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .requests-actions {
   display: flex;
   flex-wrap: wrap;

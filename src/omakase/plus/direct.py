@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import time
+from collections import OrderedDict
 
 import httpx
 
@@ -17,6 +19,9 @@ _ARC_HINT_RE = re.compile(r"\b(arc|cour|final|movie|ova|part|season|special)\b",
 _ORDINAL_SEASON_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\s+season\b", re.I)
 _SEASON_RE = re.compile(r"\bseason[\s._-]*(\d{1,2})\b|\bs[\s._-]*(\d{1,2})\b", re.I)
 _TITLE_NORMALIZE_RE = re.compile(r"[^\w]+", re.UNICODE)
+_MEDIA_CACHE: OrderedDict[int, tuple[float, dict]] = OrderedDict()
+_MEDIA_CACHE_TTL = 300.0
+_MEDIA_CACHE_LIMIT = 128
 
 
 DirectDownloadTarget = MediaTarget
@@ -189,17 +194,32 @@ def _target_from_media(
 
 def _post(query: str, variables: dict) -> dict:
     with httpx.Client(timeout=20.0) as client:
-        response = client.post(
-            API_URL,
-            json={"query": query, "variables": variables},
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": USER_AGENT,
-            },
-        )
-        response.raise_for_status()
-        return response.json()
+        for attempt in range(2):
+            response = client.post(
+                API_URL,
+                json={"query": query, "variables": variables},
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "User-Agent": USER_AGENT,
+                },
+            )
+            if response.status_code == 429:
+                if attempt == 0:
+                    raw_retry = str(response.headers.get("retry-after") or "").strip()
+                    delay = (
+                        min(3.0, max(1.0, float(raw_retry)))
+                        if raw_retry.replace(".", "", 1).isdigit()
+                        else 1.5
+                    )
+                    time.sleep(delay)
+                    continue
+                raise ValueError(
+                    "AniList is temporarily rate-limiting requests. Wait a few seconds and try again."
+                )
+            response.raise_for_status()
+            return response.json()
+    raise ValueError("AniList request failed")
 
 
 def _normalize_title(value: str) -> str:
@@ -238,11 +258,22 @@ def search_direct_requests(query_text: str, season: str = "") -> tuple[MediaTarg
     )
     media_id = parse_anilist_id(text)
     if media_id is not None:
-        data = _post(
-            f"query ($id: Int) {{ Media(id: $id, type: ANIME) {{ {fields} }} }}",
-            {"id": media_id},
-        )
-        media = (data.get("data") or {}).get("Media")
+        now = time.monotonic()
+        cached = _MEDIA_CACHE.get(media_id)
+        if cached and cached[0] > now:
+            _MEDIA_CACHE.move_to_end(media_id)
+            media = cached[1]
+        else:
+            data = _post(
+                f"query ($id: Int) {{ Media(id: $id, type: ANIME) {{ {fields} }} }}",
+                {"id": media_id},
+            )
+            media = (data.get("data") or {}).get("Media")
+            if isinstance(media, dict):
+                _MEDIA_CACHE[media_id] = (now + _MEDIA_CACHE_TTL, media)
+                _MEDIA_CACHE.move_to_end(media_id)
+                while len(_MEDIA_CACHE) > _MEDIA_CACHE_LIMIT:
+                    _MEDIA_CACHE.popitem(last=False)
         media_rows = [media] if media else []
     else:
         search = f"{text} {_season_hint_alias(season_hint)}".strip() if season_hint else text

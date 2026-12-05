@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from urllib.parse import parse_qs, urlsplit
@@ -232,6 +233,52 @@ class QBittorrentProvider:
     async def list_items(self) -> list[ProviderItem]:
         rows = await self._torrent_rows(content_hash=None, category=self.category)
         return [self._provider_item(row, files=[]) for row in rows]
+
+    async def list_category_rows(self, categories: Iterable[str]) -> list[dict]:
+        """List raw qBittorrent rows strictly inside an allowlisted set of categories."""
+        allowed = {str(cat).strip().lower() for cat in categories if str(cat).strip()}
+        if not allowed:
+            return []
+        rows = await self._torrent_rows(content_hash=None, category=None)
+        return [row for row in rows if str(row.get("category") or "").strip().lower() in allowed]
+
+    async def delete_category_items(
+        self,
+        hashes: Iterable[str],
+        *,
+        allowed_categories: set[str],
+        delete_files: bool = True,
+    ) -> int:
+        """Delete matching torrent hashes that strictly belong to ``allowed_categories``."""
+        if not self.capabilities.deletion:
+            return 0
+        allowed = {str(cat).strip().lower() for cat in allowed_categories if str(cat).strip()}
+        if not allowed:
+            return 0
+        wanted: set[str] = set()
+        for raw_hash in hashes:
+            try:
+                wanted.add(_content_hash(str(raw_hash)))
+            except QBittorrentError:
+                continue
+        if not wanted:
+            return 0
+        rows = await self._torrent_rows(content_hash=None, category=None)
+        matched = [
+            str(row.get("hash") or "").strip().lower()
+            for row in rows
+            if str(row.get("hash") or "").strip().lower() in wanted
+            and str(row.get("category") or "").strip().lower() in allowed
+        ]
+        if not matched:
+            return 0
+        remove_files = self._delete_files if delete_files is None else bool(delete_files)
+        await self._request(
+            "POST",
+            "/api/v2/torrents/delete",
+            data={"hashes": "|".join(matched), "deleteFiles": "true" if remove_files else "false"},
+        )
+        return len(matched)
 
     async def delete_item(self, external_id: str, *, delete_files: bool | None = None) -> bool:
         if not self.capabilities.deletion:

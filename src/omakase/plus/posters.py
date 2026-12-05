@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -10,6 +11,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -22,6 +24,12 @@ _CONTENT_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 _MISSING_BANNERS: OrderedDict[int, float] = OrderedDict()
 _MISSING_BANNER_TTL = 900.0
 _MISSING_BANNER_LIMIT = 512
+_ARTWORK_HINTS: OrderedDict[tuple[int, str], tuple[float, str]] = OrderedDict()
+_ARTWORK_HINT_TTL = 3600.0
+_ARTWORK_HINT_LIMIT = 1024
+_GRAPHQL_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    WeakKeyDictionary()
+)
 _POSTER_QUERY = """
 query ($id: Int!) {
   Media(id: $id, type: ANIME) {
@@ -101,6 +109,85 @@ async def _poster_client(client: httpx.AsyncClient | None):
         yield pooled
 
 
+def _trusted_artwork_url(url: str) -> bool:
+    parsed = urlsplit(url)
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname in _ALLOWED_HOSTS
+        and not parsed.username
+        and not parsed.password
+        and parsed.port in (None, 443)
+        and len(url) <= 2048
+    )
+
+
+def remember_artwork_url(anilist_id: int, kind: str, url: str | None) -> None:
+    """Cache a validated AniList CDN image URL to skip redundant GraphQL poster lookups."""
+    if type(anilist_id) is not int or not 0 < anilist_id <= 2_147_483_647:
+        return
+    if kind not in {"poster", "banner"} or not isinstance(url, str):
+        return
+    cleaned = url.strip()
+    if not cleaned or not _trusted_artwork_url(cleaned):
+        return
+    key = (anilist_id, kind)
+    _ARTWORK_HINTS[key] = (time.monotonic() + _ARTWORK_HINT_TTL, cleaned)
+    _ARTWORK_HINTS.move_to_end(key)
+    while len(_ARTWORK_HINTS) > _ARTWORK_HINT_LIMIT:
+        _ARTWORK_HINTS.popitem(last=False)
+
+
+def _graphql_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _GRAPHQL_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(3)
+        _GRAPHQL_SEMAPHORES[loop] = sem
+    return sem
+
+
+def _pop_artwork_hint(anilist_id: int, kind: str) -> str | None:
+    key = (anilist_id, kind)
+    entry = _ARTWORK_HINTS.get(key)
+    if entry is None:
+        return None
+    expiry, url = entry
+    if expiry <= time.monotonic():
+        _ARTWORK_HINTS.pop(key, None)
+        return None
+    _ARTWORK_HINTS.move_to_end(key)
+    return url
+
+
+async def _download_verified_image(http: httpx.AsyncClient, image_url: str) -> tuple[bytes, str]:
+    async with http.stream("GET", image_url, headers={"User-Agent": USER_AGENT}) as image:
+        declared_type = image.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if declared_type not in _CONTENT_TYPES:
+            raise PosterUnavailable("Artwork was not a supported image")
+        payload = await _bounded_body(image, _MAX_POSTER_BYTES)
+    verified_type = _content_type(payload)
+    if verified_type != declared_type:
+        raise PosterUnavailable("Artwork type did not match its content")
+    return payload, verified_type
+
+
+def _write_cached_image(cache_path: Path, root: Path, anilist_id: int, payload: bytes) -> None:
+    temporary = None
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=root, prefix=f".{anilist_id}-", suffix=".tmp", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+        temporary.replace(cache_path)
+    except OSError:
+        pass  # A cache write failure must not hide safely retrieved artwork.
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 async def _artwork_bytes(anilist_id, *, kind, cache_root, client) -> tuple[bytes, str]:
     if type(anilist_id) is not int or not 0 < anilist_id <= 2_147_483_647:
         raise PosterUnavailable("Anime identity is invalid")
@@ -125,59 +212,39 @@ async def _artwork_bytes(anilist_id, *, kind, cache_root, client) -> tuple[bytes
     request_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     try:
         async with _poster_client(client) as http:
-            async with http.stream(
-                "POST",
-                API_URL,
-                headers=request_headers,
-                json={"query": _POSTER_QUERY, "variables": {"id": anilist_id}},
-            ) as metadata:
-                metadata_payload = await _bounded_body(metadata, 512 * 1024)
+            hint_url = _pop_artwork_hint(anilist_id, kind) if client is None else None
+            if hint_url:
+                try:
+                    payload, verified_type = await _download_verified_image(http, hint_url)
+                    _write_cached_image(cache_path, root, anilist_id, payload)
+                    return payload, verified_type
+                except (httpx.HTTPError, PosterUnavailable):
+                    _ARTWORK_HINTS.pop((anilist_id, kind), None)
+
+            async with _graphql_semaphore():
+                async with http.stream(
+                    "POST",
+                    API_URL,
+                    headers=request_headers,
+                    json={"query": _POSTER_QUERY, "variables": {"id": anilist_id}},
+                ) as metadata:
+                    metadata_payload = await _bounded_body(metadata, 512 * 1024)
             media = (json.loads(metadata_payload).get("data") or {}).get("Media") or {}
             cover = media.get("coverImage") or {}
-            poster_url = str(
-                media.get("bannerImage") or ""
-                if kind == "banner"
-                else cover.get("extraLarge") or cover.get("large") or ""
-            ).strip()
-            parsed = urlsplit(poster_url)
-            if (
-                parsed.scheme != "https"
-                or parsed.hostname not in _ALLOWED_HOSTS
-                or parsed.username
-                or parsed.password
-                or parsed.port not in (None, 443)
-                or len(poster_url) > 2048
-            ):
+            cover_url = str(cover.get("extraLarge") or cover.get("large") or "").strip()
+            banner_url = str(media.get("bannerImage") or "").strip()
+            remember_artwork_url(anilist_id, "poster", cover_url)
+            remember_artwork_url(anilist_id, "banner", banner_url)
+            poster_url = banner_url if kind == "banner" else cover_url
+            if not poster_url or not _trusted_artwork_url(poster_url):
                 if client is None and kind == "banner" and not poster_url:
                     _MISSING_BANNERS[anilist_id] = time.monotonic() + _MISSING_BANNER_TTL
                     _MISSING_BANNERS.move_to_end(anilist_id)
                     if len(_MISSING_BANNERS) > _MISSING_BANNER_LIMIT:
                         _MISSING_BANNERS.popitem(last=False)
                 raise PosterUnavailable("AniList did not return trusted artwork")
-            async with http.stream("GET", poster_url, headers={"User-Agent": USER_AGENT}) as image:
-                declared_type = (
-                    image.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                )
-                if declared_type not in _CONTENT_TYPES:
-                    raise PosterUnavailable("Artwork was not a supported image")
-                payload = await _bounded_body(image, _MAX_POSTER_BYTES)
-        verified_type = _content_type(payload)
-        if verified_type != declared_type:
-            raise PosterUnavailable("Artwork type did not match its content")
-        temporary = None
-        try:
-            root.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                dir=root, prefix=f".{anilist_id}-", suffix=".tmp", delete=False
-            ) as stream:
-                temporary = Path(stream.name)
-                stream.write(payload)
-            temporary.replace(cache_path)
-        except OSError:
-            pass  # A cache write failure must not hide safely retrieved artwork.
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+            payload, verified_type = await _download_verified_image(http, poster_url)
+        _write_cached_image(cache_path, root, anilist_id, payload)
         return payload, verified_type
     except (httpx.HTTPError, AttributeError, KeyError, TypeError, ValueError) as exc:
         raise PosterUnavailable("Artwork is temporarily unavailable") from exc

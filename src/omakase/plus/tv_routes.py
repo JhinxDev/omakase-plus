@@ -965,18 +965,30 @@ def create_tv_router(
                     )
                     db.commit()
                 elif sel.local_route:
-                    if not local_files:
+                    from omakase.plus import for_you
+
+                    sonarr = connections.sonarr_client_for_user(db, user.id)
+                    qb_removed = await for_you.delete_arr_and_qb_torrents(
+                        db, user.id, kind="tv", title=card["title"], tmdb_id=tmdb_id, sonarr=sonarr
+                    )
+                    sonarr_removed = False
+                    if sonarr is not None:
+                        try:
+                            sonarr_removed = bool(
+                                await sonarr.delete_series_by_tmdb(tmdb_id, delete_files=True)
+                            )
+                        except Exception:
+                            pass
+                    if not local_files and qb_removed == 0 and not sonarr_removed:
                         raise MediaCleanupBulkError(
                             "No matching local episodes were found to remove."
                         )
-                    _, errors = local_library.delete_local_title_files(f.path for f in local_files)
-                    if errors:
-                        raise MediaCleanupBulkError("; ".join(errors))
-                    if sonarr := connections.sonarr_client_for_user(db, user.id):
-                        try:
-                            await sonarr.delete_series_by_tmdb(tmdb_id, delete_files=True)
-                        except Exception:
-                            pass
+                    if local_files:
+                        _, errors = local_library.delete_local_title_files(
+                            f.path for f in local_files
+                        )
+                        if errors:
+                            raise MediaCleanupBulkError("; ".join(errors))
                 else:
                     raise HTTPException(
                         409, "Copy deletion requires local storage or cloud playback mode."

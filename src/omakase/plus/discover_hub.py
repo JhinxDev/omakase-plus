@@ -11,7 +11,7 @@ from itertools import islice
 
 import httpx
 
-from omakase.plus import for_you_layout, movies_store
+from omakase.plus import for_you_layout, movies_store, posters
 from omakase.plus.anilist import API_URL, USER_AGENT
 from omakase.plus.connections import movie_connections
 from omakase.plus.http_pool import client_scope
@@ -60,7 +60,8 @@ fragment card on Media {
   studios(isMain: true) { nodes { name } }
   tags { name rank isMediaSpoiler }
   trailer { id site }
-  coverImage { large }
+  coverImage { extraLarge large }
+  bannerImage
 }
 """
 _SEED_RECS_QUERY = """
@@ -86,7 +87,8 @@ query ($id: Int) {
           studios(isMain: true) { nodes { name } }
           tags { name rank isMediaSpoiler }
           trailer { id site }
-          coverImage { large }
+          coverImage { extraLarge large }
+          bannerImage
         }
       }
     }
@@ -220,7 +222,11 @@ def _parse_anilist_card(item: dict) -> dict | None:
         tags=tags,
         popularity=item.get("popularity") if type(item.get("popularity")) is int else None,
     )
-    card["poster_url"] = (item.get("coverImage") or {}).get("large")
+    cover = item.get("coverImage") or {}
+    poster_url = cover.get("extraLarge") or cover.get("large")
+    posters.remember_artwork_url(media_id, "poster", poster_url)
+    posters.remember_artwork_url(media_id, "banner", item.get("bannerImage"))
+    card["poster_url"] = poster_url
     card["genres"] = tuple(g for g in item.get("genres", []) if isinstance(g, str))[:12]
     return card
 

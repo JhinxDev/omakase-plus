@@ -8,6 +8,24 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.9 - 2026-12-05
+
+### Fixed
+
+- Guarded `tv_provider_requests.refresh()` and `_refresh_local_pending()` against `tv_provider_requests` foreign-key failures on ongoing `tv_catalog` shows that have no parent `for_you_requests` row, keeping scheduled local TV episode checks and Sonarr search triggers healthy without creating phantom request rows.
+- Eliminated redundant AniList GraphQL poster lookups causing `429 Too Many Requests` errors and missing `More Like This` artwork by caching validated CDN image URLs (`posters.remember_artwork_url`), bounding concurrent GraphQL poster fetches, retrying `429` once in `direct._post`, and showing a clean rate-limit message instead of raw HTTP exceptions.
+- Updated `delete_arr_and_qb_torrents` (`for_you.py`, `qbittorrent.py`, `tv_routes.py`, `movies_routes.py`) to sweep both active Arr queue hashes and orphaned `sonarr`/`radarr`-category torrents matching the deleted title so stalled or queued downloads are completely removed when deleting TV shows or movies.
+- Fixed clipped `List status` dropdown menus and cramped form spacing inside detail-page Track panels (`series-detail.css`).
+- Restored crisp `object-fit: contain` poster fallback framing on `om-card-art--poster` and tried episode stills with series banner and poster fallbacks across Home Continue Watching cards and the Home Spotlight banner.
+- Registered personal anime monitor enrollments (`_enroll_media_target` and `for_you._enroll_anime`) in `legacy_language_monitors` so personal anime requests run cleanly even when saved language preferences exist.
+
+### Added
+
+- Added persistent default Home Spotlight category selection (`Auto`, `Anime`, `TV Shows`, `Movies`) saved per viewer in `viewer_home_layout` via `POST /plus/home/spotlight`, Home pill clicks, and the Edit Home dialog.
+- Added `Remove from Continue Watching` to Home card 3-dot menus (`POST /plus/home/continue/hide`) without deleting library files or watch history.
+- Removed the Home `Waiting on a few things` and `Recent changes` strips in favor of high-signal `Request issue` alerts in the top-right Notification Center for persistently failing requests.
+- Enhanced Request Detail pages (`request_detail.html`, `request-timeline.js`, `request_status.py`) with live active-download progress bars, speeds, ETAs, airing metadata, and per-episode status checklists for anime requests.
+
 ## 0.10.8 - 2026-12-05
 
 ### Fixed

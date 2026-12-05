@@ -304,7 +304,7 @@ def test_continue_card_exposes_progress_source_and_artwork_fallback(client):
 
     html = client.get("/plus/home").text
 
-    assert f'href="/plus/library/{monitor_id}"' in html
+    assert f'href="/plus/library/{monitor_id}#overview"' in html
     assert '<progress max="100" value="33"' in html
     assert '<span class="om-card-context">Watched <b>4/12</b></span>' in html
     assert 'aria-label="Solo Leveling: 4 of 12 episodes watched"' in html

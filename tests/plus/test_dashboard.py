@@ -648,7 +648,13 @@ class TestProductShell:
         template_root = (
             Path(__file__).resolve().parents[2] / "src" / "omakase" / "plus" / "templates"
         )
-        for name in ("activity.html", "discover.html", "health.html", "home.html", "title.html"):
+        for name in (
+            "activity.html",
+            "discover.html",
+            "health.html",
+            "request_detail.html",
+            "title.html",
+        ):
             assert 'data-local-datetime="' in (template_root / name).read_text(encoding="utf-8")
 
     def test_settings_configures_expanded_search_without_returning_secrets(

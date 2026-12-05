@@ -1108,17 +1108,12 @@ async def save_home_layout(
     target: str = "",
     rows: str = Form(""),
     hidden: list[str] = Form([]),
+    spotlight_domain: str = Form(""),
     csrf_token: str = Form(""),
     user=Depends(require_user),
     db=Depends(get_db),
 ):
-    """Persist one profile's Home row order.
-
-    ``rows`` is the ordered comma-separated ids from the dialog; ``hidden`` names
-    the rows the profile wants out of the layout. The single-step actions
-    (move-up, move-down, add, remove, reset) let the same controls work with
-    JavaScript disabled and are what the Apple TV remote maps onto.
-    """
+    """Persist one profile's Home row order and optional default spotlight domain."""
     _require_csrf(request, csrf_token)
     from omakase.plus.home_shell import (
         HomeLayoutError,
@@ -1128,6 +1123,14 @@ async def save_home_layout(
     )
 
     try:
+        preserve_spotlight = not spotlight_domain.strip()
+        chosen_spotlight = (
+            None
+            if action == "reset" or spotlight_domain.strip() == "auto"
+            else (spotlight_domain.strip() or None)
+        )
+        if action == "reset":
+            preserve_spotlight = False
         if action in {"move-up", "move-down", "add", "remove"}:
             current = load_layout(db, user_id=user.id)["rows"]
             payload = apply_layout_action(current, action, target)
@@ -1139,12 +1142,76 @@ async def save_home_layout(
             names = [name for name in rows.split(",") if name.strip()]
             out = {name for name in hidden if isinstance(name, str) and len(name) <= 40}
             payload = [{"id": name.strip(), "hidden": name.strip() in out} for name in names]
-        save_layout(db, user_id=user.id, rows=payload)
+        save_layout(
+            db,
+            user_id=user.id,
+            rows=payload,
+            spotlight_domain=chosen_spotlight,
+            preserve_spotlight=preserve_spotlight,
+        )
     except HomeLayoutError as exc:
         return RedirectResponse(f"/plus/home?message={quote(str(exc))}", status_code=303)
     return RedirectResponse(
         "/plus/home?message=" + quote("Home rows saved for this profile."), status_code=303
     )
+
+
+@router.post("/home/spotlight")
+async def save_home_spotlight(
+    request: Request,
+    domain: str = Form(""),
+    csrf_token: str = Form(""),
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    """Persist one profile's preferred Home Spotlight domain."""
+    from omakase.plus.home_shell import HomeLayoutError, save_spotlight_domain
+
+    if not domain and request.headers.get("content-type", "").startswith("application/json"):
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(400, "Invalid JSON payload") from exc
+        if isinstance(body, dict):
+            domain = str(body.get("domain") or "")
+            csrf_token = csrf_token or str(body.get("csrf_token") or "")
+    _require_csrf(request, csrf_token or request.headers.get("X-CSRF-Token", ""))
+    try:
+        saved = save_spotlight_domain(db, user.id, domain)
+    except HomeLayoutError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"status": "ok", "spotlight_domain": saved}
+
+
+@router.post("/home/continue/hide")
+async def hide_home_continue_item(
+    request: Request,
+    domain: str = Form(""),
+    card_id: str = Form(""),
+    csrf_token: str = Form(""),
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    """Hide one card from Home Continue Watching without deleting library files or history."""
+    from omakase.plus.home_shell import HomeLayoutError, hide_continue_card
+
+    if not domain and request.headers.get("content-type", "").startswith("application/json"):
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(400, "Invalid JSON payload") from exc
+        if isinstance(body, dict):
+            domain = str(body.get("domain") or "")
+            card_id = str(body.get("card_id") or "")
+            csrf_token = csrf_token or str(body.get("csrf_token") or "")
+    _require_csrf(request, csrf_token or request.headers.get("X-CSRF-Token", ""))
+    try:
+        hide_continue_card(db, user.id, domain=domain, card_id=card_id)
+    except HomeLayoutError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True}
+    return RedirectResponse("/plus/home", status_code=303)
 
 
 @router.get("/media/{anilist_id}/poster")
@@ -1371,7 +1438,9 @@ async def add_preview(
             user,
             query=query,
             season=season,
-            message=_clean_download_detail(exc),
+            message="AniList is temporarily rate-limiting requests. Wait a few seconds and try again."
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429
+            else _clean_download_detail(exc),
             status_code=422,
         )
     if not options:
@@ -1414,8 +1483,13 @@ async def add_acquire(
     try:
         target = resolve_direct_request(str(anilist_id), season=season)
     except (ValueError, httpx.HTTPError) as exc:
+        friendly = (
+            "AniList is temporarily rate-limiting requests. Wait a few seconds and try again."
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429
+            else _clean_download_detail(exc)
+        )
         return RedirectResponse(
-            url=f"/plus/add?message={quote(_clean_download_detail(exc), safe='')}",
+            url=f"/plus/add?message={quote(friendly, safe='')}",
             status_code=302,
         )
     shared = _shared_anime_response(request, user, db, (target,), form)
@@ -3128,6 +3202,10 @@ def _enroll_media_target(db, user, target) -> int:
         aired_episodes=target.aired_episodes,
         next_airing_at=target.next_airing_at,
         active=True,
+    )
+    db.execute(
+        "INSERT OR IGNORE INTO legacy_language_monitors (monitor_id) VALUES (?)",
+        (monitor_id,),
     )
     db.execute(
         """INSERT INTO for_you_requests (user_id, kind, title_id, title)

@@ -552,7 +552,14 @@ async def refresh(
                         (json.dumps(seasons), user_id, tmdb_id),
                     )
                     db.commit()
-        if existing is None:
+        has_request = existing is not None or (
+            db.execute(
+                "SELECT 1 FROM for_you_requests WHERE user_id=? AND kind='tv' AND title_id=?",
+                (user_id, tmdb_id),
+            ).fetchone()
+            is not None
+        )
+        if existing is None and has_request:
             remember(db, user_id, tmdb_id, seasons, submission="observed")
         if force_metadata and seasons and callable(getattr(service, "season", None)):
             try:
@@ -628,7 +635,8 @@ async def refresh(
         }
         if sonarr_checked_at:
             snapshot["sonarr_checked_at"] = sonarr_checked_at
-        _write_snapshot(db, user_id, tmdb_id, snapshot)
+        if has_request:
+            _write_snapshot(db, user_id, tmdb_id, snapshot)
         return True
     try:
         snapshot = await inspect_riven(service, tmdb_id, metadata, seasons)
@@ -641,7 +649,14 @@ async def refresh(
             )
         raise
     if snapshot is not None:
-        if existing is None:
+        has_request = existing is not None or (
+            db.execute(
+                "SELECT 1 FROM for_you_requests WHERE user_id=? AND kind='tv' AND title_id=?",
+                (user_id, tmdb_id),
+            ).fetchone()
+            is not None
+        )
+        if existing is None and has_request:
             remember(db, user_id, tmdb_id, seasons, submission="observed")
         expected = expected_episodes(metadata, seasons)
         previous = (existing or {}).get("snapshot") or {}
@@ -930,10 +945,12 @@ async def _refresh_local_pending(db, *, heartbeat):
         return
     placeholders = ",".join("?" for _ in candidate_users)
 
-    # Enroll ongoing in-collection shows not yet tracked in tv_provider_requests.
+    # Enroll ongoing in-collection shows that have a tracked request not yet in tv_provider_requests.
     for row in db.execute(
         f"""SELECT c.user_id, c.tmdb_id, c.metadata_json
             FROM tv_catalog c
+            JOIN for_you_requests q
+              ON q.user_id = c.user_id AND q.kind = 'tv' AND q.title_id = c.tmdb_id
             WHERE c.user_id IN ({placeholders})
               AND json_extract(c.metadata_json, '$.in_collection') = 1
               AND COALESCE(json_extract(c.metadata_json, '$.status'), '') NOT IN ('Ended', 'Canceled')
@@ -1002,6 +1019,44 @@ async def _refresh_local_pending(db, *, heartbeat):
                     tmdb_id,
                     service,
                     force_metadata=force_meta,
+                )
+        except (TVError, MovieError, TimeoutError):
+            continue
+
+    unrequested_rows = db.execute(
+        f"""SELECT c.user_id, c.tmdb_id
+            FROM tv_catalog c
+            WHERE c.user_id IN ({placeholders})
+              AND json_extract(c.metadata_json, '$.in_collection') = 1
+              AND COALESCE(json_extract(c.metadata_json, '$.status'), '') NOT IN ('Ended', 'Canceled')
+              AND NOT EXISTS (
+                  SELECT 1 FROM for_you_requests q
+                  WHERE q.user_id = c.user_id AND q.kind = 'tv' AND q.title_id = c.tmdb_id
+              )
+              AND (
+                  c.updated_at IS NULL
+                  OR c.updated_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 hours')
+              )
+            ORDER BY c.updated_at, c.tmdb_id LIMIT 2""",
+        candidate_users,
+    ).fetchall()
+    for row in unrequested_rows:
+        user_id, tmdb_id = int(row["user_id"]), int(row["tmdb_id"])
+        heartbeat()
+        service = TVService(db, movie_connections(db, user_id))
+        db.execute(
+            "UPDATE tv_catalog SET updated_at=? WHERE user_id=? AND tmdb_id=?",
+            (_stamp(), user_id, tmdb_id),
+        )
+        db.commit()
+        try:
+            async with asyncio.timeout(20):
+                await refresh(
+                    db,
+                    user_id,
+                    tmdb_id,
+                    service,
+                    force_metadata=True,
                 )
         except (TVError, MovieError, TimeoutError):
             continue

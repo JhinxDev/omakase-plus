@@ -156,9 +156,17 @@
         var image = event.target;
         if (!image || image.tagName !== 'IMG' || !image.hasAttribute('data-artwork')) return;
         if (image.getAttribute('data-artwork') === 'done') return;
+        var mode = image.getAttribute('data-fallback');
+        var banner = image.getAttribute('data-banner');
         var poster = image.getAttribute('data-poster');
-        if (poster && image.getAttribute('data-fallback') === 'poster' && image.src !== poster) {
+        if (banner && mode === 'banner' && image.src !== banner) {
+          image.setAttribute('data-fallback', poster ? 'poster' : 'none');
+          image.src = banner;
+          return;
+        }
+        if (poster && (mode === 'poster' || mode === 'banner') && image.src !== poster) {
           image.setAttribute('data-fallback', 'none');
+          image.classList.add('om-card-art--poster');
           image.src = poster;
           return;
         }
@@ -171,8 +179,8 @@
           tile.setAttribute('aria-hidden', 'true');
           image.replaceWith(tile);
         }
-        var banner = image.closest('[data-home-banner]');
-        if (banner) banner.classList.add('home-banner--no-art');
+        var heroBanner = image.closest('[data-home-banner]');
+        if (heroBanner) heroBanner.classList.add('home-banner--no-art');
       },
       true
     );
@@ -218,6 +226,21 @@
         candidate.setAttribute('aria-pressed', candidate === btn ? 'true' : 'false');
       });
       document.dispatchEvent(new Event('omakase:hero-replaced'));
+      var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+      var csrfToken = csrfMeta ? csrfMeta.getAttribute('content') || '' : '';
+      if (domain && csrfToken && typeof window.fetch === 'function') {
+        var body = new URLSearchParams();
+        body.set('domain', domain);
+        body.set('csrf_token', csrfToken);
+        fetch('/plus/home/spotlight', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+          body: body.toString(),
+        }).catch(function () {
+          /* Preference persistence failure must not block manual tab switching. */
+        });
+      }
     });
   }
 

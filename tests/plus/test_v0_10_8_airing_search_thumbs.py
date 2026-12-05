@@ -774,3 +774,260 @@ def test_local_episode_frame_thumbnails_for_anime_tv_and_native(db, monkeypatch,
     assert native_id == episode_image_identity(db, scope, "anime", m_id, 1, 1)
     native_bytes, media_type = asyncio.run(history_artwork.episode_artwork(db, native_id))
     assert media_type == "image/webp" and len(native_bytes) > 0
+
+
+def test_local_pending_refreshes_unrequested_tv_catalog_without_fk_failure(db, monkeypatch):
+    from omakase.plus import connections
+
+    db.execute(
+        "INSERT INTO tv_catalog(user_id, tmdb_id, metadata_json, updated_at) VALUES (1, 999, ?, '2026-12-01T00:00:00Z')",
+        (
+            json.dumps(
+                {
+                    "tmdb_id": 999,
+                    "title": "Ongoing Series",
+                    "in_collection": True,
+                    "status": "Returning Series",
+                    "seasons": [{"season_number": 1, "episode_count": 2, "released": True}],
+                }
+            ),
+        ),
+    )
+    db.execute(
+        "INSERT INTO tv_episodes(user_id, tmdb_id, season_number, episode_number, metadata_json, watched, watch_source, plex_present, updated_at) VALUES (1, 999, 1, 2, ?, 0, 'none', 0, '2026-12-01T00:00:00Z')",
+        (json.dumps({"season_number": 1, "episode_number": 2, "air_date": "2026-12-01"}),),
+    )
+    db.commit()
+
+    monkeypatch.setattr(
+        tv_provider_requests.playback,
+        "select",
+        lambda _db, _uid: SimpleNamespace(local_route=True, cloud_route=False),
+    )
+    monkeypatch.setattr(
+        connections,
+        "movie_connections",
+        lambda _db, _uid: MovieConnections(
+            enabled=False,
+            seerr_enabled=True,
+            seerr_url="http://seerr.test",
+            seerr_api_key="k",
+        ),
+    )
+    sonarr_calls: list[tuple[int, bool]] = []
+
+    class FakeSonarr:
+        async def request_series(self, tmdb_id: int, *, search: bool = False):
+            sonarr_calls.append((tmdb_id, search))
+
+    monkeypatch.setattr(connections, "sonarr_client_for_user", lambda _db, _uid: FakeSonarr())
+    monkeypatch.setattr(
+        tv_provider_requests.local_library,
+        "local_tv_episode_ids",
+        lambda _db, _uid, _tid: {(1, 1)},
+    )
+    meta_refreshes: list[int] = []
+    season_refreshes: list[tuple[int, int]] = []
+
+    async def fake_meta_tv(_self, tid: int):
+        meta_refreshes.append(tid)
+        return {
+            "tmdb_id": tid,
+            "title": "Ongoing Series",
+            "in_collection": True,
+            "status": "Returning Series",
+            "seasons": [{"season_number": 1, "episode_count": 2, "released": True}],
+        }
+
+    async def fake_season(_self, _uid: int, tid: int, season_num: int):
+        season_refreshes.append((tid, season_num))
+
+    monkeypatch.setattr(TVService, "_metadata_tv", fake_meta_tv)
+    monkeypatch.setattr(TVService, "season", fake_season)
+
+    asyncio.run(tv_provider_requests._refresh_local_pending(db, heartbeat=lambda: None))
+
+    assert meta_refreshes == [999]
+    assert season_refreshes == [(999, 1)]
+    assert sonarr_calls == [(999, True)]
+    assert db.execute("SELECT COUNT(*) FROM for_you_requests").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM tv_provider_requests").fetchone()[0] == 0
+    updated_at = db.execute(
+        "SELECT updated_at FROM tv_catalog WHERE user_id=1 AND tmdb_id=999"
+    ).fetchone()[0]
+    assert updated_at > "2026-12-01T00:00:00Z"
+
+
+def test_direct_post_handles_429_retry_and_raises_friendly_message(monkeypatch):
+    direct._MEDIA_CACHE.clear()
+    attempts = 0
+    slept: list[float] = []
+
+    class FakeResp:
+        def __init__(
+            self, status_code: int, payload: dict | None = None, headers: dict | None = None
+        ):
+            self.status_code = status_code
+            self._payload = payload or {}
+            self.headers = headers or {}
+            self.request = httpx.Request("POST", direct.API_URL)
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("rate limited", request=self.request, response=self)
+
+        def json(self):
+            return self._payload
+
+    class FakeHttpClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *_args, **_kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                return FakeResp(429, headers={"retry-after": "1"})
+            return FakeResp(200, {"data": {"Media": {"id": 42}}})
+
+    monkeypatch.setattr(direct.httpx, "Client", FakeHttpClient)
+    monkeypatch.setattr(direct.time, "sleep", lambda sec: slept.append(sec))
+
+    assert direct._post("query{}", {}) == {"data": {"Media": {"id": 42}}}
+    assert slept == [1.0]
+
+    # Persistent 429 raises clean ValueError instead of leaking httpx URL exception.
+    class Always429Client(FakeHttpClient):
+        def post(self, *_args, **_kwargs):
+            return FakeResp(429, headers={"retry-after": "1"})
+
+    monkeypatch.setattr(direct.httpx, "Client", Always429Client)
+    with pytest.raises(ValueError, match="rate-limiting"):
+        direct._post("query{}", {})
+
+
+def test_delete_arr_and_qb_torrents_sweeps_orphaned_sonarr_category_safely(db, monkeypatch):
+    from omakase.plus import connections
+
+    hashes_deleted: list[tuple[list[str], set[str], bool]] = []
+    fake_rows = [
+        {"hash": "a" * 40, "name": "Ray Donovan S06E08 1080p WEB", "category": "sonarr"},
+        {"hash": "b" * 40, "name": "Ray Donovan S06E09 1080p AMZN", "category": "sonarr"},
+        {"hash": "c" * 40, "name": "Raymond Travels S01E01 1080p", "category": "sonarr"},
+        {"hash": "d" * 40, "name": "Ray Donovan S06E01 Backup", "category": "personal-other"},
+    ]
+
+    class FakeQB:
+        category = "omakase-plus"
+
+        async def list_category_rows(self, categories):
+            allowed = {c.lower() for c in categories}
+            return [r for r in fake_rows if r["category"].lower() in allowed]
+
+        async def delete_category_items(self, hashes, *, allowed_categories, delete_files=True):
+            allowed = {c.lower() for c in allowed_categories}
+            kept = [
+                h
+                for h in hashes
+                if any(r["hash"] == h and r["category"].lower() in allowed for r in fake_rows)
+            ]
+            hashes_deleted.append((sorted(kept), allowed, delete_files))
+            return len(kept)
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(
+        connections,
+        "qbittorrent_provider_for_user",
+        lambda _db, _uid, **_kwargs: FakeQB(),
+    )
+    removed = asyncio.run(
+        for_you.delete_arr_and_qb_torrents(
+            db, 1, kind="tv", title="Ray Donovan", tmdb_id=456, sonarr=None
+        )
+    )
+    assert removed == 2
+    assert len(hashes_deleted) == 1
+    assert hashes_deleted[0][0] == ["a" * 40, "b" * 40]
+    assert hashes_deleted[0][2] is True
+
+
+def test_personal_anime_enrollment_registers_legacy_language_monitor(db, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from omakase.plus import media_sync as sync
+    from omakase.plus import routes
+    from omakase.plus.acquisition_policy import AcquisitionPolicy
+    from omakase.plus.language_policy import DomainLanguagePolicies
+    from omakase.plus.media_types import MediaSyncResult
+
+    target_one = SimpleNamespace(
+        anilist_id=195571,
+        title="The Vermilion Mask",
+        search_titles=("The Vermilion Mask", "Shuiro no Kamen"),
+        genres=("Action",),
+        format="TV",
+        status="RELEASING",
+        season_number=1,
+        episodes=12,
+        aired_episodes=8,
+        next_airing_at=None,
+    )
+    target_two = SimpleNamespace(
+        anilist_id=204999,
+        title="Black Clover Season 2",
+        search_titles=("Black Clover Season 2",),
+        genres=("Fantasy",),
+        format="TV",
+        status="NOT_YET_RELEASED",
+        season_number=2,
+        episodes=None,
+        aired_episodes=0,
+        next_airing_at=None,
+    )
+
+    user = SimpleNamespace(id=1)
+    mid_one = routes._enroll_media_target(db, user, target_one)
+    for_you._enroll_anime(db, 1, target_two)
+    mid_two = db.execute(
+        "SELECT id FROM media_monitors WHERE user_id = 1 AND anilist_id = ?",
+        (target_two.anilist_id,),
+    ).fetchone()["id"]
+
+    rows = {
+        r[0]
+        for r in db.execute(
+            "SELECT monitor_id FROM legacy_language_monitors WHERE monitor_id IN (?, ?)",
+            (mid_one, mid_two),
+        ).fetchall()
+    }
+    assert rows == {mid_one, mid_two}
+
+    policy = AcquisitionPolicy(languages=DomainLanguagePolicies.new_defaults())
+    monkeypatch.setattr(sync, "load_user_acquisition_policy", lambda *_args: policy)
+    monkeypatch.setattr(sync, "_refresh_existing_assets", AsyncMock())
+    monkeypatch.setattr(sync, "configured_catalogs", lambda *_args: SimpleNamespace(sources=()))
+    monkeypatch.setattr(sync, "capabilities", lambda *_args: SimpleNamespace(kind="realdebrid"))
+    monkeypatch.setattr(sync, "search_alias_windows", AsyncMock(return_value=()))
+    monkeypatch.setattr(sync, "list_items", AsyncMock(return_value=()))
+    worker = AsyncMock(
+        return_value=MediaSyncResult(
+            mid_one, 0, "waiting_for_airing", frozenset(), frozenset(), (), "queued"
+        )
+    )
+    monkeypatch.setattr(sync, "_reconcile_candidates_active", worker)
+
+    result = asyncio.run(
+        sync.reconcile_monitor(
+            db, monitor_id=mid_one, rd=SimpleNamespace(), now="2026-12-05T06:00:00Z"
+        )
+    )
+    assert result.outcome != "language_request_required"

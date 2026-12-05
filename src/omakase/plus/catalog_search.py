@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 from cryptography.exceptions import InvalidTag
 
+from omakase.plus import posters
 from omakase.plus.library_search import collapse_repeated_letters, score_title_match
 from omakase.plus.movies_store import require_user
 from omakase.plus.outbound import OutboundError, pin_destination
@@ -305,6 +306,7 @@ class AnimeCatalogSearch:
                 break
         cover = raw.get("coverImage")
         poster = cover.get("large") if isinstance(cover, dict) else None
+        posters.remember_artwork_url(media_id, "poster", poster)
         return {
             "id": media_id,
             "anilist_id": media_id,
