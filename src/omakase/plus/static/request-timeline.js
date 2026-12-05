@@ -227,18 +227,25 @@
   const liveTransfersBox = document.querySelector('[data-request-live-transfers]');
   if (liveTransfersBox) {
     const transfersUrl = liveTransfersBox.dataset.transfersUrl || '/plus/api/transfers/live';
-    const rawTitle = liveTransfersBox.dataset.liveTitle || '';
+    const rawAliases = [
+      liveTransfersBox.dataset.liveTitle || '',
+      ...String(liveTransfersBox.dataset.liveAliases || '').split('|'),
+    ];
     const normTitle = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     const looseTitle = value => normTitle(value).replace(/(.)\1+/g, '$1');
-    const titleKey = normTitle(rawTitle);
-    const looseKey = looseTitle(rawTitle);
+    const aliasPairs = [...new Set(rawAliases.map(normTitle).filter(key => key.length >= 3))]
+      .map(key => ({ key, loose: looseTitle(key) }));
 
     const matchesRequestTitle = itemName => {
-      if (!titleKey) return false;
+      if (!aliasPairs.length) return false;
       const candidate = normTitle(itemName);
-      if (candidate.startsWith(titleKey + ' ') || candidate === titleKey || candidate.includes(titleKey)) return true;
       const candidateLoose = looseTitle(itemName);
-      return Boolean(looseKey && (candidateLoose.startsWith(looseKey + ' ') || candidateLoose.includes(looseKey)));
+      return aliasPairs.some(({ key, loose }) => (
+        candidate.startsWith(key + ' ') ||
+        candidate === key ||
+        candidate.includes(key) ||
+        (loose.length >= 3 && (candidateLoose.startsWith(loose + ' ') || candidateLoose.includes(loose)))
+      ));
     };
 
     const el = (tag, cls, textValue) => {
@@ -263,15 +270,30 @@
       for (const tx of matching.slice(0, 6)) {
         const card = el('div', 'request-live-transfer-row');
         const top = el('div', 'request-live-transfer-top');
+        const stateLabel = String(tx.state || tx.state_label || 'Downloading');
         top.append(
-          el('span', 'request-live-transfer-name', String(tx.name || tx.title || 'Downloading')),
-          el('span', 'request-live-transfer-state', String(tx.state_label || 'Downloading') + (Number.isFinite(Number(tx.percent)) ? ` · ${Math.round(Number(tx.percent))}%` : ''))
+          el('span', 'request-live-transfer-name', String(tx.title || tx.name || 'Downloading')),
+          el('span', 'request-live-transfer-state', stateLabel + (Number.isFinite(Number(tx.percent)) ? ` · ${Math.round(Number(tx.percent))}%` : ''))
         );
         const bar = document.createElement('progress');
         bar.className = 'om-progress';
         bar.max = 100;
         bar.value = Math.max(0, Math.min(100, Number(tx.percent || 0)));
-        const metaParts = [tx.size_label, tx.dlspeed_label ? `${tx.dlspeed_label}/s`.replace('/s/s', '/s') : '', tx.eta_label ? `ETA ${tx.eta_label}` : '', tx.meta].filter(Boolean);
+        const sizeParts = tx.downloaded_label && tx.total_label
+          ? `${tx.downloaded_label} / ${tx.total_label}`
+          : (tx.size_label || '');
+        const speedPart = tx.speed_label && tx.speed_label !== '0 B/s' ? tx.speed_label : '';
+        const seedersPart = Number.isFinite(tx.seeders_total)
+          ? `${tx.seeders_connected ?? 0}/${tx.seeders_total} seeders`
+          : '';
+        const metaParts = [
+          sizeParts,
+          speedPart,
+          tx.eta_label ? `ETA ${tx.eta_label}` : '',
+          seedersPart,
+          tx.problem_reason || '',
+          tx.meta,
+        ].filter(Boolean);
         card.append(top, bar);
         if (metaParts.length) card.append(el('div', 'request-live-transfer-meta', metaParts.join(' · ')));
         fragment.append(card);

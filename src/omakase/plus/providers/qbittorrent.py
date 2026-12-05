@@ -267,7 +267,7 @@ class QBittorrentProvider:
         matched = [
             str(row.get("hash") or "").strip().lower()
             for row in rows
-            if str(row.get("hash") or "").strip().lower() in wanted
+            if str(row.get("hash") or "").strip().upper() in wanted
             and str(row.get("category") or "").strip().lower() in allowed
         ]
         if not matched:

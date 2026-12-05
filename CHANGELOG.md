@@ -8,6 +8,13 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 0.10.10 - 2026-12-05
+
+### Fixed
+
+- Fixed case-sensitive hash filtering inside `QBittorrentProvider.delete_category_items` so lowercase hashes returned by the qBittorrent API match normalized uppercase hashes during TV/movie deletion cleanup.
+- Fixed live active-transfer matching and readout fields on Request Detail (`request_status.py`, `request_detail.html`, `request-timeline.js`) to match all anime `search_titles` aliases and display `/plus/api/transfers/live` progress, size, speed, ETA, and seeder health cleanly.
+
 ## 0.10.9 - 2026-12-05
 
 ### Fixed

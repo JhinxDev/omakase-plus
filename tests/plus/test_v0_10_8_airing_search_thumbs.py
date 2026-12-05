@@ -1031,3 +1031,86 @@ def test_personal_anime_enrollment_registers_legacy_language_monitor(db, monkeyp
         )
     )
     assert result.outcome != "language_request_required"
+
+
+def test_qbittorrent_delete_category_items_matches_lowercase_hashes_and_aliases():
+    import json
+
+    import httpx
+
+    from omakase.plus import request_status
+    from omakase.plus.providers.qbittorrent import QBittorrentProvider
+
+    deleted_calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/auth/login":
+            return httpx.Response(200, text="Ok.")
+        if request.url.path == "/api/v2/torrents/info":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "hash": "a" * 40,
+                        "name": "Ray Donovan S06E08 1080p WEB",
+                        "category": "sonarr",
+                        "save_path": "/downloads/tv",
+                        "state": "stalledDL",
+                    },
+                    {
+                        "hash": "b" * 40,
+                        "name": "Other Category Item",
+                        "category": "personal",
+                        "save_path": "/downloads/other",
+                        "state": "stalledDL",
+                    },
+                ],
+            )
+        if request.url.path == "/api/v2/torrents/delete":
+            deleted_calls.append(request.content.decode("utf-8"))
+            return httpx.Response(200, text="")
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    async def exercise():
+        qb = QBittorrentProvider(
+            "http://127.0.0.1:8080",
+            "admin",
+            "secret",
+            allow_delete=True,
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            return await qb.delete_category_items(
+                {"a" * 40, "b" * 40}, allowed_categories={"sonarr"}, delete_files=True
+            )
+        finally:
+            await qb.close()
+
+    removed = asyncio.run(exercise())
+    assert removed == 1
+    assert len(deleted_calls) == 1
+    assert ("a" * 40) in deleted_calls[0]
+    assert ("b" * 40) not in deleted_calls[0]
+
+    model = request_status.build_anime(
+        anilist_id=195571,
+        title="The Vermilion Mask",
+        created_at="2026-12-05T05:00:00Z",
+        monitor={
+            "id": 7737,
+            "season_number": 1,
+            "format": "TV",
+            "release_status": "RELEASING",
+            "aired_episodes": 8,
+            "expected_episodes": 12,
+            "next_airing_at": None,
+            "last_checked_at": "2026-12-05T06:00:00Z",
+            "last_success_at": "2026-12-05T06:00:00Z",
+            "updated_at": "2026-12-05T06:00:00Z",
+            "active": 1,
+            "last_result": "Searching",
+            "search_titles_json": json.dumps(["The Vermilion Mask", "Shuiro no Kamen"]),
+        },
+        playable=False,
+    )
+    assert model["search_titles"] == ["The Vermilion Mask", "Shuiro no Kamen"]
