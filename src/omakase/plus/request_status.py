@@ -384,7 +384,8 @@ def decorate_display(model, *, local_mode: bool = False):
         detail = "See the latest episode progress on local storage."
         model["detail"] = detail
     expected = int(snap.get("expected") or 0) if kind == "tv" else 0
-    progress = None
+    existing_progress = model.get("progress") if isinstance(model.get("progress"), dict) else None
+    progress = existing_progress if kind == "anime" else None
     if expected > 0:
         ready = min(expected, max(0, int(snap.get("ready") or 0)))
         percent = min(100, round(ready * 100 / expected))
