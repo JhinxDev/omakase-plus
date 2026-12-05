@@ -11,19 +11,20 @@ the check needs, not that it was inconvenient.
 
 ## Enforced in CI
 
-`.github/workflows/ci.yml` is the only workflow this page describes. Every job
-below runs on every push to `main` and `codex/**` and on every pull request to
-`main`.
+`.github/workflows/ci.yml` uses `scripts/select_tests.py` (in the `changes` job) so small scoped pull requests run only the relevant gates and targeted pytest files while pushes to `main` (and PRs touching core infra, workflows, dependencies, or labeled `full-ci` / `full-matrix`) run the complete suite across Python `3.11`, `3.12`, and `3.13`. `CI Gate` (`ci-gate`) is the required branch-protection check summarizing every job.
 
 | Job | Gate | Command |
 | --- | --- | --- |
-| `lint` | Ruff lint and formatting | `ruff check .` and `ruff format --check .` |
-| `docker-build` | Production image still builds | `docker build -t omakase-plus:ci .` |
-| `test` | Full suite on Python 3.11, 3.12 and 3.13 with at least 80 percent coverage | `pytest -ra --cov=omakase --cov-fail-under=80` |
-| `agent-protocol` | Real MCP subprocess and local boundaries | `pytest -q tests/plus/test_agent_tools.py` |
+| `changes` | Classify changed paths and select pytest targets | `python scripts/select_tests.py --base ... --head ...` |
+| `lint` | Ruff lint and formatting (when Python files change) | `ruff check .` and `ruff format --check .` |
+| `docker-build` | Production image build (on Docker/dependency/`main` changes) | `docker build -t omakase-plus:ci .` |
+| `test-targeted` | Targeted PR pytest suite (Python 3.12) | `pytest -ra -n auto --dist loadscope <selected tests>` |
+| `test` | Full suite on `main` (3.11, 3.12, 3.13) or core-infra PRs (3.12) with 80 percent coverage | `pytest -ra --cov=omakase --cov-fail-under=80` |
+| `agent-protocol` | Real MCP subprocess and local boundaries (when MCP files change) | `pytest -q tests/plus/test_agent_tools.py` |
 | `quality-gates` | Offline budgets, genericity rules and infrastructure contracts | `pytest -q tests/infra tests/plus/test_performance_budgets.py tests/plus/test_genericity.py` |
-| `node-unit` | Web player, ASS reader and QA helper unit tests, no browser | `node --test scripts/qa-environment.test.cjs tests/browser/web_ass_reader.test.cjs tests/browser/web_player_client.test.cjs tests/browser/web_player_menus.test.cjs` |
-| `browser-qa` | Eight headless Edge interface checks | `node scripts/check_*.cjs`, see the inventory below |
+| `node-unit` | Web player, ASS reader and QA helper unit tests (when static/JS/test files change) | `node --test scripts/qa-environment.test.cjs tests/browser/web_*.test.cjs` |
+| `browser-qa` | Eight headless Edge interface checks (when web UI files change) | `node scripts/check_*.cjs`, see the inventory below |
+| `ci-gate` | Required merge gate requiring all triggered jobs to pass | Checks `needs.*.result` in `{success, skipped}` |
 
 The `quality-gates` files also run inside `test`. The separate job exists for a
 fast, isolated failure: a broken budget or a hardcoded title fails in about a

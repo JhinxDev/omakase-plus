@@ -12,8 +12,52 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    outputs:
+      run_python: ${{ steps.classify.outputs.run_python }}
+      run_web_ui: ${{ steps.classify.outputs.run_web_ui }}
+      run_node_unit: ${{ steps.classify.outputs.run_node_unit }}
+      run_mcp: ${{ steps.classify.outputs.run_mcp }}
+      run_docker: ${{ steps.classify.outputs.run_docker }}
+      test_mode: ${{ steps.classify.outputs.test_mode }}
+      pytest_targets: ${{ steps.classify.outputs.pytest_targets }}
+      full_matrix: ${{ steps.matrix.outputs.full_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Determine matrix scope
+        id: matrix
+        run: |
+          if [[ "${{ github.event_name }}" == "push" || "${{ github.event_name }}" == "workflow_dispatch" || "${{ contains(github.event.pull_request.labels.*.name, 'full-matrix') }}" == "true" ]]; then
+            echo "full_matrix=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "full_matrix=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Classify changed paths and select pytest targets
+        id: classify
+        run: |
+          force_args=()
+          if [[ "${{ github.event_name }}" == "push" || "${{ github.event_name }}" == "workflow_dispatch" || "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}" == "true" ]]; then
+            force_args+=(--force-full)
+          fi
+          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
+          head_ref="${{ github.event.pull_request.head.sha || github.sha }}"
+          if [[ -n "$base_ref" && "$base_ref" != "0000000000000000000000000000000000000000" ]]; then
+            python scripts/select_tests.py --base "$base_ref" --head "$head_ref" "${force_args[@]}" --github-output "$GITHUB_OUTPUT" --json
+          else
+            python scripts/select_tests.py --force-full --github-output "$GITHUB_OUTPUT" --json
+          fi
+
   lint:
     name: Lint (ruff)
+    needs: changes
+    if: needs.changes.outputs.run_python == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +75,8 @@ jobs:
 
   docker-build:
     name: Docker build
+    needs: changes
+    if: needs.changes.outputs.run_docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -47,13 +93,37 @@ jobs:
             --build-arg OMAKASE_REVISION=${{ github.sha }} \
             -t omakase-plus:ci .
 
+  test-targeted:
+    name: Tests (targeted, Python 3.12)
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.test_mode == 'targeted'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements-dev.txt
+            requirements-build.txt
+      - name: Install package + dev deps
+        run: |
+          pip install --require-hashes -r requirements-dev.txt -r requirements-build.txt
+          pip install --no-build-isolation --no-deps -e .
+      - name: Run targeted pytest suite
+        run: pytest -ra -n auto --dist loadscope ${{ needs.changes.outputs.pytest_targets }}
+
   test:
     name: Tests (Python ${{ matrix.python-version }})
+    needs: changes
+    if: needs.changes.outputs.test_mode == 'full'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ${{ fromJSON(needs.changes.outputs.full_matrix == 'true' && '["3.11", "3.12", "3.13"]' || '["3.12"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned recovery fixture commit
@@ -120,6 +190,8 @@ jobs:
 
   agent-protocol:
     name: Optional MCP protocol
+    needs: changes
+    if: needs.changes.outputs.run_mcp == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -140,6 +212,8 @@ jobs:
 
   quality-gates:
     name: Quality gates (budgets, genericity, infra)
+    needs: changes
+    if: needs.changes.outputs.run_python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -165,6 +239,8 @@ jobs:
 
   node-unit:
     name: Node unit checks (no browser)
+    needs: changes
+    if: needs.changes.outputs.run_node_unit == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -193,6 +269,8 @@ jobs:
     # measure native scrollbars, and the remaining scripts are verified against that
     # same engine. See docs/QUALITY.md for the full gate inventory and the excluded
     # checks that need a live loopback preview.
+    needs: changes
+    if: needs.changes.outputs.run_web_ui == 'true'
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -255,3 +333,54 @@ jobs:
           path: .qa-artifacts
           if-no-files-found: ignore
           retention-days: 7
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs:
+      [
+        changes,
+        lint,
+        test-targeted,
+        test,
+        quality-gates,
+        agent-protocol,
+        docker-build,
+        node-unit,
+        browser-qa,
+      ]
+    runs-on: ubuntu-latest
+    env:
+      R_CHANGES: ${{ needs.changes.result }}
+      R_LINT: ${{ needs.lint.result }}
+      R_TARGETED: ${{ needs.test-targeted.result }}
+      R_TEST: ${{ needs.test.result }}
+      R_QUALITY: ${{ needs.quality-gates.result }}
+      R_MCP: ${{ needs.agent-protocol.result }}
+      R_DOCKER: ${{ needs.docker-build.result }}
+      R_NODE: ${{ needs.node-unit.result }}
+      R_BROWSER: ${{ needs.browser-qa.result }}
+    steps:
+      - name: Verify all triggered CI jobs passed
+        run: |
+          if [[ "$R_CHANGES" != "success" ]]; then
+            echo "changes job failed ($R_CHANGES)" >&2
+            exit 1
+          fi
+          for pair in \
+            "lint:$R_LINT" \
+            "test-targeted:$R_TARGETED" \
+            "test:$R_TEST" \
+            "quality-gates:$R_QUALITY" \
+            "agent-protocol:$R_MCP" \
+            "docker-build:$R_DOCKER" \
+            "node-unit:$R_NODE" \
+            "browser-qa:$R_BROWSER"; do
+            job="${pair%%:*}"
+            res="${pair#*:}"
+            echo "$job: $res"
+            if [[ "$res" != "success" && "$res" != "skipped" ]]; then
+              echo "CI Gate failed because $job ended with '$res'" >&2
+              exit 1
+            fi
+          done

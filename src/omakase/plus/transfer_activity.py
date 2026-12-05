@@ -182,6 +182,56 @@ def _seeder_health_and_reason(
     return seeder_health, ""
 
 
+def _arr_state_label(row: dict[str, Any], problem_reason: str) -> tuple[str, str, str]:
+    tracked_state = str(row.get("trackedDownloadState") or "").strip()
+    tracked_status = str(row.get("trackedDownloadStatus") or "").strip().lower()
+    raw_status = str(row.get("status") or "").strip()
+    low = (tracked_state or raw_status or "downloading").lower()
+    has_issue = (
+        tracked_status in {"warning", "error"}
+        or raw_status.lower() in {"warning", "failed"}
+        or bool(problem_reason)
+    )
+    danger_tone = (
+        "danger" if tracked_status == "error" or ".exe" in problem_reason.lower() else "attention"
+    )
+    if low == "importpending":
+        if has_issue:
+            return "Import blocked", danger_tone, "stalled"
+        return "Import pending", "progress", "downloading"
+    if low == "importblocked":
+        return "Import blocked", "danger", "stalled"
+    if low == "importing":
+        return "Importing", "progress", "downloading"
+    if low == "imported":
+        return "Imported", "ready", "downloading"
+    if low == "failedpending":
+        return "Import failed", "danger", "stalled"
+    if low == "downloadclientunavailable":
+        return "Client unavailable", "attention", "stalled"
+    if low == "downloading":
+        if has_issue:
+            return "Downloading", danger_tone, "stalled"
+        return "Downloading", "progress", "downloading"
+    spaced = (
+        re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tracked_state or raw_status or "Downloading")
+        .replace("_", " ")
+        .replace("-", " ")
+    )
+    label = " ".join(spaced.split()).lower().capitalize() or "Active"
+    state_code = (
+        "queued"
+        if "queued" in low or "delay" in low
+        else ("stalled" if has_issue or "fail" in low or "block" in low else "downloading")
+    )
+    tone = (
+        danger_tone
+        if state_code == "stalled"
+        else ("muted" if state_code == "queued" else "progress")
+    )
+    return label, tone, state_code
+
+
 def _arr_problem_reason(row: dict[str, Any]) -> str:
     err = str(row.get("errorMessage") or "").strip()
     if err:
@@ -314,6 +364,19 @@ async def _fetch_qbittorrent(
             availability=availability,
             dlspeed=dlspeed,
         )
+        added_on = row.get("added_on")
+        if (
+            state.lower() == "metadl"
+            and dlspeed == 0
+            and num_seeds == 0
+            and isinstance(added_on, (int, float))
+            and added_on > 0
+            and (time.time() - float(added_on)) > 300
+        ):
+            state_code = "stalled"
+            tone = "attention"
+            if not problem_reason or problem_reason == "Fetching metadata · 0 seeders":
+                problem_reason = "Stuck fetching metadata · 0 connected seeders"
         if state.lower() in {"stalleddl", "error", "missingfiles"} and seeders_total == 0:
             tone = "danger"
         items.append(
@@ -392,14 +455,8 @@ async def _fetch_arr(
         sizeleft = max(0, int(float(row.get("sizeleft") or 0)))
         done = max(0, size - sizeleft)
         pct = round(min(100.0, (done / size) * 100.0), 1) if size > 0 else 0.0
-        status = str(row.get("trackedDownloadState") or row.get("status") or "downloading")
-        low = status.lower()
-        tone = "attention" if "warning" in low or "error" in low else "progress"
-        state_code = (
-            "queued"
-            if "queued" in low or "delay" in low
-            else ("stalled" if tone == "attention" else "downloading")
-        )
+        problem_reason = _arr_problem_reason(row)
+        state_label, tone, state_code = _arr_state_label(row, problem_reason)
         quality_obj = row.get("quality") if isinstance(row.get("quality"), dict) else {}
         quality_name = str(
             (quality_obj.get("quality") or {}).get("name") or ""
@@ -416,7 +473,7 @@ async def _fetch_arr(
                 "source_label": "Radarr" if kind == "radarr" else "Sonarr",
                 "title": display_title,
                 "title_key": title_key,
-                "state": status.replace("_", " ").title(),
+                "state": state_label,
                 "state_tone": tone,
                 "state_code": state_code,
                 "percent": pct,
@@ -434,7 +491,7 @@ async def _fetch_arr(
                 "leechers_total": None,
                 "availability": None,
                 "seeder_health": None,
-                "problem_reason": _arr_problem_reason(row),
+                "problem_reason": problem_reason,
             }
         )
     return {"ok": True, "items": items}
