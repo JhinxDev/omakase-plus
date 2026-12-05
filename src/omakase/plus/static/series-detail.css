@@ -130,7 +130,12 @@ body.product-body .movie-detail-hero.series-hero::after {
   align-items: flex-start;
   gap: .5rem;
   margin: .1rem 0 0;
-  max-width: none;
+  max-width: 100%;
+  min-width: 0;
+}
+.series-hero-facts .series-management > * {
+  max-width: 100%;
+  min-width: 0;
 }
 .series-hero-facts .series-management > :is(.title-watch-controls, .series-device-options) {
   padding: 0 .85rem;
@@ -140,7 +145,6 @@ body.product-body .movie-detail-hero.series-hero::after {
   min-height: 36px;
   padding: .35rem 0;
   font-size: .82rem;
-  white-space: nowrap;
 }
 .series-hero-facts .series-management > :is(.title-watch-controls, .series-device-options)[open] {
   flex: 1 1 100%;
@@ -151,6 +155,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   padding: .35rem .85rem;
   font-size: .82rem;
   border-radius: 10px;
+  max-width: 100%;
 }
 .series-up-next {
   margin: .25rem 0 0;

@@ -234,6 +234,11 @@ struct HomeScreen: View {
                             onDetails(selected, focus.wrappedValue ?? "home-hero-info")
                         }
                     }
+                    if let selected, let row = continueRow(for: selected, in: projection) {
+                        action("Remove", key: "home-hero-remove") {
+                            hideContinue(selected, row: row)
+                        }
+                    }
                     action("Edit Home", key: "home-edit") {
                         editError = false
                         editing = true
@@ -309,13 +314,6 @@ struct HomeScreen: View {
                         .scaleEffect(focused && !reduceMotion ? 1.04 : 1)
                         .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
                         .accessibilityIdentifier(key)
-                        .contextMenu {
-                            if isContinueRow {
-                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
-                                    hideContinue(card, row: row)
-                                }
-                            }
-                        }
                     }
                 }
                 .padding(.horizontal, 88)
@@ -327,6 +325,10 @@ struct HomeScreen: View {
 
     private func domainKey(_ domain: LiveLibraryKind) -> String {
         domain == .movie ? "movies" : domain.rawValue
+    }
+
+    private func continueRow(for card: HomeCard, in projection: HomeProjection) -> HomeRow? {
+        projection.rows.first { $0.id.hasPrefix("continue-") && $0.cards.contains(where: { $0.id == card.id }) }
     }
 
     private func hideContinue(_ card: HomeCard, row: HomeRow) {
