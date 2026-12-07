@@ -8,6 +8,13 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.2 - 2026-12-07
+
+### Fixed
+
+- Widened the desktop product sidebar to `216px` and stopped the `Made by Jhinx Dev` credit link from shrinking into the `v1.0.2` version pill in the bottom-left footer.
+- Fixed CSS cascade override in `/plus/onboarding` Step 2 so the `NAS` glyph is optically centered (`inline-flex` inside `.onboarding-service-id .onboarding-nas-glyph`) and equalized all 8 closed service cards to matching height and `0.75rem` grid spacing.
+
 ## 1.0.1 - 2026-12-07
 
 ### Added

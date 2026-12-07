@@ -84,6 +84,15 @@ const receipt = { source, checks: [], writes: [], errors: [], engine: 'Windows E
         links.push({ name, bounds });
       }
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Project links must not overflow the page');
+      if (desktop) {
+        const creditBox = await project.locator('.project-credit').boundingBox();
+        const versionBox = await project.locator('.project-version').boundingBox();
+        assert(creditBox && versionBox, 'Sidebar credit and version badge must be visible on desktop');
+        assert(
+          creditBox.x + creditBox.width + 6 <= versionBox.x || versionBox.y >= creditBox.y + creditBox.height,
+          `Sidebar credit and version badge must not overlap (${JSON.stringify({ creditBox, versionBox })})`
+        );
+      }
       await page.screenshot({ path: path.join(output, `project-links-${width}.png`) });
       if (!desktop) {
         await page.keyboard.press('Escape');

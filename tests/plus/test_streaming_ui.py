@@ -911,3 +911,9 @@ def test_completion_delete_prompt_setting_defaults_on_and_toggles(client):
     assert '<option value="0" selected>Do not prompt to delete</option>' in off.text
     with _connect(client) as db:
         assert get_completion_prompt_preference(db, user_id=1) is False
+
+
+def test_product_shell_sidebar_prevents_credit_version_overlap(client):
+    css = client.get("/plus/static/product-shell.css").text
+    assert "--om-sidebar: 216px;" in css
+    assert ".project-links .project-credit { flex: 0 0 auto; font-size: .74rem; }" in css
