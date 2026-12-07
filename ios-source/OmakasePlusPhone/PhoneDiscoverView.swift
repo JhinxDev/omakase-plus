@@ -97,10 +97,12 @@ struct PhoneDiscoverView: View {
                     await retryLastLoad()
                 }
             }
+            .phoneSoftTopScrollEdge()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Discover")
             .toolbarTitleDisplayMode(.inline)
+            .phoneDemoToolbar(store: store)
             .searchable(text: $searchText, prompt: "Search anime, movies, or TV")
             .onSubmit(of: .search) {
                 let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)

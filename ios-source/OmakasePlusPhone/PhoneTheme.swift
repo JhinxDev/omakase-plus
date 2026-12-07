@@ -266,6 +266,34 @@ extension View {
             self
         }
     }
+
+    func phoneDemoToolbar(store: PhoneSessionStore) -> some View {
+        modifier(PhoneDemoToolbarModifier(store: store))
+    }
+}
+
+private struct PhoneDemoToolbarModifier: ViewModifier {
+    let store: PhoneSessionStore
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if store.isDemoMode {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        Task { await store.exitDemoMode(toOnboarding: true) }
+                    } label: {
+                        Label("Demo", systemImage: "play.tv")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .tint(Color.appAccent)
+                    .accessibilityLabel("Demo Mode, Connect Server")
+                    .accessibilityIdentifier("phone.demo.connectServer")
+                }
+            }
+        }
+    }
 }
 
 struct PhoneArtworkView: View {

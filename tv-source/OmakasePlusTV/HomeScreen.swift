@@ -219,7 +219,7 @@ struct HomeScreen: View {
                     .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
                     .accessibilityAddTraits(.isHeader)
                 let metadata = selected.map {
-                    [$0.subtitle, $0.progress.remainingLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+                    Self.combinedMetadata($0.subtitle, $0.progress.remainingLabel)
                 } ?? projection.banner.mediaDetail
                 if !metadata.isEmpty {
                     Text(metadata)
@@ -309,8 +309,7 @@ struct HomeScreen: View {
                                 .shadow(color: focused ? .black.opacity(0.55) : .clear, radius: 18, y: 10)
                                 Text(card.title).font(.callout.weight(.semibold)).lineLimit(1)
                                     .foregroundStyle(focused ? Color.tvFocus : Color.tvText)
-                                let detail = [card.subtitle, card.detailLabel].filter { !$0.isEmpty }
-                                    .joined(separator: " · ")
+                                let detail = Self.combinedMetadata(card.subtitle, card.detailLabel)
                                 if !detail.isEmpty {
                                     Text(detail).font(.caption).foregroundStyle(Color.tvMuted).lineLimit(1)
                                 }
@@ -473,6 +472,13 @@ struct HomeScreen: View {
         do { try await Task.sleep(for: .milliseconds(220)) }
         catch { return }
         if !Task.isCancelled, focus.wrappedValue == key { settled = card }
+    }
+
+    private static func combinedMetadata(_ primary: String, _ secondary: String) -> String {
+        let base = primary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let extra = secondary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !extra.isEmpty, !base.localizedCaseInsensitiveContains(extra) else { return base }
+        return [base, extra].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

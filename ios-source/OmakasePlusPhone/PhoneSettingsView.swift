@@ -182,6 +182,7 @@ struct PhoneSettingsView: View {
             .foregroundStyle(Color.appText)
             .navigationTitle("Settings")
             .toolbarTitleDisplayMode(.inline)
+            .phoneDemoToolbar(store: store)
             .confirmationDialog(
                 "Disconnect this profile from this iPhone?",
                 isPresented: $confirmDisconnect,

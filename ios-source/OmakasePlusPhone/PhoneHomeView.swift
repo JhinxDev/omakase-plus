@@ -186,6 +186,7 @@ struct PhoneHomeView: View {
             .foregroundStyle(Color.appText)
             .navigationTitle("Home")
             .toolbarTitleDisplayMode(.inline)
+            .phoneDemoToolbar(store: store)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -477,7 +478,9 @@ struct PhoneHomeView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .lineLimit(1)
                                         .foregroundStyle(Color.appText)
-                                    let caption = [card.subtitle, card.detailLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+                                    let caption = (card.detailLabel.isEmpty || card.subtitle.localizedCaseInsensitiveContains(card.detailLabel))
+                                        ? card.subtitle
+                                        : [card.subtitle, card.detailLabel].filter { !$0.isEmpty }.joined(separator: " · ")
                                     if !caption.isEmpty {
                                         Text(caption)
                                             .font(.caption)

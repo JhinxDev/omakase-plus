@@ -115,6 +115,7 @@ struct PhoneLibraryView: View {
             .foregroundStyle(Color.appText)
             .navigationTitle("Library")
             .toolbarTitleDisplayMode(.inline)
+            .phoneDemoToolbar(store: store)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {

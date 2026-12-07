@@ -12,11 +12,6 @@ struct PhoneRootView: View {
                 mainTabs(client: client)
                     .id(store.isDemoMode ? "demo" : "\(store.activeProfile?.serverAddress ?? ""):\(store.activeProfile?.profile.accountID ?? "live")")
                     .sensoryFeedback(.selection, trigger: selectedTab)
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        if store.isDemoMode {
-                            demoModeBanner
-                        }
-                    }
                     .fullScreenCover(
                         item: $store.activePass,
                         onDismiss: {
@@ -93,35 +88,6 @@ struct PhoneRootView: View {
                 PhoneSettingsView(store: store)
             }
         }
-    }
-
-    private var demoModeBanner: some View {
-        HStack(spacing: 10) {
-            Label("Demo Mode", systemImage: "play.tv")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.appAccent)
-            Text("Sample Open Movies")
-                .font(.caption)
-                .foregroundStyle(Color.appMuted)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Button("Connect Server") {
-                Task { await store.exitDemoMode(toOnboarding: true) }
-            }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.appAccent, in: Capsule())
-            .foregroundStyle(Color.appBackground)
-            .accessibilityIdentifier("phone.demo.connectServer")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color.appSurface.opacity(0.95))
-        .overlay(alignment: .bottom) {
-            Divider().overlay(Color.appKeyline)
-        }
-        .accessibilityIdentifier("phone.demo.banner")
     }
 
     private var reconnecting: some View {
