@@ -67,6 +67,15 @@ class TestEncryption:
     def test_empty_string(self):
         assert decrypt(encrypt("")) == ""
 
+    def test_production_without_master_key_fails_closed(self, monkeypatch):
+        from omakase.plus import secrets as plus_secrets
+
+        monkeypatch.setenv("OMAKASE_ENV", "production")
+        monkeypatch.delenv("OMAKASE_PLUS_MASTER_KEY", raising=False)
+        monkeypatch.setattr(plus_secrets, "_KEY", None)
+        with pytest.raises(RuntimeError, match="OMAKASE_PLUS_MASTER_KEY"):
+            plus_secrets.encrypt("secret")
+
 
 class TestSecretsCRUD:
     def test_store_and_read(self, db):

@@ -848,8 +848,24 @@ def create_native_tv_test_router(
     pairing_codes: dict[str, LibraryGrant] = {}
     pairing_links: dict[int, str] = {}
     libraries: dict[str, LibraryGrant] = {}
-    rejected_codes = deque()
-    pairing_attempts = deque()
+    rejected_codes: dict[str, deque[float]] = {}
+    pairing_attempts: dict[str, deque[float]] = {}
+
+    def _rate_bucket(
+        buckets: dict[str, deque[float]], request: Request, now: float
+    ) -> deque[float]:
+        key = request.client.host if request.client else "unknown"
+        for client_key in list(buckets):
+            bucket = buckets[client_key]
+            while bucket and bucket[0] <= now - 60:
+                bucket.popleft()
+            if not bucket:
+                del buckets[client_key]
+        if key not in buckets and len(buckets) >= 4096:
+            oldest = min(buckets, key=lambda k: buckets[k][-1])
+            del buckets[oldest]
+        return buckets.setdefault(key, deque())
+
     # Native HLS reads video, separate audio, and captions in parallel and
     # can fetch multiple windows within one minute of repeated seeks.
     admission = Admission(clock, read_rate_limit=360)
@@ -1629,9 +1645,8 @@ def create_native_tv_test_router(
 
     async def take_code(request, registry):
         now = clock()
-        while rejected_codes and rejected_codes[0] <= now - 60:
-            rejected_codes.popleft()
-        if len(rejected_codes) >= 12:
+        bucket = _rate_bucket(rejected_codes, request, now)
+        if len(bucket) >= 12:
             raise HTTPException(429, "Try again shortly", headers=NO_STORE | {"Retry-After": "60"})
         try:
             body = await request.json()
@@ -1645,7 +1660,7 @@ def create_native_tv_test_router(
             else None
         )
         if grant is None:
-            rejected_codes.append(now)
+            bucket.append(now)
             raise HTTPException(404, "Apple TV code unavailable", headers=NO_STORE)
         return grant
 
@@ -1952,11 +1967,10 @@ def create_native_tv_test_router(
         if kind not in devices.DEVICE_LABELS:
             raise HTTPException(422, "Unsupported device kind", headers=NO_STORE)
         now = clock()
-        while pairing_attempts and pairing_attempts[0] <= now - 60:
-            pairing_attempts.popleft()
-        if len(pairing_attempts) >= 12 or (pairing := devices.begin(db, kind=kind)) is None:
+        bucket = _rate_bucket(pairing_attempts, request, now)
+        if len(bucket) >= 12 or (pairing := devices.begin(db, kind=kind)) is None:
             raise HTTPException(429, "Try again shortly", headers=NO_STORE | {"Retry-After": "60"})
-        pairing_attempts.append(now)
+        bucket.append(now)
         token, code = pairing
         return JSONResponse(
             {"device_token": token, "user_code": code, "expires_in": devices.PAIRING_TTL},

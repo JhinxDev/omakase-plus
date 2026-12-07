@@ -15,7 +15,7 @@
       <article class="hub-card">
         <a class="hub-card-link" href="{{ card_href }}">
           <div class="hub-poster poster-frame">
-            {% if card.poster %}<img src="{{ card.poster }}" width="342" height="513" alt="" data-poster loading="{{ 'eager' if is_first_shelf and loop.index <= 6 else 'lazy' }}"{% if is_first_shelf and loop.index <= 6 %} fetchpriority="high"{% endif %} decoding="async">{% endif %}
+            {% if card.poster %}<img src="{{ card.poster }}" width="342" height="513" alt="" data-poster loading="{{ 'eager' if is_first_shelf and loop.index <= 6 else 'lazy' }}"{% if is_first_shelf and loop.index <= 2 %} fetchpriority="high"{% endif %} decoding="async">{% endif %}
             {% if card.badge %}<span class="hub-badge">{{ card.badge }}</span>{% endif %}
             {% if card.airing %}<span class="hub-airing-pill"><span class="hub-airing-dot" aria-hidden="true"></span>Airing</span>{% endif %}
           </div>

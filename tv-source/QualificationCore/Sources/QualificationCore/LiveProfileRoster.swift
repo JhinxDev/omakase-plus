@@ -5,6 +5,12 @@ public struct LiveLibraryProfile: Codable, Sendable {
     public let name: String
     public let hasAvatar: Bool
 
+    public init(accountID: String, name: String, hasAvatar: Bool = false) {
+        self.accountID = accountID
+        self.name = name
+        self.hasAvatar = hasAvatar
+    }
+
     private enum CodingKeys: String, CodingKey {
         case accountID = "id", name, hasAvatar = "has_avatar"
     }
@@ -22,8 +28,8 @@ public struct LiveLibraryProfile: Codable, Sendable {
 
 public struct LiveSavedProfile: Codable, Identifiable, Sendable {
     public struct ID: Codable, Hashable, Sendable {
-        let origin: String
-        let accountID: String
+        public let origin: String
+        public let accountID: String
     }
 
     public let profile: LiveLibraryProfile

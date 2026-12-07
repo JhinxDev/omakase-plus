@@ -2362,15 +2362,7 @@ class _ContinuousSession:
         keep_from = self.active - _KEEP_WINDOWS
         if keep_from <= self.start:
             return
-        for number in range(max(self.start, keep_from - 2), keep_from):
-            for path in (
-                self.plan.video_segment_path(number),
-                *[self.plan.audio_segment_path(audio, number) for audio in self.timeline.audios],
-            ):
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    continue
+        self.streams._evict_before(self.plan, keep_from + 1)
 
 
 # --- presentation helpers ---------------------------------------------------
@@ -3132,9 +3124,7 @@ class NativeStreams:
         # The producer slot is taken before any process exists: a window that is
         # merely queued must not hold a child process, a pipe and file handles.
         # The whole operation, queueing included, runs inside one deadline.
-        estimate = (
-            2 * 1024 * 1024 if subtitles_only else self._reserve_estimate(plan.timeline, number)
-        )
+        estimate = 256 * 1024 if subtitles_only else self._reserve_estimate(plan.timeline, number)
         try:
             async with asyncio.timeout(_GENERATE_TIMEOUT):
                 async with self.producers:
@@ -3152,7 +3142,16 @@ class NativeStreams:
                                 _LOG, "native_window", "window_budget", "native", plan.diagnostic_id
                             )
                             raise NativeError("window_budget")
-                        if self.usage() + self.reserved() + estimate > _SPOOL_TOTAL_LIMIT:
+                        if (
+                            not subtitles_only
+                            and self.usage() + self.reserved() + estimate > _SPOOL_TOTAL_LIMIT
+                        ):
+                            self._evict_before(plan, number)
+                            self._trim_global()
+                        if (
+                            not subtitles_only
+                            and self.usage() + self.reserved() + estimate > _SPOOL_TOTAL_LIMIT
+                        ):
                             warn(
                                 _LOG, "native_window", "global_budget", "native", plan.diagnostic_id
                             )

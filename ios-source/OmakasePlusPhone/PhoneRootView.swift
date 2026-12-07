@@ -9,53 +9,17 @@ struct PhoneRootView: View {
     var body: some View {
         Group {
             if let client = store.client {
-                TabView(selection: $selectedTab) {
-                    PhoneHomeView(store: store, client: client) {
-                        selectedTab = 2
+                mainTabs(client: client)
+                    .id(store.isDemoMode ? "demo" : "\(store.activeProfile?.serverAddress ?? ""):\(store.activeProfile?.profile.accountID ?? "live")")
+                    .sensoryFeedback(.selection, trigger: selectedTab)
+                    .fullScreenCover(
+                        item: $store.activePass,
+                        onDismiss: {
+                            Task { await store.closePlayer() }
+                        }
+                    ) { pass in
+                        PhonePlayerView(store: store, pass: pass)
                     }
-                    .tabItem {
-                        Label("Home", systemImage: "house.fill")
-                    }
-                    .tag(0)
-
-                    PhoneLibraryView(store: store, client: client)
-                        .tabItem {
-                            Label("Library", systemImage: "square.grid.2x2.fill")
-                        }
-                        .tag(1)
-
-                    PhoneDiscoverView(store: store, client: client)
-                        .tabItem {
-                            Label("Discover", systemImage: "magnifyingglass")
-                        }
-                        .tag(2)
-
-                    PhoneRequestsView(store: store, client: client)
-                        .tabItem {
-                            Label("Requests", systemImage: "tray.and.arrow.down.fill")
-                        }
-                        .tag(3)
-
-                    PhoneSettingsView(store: store)
-                        .tabItem {
-                            Label("Settings", systemImage: "gearshape.fill")
-                        }
-                        .tag(4)
-                }
-                .id(store.activeProfile?.id)
-                .sensoryFeedback(.selection, trigger: selectedTab)
-                .fullScreenCover(
-                    item: Binding(
-                        get: { store.activePass },
-                        set: { next in
-                            if next == nil {
-                                Task { await store.closePlayer() }
-                            }
-                        }
-                    )
-                ) { pass in
-                    PhonePlayerView(store: store, pass: pass)
-                }
             } else if store.restoreState == .needsRetry {
                 reconnecting
             } else {
@@ -69,16 +33,60 @@ struct PhoneRootView: View {
             store.resumeIfNeeded()
             await store.renewIfNeeded()
         }
-        .alert(
-            "Omakase Plus",
-            isPresented: Binding(
-                get: { store.errorMessage != nil && store.client != nil },
-                set: { shown in if !shown { store.errorMessage = nil } }
-            )
-        ) {
+        .alert("Omakase Plus", isPresented: $store.isShowingError) {
             Button("OK", role: .cancel) { store.errorMessage = nil }
         } message: {
             Text(store.errorMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private func mainTabs(client: LiveLibraryClient) -> some View {
+        if #available(iOS 26, *) {
+            modernTabView(client: client)
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else if #available(iOS 18, *) {
+            modernTabView(client: client)
+        } else {
+            TabView(selection: $selectedTab) {
+                PhoneHomeView(store: store, client: client) {
+                    selectedTab = 2
+                }
+                .tabItem { Label("Home", systemImage: "house.fill") }
+                .tag(0)
+
+                PhoneLibraryView(store: store, client: client)
+                    .tabItem { Label("Library", systemImage: "square.grid.2x2.fill") }
+                    .tag(1)
+
+                PhoneDiscoverView(store: store, client: client)
+                    .tabItem { Label("Discover", systemImage: "magnifyingglass") }
+                    .tag(2)
+
+                PhoneSettingsView(store: store)
+                    .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                    .tag(3)
+            }
+        }
+    }
+
+    @available(iOS 18, *)
+    private func modernTabView(client: LiveLibraryClient) -> some View {
+        TabView(selection: $selectedTab) {
+            Tab("Home", systemImage: "house.fill", value: 0) {
+                PhoneHomeView(store: store, client: client) {
+                    selectedTab = 2
+                }
+            }
+            Tab("Library", systemImage: "square.grid.2x2.fill", value: 1) {
+                PhoneLibraryView(store: store, client: client)
+            }
+            Tab("Discover", systemImage: "magnifyingglass", value: 2) {
+                PhoneDiscoverView(store: store, client: client)
+            }
+            Tab("Settings", systemImage: "gearshape.fill", value: 3) {
+                PhoneSettingsView(store: store)
+            }
         }
     }
 

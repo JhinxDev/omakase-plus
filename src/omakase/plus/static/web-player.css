@@ -110,6 +110,7 @@ body.product-body .web-player input.shaka-range-element[type="range"] { box-sizi
   .web-player .shaka-current-time { font-size: .75rem; padding-inline: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { .web-player *, .web-player *::before, .web-player *::after { animation: none !important; transition: none !important; } }
+@media (scripting: none) { .web-player-loading { display: none; } }
 @media (forced-colors: active) { .web-player button, .web-player-stage, .web-player-error { border: 1px solid ButtonText; } }
 
 /* One transport row; settings live in the gear, Next stays beside Play. */

@@ -69,6 +69,28 @@ public struct LiveTrackResult: Decodable, Equatable, Sendable {
     public let savedToWatchlist: Bool?
     public let detail: String
 
+    public init(
+        status: String,
+        localSaved: Bool? = nil,
+        trackerStatus: String? = nil,
+        watchStatus: String? = nil,
+        progress: Int? = nil,
+        score: Double? = nil,
+        removeFromForYou: Bool? = nil,
+        savedToWatchlist: Bool? = nil,
+        detail: String
+    ) {
+        self.status = status
+        self.localSaved = localSaved
+        self.trackerStatus = trackerStatus
+        self.watchStatus = watchStatus
+        self.progress = progress
+        self.score = score
+        self.removeFromForYou = removeFromForYou
+        self.savedToWatchlist = savedToWatchlist
+        self.detail = detail
+    }
+
     enum CodingKeys: String, CodingKey {
         case status, detail, progress, score
         case localSaved = "local_saved"
@@ -111,6 +133,8 @@ public struct LiveLibraryEntry: Decodable, Identifiable, Sendable {
         artworkID: String? = nil, posterURL: URL? = nil, backdropURL: URL? = nil,
         episodeArtwork: String? = nil,
         progress: Double? = nil, summary: String? = nil,
+        featuredPath: String? = nil, featuredEpisode: Int? = nil,
+        watched: Bool? = nil, durationSeconds: Int? = nil, availability: String? = nil,
         watchStatus: String? = nil, rating: Double? = nil, year: Int? = nil,
         genres: [String]? = nil, anilistID: Int? = nil, tmdbID: Int? = nil,
         progressEpisodes: Int? = nil, episodeTotal: Int? = nil
@@ -124,14 +148,14 @@ public struct LiveLibraryEntry: Decodable, Identifiable, Sendable {
         self.backdropURL = backdropURL
         self.progress = progress
         self.summary = summary
-        featuredPath = nil
-        featuredEpisode = nil
-        watched = nil
+        self.featuredPath = featuredPath
+        self.featuredEpisode = featuredEpisode
+        self.watched = watched
         self.episodeArtwork = episodeArtwork
-        durationSeconds = nil
+        self.durationSeconds = durationSeconds
         isFolder = nil
         watchlistArtwork = nil
-        availability = nil
+        self.availability = availability
         self.watchStatus = watchStatus
         self.rating = rating
         self.year = year
@@ -185,6 +209,22 @@ public struct LiveLibraryDetails: Decodable, Sendable {
     public let summary: String?
     public let artwork: String?
 
+    public init(
+        title: String,
+        episodeTitle: String,
+        episodeNumber: Int? = nil,
+        note: String,
+        summary: String? = nil,
+        artwork: String? = nil
+    ) {
+        self.title = title
+        self.episodeTitle = episodeTitle
+        self.episodeNumber = episodeNumber
+        self.note = note
+        self.summary = summary
+        self.artwork = artwork
+    }
+
     enum CodingKeys: String, CodingKey {
         case title, episodeTitle = "episode_title", episodeNumber = "episode_number"
         case note, summary, artwork
@@ -200,6 +240,24 @@ public struct LiveLibraryPage: Decodable, Sendable {
     public let titleSummary: String?
     public let availability: LiveLibraryAvailability?
 
+    public init(
+        items: [LiveLibraryEntry],
+        nextOffset: Int? = nil,
+        featured: LiveLibraryEntry? = nil,
+        featuredRecent: Bool? = nil,
+        continueWatching: [LiveLibraryEntry]? = nil,
+        titleSummary: String? = nil,
+        availability: LiveLibraryAvailability? = nil
+    ) {
+        self.items = items
+        self.nextOffset = nextOffset
+        self.featured = featured
+        self.featuredRecent = featuredRecent
+        self.continueWatching = continueWatching
+        self.titleSummary = titleSummary
+        self.availability = availability
+    }
+
     public var hasUncheckedEpisodes: Bool {
         availability?.state == "partial" || items.contains { $0.availabilityPending }
     }
@@ -214,6 +272,12 @@ public struct LiveLibraryAvailability: Decodable, Sendable {
     public let state: String
     public let seasons: [Int]?
     public let retryOffset: Int?
+
+    public init(state: String, seasons: [Int]? = nil, retryOffset: Int? = nil) {
+        self.state = state
+        self.seasons = seasons
+        self.retryOffset = retryOffset
+    }
 
     enum CodingKeys: String, CodingKey {
         case state, seasons, retryOffset = "retry_offset"
@@ -325,9 +389,19 @@ public struct LiveRequestsPage: Decodable, Sendable {
         public let requests: [LiveTitleRequest]
 
         public var id: String { key }
+
+        public init(key: String, title: String, requests: [LiveTitleRequest]) {
+            self.key = key
+            self.title = title
+            self.requests = requests
+        }
     }
 
     public let categories: [Category]
+
+    public init(categories: [Category] = []) {
+        self.categories = categories
+    }
 }
 
 public struct LiveRecommendation: Decodable, Identifiable, Sendable {
@@ -407,6 +481,12 @@ public struct LiveRecommendationsPage: Decodable, Sendable {
         public let cards: [LiveRecommendation]
 
         public var id: String { key }
+
+        public init(key: String, title: String, cards: [LiveRecommendation]) {
+            self.key = key
+            self.title = title
+            self.cards = cards
+        }
     }
 
     public struct Warning: Decodable, Identifiable, Sendable {
@@ -415,12 +495,30 @@ public struct LiveRecommendationsPage: Decodable, Sendable {
         public let detail: String
 
         public var id: String { kind }
+
+        public init(kind: String, label: String, detail: String) {
+            self.kind = kind
+            self.label = label
+            self.detail = detail
+        }
     }
 
     public let category: String
     public let rows: [Row]
     public let requests: [LiveTitleRequest]
     public let warnings: [Warning]?
+
+    public init(
+        category: String,
+        rows: [Row],
+        requests: [LiveTitleRequest] = [],
+        warnings: [Warning]? = nil
+    ) {
+        self.category = category
+        self.rows = rows
+        self.requests = requests
+        self.warnings = warnings
+    }
 }
 
 public enum LiveLibraryError: Error {
@@ -433,6 +531,12 @@ public struct LiveLibraryOption: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
     public let kind: Kind
+
+    public init(id: String, name: String, kind: Kind) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+    }
 
     static func decodeList(_ data: Data) throws -> [Self] {
         struct Reply: Decodable { let items: [LiveLibraryOption] }
@@ -541,12 +645,30 @@ public struct LiveLibraryClient: Sendable {
     private let session: URLSession
     public let expiresAt: Date
     public private(set) var selectedLibrary: LiveLibraryOption?
+    private let demoSession: DemoCatalogSession?
 
-    init(origin: FixtureOrigin, token: String, session: URLSession, expiresAt: Date) {
+    public var isDemo: Bool { demoSession != nil }
+
+    init(origin: FixtureOrigin, token: String, session: URLSession, expiresAt: Date,
+         demoSession: DemoCatalogSession? = nil) {
         self.origin = origin
         self.token = token
         self.session = session
         self.expiresAt = expiresAt
+        self.demoSession = demoSession
+    }
+
+    /// Creates a self-contained Demo Mode client backed by Creative Commons Blender Open Movies.
+    public static func demo(provider: DemoCatalogProvider = .shared) -> Self {
+        let origin = try! FixtureOrigin(DemoCatalogProvider.demoOriginString)
+        let session = makeSession()
+        return Self(
+            origin: origin,
+            token: String(repeating: "0", count: 64),
+            session: session,
+            expiresAt: .distantFuture,
+            demoSession: DemoCatalogSession(provider: provider, session: session)
+        )
     }
 
     public var credential: Credential {
@@ -618,6 +740,7 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func profile() async throws -> LiveLibraryProfile {
+        if let demoSession { return await demoSession.profile() }
         let data = try await send(Self.endpoint(origin, "profile"), timeout: 8)
         return try LiveLibraryProfile.decode(data)
     }
@@ -629,6 +752,7 @@ public struct LiveLibraryClient: Sendable {
     /// answer 401 here; callers must treat a failure as "keep what you have", not as
     /// proof the link is dead.
     public func renewed() async throws -> Self {
+        if demoSession != nil { return self }
         let data = try await send(Self.endpoint(origin, "device"), allowExpired: true, timeout: 8)
         let approval = try JSONDecoder().decode(DeviceApproval.self, from: data)
         guard (1...2_592_000).contains(approval.expiresIn) else {
@@ -641,18 +765,21 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func profileAvatar() async throws -> Data {
-        try await send(Self.endpoint(origin, "profile/avatar"), maxBytes: 256 * 1024, timeout: 8)
+        if demoSession != nil { throw LiveLibraryError.copyUnavailable }
+        return try await send(Self.endpoint(origin, "profile/avatar"), maxBytes: 256 * 1024, timeout: 8)
     }
 
     public func recommendations(_ category: LiveRecommendationCategory) async throws -> LiveRecommendationsPage {
+        if let demoSession { return await demoSession.recommendations(category) }
         let expected = category == .movies ? "movie" : category.rawValue
         return try await catalogPage("for-you", query: .init(name: "category", value: category.rawValue),
                                      category: category.rawValue, kinds: [expected])
     }
 
     public func searchCatalog(_ query: String) async throws -> LiveRecommendationsPage {
-        try await catalogPage("catalog-search", query: .init(name: "q", value: query),
-                              category: "all", kinds: ["anime", "movie", "tv"])
+        if let demoSession { return await demoSession.searchCatalog(query) }
+        return try await catalogPage("catalog-search", query: .init(name: "q", value: query),
+                                     category: "all", kinds: ["anime", "movie", "tv"])
     }
 
     private func catalogPage(_ path: String, query: URLQueryItem, category: String,
@@ -682,6 +809,18 @@ public struct LiveLibraryClient: Sendable {
         episodeTotal: Int? = nil,
         score: Double? = nil
     ) async throws -> LiveTrackResult {
+        if let demoSession {
+            return await demoSession.trackTitle(
+                kind: kind,
+                mediaID: mediaID,
+                imdbID: imdbID,
+                title: title,
+                status: status,
+                progress: progress,
+                episodeTotal: episodeTotal,
+                score: score
+            )
+        }
         struct TrackRequest: Encodable {
             let kind: String
             let media_id: Int?
@@ -733,6 +872,7 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func requests() async throws -> LiveRequestsPage {
+        if demoSession != nil { return LiveRequestsPage(categories: []) }
         let data = try await send(Self.endpoint(origin, "requests"), maxBytes: 1_048_576,
                                   timeout: 35)
         let page = try JSONDecoder().decode(LiveRequestsPage.self, from: data)
@@ -743,11 +883,19 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func homeProjection<Projection: Decodable>(as type: Projection.Type) async throws -> Projection {
+        if let demoSession {
+            let data = await demoSession.homeProjectionData()
+            return try JSONDecoder().decode(type, from: data)
+        }
         let data = try await send(scoped(Self.endpoint(origin, "home")), maxBytes: 524_288, timeout: 20)
         return try JSONDecoder().decode(type, from: data)
     }
 
     public func editHome(action: String, target: String = "") async throws {
+        if let demoSession {
+            await demoSession.editHome(action: action, target: target)
+            return
+        }
         let body = try JSONEncoder().encode(["action": action, "target": target])
         _ = try await send(scoped(Self.endpoint(origin, "home/layout")), method: "POST", body: body,
                            maxBytes: 16_384, timeout: 12)
@@ -755,6 +903,10 @@ public struct LiveLibraryClient: Sendable {
 
     /// Save a complete Home layout: order is the array order, `hidden` hides a shelf.
     public func saveHomeLayout(rows: [(id: String, hidden: Bool)], spotlightDomain: String? = nil) async throws {
+        if let demoSession {
+            await demoSession.saveHomeLayout(rows: rows, spotlightDomain: spotlightDomain)
+            return
+        }
         struct Row: Encodable { let id: String; let hidden: Bool }
         struct Layout: Encodable {
             let rows: [Row]
@@ -770,6 +922,7 @@ public struct LiveLibraryClient: Sendable {
     /// Persist the viewer's default Home spotlight category (`auto`, `anime`, `movies`, or `tv`).
     @discardableResult
     public func setSpotlightDomain(_ domain: String) async throws -> Data {
+        if let demoSession { return await demoSession.setSpotlightDomain(domain) }
         let body = try JSONSerialization.data(withJSONObject: ["action": "spotlight", "target": domain])
         return try await send(scoped(Self.endpoint(origin, "home/layout")), method: "POST", body: body,
                               maxBytes: 16_384, timeout: 12)
@@ -777,6 +930,10 @@ public struct LiveLibraryClient: Sendable {
 
     /// Hide one Continue Watching card on Home without deleting media files or watch history.
     public func hideContinueWatching(domain: String, cardID: String) async throws {
+        if let demoSession {
+            await demoSession.hideContinueWatching(domain: domain, cardID: cardID)
+            return
+        }
         let body = try JSONSerialization.data(withJSONObject: ["domain": domain, "card_id": cardID])
         _ = try await send(scoped(Self.endpoint(origin, "home/continue/hide")), method: "POST", body: body,
                            maxBytes: 4096, timeout: 12)
@@ -804,6 +961,7 @@ public struct LiveLibraryClient: Sendable {
 
     /// The poster for a request, fetched only from targets the server and this client both trust.
     public func requestArtwork(_ request: LiveTitleRequest) async throws -> Data? {
+        if demoSession != nil { return nil }
         guard let poster = request.poster else { return nil }
         return try await homeArtwork(poster, scoped: false, tmdbWidth: "w500")
     }
@@ -813,6 +971,9 @@ public struct LiveLibraryClient: Sendable {
     }
 
     private func homeArtwork(_ path: String, scoped useScope: Bool, tmdbWidth: String = "w780") async throws -> Data? {
+        if let demoSession {
+            return await demoSession.artworkData(forPath: path)
+        }
         if path.range(of: #"^artwork/[1-9][0-9]{0,17}/(banner|poster)\z"#,
                       options: .regularExpression) != nil {
             let target = Self.endpoint(origin, path)
@@ -836,6 +997,9 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func recommendationArtwork(_ card: LiveRecommendation) async throws -> Data? {
+        if let demoSession {
+            return await demoSession.artworkData(forURL: card.posterURL, banner: false)
+        }
         guard let raw = card.posterURL, raw.scheme == "https", raw.port == nil,
               raw.user == nil, raw.password == nil, raw.query == nil, raw.fragment == nil else { return nil }
         let url = Self.sizedTMDBURL(raw, width: "w500")
@@ -850,6 +1014,7 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func watchlist() async throws -> [LiveLibraryEntry] {
+        if let demoSession { return await demoSession.watchlist() }
         let data = try await send(scoped(Self.endpoint(origin, "watchlist")), maxBytes: 64 * 1024, timeout: 8)
         let page = try JSONDecoder().decode(LiveLibraryPage.self, from: data)
         guard page.items.count <= 8, Set(page.items.map(\.id)).count == page.items.count,
@@ -861,13 +1026,14 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func libraries() async throws -> [LiveLibraryOption] {
+        if let demoSession { return await demoSession.libraries() }
         let data = try await send(Self.endpoint(origin, "libraries"), timeout: 8)
         return try LiveLibraryOption.decodeList(data)
     }
 
     public func selecting(_ option: LiveLibraryOption?) -> Self {
         var client = self
-        client.selectedLibrary = option?.kind == .household ? option : nil
+        client.selectedLibrary = (!isDemo && option?.kind == .household) ? option : nil
         return client
     }
 
@@ -892,6 +1058,16 @@ public struct LiveLibraryClient: Sendable {
     public func page(kind: LiveLibraryKind, title: LiveLibraryEntry?, offset: Int,
                      query search: String = "", season: Int? = nil,
                      view: LiveLibraryViewFilter? = nil) async throws -> LiveLibraryPage {
+        if let demoSession {
+            return await demoSession.page(
+                kind: kind,
+                title: title,
+                offset: offset,
+                query: search,
+                season: season,
+                view: view
+            )
+        }
         guard let url = Self.pageRequestURL(origin: origin, kind: kind, title: title,
                                             offset: offset, query: search, season: season,
                                             view: view)
@@ -918,12 +1094,18 @@ public struct LiveLibraryClient: Sendable {
 
     public func play(_ entry: LiveLibraryEntry, featured: Bool = false,
                      engine: PlaybackEngine = .native) async throws -> LiveTestPass {
+        if let demoSession {
+            return try await demoSession.play(entry, featured: featured)
+        }
         guard let path = featured ? entry.featuredPath ?? entry.watchPath : entry.watchPath
         else { throw LiveLibraryError.copyUnavailable }
         return try await play(path: path, engine: engine)
     }
 
     public func refreshPlayback(_ current: LiveTestPass, acceptUpdatedCopy: Bool = false) async throws -> LiveTestPass {
+        if let demoSession {
+            return try await demoSession.refreshPlayback(current)
+        }
         guard let path = current.watchPath, current.mediaURL.host == origin.url.host,
               current.mediaURL.port == origin.url.port else { throw LiveLibraryError.copyUnavailable }
         let replacement = try await play(path: path, engine: current.isDirect ? .direct : .native)
@@ -958,6 +1140,9 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func nextEpisode(after current: LiveTestPass) async throws -> LiveTestPass {
+        if let demoSession {
+            return try await demoSession.nextEpisode(after: current)
+        }
         guard let path = current.nextWatchPath else { throw LiveLibraryError.copyUnavailable }
         let data = try await send(Self.endpoint(origin, "media/\(current.mediaID)/next"), method: "POST")
         let next = try LiveTestPass(reply: JSONDecoder().decode(LiveTestReply.self, from: data),
@@ -974,6 +1159,7 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func unlink() async throws {
+        if demoSession != nil { return }
         let data = try await send(Self.endpoint(origin, "unlink"), method: "POST", allowExpired: true)
         try Self.confirmUnlink(data)
     }
@@ -986,6 +1172,7 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func playbackAccessLoss(for pass: LiveTestPass) async throws -> LivePlaybackAccessLoss? {
+        if demoSession != nil { return nil }
         guard pass.supportsAccessCheck, pass.mediaURL.host == origin.url.host,
               pass.mediaURL.port == origin.url.port else {
             throw FixtureConnectionError.invalidResponse
@@ -1022,6 +1209,7 @@ public struct LiveLibraryClient: Sendable {
         onSaved: @escaping (Double) -> Void = { _ in },
         onAccessLost: @escaping (LivePlaybackAccessLoss) -> Void = { _ in }
     ) -> LiveResumeWriter? {
+        if demoSession != nil { return nil }
         guard pass.supportsResumeSync else { return nil }
         return LiveResumeWriter(onAccessLost: onAccessLost, onSaved: onSaved) { seq, position in
             struct Sample: Encodable { let seq: Int; let position_seconds: Double }
@@ -1035,6 +1223,7 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func release(_ pass: LiveTestPass) async {
+        if demoSession != nil { return }
         _ = try? await send(Self.endpoint(origin, "media/\(pass.mediaID)/close"), method: "POST")
     }
 
@@ -1045,6 +1234,7 @@ public struct LiveLibraryClient: Sendable {
     /// already redacted, so no free-form message reaches this route. A payload
     /// over the route's bound is dropped rather than truncated into invalid JSON.
     public func reportDiagnostic(_ diagnostic: PlaybackDiagnostic) async {
+        if demoSession != nil { return }
         guard var components = URLComponents(url: Self.endpoint(origin, "diagnostic"),
                                              resolvingAgainstBaseURL: false)
         else { return }
@@ -1056,6 +1246,9 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func details(path: String) async throws -> LiveLibraryDetails {
+        if let demoSession {
+            return try await demoSession.details(path: path)
+        }
         guard path.hasPrefix("/plus/watch/"), path.utf8.count <= 512,
               var components = URLComponents(url: Self.endpoint(origin, "details"),
                                              resolvingAgainstBaseURL: false)
@@ -1067,12 +1260,18 @@ public struct LiveLibraryClient: Sendable {
     }
 
     public func detailsArtwork(path: String) async throws -> Data? {
+        if let demoSession {
+            return await demoSession.artworkData(forPath: path)
+        }
         guard path.range(of: #"^episode-artwork/(anime|tv)/[1-9][0-9]{0,17}/[0-9]{1,3}/[1-9][0-9]{0,3}$"#,
                           options: .regularExpression) != nil else { return nil }
         return try await send(scoped(Self.endpoint(origin, path)), maxBytes: 6 * 1024 * 1024)
     }
 
     public func artwork(_ entry: LiveLibraryEntry, banner: Bool) async throws -> Data? {
+        if let demoSession {
+            return await demoSession.artworkData(forEntry: entry, banner: banner)
+        }
         if let path = entry.episodeArtwork,
            path.range(of: #"^episode-artwork/(anime|tv)/[1-9][0-9]{0,17}/[0-9]{1,3}/[1-9][0-9]{0,3}$"#,
                       options: .regularExpression) != nil {

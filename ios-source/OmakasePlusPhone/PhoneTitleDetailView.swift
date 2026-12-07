@@ -17,6 +17,7 @@ struct PhoneTitleDetailView: View {
     @State private var trackedRating: Double?
     @State private var trackedProgress: Int?
     @State private var trackFeedback: String?
+    @State private var showFullSynopsis = false
     @State private var playHapticCount = 0
 
     var body: some View {
@@ -30,10 +31,11 @@ struct PhoneTitleDetailView: View {
             }
             .padding(.bottom, 28)
         }
+        .phoneSoftTopScrollEdge()
         .background(Color.appBackground.ignoresSafeArea())
         .foregroundStyle(Color.appText)
         .navigationTitle(entry.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleDisplayMode(.inline)
         .sheet(isPresented: $showTrackSheet) {
             PhoneTrackSheet(
                 store: store,
@@ -69,11 +71,16 @@ struct PhoneTitleDetailView: View {
                 source: .entry(client, entry, true),
                 maxPixelSize: 1200
             )
-            .frame(height: 220)
+            .frame(height: 256)
             .frame(maxWidth: .infinity)
             .overlay(
                 LinearGradient(
-                    colors: [Color.clear, Color.appBackground.opacity(0.65), Color.appBackground],
+                    stops: [
+                        .init(color: Color.appBackground.opacity(0.35), location: 0.0),
+                        .init(color: Color.clear, location: 0.3),
+                        .init(color: Color.appBackground.opacity(0.7), location: 0.72),
+                        .init(color: Color.appBackground, location: 1.0),
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -184,9 +191,19 @@ struct PhoneTitleDetailView: View {
                     }
                 }
                 if let synopsis, !synopsis.isEmpty {
-                    Text(synopsis)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.appMuted)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(synopsis)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.appMuted)
+                            .lineLimit(showFullSynopsis ? nil : 4)
+                        if synopsis.count > 160 {
+                            Button(showFullSynopsis ? "Show less" : "Read more") {
+                                showFullSynopsis.toggle()
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.appAccent)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -248,10 +265,12 @@ struct PhoneTitleDetailView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
             } else if episodes.isEmpty {
-                Text("No episodes available.")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.appMuted)
-                    .padding(.horizontal, 16)
+                ContentUnavailableView(
+                    "No Episodes Available",
+                    systemImage: "tv",
+                    description: Text("Episodes will appear here once added to your library.")
+                )
+                .frame(maxWidth: .infinity, minHeight: 160)
             } else {
                 LazyVStack(spacing: 10) {
                     ForEach(episodes) { episode in
@@ -319,6 +338,7 @@ struct PhoneTitleDetailView: View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
         }
         .buttonStyle(PhonePressButtonStyle())
+        .accessibilityElement(children: .combine)
         .disabled(episode.watchPath == nil || store.openingPlayback)
     }
 

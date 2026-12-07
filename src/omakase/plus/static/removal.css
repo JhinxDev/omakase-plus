@@ -44,6 +44,7 @@
 .removal-list-option .button { min-height:44px; text-align:center; white-space:normal; }
 .removal-lead { margin-bottom:1rem; }
 .removal-review .removal-form { max-width:none; margin:24px 0; padding:0; border:0; background:none; }
+.removal-review .removal-form + .removal-form { margin-top: .75rem; }
 .removal-form label { display:block; line-height:1.6; overflow-wrap:anywhere; }
 .removal-form input[type=text] { display:block; width:100%; max-width:100%; box-sizing:border-box; min-height:48px; margin-top:12px; }
 .removal-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:24px; }

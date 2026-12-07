@@ -65,3 +65,25 @@ def test_private_self_hosted_endpoint_requires_explicit_override():
         )
         == "http://192.168.50.139:1234"
     )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::ffff:169.254.169.254]/latest/meta-data",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://100.100.100.200/latest/meta-data",
+    ],
+)
+def test_private_override_still_blocks_metadata_and_link_local(url):
+    with pytest.raises(OutboundURLError, match="disabled"):
+        validate_user_outbound_url(url, allow_private=True)
+
+
+def test_private_override_blocks_hostname_resolving_to_link_local():
+    with (
+        patch("socket.getaddrinfo", return_value=_resolution("169.254.169.254")),
+        pytest.raises(OutboundURLError, match="disabled"),
+    ):
+        validate_user_outbound_url("http://sneaky.local:8080", allow_private=True)

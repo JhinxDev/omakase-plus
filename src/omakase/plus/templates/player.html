@@ -12,6 +12,7 @@
 {% set initial_episode_name = episode_name | default('', true) | trim %}
 {% set initial_episode_summary = episode_summary | default('', true) | trim %}
 <section class="web-player" data-web-player aria-label="{{ media | capitalize }} player">
+  <h1 class="sr-only">{{ title }} · {{ media_title }}</h1>
   <div class="web-player-stage" data-player-container{% if start_immediately %} aria-busy="true"{% endif %}>
     <a class="web-player-quiet-back shaka-no-propagation" href="{{ overview_url }}" aria-label="Back to title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7 7-7-7 7-7"/></svg></a>
     <video data-player-video playsinline disablepictureinpicture preload="none" aria-label="{{ title }}{% if episodic %}, episode {{ episode_number }}{% endif %}"></video>
@@ -86,7 +87,7 @@
     </aside>
   </div>
 </section>
-<noscript><style>.web-player-loading { display: none }</style><p class="web-player-error">JavaScript is required for this player. <a href="{{ overview_url }}">Return to the title</a>.</p></noscript>
+<noscript><p class="web-player-error">JavaScript is required for this player. <a href="{{ overview_url }}">Return to the title</a>.</p></noscript>
 <script id="web-player-config" type="application/json">{{ {"monitor_id": monitor_id | default(none), "episode_number": episode_number, "library_id": library_id, "next_url": next_url | default(none), "start_immediately": start_immediately | default(false), "catalog_target": catalog_target | default(none), "cloud_file": cloud_file | default(none), "subtitle_viewer_id": subtitle_viewer_id | default(none)} | tojson }}</script>
 {% endblock %}
 {% block end_scripts %}

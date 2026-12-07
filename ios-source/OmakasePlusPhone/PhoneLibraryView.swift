@@ -38,7 +38,20 @@ struct PhoneLibraryView: View {
                            activeQuery.isEmpty {
                             continueSection(continueList)
                         }
-                        if let errorMessage {
+                        if let errorMessage, items.isEmpty {
+                            VStack(spacing: 12) {
+                                Text(errorMessage)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.appWarning)
+                                Button("Retry") {
+                                    Task { await loadPage(offset: 0, append: false) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Color.appAccent)
+                                .foregroundStyle(Color.appBackground)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 220)
+                        } else if let errorMessage {
                             Text(errorMessage)
                                 .font(.subheadline)
                                 .foregroundStyle(Color.appWarning)
@@ -48,7 +61,7 @@ struct PhoneLibraryView: View {
                             ProgressView("Loading \(selectedKind.label)…")
                                 .tint(Color.appAccent)
                                 .frame(maxWidth: .infinity, minHeight: 240)
-                        } else if items.isEmpty {
+                        } else if items.isEmpty && errorMessage == nil {
                             if !activeQuery.isEmpty {
                                 ContentUnavailableView.search(text: activeQuery)
                                     .frame(maxWidth: .infinity, minHeight: 220)
@@ -56,11 +69,11 @@ struct PhoneLibraryView: View {
                                 ContentUnavailableView(
                                     "No \(selectedKind.label) Yet",
                                     systemImage: "film.stack",
-                                    description: Text("Add titles from Discover or your Omakase web library.")
+                                    description: Text("Add titles to your watchlist in Discover or connect your server library.")
                                 )
                                 .frame(maxWidth: .infinity, minHeight: 220)
                             }
-                        } else {
+                        } else if !items.isEmpty {
                             LazyVGrid(columns: columns, spacing: 16) {
                                 ForEach(items) { entry in
                                     NavigationLink {
@@ -97,10 +110,12 @@ struct PhoneLibraryView: View {
                     await loadPage(offset: 0, append: false)
                 }
             }
+            .phoneSoftTopScrollEdge()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Library")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
+            .phoneDemoToolbar(store: store)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -140,7 +155,7 @@ struct PhoneLibraryView: View {
                     Task { await loadPage(offset: 0, append: false) }
                 }
             }
-            .task(id: "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal")") {
+            .task(id: "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)") {
                 activeQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
                 await loadPage(offset: 0, append: false)
             }
@@ -184,18 +199,24 @@ struct PhoneLibraryView: View {
                                         Image(systemName: "play.fill")
                                             .font(.caption2.bold())
                                             .foregroundStyle(.white)
-                                            .frame(width: 28, height: 28)
-                                            .phoneGlassControl(
-                                                in: Circle(),
-                                                tint: Color.appAccent.opacity(0.35),
-                                                interactive: true
-                                            )
+                                            .frame(width: 30, height: 30)
+                                            .phoneOverlayControl(in: Circle())
                                             .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(PhonePressButtonStyle())
                                     .disabled(store.openingPlayback)
                                     .accessibilityLabel("Play \(entry.title)")
-                                    .padding(8)
+                                    .padding(2)
+                                }
+
+                                if let pct = entry.progress, pct > 0 {
+                                    ProgressView(value: min(1, max(0, pct)))
+                                        .tint(Color.appAccent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.bottom, 6)
+                                        .allowsHitTesting(false)
                                 }
                             }
                             NavigationLink {
@@ -254,6 +275,7 @@ struct PhoneLibraryView: View {
             .font(.caption)
             .foregroundStyle(Color.appMuted)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private func loadPage(offset: Int, append: Bool) async {

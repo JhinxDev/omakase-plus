@@ -17,6 +17,11 @@ struct PhoneHomeCard: Decodable, Identifiable {
         }
     }
 
+    struct Episode: Decodable {
+        let season: Int?
+        let episode: Int?
+    }
+
     let id: String
     let domain: LiveLibraryKind
     let title: String
@@ -34,7 +39,7 @@ struct PhoneHomeCard: Decodable, Identifiable {
     let rating: Double?
     let anilistID: Int?
     let tmdbID: Int?
-    let episode: Int?
+    let episode: Episode?
     let episodeArtwork: String?
     let progressEpisodes: Int?
     let episodeTotal: Int?
@@ -133,6 +138,7 @@ struct PhoneHomeView: View {
     let client: LiveLibraryClient
     var onOpenSearch: () -> Void = {}
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var projection: PhoneHomeProjection?
     @State private var loading = false
     @State private var loadError: String?
@@ -167,6 +173,7 @@ struct PhoneHomeView: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(Color.appAccent)
+                            .foregroundStyle(Color.appBackground)
                         }
                         .frame(maxWidth: .infinity, minHeight: 260)
                     }
@@ -174,10 +181,12 @@ struct PhoneHomeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 28)
             }
+            .phoneSoftTopScrollEdge()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Home")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
+            .phoneDemoToolbar(store: store)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -205,7 +214,7 @@ struct PhoneHomeView: View {
             .refreshable {
                 await loadHome()
             }
-            .task(id: store.selectedLibrary?.id) {
+            .task(id: "\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)") {
                 await loadHome()
             }
             .navigationDestination(item: $selectedEntry) { item in
@@ -251,11 +260,16 @@ struct PhoneHomeView: View {
                 source: artPath.map { .home(client, $0) },
                 maxPixelSize: 1200
             )
-            .frame(height: 268)
+            .frame(height: 340)
             .frame(maxWidth: .infinity)
             .overlay(
                 LinearGradient(
-                    colors: [Color.clear, Color.appBackground.opacity(0.65), Color.appBackground],
+                    stops: [
+                        .init(color: Color.appBackground.opacity(0.42), location: 0.0),
+                        .init(color: Color.clear, location: 0.28),
+                        .init(color: Color.appBackground.opacity(0.72), location: 0.72),
+                        .init(color: Color.appBackground, location: 1.0),
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -263,23 +277,26 @@ struct PhoneHomeView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 if spotlightOptions.count > 1 {
-                    HStack(spacing: 6) {
-                        ForEach(spotlightOptions, id: \.key) { option in
-                            let selected = (activeSpotlightDomain ?? featured.map { domainKey($0.domain) }) == option.key
-                            Button {
-                                Task { await updateSpotlight(option.key) }
-                            } label: {
-                                Text(option.label)
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        selected ? Color.appAccent : Color.appSurface.opacity(0.85),
-                                        in: Capsule()
-                                    )
-                                    .foregroundStyle(selected ? Color.appBackground : Color.appText)
+                    PhoneGlassGroup(spacing: 6) {
+                        HStack(spacing: 6) {
+                            ForEach(spotlightOptions, id: \.key) { option in
+                                let selected = (activeSpotlightDomain ?? featured.map { domainKey($0.domain) }) == option.key
+                                Button {
+                                    Task { await updateSpotlight(option.key) }
+                                } label: {
+                                    Text(option.label)
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 6)
+                                        .foregroundStyle(selected ? Color.appBackground : Color.appText)
+                                        .phoneGlassControl(
+                                            in: Capsule(),
+                                            tint: selected ? Color.appAccent.opacity(0.85) : nil,
+                                            interactive: true
+                                        )
+                                }
+                                .buttonStyle(PhonePressButtonStyle())
                             }
-                            .buttonStyle(PhonePressButtonStyle())
                         }
                     }
                 }
@@ -410,10 +427,11 @@ struct PhoneHomeView: View {
                                                     .font(.caption.bold())
                                                     .foregroundStyle(.white)
                                                     .frame(width: 28, height: 28)
-                                                    .background(Color.black.opacity(0.6), in: Circle())
+                                                    .background(Color.black.opacity(0.62), in: Circle())
+                                                    .frame(minWidth: 44, minHeight: 44)
+                                                    .contentShape(Rectangle())
                                             }
                                             .accessibilityLabel("Options for \(card.title)")
-                                            .padding(6)
                                         }
                                         Spacer()
                                     }
@@ -431,18 +449,16 @@ struct PhoneHomeView: View {
                                                 .font(.caption.bold())
                                                 .foregroundStyle(.white)
                                                 .frame(width: 32, height: 32)
-                                                .phoneGlassControl(
-                                                    in: Circle(),
-                                                    tint: Color.appAccent.opacity(0.35),
-                                                    interactive: true
-                                                )
+                                                .phoneOverlayControl(in: Circle())
                                                 .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                                .frame(minWidth: 44, minHeight: 44)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(PhonePressButtonStyle())
                                         .disabled(store.openingPlayback)
                                         .accessibilityLabel("\(card.playLabel) \(card.title)")
-                                        .padding(.trailing, 8)
-                                        .padding(.bottom, (card.progress.percent ?? 0) > 0 ? 16 : 8)
+                                        .padding(.trailing, 2)
+                                        .padding(.bottom, (card.progress.percent ?? 0) > 0 ? 10 : 2)
                                     }
                                 }
 
@@ -462,7 +478,9 @@ struct PhoneHomeView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .lineLimit(1)
                                         .foregroundStyle(Color.appText)
-                                    let caption = [card.subtitle, card.detailLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+                                    let caption = (card.detailLabel.isEmpty || card.subtitle.localizedCaseInsensitiveContains(card.detailLabel))
+                                        ? card.subtitle
+                                        : [card.subtitle, card.detailLabel].filter { !$0.isEmpty }.joined(separator: " · ")
                                     if !caption.isEmpty {
                                         Text(caption)
                                             .font(.caption)
@@ -475,6 +493,11 @@ struct PhoneHomeView: View {
                             .buttonStyle(PhonePressButtonStyle())
                         }
                         .frame(width: 210, alignment: .leading)
+                        .scrollTransition(.interactive, axis: .horizontal) { [reduceMotion] content, phase in
+                            content
+                                .scaleEffect(reduceMotion || phase.isIdentity ? 1.0 : 0.97)
+                                .opacity(phase.isIdentity ? 1.0 : 0.88)
+                        }
                         .contextMenu {
                             Button("View details", systemImage: "info.circle") {
                                 selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)

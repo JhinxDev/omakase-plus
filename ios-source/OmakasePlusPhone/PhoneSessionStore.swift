@@ -16,6 +16,7 @@ final class PhoneSessionStore {
     private(set) var libraries: [LiveLibraryOption] = []
     private(set) var selectedLibrary: LiveLibraryOption?
     private(set) var restoreState: RestoreState = .idle
+    private(set) var isDemoMode = false
 
     var pairingChallenge: LiveLibraryClient.DeviceChallenge?
     var activePass: LiveTestPass?
@@ -23,6 +24,11 @@ final class PhoneSessionStore {
     var openingPlayback = false
     var connecting = false
     var errorMessage: String?
+
+    var isShowingError: Bool {
+        get { errorMessage != nil && client != nil }
+        set { if !newValue { errorMessage = nil } }
+    }
 
     var audioLanguage: String {
         didSet { UserDefaults.standard.set(audioLanguage, forKey: Self.audioKey) }
@@ -35,6 +41,7 @@ final class PhoneSessionStore {
     }
 
     private var baseClient: LiveLibraryClient?
+    private var trackedPass: LiveTestPass?
     private var pairingTask: Task<Void, Never>?
     private var confirmingUnauthorized = false
     private var renewing = false
@@ -101,10 +108,32 @@ final class PhoneSessionStore {
         }
     }
 
+    func enterDemoMode() {
+        cancelPairing()
+        errorMessage = nil
+        restoreState = .idle
+        baseClient = nil
+        selectedLibrary = nil
+        libraries = []
+        isDemoMode = true
+        client = LiveLibraryClient.demo()
+    }
+
+    func exitDemoMode(toOnboarding: Bool = false) async {
+        await closePlayer()
+        isDemoMode = false
+        clearActiveClient()
+        if !toOnboarding {
+            restoreFromKeychain()
+        } else {
+            restoreState = .idle
+        }
+    }
+
     /// Called whenever the app becomes active. Retries a restore that was blocked by a
     /// locked phone or a transient Keychain failure.
     func resumeIfNeeded() {
-        guard client == nil, pairingChallenge == nil, !connecting else { return }
+        guard !isDemoMode, client == nil, pairingChallenge == nil, !connecting else { return }
         restoreFromKeychain()
     }
 
@@ -117,7 +146,7 @@ final class PhoneSessionStore {
     /// Any failure is ignored on purpose: an invitation link or a flaky network must never
     /// cost the user their saved connection.
     func renewIfNeeded(force: Bool = false) async {
-        guard !renewing, let current = roster.selected, let base = baseClient else { return }
+        guard !isDemoMode, !renewing, let current = roster.selected, let base = baseClient else { return }
         guard force || Date().timeIntervalSince(lastRenewal) >= Self.renewalInterval else { return }
         renewing = true
         defer { renewing = false }
@@ -196,6 +225,7 @@ final class PhoneSessionStore {
     private func finishLinking(_ liveClient: LiveLibraryClient, saved: LiveSavedProfile) throws {
         _ = try roster.select(saved)
         pairingChallenge = nil
+        isDemoMode = false
         applyAuthenticatedClient(liveClient, savedProfile: saved)
         lastRenewal = Date()
         persistRoster()
@@ -268,9 +298,10 @@ final class PhoneSessionStore {
     }
 
     func closePlayer() async {
-        let closing = activePass
+        let closing = activePass ?? trackedPass
         let writer = resumeWriter
         activePass = nil
+        trackedPass = nil
         resumeWriter = nil
         await writer?.flush(retryUnsaved: true)
         if let closing {
@@ -359,7 +390,7 @@ final class PhoneSessionStore {
     }
 
     func refreshLibraries() async {
-        guard let baseClient else { return }
+        guard !isDemoMode, let baseClient else { return }
         let expectedCredential = baseClient.credential
         if let list = try? await baseClient.libraries(), self.baseClient?.credential == expectedCredential {
             libraries = list
@@ -401,6 +432,7 @@ final class PhoneSessionStore {
                 }
             }
         )
+        trackedPass = pass
         activePass = pass
     }
 

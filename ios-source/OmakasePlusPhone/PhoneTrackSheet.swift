@@ -107,7 +107,7 @@ struct PhoneTrackSheet: View {
                     Text(
                         kind == "anime"
                             ? "Updates your Omakase history and syncs directly to AniList when connected."
-                            : "Saves directly to your Omakase history without downloading anything."
+                            : "Saves directly to your Omakase watchlist and watch history."
                     )
                 }
 
@@ -152,7 +152,7 @@ struct PhoneTrackSheet: View {
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Track & rate")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

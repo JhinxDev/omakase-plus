@@ -91,6 +91,10 @@ final class PlaybackSession: ObservableObject {
     private var trackPreferenceTask: Task<Void, Never>?
     private var pendingSkipTarget: (target: Double, at: ContinuousClock.Instant)?
     private var mediaCookies: [HTTPCookie] = []
+    /// Called once when an already-started item hits a recoverable pass-loss
+    /// error mid-playback (e.g., server restart HTTP 404 / -12938). Return true
+    /// if the owner took over replacement so the session does not tear down first.
+    var onMidPlaybackPassLoss: ((EngineFailure) -> Bool)?
     /// True while the app's own default track selection is running, so an
     /// AVKit selection notification from that selection is not recorded as a
     /// viewer choice.
@@ -499,6 +503,11 @@ final class PlaybackSession: ObservableObject {
                 startReadyItem(token: token)
             }
         case .failed(let failure):
+            if started, !reachedEnd, !lifecycle.isBackgrounded,
+               PlanExpiryRecovery.isRecoverablePassLoss(failure),
+               onMidPlaybackPassLoss?(failure) == true {
+                return
+            }
             fail("Playback failed (\(failure.kind.rawValue):\(failure.code))", requiresFreshMediaPass: true)
         case .ended:
             updateProgress()

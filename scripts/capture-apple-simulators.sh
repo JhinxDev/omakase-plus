@@ -234,6 +234,7 @@ PY
   start_recorder "$ios_device" "$output/ios-tour.mp4" "$scratch/ios-rec.pid" "$output/ios-rec.log"
   set +e
   TEST_RUNNER_OMAKASE_SHOWCASE_ORIGIN="https://127.0.0.1:8854" \
+  TEST_RUNNER_OMAKASE_SHOWCASE_DEMO=1 \
   xcodebuild test -project "$root/ios-source/OmakasePlusPhone.xcodeproj" \
     -scheme OmakasePlusPhone -configuration Debug \
     -destination "platform=iOS Simulator,id=$ios_device" \

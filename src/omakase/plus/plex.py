@@ -87,6 +87,8 @@ class PlexClient:
                 "X-Plex-Client-Identifier": "omakase-plus",
             },
             timeout=timeout,
+            follow_redirects=False,
+            trust_env=False,
             transport=transport,
         )
 

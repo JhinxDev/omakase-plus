@@ -14,7 +14,7 @@ public enum LiveMediaFormat: String, Sendable, CaseIterable {
     case direct
 }
 
-public struct LiveMediaInformation: Decodable, Sendable, Equatable {
+public struct LiveMediaInformation: Decodable, Sendable, Equatable, Hashable {
     public let container: String?
     public let videoCodec: String?
     public let audioCodecs: [String]
@@ -25,6 +25,27 @@ public struct LiveMediaInformation: Decodable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case container, videoCodec = "video_codec", audioCodecs = "audio_codecs"
         case width, height, fileBytes = "file_bytes"
+    }
+
+    public init(
+        container: String?,
+        videoCodec: String?,
+        audioCodecs: [String] = [],
+        width: Int? = nil,
+        height: Int? = nil,
+        fileBytes: Int64? = nil
+    ) {
+        self.container = Self.safeToken(container)
+        self.videoCodec = Self.safeToken(videoCodec)
+        self.audioCodecs = Array(audioCodecs.prefix(4).compactMap { Self.safeToken($0) })
+        if let width, let height, (1...16384).contains(width), (1...16384).contains(height) {
+            self.width = width
+            self.height = height
+        } else {
+            self.width = nil
+            self.height = nil
+        }
+        self.fileBytes = fileBytes.flatMap { (1...10_000_000_000_000).contains($0) ? $0 : nil }
     }
 
     public init(from decoder: Decoder) throws {
@@ -59,9 +80,14 @@ public struct LiveMediaInformation: Decodable, Sendable, Equatable {
     }
 }
 
-public struct LiveIntro: Decodable, Equatable, Sendable {
+public struct LiveIntro: Decodable, Equatable, Hashable, Sendable {
     public let start: Double
     public let end: Double
+
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
+    }
 
     enum CodingKeys: String, CodingKey {
         case start = "start_seconds", end = "end_seconds"
@@ -101,11 +127,11 @@ public struct LiveTestPass: Sendable {
     public let mediaInformation: LiveMediaInformation?
     public let intro: LiveIntro?
     let resumeScope: String?
-    let watchPath: String?
-    private let cookie: HTTPCookie
+    public let watchPath: String?
+    private let cookie: HTTPCookie?
     private let playlist: String?
 
-    public var mediaCookies: [HTTPCookie] { [cookie] }
+    public var mediaCookies: [HTTPCookie] { cookie.map { [$0] } ?? [] }
 
     public var isHLS: Bool { format == .hls }
     public var isDirect: Bool { format == .direct }
@@ -206,6 +232,96 @@ public struct LiveTestPass: Sendable {
         }
         self.card = LibraryCard(identity: identity, title: reply.title, episodeTitle: episode,
                                 synopsis: episode == nil ? "" : Self.displayText(reply.episodeSummary, limit: 650) ?? "")
+    }
+
+    init(
+        card: LibraryCard,
+        mediaID: String,
+        mediaURL: URL,
+        format: LiveMediaFormat,
+        duration: Double,
+        position: Double = 0,
+        expiresAt: Date,
+        nextWatchPath: String? = nil,
+        episodeName: String? = nil,
+        audioLanguages: [String] = [],
+        subtitleLanguages: [String] = [],
+        mediaInformation: LiveMediaInformation? = nil,
+        intro: LiveIntro? = nil,
+        watchPath: String? = nil,
+        playlist: String? = nil
+    ) {
+        self.card = card
+        self.mediaID = mediaID
+        self.mediaURL = mediaURL
+        self.format = format
+        self.mediaHeaders = [:]
+        self.duration = duration
+        self.position = position
+        self.expiresAt = expiresAt
+        self.nextWatchPath = nextWatchPath
+        self.supportsResumeSync = false
+        self.supportsAccessCheck = false
+        self.hasServerResume = false
+        self.episodeName = episodeName
+        self.audioLanguages = audioLanguages
+        self.subtitleLanguages = subtitleLanguages
+        self.mediaInformation = mediaInformation
+        self.intro = intro
+        self.resumeScope = nil
+        self.watchPath = watchPath
+        self.cookie = nil
+        self.playlist = playlist
+    }
+
+    public static func demo(
+        identity: LibraryIdentity,
+        title: String,
+        mediaID: String,
+        mediaURL: URL,
+        format: LiveMediaFormat = .mp4,
+        duration: Double,
+        position: Double = 0,
+        episodeTitle: String? = nil,
+        episodeName: String? = nil,
+        episodeSummary: String = "",
+        nextWatchPath: String? = nil,
+        audioLanguages: [String] = ["English"],
+        subtitleLanguages: [String] = [],
+        mediaInformation: LiveMediaInformation? = nil,
+        intro: LiveIntro? = nil,
+        watchPath: String? = nil
+    ) -> LiveTestPass? {
+        guard mediaURL.scheme?.lowercased() == "https",
+              duration.isFinite, duration > 0,
+              position.isFinite, position >= 0, position < duration,
+              mediaID.utf8.count == 32,
+              mediaID.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        let validatedIntro = intro.flatMap { $0.isValid(for: duration) ? $0 : nil }
+        let card = LibraryCard(
+            identity: identity,
+            title: title,
+            episodeTitle: episodeTitle,
+            synopsis: episodeSummary
+        )
+        return LiveTestPass(
+            card: card,
+            mediaID: mediaID,
+            mediaURL: mediaURL,
+            format: format,
+            duration: duration,
+            position: position,
+            expiresAt: Date().addingTimeInterval(86_400),
+            nextWatchPath: nextWatchPath,
+            episodeName: episodeName,
+            audioLanguages: audioLanguages,
+            subtitleLanguages: subtitleLanguages,
+            mediaInformation: mediaInformation,
+            intro: validatedIntro,
+            watchPath: watchPath,
+            playlist: format == .hls ? "vod" : nil
+        )
     }
 
     /// Validates a server-supplied range URL. Only HTTPS is accepted because a

@@ -539,8 +539,22 @@ def create_debrid_router(
         ).fetchone()
         episode_data, series_data = map(json.loads, data) if data else ({}, {})
         navigation = {}
+        local_tv_episodes = (
+            local_library.local_tv_episode_ids(db, scope.viewer_id, int(key))
+            if local_mode and str(key).isdigit()
+            else set()
+            if local_mode
+            else None
+        )
         for name, number in (("previous_url", episode - 1), ("next_url", episode + 1)):
-            if number > 0 and catalog_title(db, scope, domain, key, season, number):
+            if number <= 0:
+                continue
+            exists = (
+                (season, number) in local_tv_episodes
+                if local_tv_episodes is not None
+                else catalog_title(db, scope, domain, key, season, number)
+            )
+            if exists:
                 navigation[name] = f"/plus/watch/title/tv/{key}/{season}/{number}?play=1"
         return {
             "season_number": season,

@@ -48,7 +48,7 @@
     <header class="connection-heading">
       <div class="connection-heading-top">
         <div class="connection-identity">
-          <img class="service-logo" src="/plus/static/services/{{ connection.id }}.png" alt="" width="40" height="40" onerror="this.style.display='none'">
+          <img class="service-logo" src="/plus/static/services/{{ connection.id }}.png" alt="" width="40" height="40" data-hide-on-error>
           <h2 id="connection-heading-{{ connection.id }}">{{ connection.name }}</h2>
         </div>
         <span class="connection-state connection-state-{{ health.state }}"><span aria-hidden="true"></span>{{ connection.label }}</span>

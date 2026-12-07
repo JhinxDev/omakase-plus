@@ -17,14 +17,14 @@
 		110000000000000000000110 /* PhoneHomeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000210; };
 		110000000000000000000107 /* PhoneLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000207; };
 		110000000000000000000108 /* PhoneTitleDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000208; };
-		110000000000000000000109 /* PhoneSearchRequestsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000209; };
+		110000000000000000000109 /* PhoneDiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000209; };
 		11000000000000000000010A /* PhonePlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11000000000000000000020A; };
 		11000000000000000000010B /* PhoneSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11000000000000000000020B; };
 		11000000000000000000010C /* PhoneRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11000000000000000000020C; };
 		110000000000000000000111 /* PhoneTrackSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000211; };
-		110000000000000000000112 /* PhoneRequestDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000212; };
 		110000000000000000000113 /* PhoneCatalogDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000213; };
 		11000000000000000000010D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 11000000000000000000020D; };
+		110000000000000000000114 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000214; };
 		110000000000000000000027 /* PrototypeJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000017; };
 		110000000000000000000028 /* QualificationCore in Frameworks */ = {isa = PBXBuildFile; productRef = 110000000000000000000041; };
 /* End PBXBuildFile section */
@@ -41,15 +41,15 @@
 		110000000000000000000210 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHomeEditor.swift; sourceTree = "<group>"; };
 		110000000000000000000207 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLibraryView.swift; sourceTree = "<group>"; };
 		110000000000000000000208 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTitleDetailView.swift; sourceTree = "<group>"; };
-		110000000000000000000209 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSearchRequestsView.swift; sourceTree = "<group>"; };
+		110000000000000000000209 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDiscoverView.swift; sourceTree = "<group>"; };
 		11000000000000000000020A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlayerView.swift; sourceTree = "<group>"; };
 		11000000000000000000020B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSettingsView.swift; sourceTree = "<group>"; };
 		11000000000000000000020C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRootView.swift; sourceTree = "<group>"; };
 		110000000000000000000211 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTrackSheet.swift; sourceTree = "<group>"; };
-		110000000000000000000212 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRequestDetailView.swift; sourceTree = "<group>"; };
 		110000000000000000000213 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCatalogDetailView.swift; sourceTree = "<group>"; };
 		11000000000000000000020D = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		11000000000000000000020E = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		110000000000000000000214 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		110000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmakasePlusPhoneUITests/PrototypeJourneyTests.swift; sourceTree = "<group>"; };
 		110000000000000000000018 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OmakasePlusPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		110000000000000000000019 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OmakasePlusPhoneUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -80,11 +80,11 @@
 				11000000000000000000020B,
 				11000000000000000000020C,
 				110000000000000000000211,
-				110000000000000000000212,
 				110000000000000000000213,
 				110000000000000000000010,
 				11000000000000000000020D,
 				11000000000000000000020E,
+				110000000000000000000214,
 			);
 			sourceTree = "<group>";
 		};
@@ -156,12 +156,11 @@
 			11000000000000000000010B,
 			11000000000000000000010C,
 			110000000000000000000111,
-			110000000000000000000112,
 			110000000000000000000113,
 			110000000000000000000020,
 		); runOnlyForDeploymentPostprocessing = 0; };
 		110000000000000000000061 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (110000000000000000000028,); runOnlyForDeploymentPostprocessing = 0; };
-		110000000000000000000062 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (110000000000000000000029, 11000000000000000000010D,); runOnlyForDeploymentPostprocessing = 0; };
+		110000000000000000000062 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (110000000000000000000029, 11000000000000000000010D, 110000000000000000000114,); runOnlyForDeploymentPostprocessing = 0; };
 		110000000000000000000063 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (110000000000000000000027,); runOnlyForDeploymentPostprocessing = 0; };
 		110000000000000000000064 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		110000000000000000000065 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
@@ -170,9 +169,10 @@
 /* Begin XCBuildConfiguration section */
 		110000000000000000000051 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
 			ALWAYS_SEARCH_USER_PATHS = NO;
+			ENABLE_USER_SCRIPT_SANDBOXING = YES;
 			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-			OMAKASE_IOS_BUILD_NUMBER = 5;
-			OMAKASE_IOS_MARKETING_VERSION = 0.10.12;
+			OMAKASE_IOS_BUILD_NUMBER = 1;
+			OMAKASE_IOS_MARKETING_VERSION = 1.0.0;
 			ONLY_ACTIVE_ARCH = YES;
 			SDKROOT = iphoneos;
 			SWIFT_VERSION = 5.0;
@@ -181,9 +181,10 @@
 		}; };
 		110000000000000000000059 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
 			ALWAYS_SEARCH_USER_PATHS = NO;
+			ENABLE_USER_SCRIPT_SANDBOXING = YES;
 			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-			OMAKASE_IOS_BUILD_NUMBER = 5;
-			OMAKASE_IOS_MARKETING_VERSION = 0.10.12;
+			OMAKASE_IOS_BUILD_NUMBER = 1;
+			OMAKASE_IOS_MARKETING_VERSION = 1.0.0;
 			SDKROOT = iphoneos;
 			SWIFT_VERSION = 5.0;
 			SWIFT_COMPILATION_MODE = wholemodule;

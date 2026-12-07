@@ -182,7 +182,7 @@
     >{% if removal.local_only | default(false) %}Delete media copy{% elif removal.cloud_only %}Remove from Real-Debrid{% else %}Remove from Plex{% if removal.eligible_provider_count %} and provider{% endif %}{% endif %}</button></div>
   </form>
   {% if removal.cloud_only and not removal.shared_plex_title and not (removal.household_blocked | default(false)) and (removal.eligible_provider_count > 0 or removal.local_file_count | default(0) > 0) %}
-  <form class="removal-form" method="post" action="/plus/library/{{ removal.monitor_id }}/remove" data-busy-form style="margin-top:.75rem;">
+  <form class="removal-form" method="post" action="/plus/library/{{ removal.monitor_id }}/remove" data-busy-form>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="quick_delete" value="1">
     <button class="button button-danger" type="submit" data-busy-label="Deleting copy…">Quick delete copy &amp; save receipt</button>

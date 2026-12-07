@@ -65,7 +65,7 @@ public struct TrackSelector: Sendable {
 
     /// Infers forced/SDH role hints from a container name or description.
     ///
-    /// Container metadata for MKV/Real-Debrid originals does not expose the
+    /// Container metadata for MKV files does not expose the
     /// disposition flags through every engine, so names such as "English forced"
     /// or "English SDH" are the remaining signal. Heuristic by nature; treat a
     /// wrong guess as a selection defect, not a crash.

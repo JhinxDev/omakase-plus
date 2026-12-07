@@ -333,7 +333,9 @@ private struct FixtureLibrary: View {
     var body: some View {
         Group {
             if showingTestLibrary {
+                #if DEBUG
                 NetworkLibraryScreen { showingTestLibrary = false }
+                #endif
             } else if let fixture {
                 if let selected {
                     let next = fixture.adjacentEpisode(to: selected, step: 1)

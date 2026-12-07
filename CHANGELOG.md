@@ -8,6 +8,33 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-07
+
+First public release (`v1.0.0`). Built and tested by a solo developer; bug reports and pull requests are welcome at [GitHub Issues](https://github.com/JhinxDev/omakase-plus/issues) to help prioritize fixes rapidly.
+
+### Added
+
+- Built-in **Demo Mode** (`DemoCatalogProvider` and `LiveLibraryClient.demo()`) in `QualificationCore`, `OmakasePlusPhone` (`ios-source/`), and `OmakasePlusTV` (`tv-source/`) with Creative Commons Blender Open Movies streams and artwork so anyone (including App Store reviewers) can browse, switch tracks, test Next Episode and Skip Intro, and stream instantly without a self-hosted server.
+- App Store privacy manifests (`PrivacyInfo.xcprivacy`) for `OmakasePlusPhone`, `OmakasePlusTV`, and `OmakaseTopShelf`, automated public App Store Connect CI workflows (`.github/workflows/apple-appstore.yml`, `scripts/deploy-appstore-ios.sh`, `scripts/deploy-appstore-tvos.sh`), and submission documentation under `docs/app-store/`.
+- In-app **Early Public Release · Solo-Developed** notices and direct bug-report links across iOS, Apple TV, and Web Settings.
+- SQLite partial rating index (`074-watch-events-rating-index.sql`) and batched `native_tv_library.py` collection queries eliminating N+1 SQLite reads.
+
+### Changed
+
+- Applied strict Bring Your Own Media (BYOM) client compliance across the public iOS (`OmakasePlusPhone`) and Apple TV (`OmakasePlusTV`) apps: replaced `Requests` and downloader/provider UI with library browsing, discovery, watchlists (`PhoneDiscoverView`), and playback while keeping full self-hosted server management in the Web UI.
+- Polished Web UI (`Obsidian Cinema` surfaces, 44px minimum touch targets, reduced-motion GPU transitions, strict CSP without inline handlers or styles, `DESIGN.md`), iOS (iOS 26 `GlassEffectContainer`, soft top scroll edges, `AVPlayerItem.externalMetadata`, KeyPath bindings), and tvOS (Focus Engine polish, RGB alpha-free `.brandassets` icons, `#if DEBUG` fixture isolation).
+- Graduated `pyproject.toml`, `uv.lock`, `OmakasePlusPhone`, `OmakasePlusTV`, and `README.md` to `1.0.0`.
+
+### Fixed
+
+- Unified `OMAKASE_PLUS_PRIVATE` truthy flag parsing across `avatar.py`, `connections.py`, `agent_service.py`, and `routes.py` (`private_plus_enabled()`).
+- Hardened `web/outbound.py` (blocking cloud metadata, link-local, multicast, and transition IPv6 ranges even when `allow_private=True`) and `plus/plex.py` (`trust_env=False`, `follow_redirects=False`).
+- Enforced fail-closed startup in `plus/secrets.py` when `OMAKASE_ENV=production` lacks `OMAKASE_PLUS_MASTER_KEY`, guarded malformed JSON payloads in `routes.py` (`plan_api` and `plan_and_download`), standardized login rate-limit timestamps on `time.monotonic()`, partitioned device pairing/code-redemption rate limits per client IP in `native_tv_test.py`, and removed dead `OMAKASE_ZURG_ROOT` / unused `.env.example` variables.
+- Resolved duplicate `.scrollTransition` opacity compounding on iOS Home cards, dismissed Settings server-add sheets cleanly, prevented duplicate Top Shelf watchlist target collisions in Demo Mode, and added `TEST_RUNNER_OMAKASE_SHOWCASE_DEMO=1` to simulator showcase captures.
+- Fixed local-storage Next Episode (`next_watch_path`) resolution in `native_tv_library.py` and web TV Next/Previous navigation in `debrid_routes.py` so anime and TV series stored on local NAS storage expose adjacent episodes cleanly instead of returning empty Real-Debrid lookups.
+- Hardened Apple TV playback recovery (`PlanExpiryRecovery.isRecoverablePassLoss`, `PlaybackSession`, `LiveTestScreen`) to automatically reopen a single fresh playback pass at the last reliable position if an active stream loses its server-side pass (`-12938` / HTTP `404`/`410`).
+- Fixed intermittent subtitle dropouts during long continuous Apple TV playback (`native_hls.py`) by evicting all passed spool segments across multi-window jumps in `_ContinuousSession._retain()`, exempting lightweight `subtitles_only` slices from `_SPOOL_TOTAL_LIMIT`, and trimming passed windows before raising `global_budget`.
+
 ## 0.10.14 - 2026-12-05
 
 ### Fixed

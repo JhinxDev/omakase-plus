@@ -1,0 +1,158 @@
+name: Apple App Store Release
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which Apple platform to archive and export/upload for App Store Connect
+        type: choice
+        default: all
+        options:
+          - all
+          - ios
+          - tvos
+      mode:
+        description: Release action (export-only builds signed App Store IPAs; upload pushes to App Store Connect)
+        type: choice
+        default: export-only
+        options:
+          - export-only
+          - upload
+      prune_stale_certs:
+        description: Also revoke any leftover Xcode-managed Apple Development certs before/after signing
+        type: boolean
+        default: false
+      ios_build_number:
+        description: Optional numeric CFBundleVersion override for iOS
+        required: false
+        type: string
+        default: ""
+      tvos_build_number:
+        description: Optional numeric CFBundleVersion override for tvOS
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-appstore-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  appstore-ios:
+    if: ${{ inputs.platform == 'all' || inputs.platform == 'ios' }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - name: Validate App Store Connect secrets
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required repository secret: $name"
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Archive, sign and publish OmakasePlusPhone (App Store)
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          OMAKASE_SERVER_ORIGIN: ""
+          APPSTORE_MODE: ${{ inputs.mode }}
+          APPSTORE_PRUNE_STALE: ${{ inputs.prune_stale_certs }}
+          APPSTORE_BUILD_NUMBER: ${{ inputs.ios_build_number }}
+        run: |
+          args=(--output "$RUNNER_TEMP/omakase-ios-appstore")
+          if [ "${APPSTORE_MODE}" = "export-only" ]; then
+            args+=(--export-only)
+          fi
+          if [ "${APPSTORE_PRUNE_STALE}" = "true" ]; then
+            args+=(--prune-stale-api-dev-certs)
+          fi
+          if [ -n "${APPSTORE_BUILD_NUMBER}" ]; then
+            args+=(--build-number "${APPSTORE_BUILD_NUMBER}")
+          fi
+          bash scripts/deploy-appstore-ios.sh "${args[@]}"
+      - name: Clean temporary build files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP"/omakase-ios-appstore.* || true
+      - name: Upload App Store receipt and export artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: omakase-ios-appstore-${{ github.sha }}
+          path: ${{ runner.temp }}/omakase-ios-appstore/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0
+
+  appstore-tvos:
+    needs: [appstore-ios]
+    if: ${{ always() && (inputs.platform == 'all' || inputs.platform == 'tvos') && (needs.appstore-ios.result == 'success' || needs.appstore-ios.result == 'skipped') }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - name: Validate App Store Connect secrets
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required repository secret: $name"
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Archive, sign and publish OmakasePlusTV (App Store)
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          OMAKASE_SERVER_ORIGIN: ""
+          APPSTORE_MODE: ${{ inputs.mode }}
+          APPSTORE_PRUNE_STALE: ${{ inputs.prune_stale_certs }}
+          APPSTORE_BUILD_NUMBER: ${{ inputs.tvos_build_number }}
+        run: |
+          args=(--output "$RUNNER_TEMP/omakase-tvos-appstore")
+          if [ "${APPSTORE_MODE}" = "export-only" ]; then
+            args+=(--export-only)
+          fi
+          if [ "${APPSTORE_PRUNE_STALE}" = "true" ]; then
+            args+=(--prune-stale-api-dev-certs)
+          fi
+          if [ -n "${APPSTORE_BUILD_NUMBER}" ]; then
+            args+=(--build-number "${APPSTORE_BUILD_NUMBER}")
+          fi
+          bash scripts/deploy-appstore-tvos.sh "${args[@]}"
+      - name: Clean temporary build files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP"/omakase-tvos-appstore.* || true
+      - name: Upload App Store receipt and export artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: omakase-tvos-appstore-${{ github.sha }}
+          path: ${{ runner.temp }}/omakase-tvos-appstore/
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0
