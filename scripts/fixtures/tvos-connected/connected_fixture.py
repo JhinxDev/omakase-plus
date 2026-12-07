@@ -502,6 +502,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_reply(404, {})
         if route.path in (API + "for-you/request", API + "for-you/request/check"):
             return self.request_title(route)
+        if route.path == API + "track":
+            body = self.read_json()
+            STATE.qa_calls.append(
+                {"action": "track", "status": body.get("status"), "title": body.get("title")}
+            )
+            return self.json_reply(
+                200,
+                {
+                    "status": "ok",
+                    "local_saved": True,
+                    "tracker_status": "saved",
+                    "watch_status": body.get("status"),
+                    "saved_to_watchlist": body.get("status") == "planned",
+                    "detail": "Saved to watchlist.",
+                },
+            )
         resume = re.fullmatch(re.escape(API) + r"media/([0-9a-f]{32})/resume", route.path)
         if resume:
             return self.resume(resume.group(1))

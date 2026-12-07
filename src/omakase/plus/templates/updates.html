@@ -30,5 +30,12 @@
 {% if checks_enabled %}<form class="update-check-action" action="/plus/settings/updates/check" method="post" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-primary" type="submit" data-busy-label="Checking releases…">Check for updates</button></form>{% endif %}
 <details class="update-check-details"><summary>What happens when you check?</summary><p>Only pressing Check for updates contacts jhinx.dev. No account, library, credentials or installed-version data is sent. The public server receives the host’s network address. Results are cached for at least 15 minutes; there are no background checks.</p></details>
 </section>
+<section class="editorial-panel settings-section update-card" aria-labelledby="community-feedback-heading">
+  <h2 id="community-feedback-heading">Early Public Release · Solo-Developed</h2>
+  <p>This release is built and tested by a solo developer. If you spot a layout glitch, edge case, or playback issue, bug reports and pull requests on GitHub directly shape fast updates.</p>
+  <div class="update-check-action">
+    <a class="button button-secondary" href="https://github.com/JhinxDev/omakase-plus/issues" target="_blank" rel="noopener noreferrer">Report a bug or feedback <span aria-hidden="true">↗</span></a>
+  </div>
+</section>
 </div></div>
 {% endblock %}

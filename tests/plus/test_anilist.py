@@ -754,6 +754,40 @@ class TestRoutes:
         assert resp.status_code == 200
         assert resp.json()["status"] == "error"
 
+    def test_plan_api_non_object_and_invalid_fields(self, client):
+        """Non-dict JSON and invalid anilist_id return JSON error instead of 500."""
+        self._login_user(client)
+
+        for payload in (
+            [1, 2],
+            {"anilist_id": True, "title": "Foo"},
+            {"anilist_id": -1, "title": "Foo"},
+        ):
+            resp = client.post("/plus/api/plan", json=payload)
+            assert resp.status_code == 200
+            assert resp.json()["status"] == "error"
+
+    def test_plan_and_download_rejects_malformed_and_non_object_json(self, client):
+        """POST /plus/api/plan-and-download never raises 500 on bad JSON."""
+        self._login_user(client)
+
+        bad_json = client.post(
+            "/plus/api/plan-and-download",
+            data="not-json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert bad_json.status_code == 200
+        assert bad_json.json()["status"] == "error"
+
+        for payload in (
+            [1, 2],
+            {"anilist_id": True, "title": "Foo"},
+            {"anilist_id": 0, "title": "Foo"},
+        ):
+            resp = client.post("/plus/api/plan-and-download", json=payload)
+            assert resp.status_code == 200
+            assert resp.json()["status"] == "error"
+
     def test_plan_api_token_missing(self, client):
         """When no OAuth token is stored, an error is returned."""
         self._login_user(client)

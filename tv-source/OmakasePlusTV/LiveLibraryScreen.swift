@@ -16,7 +16,6 @@ struct LiveLibraryScreen: View {
     @State private var homeOpen = true
     @State private var homeSupported = true
     @State private var homeRefresh = UUID()
-    @State private var requestsOpen = false
 
     private var showingHome: Bool { homeOpen && homeSupported && client.selectedLibrary == nil }
 
@@ -270,14 +269,6 @@ struct LiveLibraryScreen: View {
                 catalogPresentation = nil
             }
         }
-        .fullScreenCover(isPresented: $requestsOpen, onDismiss: {
-            if title == nil { focus = "requests" }
-        }) {
-            TVRequestsScreen(client: client.selecting(nil), close: { requestsOpen = false }) { item in
-                requestsOpen = false
-                openFromRequest(item)
-            }
-        }
         .sheet(isPresented: $searchOpen, onDismiss: {
             if let catalogSearchQuery {
                 catalogPresentation = CatalogPresentation(query: catalogSearchQuery)
@@ -314,12 +305,14 @@ struct LiveLibraryScreen: View {
                 catalogPresentation = CatalogPresentation(query: nil)
             }
             .disabled(expired || busy)
-            if client.selectedLibrary == nil {
-                navigationButton("Requests", key: "requests") { requestsOpen = true }
-                    .accessibilityIdentifier("library.requests")
-                    .disabled(expired || busy)
-            }
             Spacer(minLength: 20)
+            if client.isDemo {
+                navigationButton("Demo · Connect Server", key: "demo-connect",
+                                 icon: "link.badge.plus", selected: true) {
+                    disconnect()
+                }
+                .accessibilityIdentifier("library.demo-connect")
+            }
             navigationButton("Search", key: "search", icon: "magnifyingglass",
                              selected: !query.isEmpty) {
                 search = query
@@ -329,7 +322,7 @@ struct LiveLibraryScreen: View {
             .accessibilityIdentifier("library.search")
             .disabled(expired || busy)
             navigationButton("Account & tools", key: "account-tools", icon: "person.crop.circle") {
-                accountDefaultTool = .profiles
+                accountDefaultTool = client.isDemo ? .settings : .profiles
                 accountToolFocus = nil
                 accountPage = .tools
                 accountToolsOpen = true
@@ -389,9 +382,11 @@ struct LiveLibraryScreen: View {
             Text("Account & tools")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
-            accountButton("Profiles", icon: "person.crop.circle", key: .profiles) {
-                accountPage = .profiles
-                accountToolsOpen = false
+            if !client.isDemo {
+                accountButton("Profiles", icon: "person.crop.circle", key: .profiles) {
+                    accountPage = .profiles
+                    accountToolsOpen = false
+                }
             }
             if !expired && (libraryOptions.count > 1 || client.selectedLibrary != nil) {
                 accountButton("Switch library", icon: "rectangle.stack", key: .libraries) {
@@ -588,16 +583,21 @@ struct LiveLibraryScreen: View {
             .accessibilityLabel("Omakase Plus")
             Text(confirmsDisconnect ? "Disconnect this profile?" : "This Apple TV")
                 .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            Text(confirmsDisconnect
-                 ? "Link this profile again to watch its library on this TV."
-                 : "Manage this profile’s connection in Devices on the web.")
+            Text(client.isDemo
+                 ? "You are exploring the built-in Creative Commons Demo Mode (Blender Open Movies)."
+                 : (confirmsDisconnect
+                    ? "Link this profile again to watch its library on this TV."
+                    : "Manage this profile’s connection in Devices on the web."))
                 .foregroundStyle(Color.tvMuted)
             if !confirmsDisconnect {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Sources are managed on the web", systemImage: "link.badge.plus")
+                    Label(client.isDemo ? "Demo Mode · Sample Catalog" : "Sources are managed on the web",
+                          systemImage: client.isDemo ? "film.stack" : "link.badge.plus")
                         .font(.headline)
                         .foregroundStyle(Color.tvAccent)
-                    Text("Open Omakase Plus in a browser, then Settings → Connections to review Real-Debrid and Plex. Cloud files live there instead of a TV tab.")
+                    Text(client.isDemo
+                         ? "Switch to your own self-hosted Omakase Plus server anytime from Demo · Connect Server."
+                         : "Open your Omakase Plus server in a browser, then visit Settings → Connections to review linked media servers and cloud sources.")
                         .foregroundStyle(Color.tvMuted)
                 }
                 .frame(maxWidth: 980, alignment: .leading)
@@ -647,12 +647,29 @@ struct LiveLibraryScreen: View {
             Text("About")
                 .font(.headline).foregroundStyle(Color.tvAccent)
                 .accessibilityAddTraits(.isHeader)
-            Text(versionLabel)
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(Color.tvMuted)
-                .accessibilityIdentifier("device.settings.version")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(versionLabel)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(Color.tvMuted)
+                    .accessibilityIdentifier("device.settings.version")
+                Text("Early Public Release · Solo-Developed")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.tvText)
+                Text("Report bugs or feedback at github.com/JhinxDev/omakase-plus/issues")
+                    .font(.caption)
+                    .foregroundStyle(Color.tvMuted)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("device.settings.about-release")
             HStack(spacing: 24) {
-                if confirmsDisconnect {
+                if client.isDemo {
+                    settingsButton("Done", key: .done) { accountPage = .tools }
+                    settingsButton("Connect Your Server", key: .disconnect) {
+                        accountToolsOpen = false
+                        disconnect()
+                    }
+                    .accessibilityIdentifier("device.settings.connect-server")
+                } else if confirmsDisconnect {
                     settingsButton("Cancel", key: .cancel) { confirmsDisconnect = false }
                     settingsButton(busy ? "Disconnecting…" : "Disconnect", key: .confirmDisconnect,
                                    role: .destructive) {
@@ -1036,7 +1053,7 @@ struct LiveLibraryScreen: View {
 
     private func isNavigationFocus(_ key: String) -> Bool {
         LiveLibraryKind.allCases.contains { $0.id == key } ||
-            ["home", "for-you", "requests", "search", "account-tools"].contains(key)
+            ["home", "for-you", "demo-connect", "search", "account-tools"].contains(key)
     }
 
     private func control(_ label: String, key: String, icon: String? = nil, accent: Bool = false,
@@ -1334,41 +1351,6 @@ struct LiveLibraryScreen: View {
         selectedSeason = nil
         focus = entry.featuredPath != nil || entry.watchPath != nil ? "detail-play" : "details-secondary"
         if kind != .movie && (kind != .cloud || entry.isFolder == true) { Task { await load(0) } }
-    }
-
-    private func openFromRequest(_ item: LiveTitleRequest) {
-        guard let libraryID = item.libraryID, !libraryID.isEmpty else { return }
-        let targetKind: LiveLibraryKind = switch item.kind {
-        case "anime": .anime
-        case "tv": .tv
-        default: .movie
-        }
-        homeOpen = false
-        kind = targetKind
-        libraryView = .collection
-        query = ""
-        search = ""
-        catalog = nil
-        let posterURL: URL? = if let poster = item.poster, poster.hasPrefix("https://") {
-            URL(string: poster)
-        } else {
-            nil
-        }
-        let entry = LiveLibraryEntry(
-            homeTitleID: libraryID,
-            title: item.title,
-            note: item.displayStatus,
-            watchPath: targetKind == .movie ? "/plus/watch/title/movie/\(libraryID)" : nil,
-            artworkID: targetKind == .anime ? libraryID : nil,
-            posterURL: posterURL,
-            backdropURL: nil,
-            progress: nil,
-            summary: item.detail,
-            year: item.releaseYear,
-            anilistID: targetKind == .anime ? Int(item.titleID) : nil,
-            tmdbID: targetKind == .tv ? Int(item.titleID) : nil
-        )
-        show(entry, origin: targetKind.id)
     }
 
     private func trackLibraryEntry(_ entry: LiveLibraryEntry, status: String, score: Double?) async {
@@ -1935,10 +1917,9 @@ private struct TVForYouScreen: View {
     @State private var page: LiveRecommendationsPage?
     @State private var selected: LiveRecommendation?
     @State private var selectionFocus: String?
-    @State private var resultByTitle: [String: LiveTitleRequest] = [:]
+    @State private var savedWatchlistKeys: Set<String> = []
     @State private var dismissedKeys: Set<String> = []
     @State private var loading = false
-    @State private var requesting = false
     @State private var tracking = false
     @State private var showRatePicker = false
     @State private var trackNotice: String?
@@ -1989,9 +1970,6 @@ private struct TVForYouScreen: View {
                         ForEach(page.rows.filter { !$0.cards.isEmpty }) { row in
                             shelf(row)
                         }
-                        if query == nil && !requests.isEmpty {
-                            requestsView
-                        }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 20)
                 }
@@ -2024,14 +2002,6 @@ private struct TVForYouScreen: View {
         if query == nil { return "No recommendations are available right now." }
         if page.warnings?.isEmpty == false { return "No matches in the catalogs that responded." }
         return "No matching titles."
-    }
-
-    private var requests: [LiveTitleRequest] {
-        let saved = page?.requests ?? []
-        let knownIDs = Set(saved.map(\.id))
-        let updated = saved.map { resultByTitle[$0.id] ?? $0 }
-            + resultByTitle.values.filter { !knownIDs.contains($0.id) }.sorted { $0.title < $1.title }
-        return updated.filter { !["in_library", "ready", "removed"].contains($0.state) }
     }
 
     private func action(_ label: String, key: String, icon: String? = nil, selected: Bool = false,
@@ -2068,8 +2038,10 @@ private struct TVForYouScreen: View {
                                             .frame(width: 196, height: 268)
                                         Text(card.title).font(.callout.weight(.semibold))
                                             .lineLimit(2, reservesSpace: true)
-                                        if let status = resultByTitle[card.key] ?? card.request {
-                                            Text(status.label).font(.caption).foregroundStyle(Color.tvAccent)
+                                        if savedWatchlistKeys.contains(card.key) || card.saved == true || card.watchStatus == "planned" {
+                                            Text("In Watchlist").font(.caption).foregroundStyle(Color.tvAccent)
+                                        } else if card.owned == true {
+                                            Text("In Library").font(.caption).foregroundStyle(Color.tvAccent)
                                         }
                                     }
                                     .frame(width: 196, alignment: .topLeading)
@@ -2091,26 +2063,6 @@ private struct TVForYouScreen: View {
                     }
                     .focusSection()
                 }
-            }
-        }
-    }
-
-    private var requestsView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Your requests").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            ForEach(requests) { status in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(status.title).font(.callout.bold())
-                        Spacer()
-                        Text(status.label).font(.callout).foregroundStyle(Color.tvAccent)
-                    }
-                    if !status.detail.isEmpty {
-                        Text(status.detail).font(.caption).foregroundStyle(Color.tvMuted)
-                    }
-                }
-                .padding(20)
-                .background(Color.tvSurface, in: RoundedRectangle(cornerRadius: 12))
             }
         }
     }
@@ -2139,43 +2091,35 @@ private struct TVForYouScreen: View {
                 if let summary = card.summary, !summary.isEmpty {
                     Text(summary).font(.body).foregroundStyle(Color.tvMuted).lineLimit(5)
                 }
-                if let status = resultByTitle[card.key] ?? card.request {
-                    Text(status.label).font(.title3.bold()).foregroundStyle(Color.tvAccent)
-                    if !status.detail.isEmpty {
-                        Text(status.detail).font(.callout).foregroundStyle(Color.tvMuted)
-                    }
-                }
+                let savedToWatchlist = savedWatchlistKeys.contains(card.key)
+                    || card.saved == true
+                    || card.watchStatus == "planned"
                 if let trackNotice {
                     Text(trackNotice).font(.callout.weight(.semibold)).foregroundStyle(Color.tvAccent)
                 }
                 if let error { Text(error).font(.callout).foregroundStyle(Color.tvWarning) }
                 HStack(spacing: 16) {
                     action("Back", key: "title-back", icon: "chevron.left", perform: closeDetails)
-                    let status = resultByTitle[card.key] ?? card.request
-                    if let status, status.canCheck ?? (status.kind == "movie" && status.state != "ready") {
-                        action(requesting ? "Checking…" : "Check status", key: "check") {
-                            Task { await request(card, check: true) }
-                        }
-                        .disabled(requesting || tracking)
-                    } else if status == nil && card.canRequest {
-                        action(requesting ? "Requesting…" : "Request", key: "request", icon: "plus") {
-                            Task { await request(card, check: false) }
-                        }
-                        .disabled(requesting || tracking)
+                    action(savedToWatchlist ? "In Watchlist" : "Add to Watchlist",
+                           key: "watchlist",
+                           icon: savedToWatchlist ? "bookmark.fill" : "bookmark",
+                           selected: savedToWatchlist) {
+                        Task { await track(card, status: "planned", score: nil) }
                     }
+                    .disabled(tracking)
                     if card.trackMediaID != nil || card.kind == "movie" {
                         action(tracking ? "Saving…" : "Mark Watched", key: "mark-watched", icon: "checkmark.circle") {
                             Task { await track(card, status: "completed", score: nil) }
                         }
-                        .disabled(requesting || tracking)
+                        .disabled(tracking)
                         action("Rate", key: "rate-toggle", icon: "star", selected: showRatePicker) {
                             showRatePicker.toggle()
                         }
-                        .disabled(requesting || tracking)
+                        .disabled(tracking)
                         action("Not for me", key: "dismiss", icon: "eye.slash") {
                             Task { await track(card, status: "not_for_me", score: nil) }
                         }
-                        .disabled(requesting || tracking)
+                        .disabled(tracking)
                     }
                 }
                 if showRatePicker {
@@ -2240,7 +2184,7 @@ private struct TVForYouScreen: View {
             else { fetched = try await client.recommendations(wanted) }
             guard !Task.isCancelled, category == wanted else { return }
             page = fetched
-            resultByTitle = [:]
+            savedWatchlistKeys = []
             dismissedKeys = []
         } catch {
             guard !Task.isCancelled, category == wanted else { return }
@@ -2264,6 +2208,9 @@ private struct TVForYouScreen: View {
                 episodeTotal: card.episodes,
                 score: score
             )
+            if status == "planned" || result.savedToWatchlist == true {
+                savedWatchlistKeys.insert(card.key)
+            }
             if status == "not_for_me" || result.removeFromForYou == true {
                 dismissedKeys.insert(card.key)
                 if status == "not_for_me" {
@@ -2276,21 +2223,6 @@ private struct TVForYouScreen: View {
         } catch {
             guard selected?.key == card.key else { return }
             self.error = "Couldn’t save your rating or watch status."
-        }
-    }
-
-    private func request(_ card: LiveRecommendation, check: Bool) async {
-        guard !requesting else { return }
-        requesting = true
-        error = nil
-        defer { requesting = false }
-        do {
-            let result = try await client.requestTitle(card, check: check)
-            resultByTitle[result.id] = result
-            if selected?.key == card.key { focus = "title-back" }
-        } catch {
-            guard selected?.key == card.key else { return }
-            self.error = check ? "Couldn’t refresh this request." : "Couldn’t send this request. Try again."
         }
     }
 }

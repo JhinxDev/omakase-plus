@@ -7,7 +7,7 @@
 	<key>OmakaseServerOrigin</key>
 	<string>$(OMAKASE_SERVER_ORIGIN)</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to your Omakase Plus server on your local network.</string>
+	<string>Omakase Plus uses your local network to connect to and stream media from a server you host on your home network.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

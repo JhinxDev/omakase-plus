@@ -9,6 +9,17 @@
 }
 .hub-poster, .hub-skeleton { aspect-ratio: 2 / 3; width: 100%; border-radius: .65rem; background: var(--om-surface-2, #181c28); border: 1px solid var(--om-line-soft, rgba(255, 255, 255, .07)); }
 .hub-skeleton { background: linear-gradient(145deg, #161a26, #10131c); }
+@media (prefers-reduced-motion: no-preference) {
+  .hub-skeleton { animation: hub-skeleton-pulse 1.6s ease-in-out infinite alternate; }
+  @keyframes hub-skeleton-pulse { from { opacity: .62; } to { opacity: 1; } }
+  .hub-poster img { transition: transform 240ms cubic-bezier(.2, .8, .2, 1); }
+}
+@media (hover: hover) and (pointer: fine) {
+  .hub-card-link:hover .hub-poster { border-color: rgba(195, 177, 255, .42); }
+  @media (prefers-reduced-motion: no-preference) {
+    .hub-card-link:hover .hub-poster img { transform: scale(1.03); }
+  }
+}
 .hub-poster { position: relative; overflow: hidden; }
 .hub-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .hub-poster img[hidden] { display: none; }
@@ -56,6 +67,8 @@
   cursor: pointer;
 }
 .hub-options > summary::-webkit-details-marker { display: none; }
+.hub-options > summary:focus-visible,
+.request-progress summary:focus-visible { outline: 2px solid var(--om-accent, #c3b1ff); outline-offset: 2px; border-radius: 6px; }
 .hub-options > summary span { font-size: 1.15em; line-height: 1; }
 .hub-options .feedback-actions {
   display: grid;

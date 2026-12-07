@@ -5,33 +5,33 @@ struct PhoneCatalogDetailView: View {
     @Bindable var store: PhoneSessionStore
     let client: LiveLibraryClient
     let card: LiveRecommendation
-    var onStatusUpdated: ((LiveTitleRequest) -> Void)?
+    var onSavedUpdated: ((Bool) -> Void)?
     var onDismissed: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @State private var requestState: LiveTitleRequest?
-    @State private var submitting = false
-    @State private var checking = false
+    @State private var isSaved: Bool
+    @State private var savingWatchlist = false
     @State private var dismissing = false
     @State private var showTrackSheet = false
     @State private var showTrailer = false
     @State private var feedbackMessage: String?
     @State private var errorMessage: String?
+    @State private var saveHapticCount = 0
 
     init(
         store: PhoneSessionStore,
         client: LiveLibraryClient,
         card: LiveRecommendation,
-        initialRequest: LiveTitleRequest? = nil,
-        onStatusUpdated: ((LiveTitleRequest) -> Void)? = nil,
+        initiallySaved: Bool = false,
+        onSavedUpdated: ((Bool) -> Void)? = nil,
         onDismissed: (() -> Void)? = nil
     ) {
         self.store = store
         self.client = client
         self.card = card
-        self.onStatusUpdated = onStatusUpdated
+        self.onSavedUpdated = onSavedUpdated
         self.onDismissed = onDismissed
-        _requestState = State(initialValue: initialRequest ?? card.request)
+        _isSaved = State(initialValue: initiallySaved || card.saved == true)
     }
 
     var body: some View {
@@ -40,12 +40,12 @@ struct PhoneCatalogDetailView: View {
                 heroSection
                 actionSection
                 if let feedbackMessage {
-                    Text(feedbackMessage)
+                    Label(feedbackMessage, systemImage: "checkmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(Color.appAccent)
                 }
                 if let errorMessage {
-                    Text(errorMessage)
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                         .font(.subheadline)
                         .foregroundStyle(Color.appWarning)
                 }
@@ -58,13 +58,10 @@ struct PhoneCatalogDetailView: View {
                             .foregroundStyle(Color.appMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(14)
+                    .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
-                }
-                if let requestState {
-                    requestStatusCard(requestState)
                 }
             }
             .padding(16)
@@ -72,7 +69,8 @@ struct PhoneCatalogDetailView: View {
         .background(Color.appBackground.ignoresSafeArea())
         .foregroundStyle(Color.appText)
         .navigationTitle(card.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleDisplayMode(.inline)
+        .sensoryFeedback(.success, trigger: saveHapticCount)
         .sheet(isPresented: $showTrackSheet) {
             PhoneTrackSheet(
                 store: store,
@@ -88,6 +86,10 @@ struct PhoneCatalogDetailView: View {
                 allowDismiss: true
             ) { result in
                 feedbackMessage = result.detail
+                if result.savedToWatchlist == true || result.watchStatus == LiveTrackStatus.planned.rawValue {
+                    isSaved = true
+                    onSavedUpdated?(true)
+                }
                 if result.removeFromForYou == true {
                     onDismissed?()
                 }
@@ -102,93 +104,122 @@ struct PhoneCatalogDetailView: View {
     }
 
     private var heroSection: some View {
-        HStack(alignment: .top, spacing: 14) {
-            PhoneArtworkView(
-                cacheKey: "catalog-detail:\(card.key)",
-                source: .recommendation(client, card),
-                fallbackIcon: "film"
+        ZStack(alignment: .topLeading) {
+            RadialGradient(
+                colors: [Color.appAccent.opacity(0.14), Color.clear],
+                center: .topLeading,
+                startRadius: 10,
+                endRadius: 240
             )
-            .frame(width: 112, height: 168)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
+            .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text(card.title)
-                    .font(.title3.bold())
+            HStack(alignment: .top, spacing: 14) {
+                PhoneArtworkView(
+                    cacheKey: "catalog-detail:\(card.key)",
+                    source: .recommendation(client, card),
+                    fallbackIcon: "film",
+                    maxPixelSize: 520
+                )
+                .frame(width: 112, height: 168)
+                .clipShape(.rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
+                .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
 
-                let facts = metadataChips
-                if !facts.isEmpty {
-                    Text(facts.joined(separator: " · "))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.appMuted)
-                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(card.title)
+                        .font(.title3.bold())
 
-                if let genres = card.genres, !genres.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(genres, id: \.self) { genre in
-                                Text(genre)
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.appRaised, in: Capsule())
-                                    .foregroundStyle(Color.appMuted)
+                    let facts = metadataChips
+                    if !facts.isEmpty {
+                        Text(facts.joined(separator: " · "))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.appMuted)
+                    }
+
+                    if let genres = card.genres, !genres.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(genres, id: \.self) { genre in
+                                    Text(genre)
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Color.appRaised, in: Capsule())
+                                        .foregroundStyle(Color.appMuted)
+                                }
                             }
                         }
                     }
-                }
 
-                if let scoreText = formattedScore {
-                    Label(scoreText, systemImage: "star.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.appAccent)
-                }
+                    if let scoreText = formattedScore {
+                        Label(scoreText, systemImage: "star.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.appAccent)
+                    }
 
-                if card.owned == true && requestState == nil {
-                    Text("In your library")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.appAccent.opacity(0.18), in: Capsule())
-                        .foregroundStyle(Color.appAccent)
+                    HStack(spacing: 6) {
+                        if card.owned == true {
+                            Text("In your library")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.appAccent.opacity(0.18), in: Capsule())
+                                .foregroundStyle(Color.appAccent)
+                        }
+                        if isSaved {
+                            Label("In Watchlist", systemImage: "bookmark.fill")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.appRaised, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.appAccent.opacity(0.45), lineWidth: 1))
+                                .foregroundStyle(Color.appAccent)
+                        }
+                    }
                 }
             }
+            .padding(14)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
     }
 
     @ViewBuilder
     private var actionSection: some View {
+        let canTrack = card.trackMediaID != nil || card.kind == "movie"
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                if requestState == nil && card.canRequest {
+                if !isSaved && card.owned != true && canTrack {
                     Button {
-                        Task { await requestTitle() }
+                        Task { await addToWatchlist() }
                     } label: {
-                        Label(submitting ? "Requesting…" : "Request", systemImage: "plus.circle.fill")
+                        Label(savingWatchlist ? "Saving…" : "Add to Watchlist", systemImage: "bookmark.fill")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 8)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color.appAccent)
                     .foregroundStyle(Color.appBackground)
-                    .disabled(submitting || dismissing)
-                    .accessibilityIdentifier("phone.catalog.request")
+                    .disabled(savingWatchlist || dismissing)
+                    .accessibilityIdentifier("phone.catalog.watchlist")
                 }
 
-                Button {
-                    showTrackSheet = true
-                } label: {
-                    Label("Track & rate", systemImage: "checklist")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                if canTrack {
+                    Button {
+                        showTrackSheet = true
+                    } label: {
+                        Label("Track & rate", systemImage: "checklist")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Color.appAccent)
+                    .disabled(savingWatchlist || dismissing)
+                    .accessibilityIdentifier("phone.catalog.track")
                 }
-                .buttonStyle(.bordered)
-                .tint(Color.appAccent)
-                .disabled(submitting || dismissing)
-                .accessibilityIdentifier("phone.catalog.track")
             }
 
             HStack(spacing: 10) {
@@ -199,77 +230,29 @@ struct PhoneCatalogDetailView: View {
                         Label("Watch Trailer", systemImage: "play.rectangle")
                             .font(.subheadline.weight(.medium))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 8)
                     }
                     .buttonStyle(.bordered)
                     .tint(Color.appText)
                     .accessibilityIdentifier("phone.catalog.trailer")
                 }
 
-                Button(role: .destructive) {
-                    Task { await dismissRecommendation() }
-                } label: {
-                    Label(dismissing ? "Hiding…" : "Not for me", systemImage: "eye.slash")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.bordered)
-                .tint(Color.appWarning)
-                .disabled(submitting || dismissing || (card.trackMediaID == nil && card.kind != "movie"))
-                .accessibilityIdentifier("phone.catalog.dismiss")
-            }
-        }
-    }
-
-    private func requestStatusCard(_ status: LiveTitleRequest) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Request status")
-                    .font(.headline)
-                Spacer()
-                Text(status.displayStatus)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.appAccent)
-            }
-            if !status.detail.isEmpty {
-                Text(status.detail)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.appMuted)
-            }
-            HStack(spacing: 10) {
-                if status.canCheck == true {
-                    Button {
-                        Task { await checkStatus(status) }
+                if canTrack {
+                    Button(role: .destructive) {
+                        Task { await dismissRecommendation() }
                     } label: {
-                        Label(checking ? "Checking…" : "Check status", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
+                        Label(dismissing ? "Hiding…" : "Not for me", systemImage: "eye.slash")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
                     }
                     .buttonStyle(.bordered)
-                    .tint(Color.appAccent)
-                    .disabled(checking)
+                    .tint(Color.appWarning)
+                    .disabled(savingWatchlist || dismissing)
+                    .accessibilityIdentifier("phone.catalog.dismiss")
                 }
-                NavigationLink {
-                    PhoneRequestDetailView(
-                        store: store,
-                        client: client,
-                        item: status,
-                        onUpdated: { updated in
-                            requestState = updated
-                            onStatusUpdated?(updated)
-                        }
-                    )
-                } label: {
-                    Label("View stages", systemImage: "list.bullet.rectangle")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-                .tint(Color.appText)
             }
         }
-        .padding(14)
-        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
     }
 
     private var metadataChips: [String] {
@@ -300,35 +283,27 @@ struct PhoneCatalogDetailView: View {
         return "\(value)%"
     }
 
-    private func requestTitle() async {
-        submitting = true
+    private func addToWatchlist() async {
+        savingWatchlist = true
         errorMessage = nil
         feedbackMessage = nil
-        defer { submitting = false }
+        defer { savingWatchlist = false }
         do {
-            let result = try await client.requestTitle(card)
-            requestState = result
-            feedbackMessage = "\(result.title): \(result.displayStatus)"
-            onStatusUpdated?(result)
+            let result = try await client.trackTitle(
+                kind: card.kind,
+                mediaID: card.trackMediaID,
+                imdbID: card.kind == "movie" ? card.id : nil,
+                title: card.title,
+                status: LiveTrackStatus.planned.rawValue
+            )
+            isSaved = true
+            saveHapticCount += 1
+            feedbackMessage = result.detail.isEmpty ? "Added to your watchlist." : result.detail
+            onSavedUpdated?(true)
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch {
-            errorMessage = "Could not submit request."
-        }
-    }
-
-    private func checkStatus(_ status: LiveTitleRequest) async {
-        checking = true
-        errorMessage = nil
-        defer { checking = false }
-        do {
-            let updated = try await client.checkRequest(status)
-            requestState = updated
-            onStatusUpdated?(updated)
-        } catch FixtureConnectionError.unauthorized {
-            store.handleUnauthorized()
-        } catch {
-            errorMessage = "Status check failed."
+            errorMessage = "Could not save to watchlist."
         }
     }
 
@@ -343,7 +318,7 @@ struct PhoneCatalogDetailView: View {
                 mediaID: card.trackMediaID,
                 imdbID: card.kind == "movie" ? card.id : nil,
                 title: card.title,
-                status: "not_for_me"
+                status: LiveTrackStatus.notForMe.rawValue
             )
             onDismissed?()
             dismiss()

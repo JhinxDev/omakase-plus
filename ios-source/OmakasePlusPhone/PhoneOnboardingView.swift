@@ -11,7 +11,7 @@ struct PhoneOnboardingView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 22) {
                     headerCard
                     if let error = store.errorMessage {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -32,13 +32,28 @@ struct PhoneOnboardingView: View {
                     } else {
                         serverCard
                     }
+                    if store.pairingChallenge == nil && store.client == nil {
+                        demoCard
+                    }
+                    earlyReleaseFooter
                 }
                 .padding(20)
             }
-            .background(Color.appBackground.ignoresSafeArea())
+            .background(
+                ZStack(alignment: .top) {
+                    Color.appBackground.ignoresSafeArea()
+                    RadialGradient(
+                        colors: [Color.appAccent.opacity(0.14), Color.clear],
+                        center: .top,
+                        startRadius: 20,
+                        endRadius: 340
+                    )
+                    .ignoresSafeArea()
+                }
+            )
             .foregroundStyle(Color.appText)
             .navigationTitle("Omakase Plus")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
             .onAppear {
                 if serverURL.isEmpty {
                     serverURL = store.defaultServerOrigin
@@ -49,9 +64,18 @@ struct PhoneOnboardingView: View {
 
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "play.rectangle.on.rectangle.fill")
+                    .font(.title2)
+                    .foregroundStyle(Color.appAccent)
+                Text("Personal Media Companion")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.appAccent)
+                    .textCase(.uppercase)
+            }
             Text("Connect to your server")
                 .font(.title.bold())
-            Text("Sign in with a one-time pairing code from your web hub or paste a library invitation link.")
+            Text("Sign in with a one-time pairing code from your self-hosted Omakase Plus server, paste an invitation link, or explore the built-in demo library.")
                 .font(.subheadline)
                 .foregroundStyle(Color.appMuted)
         }
@@ -66,8 +90,15 @@ struct PhoneOnboardingView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
+                .submitLabel(.go)
+                .onSubmit {
+                    guard !store.connecting,
+                          serverURL.trimmingCharacters(in: .whitespacesAndNewlines).count >= 8 else { return }
+                    let target = serverURL
+                    Task { await store.startPairing(server: target) }
+                }
                 .padding(14)
-                .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 12))
+                .background(Color.appRaised, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
                 .accessibilityIdentifier("phone.onboarding.server")
 
@@ -158,8 +189,14 @@ struct PhoneOnboardingView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
+                .submitLabel(.go)
+                .onSubmit {
+                    let trimmed = inviteLink.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !store.connecting, !trimmed.isEmpty else { return }
+                    Task { await store.linkInvite(trimmed) }
+                }
                 .padding(14)
-                .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 12))
+                .background(Color.appRaised, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
                 .accessibilityIdentifier("phone.onboarding.inviteField")
 
@@ -187,5 +224,42 @@ struct PhoneOnboardingView: View {
         .padding(18)
         .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
+    }
+
+    private var demoCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles.tv")
+                    .foregroundStyle(Color.appAccent)
+                Text("Explore without a server")
+                    .font(.headline)
+            }
+            Text("Preview Home, Library, Watchlist, and native playback right away using sample Creative Commons Open Movies.")
+                .font(.subheadline)
+                .foregroundStyle(Color.appMuted)
+            Button {
+                store.enterDemoMode()
+            } label: {
+                Label("Try Demo", systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(.bordered)
+            .tint(Color.appAccent)
+            .disabled(store.connecting)
+            .accessibilityIdentifier("phone.onboarding.demo")
+        }
+        .padding(18)
+        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
+    }
+
+    private var earlyReleaseFooter: some View {
+        Text("Early Public Release · Solo-Developed. Built and tested independently; bug reports and feedback are welcome in Settings.")
+            .font(.caption)
+            .foregroundStyle(Color.appMuted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
     }
 }

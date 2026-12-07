@@ -11,6 +11,12 @@ from fastapi import HTTPException, Request
 
 _CSRF_FALLBACK_KEY = secrets.token_bytes(32)
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+
+def private_plus_enabled() -> bool:
+    """Return True when ``OMAKASE_PLUS_PRIVATE`` is enabled via a truthy value."""
+    return os.getenv("OMAKASE_PLUS_PRIVATE", "").strip().casefold() in _TRUTHY
 
 
 def csrf_token(request: Request) -> str:

@@ -59,10 +59,35 @@ final class PrototypeJourneyTests: XCTestCase {
         XCTAssertTrue(serverField.waitForExistence(timeout: 10))
         let pairButton = app.buttons["phone.onboarding.pair"]
         XCTAssertTrue(pairButton.exists)
+        XCTAssertTrue(app.buttons["phone.onboarding.demo"].exists)
         let inviteToggle = app.buttons["phone.onboarding.invite"]
         XCTAssertTrue(inviteToggle.exists)
         inviteToggle.tap()
         XCTAssertTrue(app.textFields["phone.onboarding.inviteField"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testDemoModeBrowseAndConnectServerExit() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let demoButton = app.buttons["phone.onboarding.demo"]
+        XCTAssertTrue(demoButton.waitForExistence(timeout: 10))
+        demoButton.tap()
+
+        XCTAssertTrue(app.buttons["phone.demo.connectServer"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["phone.home.heroTitle"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.tabBars.buttons["Home"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Library"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Discover"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
+
+        app.tabBars.buttons["Library"].tap()
+        app.tabBars.buttons["Discover"].tap()
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.buttons["phone.settings.connectServer"].waitForExistence(timeout: 5))
+        app.buttons["phone.settings.connectServer"].tap()
+
+        XCTAssertTrue(app.textFields["phone.onboarding.server"].waitForExistence(timeout: 10))
     }
 }
 
@@ -133,9 +158,40 @@ final class PhoneShowcaseCaptureTests: XCTestCase {
         try await Task.sleep(for: .seconds(2.8))
         attach("03-ios-library", app)
 
-        app.tabBars.buttons["Requests"].tap()
+        app.tabBars.buttons["Discover"].tap()
         try await Task.sleep(for: .seconds(2.5))
-        attach("04-ios-requests", app)
+        attach("04-ios-discover", app)
+    }
+
+    @MainActor
+    func testCaptureDemoModeiOSViews() async throws {
+        let demoFlag = ProcessInfo.processInfo.environment["OMAKASE_SHOWCASE_DEMO"]
+        try XCTSkipUnless(demoFlag == "1", "Demo showcase capture only")
+        continueAfterFailure = false
+
+        let app = XCUIApplication()
+        app.launch()
+
+        let demoButton = app.buttons["phone.onboarding.demo"]
+        XCTAssertTrue(demoButton.waitForExistence(timeout: 10))
+        attach("00-ios-onboarding", app)
+        demoButton.tap()
+
+        XCTAssertTrue(app.staticTexts["phone.home.heroTitle"].waitForExistence(timeout: 10))
+        try await Task.sleep(for: .seconds(2.5))
+        attach("01-ios-demo-home", app)
+
+        app.tabBars.buttons["Library"].tap()
+        try await Task.sleep(for: .seconds(2.0))
+        attach("02-ios-demo-library", app)
+
+        app.tabBars.buttons["Discover"].tap()
+        try await Task.sleep(for: .seconds(2.0))
+        attach("03-ios-demo-discover", app)
+
+        app.tabBars.buttons["Settings"].tap()
+        try await Task.sleep(for: .seconds(1.5))
+        attach("04-ios-demo-settings", app)
     }
 
     @MainActor

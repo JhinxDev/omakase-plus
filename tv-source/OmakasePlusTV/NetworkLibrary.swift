@@ -3,6 +3,7 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
+#if DEBUG
 @MainActor
 private final class NetworkLibrary: ObservableObject {
     @Published private(set) var account: String?
@@ -183,6 +184,7 @@ struct NetworkLibraryScreen: View {
         Task { await model.disconnect() }
     }
 }
+#endif
 
 @MainActor
 struct LiveTestScreen: View {
@@ -217,6 +219,7 @@ struct LiveTestScreen: View {
     @State private var autoRetriedOpening = false
     @State private var closingPass = false
     @State private var library: LiveLibraryClient?
+    @State private var isDemoMode = false
     @State private var libraryVersion = UUID()
     @State private var libraryKind: LiveLibraryKind = .anime
     @State private var roster = LiveProfileRoster()
@@ -236,7 +239,16 @@ struct LiveTestScreen: View {
     @State private var showingEditor = false
     @FocusState private var focus: Field?
 
-    private enum Field { case setup, manual, invitation, open, cancel, server, begin, pairBack }
+    private static let demoProfile = LiveSavedProfile(
+        profile: LiveLibraryProfile(accountID: "1", name: "Demo Viewer", hasAvatar: false),
+        credential: LiveLibraryClient.demo().credential
+    )
+
+    private var activeShelfProfile: LiveSavedProfile? {
+        isDemoMode ? Self.demoProfile : roster.selected
+    }
+
+    private enum Field { case setup, demo, manual, invitation, open, cancel, server, begin, pairBack }
 
     private var libraryVisible: Bool {
         pass == nil
@@ -377,19 +389,28 @@ struct LiveTestScreen: View {
                             .font(.largeTitle.bold())
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("live.heading")
-                        Text("Sign in to bring your Omakase Plus library to this TV.")
+                        Text("Connect to your self-hosted Omakase Plus server, or explore Demo Mode with Creative Commons Blender Open Movies.")
                             .font(.title3)
                             .foregroundStyle(Color.tvMuted)
                         if let profileError { Text(profileError).foregroundStyle(Color.tvWarning) }
-                        Button("Set up Apple TV") {
-                            pairingError = nil
-                            enteringServer = true
+                        HStack(spacing: 18) {
+                            Button("Set up Apple TV") {
+                                pairingError = nil
+                                enteringServer = true
+                            }
+                                .buttonStyle(TVActionStyle(focused: focus == .setup, tint: .tvFocus))
+                                .focusEffectDisabled()
+                                .focused($focus, equals: .setup)
+                                .accessibilityIdentifier("live.enter")
+                            Button("Try Demo") {
+                                startDemo()
+                            }
+                                .buttonStyle(TVActionStyle(focused: focus == .demo, tint: .tvAccent))
+                                .focusEffectDisabled()
+                                .focused($focus, equals: .demo)
+                                .accessibilityIdentifier("live.demo")
                         }
-                            .buttonStyle(TVActionStyle(focused: focus == .setup, tint: .tvFocus))
-                            .focusEffectDisabled()
-                            .focused($focus, equals: .setup)
-                            .accessibilityIdentifier("live.enter")
-                            .padding(.top, 10)
+                        .padding(.top, 10)
                         Button("Use a one-time link") { showingEditor = true }
                             .buttonStyle(TVActionStyle(focused: focus == .manual))
                             .focusEffectDisabled()
@@ -405,6 +426,15 @@ struct LiveTestScreen: View {
                             instruction("01", "Set up with your Omakase server address.")
                             instruction("02", "Scan the QR code shown on this TV.")
                             instruction("03", "Sign in on your phone and approve the code.")
+                        }
+                        Divider().overlay(Color.tvKeyline)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Early Public Release · Solo-Developed")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.tvAccent)
+                            Text("No server yet? Select Try Demo to browse and stream Creative Commons films immediately.")
+                                .font(.caption)
+                                .foregroundStyle(Color.tvMuted)
                         }
                     }
                     .padding(38)
@@ -430,11 +460,11 @@ struct LiveTestScreen: View {
         .task { if restoring { await restoreProfiles() } }
         .onOpenURL(perform: openTopShelf)
         .task(id: topShelfReady ? topShelfRequest?.id : nil) {
-            guard topShelfReady, let topShelfRequest, let library, let profile = roster.selected else { return }
+            guard topShelfReady, let topShelfRequest, let library, let profile = activeShelfProfile else { return }
             await resolveTopShelf(topShelfRequest, client: library, profile: profile)
         }
         .task(id: topShelfRefreshID) {
-            guard let version = topShelfRefreshID, let library, let profile = roster.selected else { return }
+            guard let version = topShelfRefreshID, let library, let profile = activeShelfProfile else { return }
             await TVTopShelfLibrary.refresh(client: library, profile: profile) {
                 topShelfRefreshID == version
             }
@@ -443,6 +473,11 @@ struct LiveTestScreen: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Choose the title again from your current library.")
+        }
+        .task(id: diagnosticMediaID) { [mediaID = diagnosticMediaID] in
+            if mediaID != nil {
+                player.onMidPlaybackPassLoss = { _ in recoverMidPlaybackPassLoss() }
+            }
         }
         .task(id: activePlaybackMediaID) {
             if let pass, let library, activePlaybackMediaID == pass.mediaID {
@@ -463,14 +498,15 @@ struct LiveTestScreen: View {
 
     private func updateBackgroundShelf() {
         guard backgroundShelfToken == nil, !openingProfile, !showingProfiles,
-              let writer = resumeWriter, let library, library.selectedLibrary == nil,
-              let profile = roster.selected else { return }
+              let library, library.selectedLibrary == nil,
+              let profile = activeShelfProfile else { return }
+        let writer = resumeWriter
         let token = UUID()
         let version = libraryVersion
         backgroundShelfToken = token
         backgroundShelfTask = Task {
             defer { finishBackgroundShelf(token) }
-            await writer.flush(retryUnsaved: true)
+            if let writer { await writer.flush(retryUnsaved: true) }
             guard !Task.isCancelled, libraryVersion == version, scenePhase == .background else { return }
             await TVTopShelfLibrary.refresh(client: library, profile: profile, fetchArtwork: false) {
                 libraryVersion == version && scenePhase == .background && backgroundShelfToken == token
@@ -748,6 +784,7 @@ struct LiveTestScreen: View {
         let replaced = try updated.select(entry)
         try TVLibraryKeychain.save(updated)
         TVTopShelfLibrary.invalidate(unlessMatching: entry)
+        isDemoMode = false
         topShelfDestination = nil
         roster = updated
         libraryVersion = UUID()
@@ -759,10 +796,30 @@ struct LiveTestScreen: View {
         }
     }
 
+    private func startDemo() {
+        challenge = nil
+        enteringServer = false
+        showingProfiles = false
+        profileError = nil
+        isDemoMode = true
+        TVTopShelfLibrary.invalidate(unlessMatching: Self.demoProfile)
+        topShelfRequest = nil
+        topShelfDestination = nil
+        libraryVersion = UUID()
+        library = LiveLibraryClient.demo()
+    }
+
     private func disconnect() {
         TVTopShelfLibrary.invalidate()
         topShelfRequest = nil
         topShelfDestination = nil
+        if isDemoMode {
+            isDemoMode = false
+            library = nil
+            showingProfiles = !roster.entries.isEmpty
+            focus = .setup
+            return
+        }
         if let active = roster.selected {
             roster.remove(active.id)
             try? TVLibraryKeychain.save(roster)
@@ -885,21 +942,46 @@ struct LiveTestScreen: View {
         return true
     }
 
+    private func recoverMidPlaybackPassLoss() -> Bool {
+        guard let current = pass, let library, !library.isDemo,
+              current.watchPath != nil, !closingPass else { return false }
+        let livePosition = player.position > 0 && player.position < current.duration ? player.position : nil
+        let keepPaused = player.isPausedByViewer
+        switch planRecovery.action(mediaID: current.mediaID,
+                                   lastReliablePosition: livePosition ?? savedPosition(current),
+                                   keepPaused: keepPaused) {
+        case .report(let message):
+            pendingPlanRecovery = nil
+            player.stopForLostAccess()
+            error = message
+            return true
+        case .reopen(let position, let pause):
+            error = nil
+            pendingPlanRecovery = nil
+            startPlanRecovery(current, library: library, at: position,
+                              keepPaused: pause, stopOnFailure: true)
+            return true
+        }
+    }
+
     private func startPlanRecovery(_ current: LiveTestPass, library: LiveLibraryClient,
-                                   at position: Double, keepPaused: Bool) {
+                                   at position: Double, keepPaused: Bool,
+                                   stopOnFailure: Bool = false) {
         guard !recoveryInFlight else { return }
         recoveryInFlight = true
         let version = libraryVersion
         recoveryTask?.cancel()
         recoveryTask = Task { @MainActor in
             await recoverPlan(current, library: library, version: version,
-                              at: position, keepPaused: keepPaused)
+                              at: position, keepPaused: keepPaused,
+                              stopOnFailure: stopOnFailure)
             recoveryInFlight = false
         }
     }
 
     private func recoverPlan(_ current: LiveTestPass, library: LiveLibraryClient,
-                             version: UUID, at position: Double, keepPaused: Bool) async {
+                             version: UUID, at position: Double, keepPaused: Bool,
+                             stopOnFailure: Bool = false) async {
         let mediaID = current.mediaID
 
         // Every await below is guarded by this. A newer title, a profile switch, a
@@ -915,6 +997,7 @@ struct LiveTestScreen: View {
         } catch LiveLibraryError.copyChanged {
             guard stillCurrent() else { return }
             // A different copy is its own outcome: the viewer reloads it explicitly.
+            if stopOnFailure { player.stopForLostAccess() }
             reloadMediaID = mediaID
             self.error = "A new copy is available. Reload it to continue."
             return
@@ -927,7 +1010,12 @@ struct LiveTestScreen: View {
         } catch {
             guard stillCurrent() else { return }
             // Keep the position so the viewer's next Play is a deterministic retry.
-            pendingPlanRecovery = PendingPlanRecovery(mediaID: mediaID, position: position)
+            if stopOnFailure {
+                pendingPlanRecovery = nil
+                player.stopForLostAccess()
+            } else {
+                pendingPlanRecovery = PendingPlanRecovery(mediaID: mediaID, position: position)
+            }
             self.error = PlanExpiryRecovery.failedMessage
             return
         }
@@ -946,7 +1034,12 @@ struct LiveTestScreen: View {
         } catch {
             await library.release(replacement)
             if stillCurrent() {
-                pendingPlanRecovery = PendingPlanRecovery(mediaID: mediaID, position: position)
+                if stopOnFailure {
+                    pendingPlanRecovery = nil
+                    player.stopForLostAccess()
+                } else {
+                    pendingPlanRecovery = PendingPlanRecovery(mediaID: mediaID, position: position)
+                }
                 self.error = PlanExpiryRecovery.failedMessage
             }
             return
@@ -1028,9 +1121,10 @@ struct LiveTestScreen: View {
         recoveryInFlight = false
         pendingPlanRecovery = nil
         player.onResumeRequested = nil
+        player.onMidPlaybackPassLoss = nil
         let writer = resumeWriter
         let client = library
-        let profile = roster.selected
+        let profile = activeShelfProfile
         let version = libraryVersion
         // Leave the pre-play page first. The resume flush is a network call and
         // used to hold the player page open for its whole duration.

@@ -10,6 +10,8 @@ struct PhonePlayerView: View {
     @State private var position: Double = 0
     @State private var duration: Double = 0
     @State private var seekRequest: Double?
+    @State private var playbackError: String?
+    @State private var reloadToken = 0
     @State private var openingNext = false
     @State private var showMediaInfo = false
     @State private var skipHapticCount = 0
@@ -33,56 +35,96 @@ struct PhonePlayerView: View {
                 subtitlesAlways: store.subtitlesAlways,
                 subtitleLanguage: store.subtitleLanguage,
                 resumeWriter: store.resumeWriter,
+                reloadToken: reloadToken,
                 position: $position,
                 duration: $duration,
                 seekRequest: $seekRequest,
+                playbackError: $playbackError,
                 onDismiss: {
                     Task { await store.closePlayer() }
                 }
             )
             .ignoresSafeArea()
 
-            VStack(alignment: .trailing, spacing: 12) {
-                if let intro = activeIntro {
-                    Button {
-                        skipHapticCount += 1
-                        seekRequest = intro.end
-                    } label: {
-                        Label("Skip Intro", systemImage: "forward.end.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .phoneGlassControl(
-                                in: Capsule(),
-                                tint: Color.appAccent.opacity(0.35),
-                                interactive: true
-                            )
-                    }
-                    .buttonStyle(PhonePressButtonStyle())
-                }
-                if showNextEpisode {
-                    Button {
-                        skipHapticCount += 1
-                        openingNext = true
-                        Task {
-                            defer { openingNext = false }
-                            try? await store.playNext()
+            if let playbackError {
+                VStack(spacing: 14) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.title2)
+                        .foregroundStyle(Color.appWarning)
+                    Text("Playback Unavailable")
+                        .font(.headline)
+                    Text(playbackError)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.appMuted)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: 12) {
+                        Button("Retry") {
+                            self.playbackError = nil
+                            reloadToken += 1
                         }
-                    } label: {
-                        Label(openingNext ? "Opening Next…" : "Next Episode", systemImage: "forward.end.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .phoneGlassControl(
-                                in: Capsule(),
-                                tint: Color.appAccent.opacity(0.35),
-                                interactive: true
-                            )
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.appAccent)
+                        .foregroundStyle(Color.appBackground)
+
+                        Button("Close", role: .cancel) {
+                            Task { await store.closePlayer() }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(Color.appText)
                     }
-                    .buttonStyle(PhonePressButtonStyle())
-                    .disabled(openingNext)
+                }
+                .padding(24)
+                .frame(maxWidth: 340)
+                .phoneGlassControl(in: RoundedRectangle(cornerRadius: 20), interactive: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.appBackground.opacity(0.72).ignoresSafeArea())
+            }
+
+            PhoneGlassGroup(spacing: 12) {
+                VStack(alignment: .trailing, spacing: 12) {
+                    if let intro = activeIntro {
+                        Button {
+                            skipHapticCount += 1
+                            seekRequest = intro.end
+                        } label: {
+                            Label("Skip Intro", systemImage: "forward.end.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .phoneGlassControl(
+                                    in: Capsule(),
+                                    tint: Color.appAccent.opacity(0.35),
+                                    interactive: true
+                                )
+                        }
+                        .buttonStyle(PhonePressButtonStyle())
+                        .accessibilityIdentifier("phone.player.skipIntro")
+                    }
+                    if showNextEpisode {
+                        Button {
+                            skipHapticCount += 1
+                            openingNext = true
+                            Task {
+                                defer { openingNext = false }
+                                try? await store.playNext()
+                            }
+                        } label: {
+                            Label(openingNext ? "Opening Next…" : "Next Episode", systemImage: "forward.end.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .phoneGlassControl(
+                                    in: Capsule(),
+                                    tint: Color.appAccent.opacity(0.35),
+                                    interactive: true
+                                )
+                        }
+                        .buttonStyle(PhonePressButtonStyle())
+                        .disabled(openingNext)
+                        .accessibilityIdentifier("phone.player.nextEpisode")
+                    }
                 }
             }
             .padding(.trailing, 20)
@@ -95,7 +137,7 @@ struct PhonePlayerView: View {
                 } label: {
                     Image(systemName: "info.circle")
                         .font(.title3)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
                         .phoneGlassControl(in: Circle(), interactive: true)
                 }
                 .buttonStyle(PhonePressButtonStyle())
@@ -103,6 +145,7 @@ struct PhonePlayerView: View {
                 .padding(.top, 14)
                 .padding(.trailing, 18)
                 .accessibilityLabel("Media Info")
+                .accessibilityIdentifier("phone.player.mediaInfo")
             }
         }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: skipHapticCount)
@@ -127,7 +170,7 @@ struct PhonePlayerView: View {
                         }
                     }
                     .navigationTitle("Media Info")
-                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showMediaInfo = false }
@@ -147,15 +190,18 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
     let subtitlesAlways: Bool
     let subtitleLanguage: String
     let resumeWriter: LiveResumeWriter?
+    let reloadToken: Int
     @Binding var position: Double
     @Binding var duration: Double
     @Binding var seekRequest: Double?
+    @Binding var playbackError: String?
     let onDismiss: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             position: $position,
             duration: $duration,
+            playbackError: $playbackError,
             onDismiss: onDismiss
         )
     }
@@ -172,6 +218,7 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
         controller.player = player
         context.coordinator.install(
             pass: pass,
+            reloadToken: reloadToken,
             audioLanguage: audioLanguage,
             subtitlesAlways: subtitlesAlways,
             subtitleLanguage: subtitleLanguage,
@@ -183,9 +230,10 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         guard let player = controller.player else { return }
-        if context.coordinator.installedMediaID != pass.mediaID {
+        if context.coordinator.installedMediaID != pass.mediaID || context.coordinator.installedReloadToken != reloadToken {
             context.coordinator.install(
                 pass: pass,
+                reloadToken: reloadToken,
                 audioLanguage: audioLanguage,
                 subtitlesAlways: subtitlesAlways,
                 subtitleLanguage: subtitleLanguage,
@@ -216,22 +264,32 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
     final class Coordinator {
         private var position: Binding<Double>
         private var duration: Binding<Double>
+        private var playbackError: Binding<String?>
         private let onDismiss: () -> Void
         private(set) var installedMediaID: String?
+        private(set) var installedReloadToken = 0
         private var timeObserver: Any?
         private var statusObserver: NSKeyValueObservation?
         private var endObserver: NSObjectProtocol?
+        private var secondaryAudioObserver: NSObjectProtocol?
         private var lastCheckpointAt: Date = .distantPast
         private var didDismiss = false
 
-        init(position: Binding<Double>, duration: Binding<Double>, onDismiss: @escaping () -> Void) {
+        init(
+            position: Binding<Double>,
+            duration: Binding<Double>,
+            playbackError: Binding<String?>,
+            onDismiss: @escaping () -> Void
+        ) {
             self.position = position
             self.duration = duration
+            self.playbackError = playbackError
             self.onDismiss = onDismiss
         }
 
         func install(
             pass: LiveTestPass,
+            reloadToken: Int,
             audioLanguage: String,
             subtitlesAlways: Bool,
             subtitleLanguage: String,
@@ -240,6 +298,7 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
         ) {
             teardown(player: player)
             installedMediaID = pass.mediaID
+            installedReloadToken = reloadToken
             didDismiss = false
             for cookie in pass.mediaCookies {
                 HTTPCookieStorage.shared.setCookie(cookie)
@@ -249,6 +308,7 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
             let options: [String: Any]? = pass.mediaCookies.isEmpty ? nil : [AVURLAssetHTTPCookiesKey: pass.mediaCookies]
             let item = AVPlayerItem(asset: AVURLAsset(url: mediaURL, options: options))
             item.preferredForwardBufferDuration = 30
+            item.externalMetadata = Self.makeExternalMetadata(for: pass)
 
             if let resumeAt, mediaURL.pathExtension.lowercased() == "m3u8" {
                 item.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600),
@@ -257,8 +317,16 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
 
             player.replaceCurrentItem(with: item)
             statusObserver = item.observe(\.status, options: [.new]) { [weak self, weak player, weak item] observed, _ in
-                guard observed.status == .readyToPlay, let self, let player, let item else { return }
+                guard let self, let player, let item else { return }
+                if observed.status == .failed {
+                    Task { @MainActor in
+                        self.playbackError.wrappedValue = "Could not load this stream. Check your connection and try again."
+                    }
+                    return
+                }
+                guard observed.status == .readyToPlay else { return }
                 Task { @MainActor in
+                    self.playbackError.wrappedValue = nil
                     await self.applyTrackDefaults(
                         to: item,
                         audioLanguage: audioLanguage,
@@ -302,6 +370,20 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
                     self.onDismiss()
                 }
             }
+
+            secondaryAudioObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.silenceSecondaryAudioHintNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak player] notification in
+                guard let raw = notification.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+                      let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
+                Task { @MainActor in
+                    if hint == .begin {
+                        player?.pause()
+                    }
+                }
+            }
         }
 
         func teardown(player: AVPlayer?) {
@@ -315,6 +397,27 @@ private struct PhoneAVPlayerController: UIViewControllerRepresentable {
                 NotificationCenter.default.removeObserver(endObserver)
             }
             endObserver = nil
+            if let secondaryAudioObserver {
+                NotificationCenter.default.removeObserver(secondaryAudioObserver)
+            }
+            secondaryAudioObserver = nil
+        }
+
+        private static func makeExternalMetadata(for pass: LiveTestPass) -> [AVMetadataItem] {
+            var items: [AVMetadataItem] = []
+            let titleItem = AVMutableMetadataItem()
+            titleItem.identifier = .commonIdentifierTitle
+            titleItem.value = pass.card.title as NSString
+            titleItem.extendedLanguageTag = "und"
+            items.append(titleItem)
+            if let subtitle = pass.episodeName ?? pass.card.episodeTitle, !subtitle.isEmpty {
+                let subtitleItem = AVMutableMetadataItem()
+                subtitleItem.identifier = .commonIdentifierDescription
+                subtitleItem.value = subtitle as NSString
+                subtitleItem.extendedLanguageTag = "und"
+                items.append(subtitleItem)
+            }
+            return items
         }
 
         private func applyTrackDefaults(

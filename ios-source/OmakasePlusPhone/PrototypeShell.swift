@@ -1,3 +1,4 @@
+#if DEBUG
 import AVKit
 import Observation
 import QualificationCore
@@ -139,3 +140,4 @@ private struct PrototypeDetail: View {
         self.player = nil
     }
 }
+#endif

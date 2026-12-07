@@ -9,53 +9,22 @@ struct PhoneRootView: View {
     var body: some View {
         Group {
             if let client = store.client {
-                TabView(selection: $selectedTab) {
-                    PhoneHomeView(store: store, client: client) {
-                        selectedTab = 2
+                mainTabs(client: client)
+                    .id(store.isDemoMode ? "demo" : (store.activeProfile?.id.accountID ?? "live"))
+                    .sensoryFeedback(.selection, trigger: selectedTab)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if store.isDemoMode {
+                            demoModeBanner
+                        }
                     }
-                    .tabItem {
-                        Label("Home", systemImage: "house.fill")
+                    .fullScreenCover(
+                        item: $store.activePass,
+                        onDismiss: {
+                            Task { await store.closePlayer() }
+                        }
+                    ) { pass in
+                        PhonePlayerView(store: store, pass: pass)
                     }
-                    .tag(0)
-
-                    PhoneLibraryView(store: store, client: client)
-                        .tabItem {
-                            Label("Library", systemImage: "square.grid.2x2.fill")
-                        }
-                        .tag(1)
-
-                    PhoneDiscoverView(store: store, client: client)
-                        .tabItem {
-                            Label("Discover", systemImage: "magnifyingglass")
-                        }
-                        .tag(2)
-
-                    PhoneRequestsView(store: store, client: client)
-                        .tabItem {
-                            Label("Requests", systemImage: "tray.and.arrow.down.fill")
-                        }
-                        .tag(3)
-
-                    PhoneSettingsView(store: store)
-                        .tabItem {
-                            Label("Settings", systemImage: "gearshape.fill")
-                        }
-                        .tag(4)
-                }
-                .id(store.activeProfile?.id)
-                .sensoryFeedback(.selection, trigger: selectedTab)
-                .fullScreenCover(
-                    item: Binding(
-                        get: { store.activePass },
-                        set: { next in
-                            if next == nil {
-                                Task { await store.closePlayer() }
-                            }
-                        }
-                    )
-                ) { pass in
-                    PhonePlayerView(store: store, pass: pass)
-                }
             } else if store.restoreState == .needsRetry {
                 reconnecting
             } else {
@@ -69,17 +38,90 @@ struct PhoneRootView: View {
             store.resumeIfNeeded()
             await store.renewIfNeeded()
         }
-        .alert(
-            "Omakase Plus",
-            isPresented: Binding(
-                get: { store.errorMessage != nil && store.client != nil },
-                set: { shown in if !shown { store.errorMessage = nil } }
-            )
-        ) {
+        .alert("Omakase Plus", isPresented: $store.isShowingError) {
             Button("OK", role: .cancel) { store.errorMessage = nil }
         } message: {
             Text(store.errorMessage ?? "")
         }
+    }
+
+    @ViewBuilder
+    private func mainTabs(client: LiveLibraryClient) -> some View {
+        if #available(iOS 26, *) {
+            modernTabView(client: client)
+                .tabBarMinimizeBehavior(.onScrollDown)
+        } else if #available(iOS 18, *) {
+            modernTabView(client: client)
+        } else {
+            TabView(selection: $selectedTab) {
+                PhoneHomeView(store: store, client: client) {
+                    selectedTab = 2
+                }
+                .tabItem { Label("Home", systemImage: "house.fill") }
+                .tag(0)
+
+                PhoneLibraryView(store: store, client: client)
+                    .tabItem { Label("Library", systemImage: "square.grid.2x2.fill") }
+                    .tag(1)
+
+                PhoneDiscoverView(store: store, client: client)
+                    .tabItem { Label("Discover", systemImage: "magnifyingglass") }
+                    .tag(2)
+
+                PhoneSettingsView(store: store)
+                    .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                    .tag(3)
+            }
+        }
+    }
+
+    @available(iOS 18, *)
+    private func modernTabView(client: LiveLibraryClient) -> some View {
+        TabView(selection: $selectedTab) {
+            Tab("Home", systemImage: "house.fill", value: 0) {
+                PhoneHomeView(store: store, client: client) {
+                    selectedTab = 2
+                }
+            }
+            Tab("Library", systemImage: "square.grid.2x2.fill", value: 1) {
+                PhoneLibraryView(store: store, client: client)
+            }
+            Tab("Discover", systemImage: "magnifyingglass", value: 2) {
+                PhoneDiscoverView(store: store, client: client)
+            }
+            Tab("Settings", systemImage: "gearshape.fill", value: 3) {
+                PhoneSettingsView(store: store)
+            }
+        }
+    }
+
+    private var demoModeBanner: some View {
+        HStack(spacing: 10) {
+            Label("Demo Mode", systemImage: "play.tv")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.appAccent)
+            Text("Sample Open Movies")
+                .font(.caption)
+                .foregroundStyle(Color.appMuted)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Connect Server") {
+                Task { await store.exitDemoMode(toOnboarding: true) }
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.appAccent, in: Capsule())
+            .foregroundStyle(Color.appBackground)
+            .accessibilityIdentifier("phone.demo.connectServer")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.appSurface.opacity(0.95))
+        .overlay(alignment: .bottom) {
+            Divider().overlay(Color.appKeyline)
+        }
+        .accessibilityIdentifier("phone.demo.banner")
     }
 
     private var reconnecting: some View {

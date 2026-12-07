@@ -7,7 +7,7 @@
 **Your anime, movies, and TV, organized in one private media hub.**
 
 [![MIT License](https://img.shields.io/badge/license-MIT-FF3B5C?style=flat-square)](LICENSE)
-![Status: Beta](https://img.shields.io/badge/status-Beta-7C5CFF?style=flat-square)
+![Release: v1.0.0](https://img.shields.io/badge/release-v1.0.0-7C5CFF?style=flat-square)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square)](https://www.python.org/)
 ![Apple TV & iOS](https://img.shields.io/badge/Apple%20TV%20%26%20iOS-SwiftUI-7C5CFF?style=flat-square)
 [![CI](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml)
@@ -21,7 +21,9 @@
 
 Omakase Plus is self-hosted personal media management, discovery, tracking, and playback software for the browser, Apple TV, and iPhone. Like Plex, it operates strictly on a **Bring Your Own Media (BYOM)** model: Omakase Plus provides the software alone, includes zero bundled or pre-downloaded media, and connects only to libraries, storage, and accounts that you own or are authorized to access.
 
-**Beta · Early release · Self-hosted · MIT software.**
+**v1.0.0 · Early Public Release · Solo-Developed · Self-hosted · MIT software.**
+
+*Omakase Plus v1.0.0 is an early public release built and tested by a solo developer. If you encounter an edge case, layout issue, or bug, please open an issue on [GitHub Issues](https://github.com/JhinxDev/omakase-plus/issues) so fixes can land quickly.*
 
 ![Omakase Plus Home showing sidebar navigation, featured banner, and Continue Watching row](docs/images/omakase-plus-home-v6.webp)
 
@@ -35,7 +37,7 @@ Watch the full 8-minute dev update and setup walkthrough on YouTube: [Tired of S
 
 ## Releases
 
-Prebuilt multi-arch container images are published at `ghcr.io/jhinxdev/omakase-plus:latest` alongside tagged releases on [GitHub Releases](https://github.com/JhinxDev/omakase-plus/releases/latest). Omakase Plus is currently in **Beta**. See the [changelog](CHANGELOG.md) for release history and back up your app data and encryption key before upgrading.
+Prebuilt multi-arch container images are published at `ghcr.io/jhinxdev/omakase-plus:latest` alongside tagged releases on [GitHub Releases](https://github.com/JhinxDev/omakase-plus/releases/latest). Omakase Plus `v1.0.0` is an early public release built and maintained by a solo developer. See the [changelog](CHANGELOG.md) for release history, back up your app data and encryption key before upgrading, and report issues on [GitHub Issues](https://github.com/JhinxDev/omakase-plus/issues).
 
 ## Interface tour
 
@@ -51,8 +53,8 @@ Prebuilt multi-arch container images are published at `ghcr.io/jhinxdev/omakase-
 
 - **Unified discovery & watchlists:** Organize anime, movies, and TV in one personal hub with optional two-way AniList and MyAnimeList tracking, Seerr/TMDB catalog search, **For You** shelves, private review notes, and customizable Home rows (**Edit Home**).
 - **Modern web player:** Stream eligible libraries in the browser via Shaka Player with HLS and DASH playback, non-reloading unbuffered VOD seeking, styled ASS/SSA (JASSUB WebAssembly) and WebVTT subtitle switching, playback speed controls, 85% completion tracking, and cross-device resume. See [Web player](docs/web-player.md).
-- **Native Apple TV app (`tvOS`):** Native AVPlayer client (`tv-source/`) with one-time PIN pairing, Home Screen Top Shelf Continue Watching, **Skip Intro** on verified opening markers, 10-second **Up Next** auto-play countdown, **Media Info** inspector, Audio/Subtitle language pickers, and automated Internal TestFlight cloud signing via GitHub Actions. See [Apple TV](docs/apple-tv.md).
-- **Native iPhone app (`iOS V1`):** Native SwiftUI client (`ios-source/`) sharing `QualificationCore` with Apple TV for pairing codes, invitation links, household profile switching, Home shelves, library browsing, catalog search and requests, native `AVPlayerViewController` (PiP, AirPlay, Skip Intro, Next Episode, Media Info), and GitHub Actions TestFlight Cloud Signing. *(Both the Apple TV and iPhone apps are currently distributed via TestFlight rather than public App Store listings yet.)*
+- **Native Apple TV app (`tvOS`):** Native AVPlayer client (`tv-source/`) with one-time PIN pairing, built-in **Demo Mode** (Creative Commons Blender Open Movies for instant zero-server evaluation), Home Screen Top Shelf Continue Watching, **Skip Intro** on verified opening markers, 10-second **Up Next** auto-play countdown, **Media Info** inspector, Audio/Subtitle language pickers, and App Store Connect release automation. See [Apple TV](docs/apple-tv.md) and [App Store release docs](docs/app-store/README.md).
+- **Native iPhone app (`iOS`):** Native SwiftUI client (`ios-source/`) sharing `QualificationCore` with Apple TV for strict Bring Your Own Media (BYOM) library browsing, built-in **Demo Mode**, pairing codes, invitation links, household profile switching, Home shelves, catalog discovery & watchlists, native `AVPlayerViewController` (PiP, AirPlay, Skip Intro, Next Episode, Media Info), and App Store Connect release automation.
 - **Households & language rules:** Share library visibility safely while keeping each member's progress, ratings, tracker accounts, and stream choices separate. Enforce personal audio and subtitle preferences across eligible releases. See [Households](docs/households.md) and [Audio & subtitles](docs/language-settings.md).
 - **Scoped operator automation:** Account-scoped JSON CLI and optional stdio MCP access with explicit write grants and an audit log, plus [notifications](docs/notification-center.md) for rating finished titles or reviewing managed copies. See [Agent tools](docs/agent-tools.md).
 
@@ -130,4 +132,4 @@ uv run --frozen omakase --help
 - Source code: [MIT License](LICENSE)
 - Bundled Geist typography: [SIL Open Font License](src/omakase/plus/static/GEIST-OFL.txt)
 - Third-party libraries and notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [JASSUB notices](THIRD-PARTY/jassub-2.5.23/README.md)
-- Apple TV (`tv-source/`) and iPhone (`ios-source/`) apps are currently in TestFlight (not yet official public App Store releases) and share the API contracts in this repository. Automated tests do not substitute for physical-device or subjective media playback verification.
+- Apple TV (`tv-source/`) and iPhone (`ios-source/`) apps target public App Store distribution (`1.0.0`) using strict BYOM client builds and built-in Demo Mode; see [App Store release docs](docs/app-store/README.md). Automated tests do not substitute for physical-device or subjective media playback verification.

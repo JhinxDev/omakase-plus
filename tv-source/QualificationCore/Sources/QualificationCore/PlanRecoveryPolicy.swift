@@ -42,4 +42,13 @@ public struct PlanExpiryRecovery: Sendable {
 
     /// True once this pass has already used its single automatic attempt.
     public func hasRecovered(mediaID: String) -> Bool { recovered.contains(mediaID) }
+
+    /// True when an already-started stream fails with a missing-pass or HTTP
+    /// 404/410-style transport error (such as `-12938` file-not-found after a
+    /// server restart clears in-memory passes) so a single automatic reopen is safe.
+    public static func isRecoverablePassLoss(_ failure: EngineFailure) -> Bool {
+        let code = failure.code.lowercased()
+        let numeric = code.split(separator: ":").last.map(String.init) ?? code
+        return ["-12938", "-1100", "-1008", "404", "410"].contains(numeric)
+    }
 }

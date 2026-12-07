@@ -403,11 +403,11 @@ private struct MediaInformationPanel: View {
             Text("File information is unavailable.").font(.callout)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(items.indices, id: \.self) { index in
+                ForEach(items, id: \.0) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 24) {
-                        Text(items[index].0).foregroundStyle(.secondary)
+                        Text(item.0).foregroundStyle(.secondary)
                             .frame(width: 176, alignment: .leading)
-                        Text(items[index].1).fontWeight(.medium)
+                        Text(item.1).fontWeight(.medium)
                     }.accessibilityElement(children: .combine)
                 }
             }.font(.callout)

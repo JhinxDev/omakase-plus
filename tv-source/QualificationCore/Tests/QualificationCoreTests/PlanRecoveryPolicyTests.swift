@@ -46,4 +46,54 @@ final class PlanRecoveryPolicyTests: XCTestCase {
                                      lastReliablePosition: 45, keepPaused: true),
                        .reopen(position: 45, keepPaused: true))
     }
+
+    func testRecoverablePassLossRecognizesMidPlaybackMissingPassCodes() {
+        for failure in [
+            EngineFailure(kind: .media, code: "avfoundation:-12938"),
+            EngineFailure(kind: .media, code: "osstatus:-12938"),
+            EngineFailure(kind: .unknown, code: "other:-12938"),
+            EngineFailure(kind: .network, code: "network:-1100"),
+            EngineFailure(kind: .network, code: "network:-1008"),
+            EngineFailure(kind: .network, code: "network:404"),
+            EngineFailure(kind: .network, code: "network:410"),
+        ] {
+            XCTAssertTrue(
+                PlanExpiryRecovery.isRecoverablePassLoss(failure),
+                "Expected recoverable pass loss for \(failure.code)"
+            )
+        }
+
+        for failure in [
+            EngineFailure(kind: .media, code: "avfoundation:-11800"),
+            EngineFailure(kind: .network, code: "network:-1009"),
+            EngineFailure(kind: .unknown, code: "none"),
+            EngineFailure(kind: .media, code: "osstatus:-12894"),
+        ] {
+            XCTAssertFalse(
+                PlanExpiryRecovery.isRecoverablePassLoss(failure),
+                "Expected non-recoverable failure for \(failure.code)"
+            )
+        }
+    }
+
+    func testMidPlaybackPassLossRecoversOnceAtLastReliablePositionThenReports() {
+        var policy = PlanExpiryRecovery()
+        let firstPass = String(repeating: "1", count: 32)
+        let failure = EngineFailure(kind: .media, code: "avfoundation:-12938")
+        XCTAssertTrue(PlanExpiryRecovery.isRecoverablePassLoss(failure))
+        XCTAssertEqual(
+            policy.action(mediaID: firstPass, lastReliablePosition: 249.674, keepPaused: false),
+            .reopen(position: 249.674, keepPaused: false)
+        )
+        XCTAssertEqual(
+            policy.action(mediaID: firstPass, lastReliablePosition: 251.0, keepPaused: false),
+            .report(PlanExpiryRecovery.repeatedMessage)
+        )
+
+        let replacementPass = String(repeating: "2", count: 32)
+        XCTAssertEqual(
+            policy.action(mediaID: replacementPass, lastReliablePosition: 249.674, keepPaused: false),
+            .reopen(position: 249.674, keepPaused: false)
+        )
+    }
 }

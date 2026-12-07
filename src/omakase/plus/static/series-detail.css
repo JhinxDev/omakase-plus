@@ -407,6 +407,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   cursor: pointer;
   list-style: none;
 }
+.episode-file-details > summary:focus-visible { outline: 2px solid var(--om-accent, #c3b1ff); outline-offset: 2px; border-radius: 6px; }
 .episode-file-details > summary::before { content: "+"; font-size: 1.1rem; }
 .episode-file-details[open] > summary::before { content: "−"; }
 .episode-file-details > summary span { color: #bec8db; font-size: .875rem; }
@@ -475,6 +476,19 @@ body.product-body .movie-detail-hero.series-hero::after {
   background: var(--om-surface-2, #181c28);
 }
 .more-like-poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: no-preference) {
+  .more-like-poster img,
+  .series-episode-frame .series-episode-image {
+    transition: transform 240ms cubic-bezier(.2, .8, .2, 1);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .more-like-link:hover .more-like-poster { border-color: rgba(195, 177, 255, .42); }
+  @media (prefers-reduced-motion: no-preference) {
+    .more-like-link:hover .more-like-poster img,
+    .series-episode-frame:hover .series-episode-image { transform: scale(1.03); }
+  }
+}
 .more-like-fallback {
   display: grid;
   place-items: center;

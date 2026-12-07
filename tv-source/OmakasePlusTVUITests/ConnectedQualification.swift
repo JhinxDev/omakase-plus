@@ -3,8 +3,8 @@ import XCTest
 // Connected qualification for Omakase Plus on Apple TV.
 //
 // WHAT THIS PROVES
-//   The real app, paired against the loopback qualification fixture, can: request
-//   and status-check a catalog title, search the catalog, resume Continue
+//   The real app, paired against the loopback qualification fixture, can: browse
+//   and track a catalog title on For You, search the catalog, resume Continue
 //   Watching, deep-link from Top Shelf to Details and Resume, survive a paused
 //   viewer whose server plan was reclaimed, and ignore a stale close of an older
 //   copy. Focus and playback are asserted in separate groups, so a playback start
@@ -37,7 +37,7 @@ import XCTest
 //   playback.loading ................... player startup surface
 //   library.error ...................... library failure surface
 //   Sidebar labels "For You", "Movies", "TV Shows" are the app's visible tab text.
-//   native-home and native-requests ... projected Home and Requests screens.
+//   native-home ........................ projected Home screen.
 
 final class ConnectedQualification: XCTestCase {
 
@@ -551,31 +551,24 @@ final class ConnectedQualification: XCTestCase {
         // destination is always required below, never a successful open call alone.
     }
 
-    // MARK: - Home and Requests
+    // MARK: - Home and For You Navigation
 
     @MainActor
-    func test10HomeAndRequestsNavigation() async throws {
+    func test10HomeAndForYouNavigation() async throws {
         let app = try launchConnected()
         let card = app.buttons.matching(
             NSPredicate(format: "identifier == %@ OR label CONTAINS %@",
                         "home-card-continue-movies-qa-movie", "Synthetic HLS movie")
         ).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 12), "Home must render the authenticated projection")
-        let requests = app.buttons.matching(
-            NSPredicate(format: "identifier == %@ OR label == %@", "library.requests", "Requests")
+        let forYou = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "nav-for-you", "For You")
         ).firstMatch
-        try select(requests, in: app)
-        let pending = app.buttons.matching(
-            NSPredicate(format: "identifier == %@ OR label CONTAINS %@",
-                        "requests-row-movie:tt9000011", "QA Pending Movie")
-        ).firstMatch
-        try select(pending, in: app)
-        XCTAssertTrue(app.staticTexts["Request saved"].waitForExistence(timeout: 8))
-        capture("10-request-timeline", app)
+        try select(forYou, in: app)
+        XCTAssertTrue(app.otherElements["for-you"].waitForExistence(timeout: 8))
+        capture("10-for-you", app)
         XCUIRemote.shared.press(.menu)
-        try await assertFocus(pending, name: "10-returned-request-focus", in: app)
-        XCUIRemote.shared.press(.menu)
-        try await assertFocus(requests, name: "10-returned-navigation-focus", in: app)
+        try await assertFocus(forYou, name: "10-returned-navigation-focus", in: app)
     }
 
     @MainActor
@@ -598,10 +591,10 @@ final class ConnectedQualification: XCTestCase {
         try await assertFocus(account, name: "11-account-return-focus", in: app)
     }
 
-    // MARK: - 01 Catalog request and check
+    // MARK: - 01 Catalog discovery and watchlist tracking
 
     @MainActor
-    func test01CatalogRequestAndCheck() async throws {
+    func test01CatalogWatchlistTracking() async throws {
         let app = try launchConnected()
         _ = try await fixture("/qa/state")   // fail early when the fixture is down
         try select(app.buttons["For You"], in: app)
@@ -613,17 +606,12 @@ final class ConnectedQualification: XCTestCase {
         try await assertFocus(detailsAction("title-back", label: "Back", in: app),
                               name: "01-detail-back-focus", in: app)
 
-        try select(detailsAction("request", label: "Request", in: app), in: app)
-        try select(detailsAction("check", label: "Check status", in: app), in: app)
+        try select(detailsAction("watchlist", label: "Add to Watchlist", in: app), in: app)
         let proof = try await fixture("/qa/state")
-        XCTAssertEqual(calls(proof, "request").count, 1,
-                       "Exactly one authenticated request must be posted")
-        XCTAssertEqual(calls(proof, "check").count, 1,
-                       "Exactly one authenticated status check must be posted")
-        XCTAssertEqual(requests(proof).count, 1, "One title must be requested")
-        XCTAssertEqual(requests(proof).first?["state"] as? String, "ready",
-                       "The requested title must reach the ready state")
-        capture("03-request-status", app)
+        XCTAssertEqual(calls(proof, "track").count, 1,
+                       "Exactly one authenticated watchlist track call must be posted")
+        XCTAssertTrue(app.staticTexts["Saved to watchlist."].waitForExistence(timeout: 5))
+        capture("03-watchlist-status", app)
 
         XCUIRemote.shared.press(.menu)
         XCTAssertTrue(movie.waitForExistence(timeout: 5))

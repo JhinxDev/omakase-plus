@@ -150,10 +150,17 @@
   }
 
   function wireArtwork() {
+    document.querySelectorAll('img[data-hide-on-error]').forEach(function (image) {
+      if (image.complete && !image.naturalWidth) image.hidden = true;
+    });
     document.addEventListener(
       'error',
       function (event) {
         var image = event.target;
+        if (image && image.tagName === 'IMG' && image.hasAttribute('data-hide-on-error')) {
+          image.hidden = true;
+          return;
+        }
         if (!image || image.tagName !== 'IMG' || !image.hasAttribute('data-artwork')) return;
         if (image.getAttribute('data-artwork') === 'done') return;
         var mode = image.getAttribute('data-fallback');
@@ -297,7 +304,7 @@
     var lastTrigger = null;
 
     function closeModal() {
-      if (frame) frame.innerHTML = '';
+      if (frame) frame.replaceChildren();
       if (typeof modal.close === 'function' && modal.open) modal.close();
       else modal.removeAttribute('open');
       if (lastTrigger && typeof lastTrigger.focus === 'function') {

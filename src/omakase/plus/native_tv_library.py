@@ -307,6 +307,25 @@ async def personal_plex_movies(db, scope, *, transport=None):
     return tuple(imdb_id for imdb_id in exact if counts[imdb_id] == 1)
 
 
+def _hidden_personal_legacy_ids(db, scope, *, domain: str) -> set[str]:
+    """Return canonical IDs promoted out of the personal library into another active library."""
+    households.revalidate_scope(db, scope)
+    if scope.kind != "personal":
+        raise households.HouseholdError("Choose a personal library.", 422)
+    rows = db.execute(
+        """SELECT r.canonical_id
+           FROM library_resources r
+           JOIN library_items i ON i.resource_id=r.id
+           WHERE r.owner_user_id=? AND r.domain=? AND i.state='active' AND i.library_id!=?
+             AND NOT EXISTS (
+                 SELECT 1 FROM library_items own
+                 WHERE own.library_id=? AND own.state='active' AND own.resource_id=r.id
+             )""",
+        (scope.operational_owner_id, domain, scope.library_id, scope.library_id),
+    ).fetchall()
+    return {str(row["canonical_id"]) for row in rows}
+
+
 def collection(
     db,
     scope,
@@ -381,6 +400,7 @@ def collection(
         ):
             movie_genres.setdefault(g_row["imdb_id"], []).append(str(g_row["name"])[:40])
         active_set = debrid_movies if debrid_only else plex_movies
+        hidden_movies = _hidden_personal_legacy_ids(db, scope, domain="movie")
         entries = [
             _entry(
                 row["imdb_id"],
@@ -417,7 +437,7 @@ def collection(
                     )
                 )
             )
-            and personal_legacy_visible(db, scope, domain="movie", canonical_id=row["imdb_id"])
+            and row["imdb_id"] not in hidden_movies
         ]
         activity = {str(row["imdb_id"]): row["watch_updated_at"] or "" for row in rows}
         for entry in entries:
@@ -449,6 +469,32 @@ def collection(
                ORDER BY json_extract(c.metadata_json,'$.title') COLLATE NOCASE,c.tmdb_id""",
             (plex_scope, owner),
         )
+        hidden_tv = _hidden_personal_legacy_ids(db, scope, domain="tv")
+        episode_by_tmdb: dict[int, tuple[int, int, int]] = {}
+        for ep_row in db.execute(
+            """SELECT tmdb_id, season_number, episode_number, plex_present
+               FROM (
+                   SELECT tmdb_id, season_number, episode_number, plex_present,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY tmdb_id
+                              ORDER BY
+                                  CASE WHEN watched=0 AND plex_present=1 THEN 0 ELSE 1 END,
+                                  CASE WHEN watched=0 AND plex_present=1 THEN season_number END ASC,
+                                  CASE WHEN watched=0 AND plex_present=1 THEN episode_number END ASC,
+                                  season_number DESC,
+                                  episode_number DESC
+                          ) AS rn
+                   FROM tv_episodes
+                   WHERE user_id=?
+               )
+               WHERE rn=1""",
+            (owner,),
+        ):
+            episode_by_tmdb[int(ep_row["tmdb_id"])] = (
+                int(ep_row["season_number"]),
+                int(ep_row["episode_number"]),
+                int(ep_row["plex_present"]),
+            )
         entries = []
         for row in rows:
             tv_present = row["tmdb_id"] in debrid_tv if debrid_only else row["in_plex"]
@@ -460,31 +506,19 @@ def collection(
                     continue
             elif verified_only and (row["watch_status"] == "completed" or not tv_present):
                 continue
-            if personal_legacy_visible(db, scope, domain="tv", canonical_id=str(row["tmdb_id"])):
+            if str(row["tmdb_id"]) not in hidden_tv:
                 metadata = json.loads(row["metadata_json"])
                 watching = row["watch_status"] == "watching"
-                episode = db.execute(
-                    """SELECT season_number,episode_number,plex_present FROM tv_episodes
-                       WHERE user_id=? AND tmdb_id=? AND watched=0 AND plex_present=1
-                       ORDER BY season_number,episode_number LIMIT 1""",
-                    (owner, row["tmdb_id"]),
-                ).fetchone()
-                if episode is None:
-                    episode = db.execute(
-                        """SELECT season_number,episode_number,plex_present FROM tv_episodes
-                           WHERE user_id=? AND tmdb_id=?
-                           ORDER BY season_number DESC,episode_number DESC LIMIT 1""",
-                        (owner, row["tmdb_id"]),
-                    ).fetchone()
+                ep_info = episode_by_tmdb.get(int(row["tmdb_id"]))
+                ep_season, ep_number, ep_plex_present = ep_info if ep_info else (0, 0, 0)
                 note = (
-                    f"S{episode['season_number']} E{episode['episode_number']}"
-                    if watching and episode and episode["plex_present"]
+                    f"S{ep_season} E{ep_number}"
+                    if watching and ep_info and ep_plex_present
                     else metadata.get("year") or ""
                 )
                 episode_path = (
-                    f"/plus/watch/title/tv/{row['tmdb_id']}/"
-                    f"{episode['season_number']}/{episode['episode_number']}"
-                    if episode and episode["plex_present"] and not debrid_only
+                    f"/plus/watch/title/tv/{row['tmdb_id']}/{ep_season}/{ep_number}"
+                    if ep_info and ep_plex_present and not debrid_only
                     else None
                 )
                 entry = _entry(
@@ -493,13 +527,12 @@ def collection(
                     note=note,
                     watch_path=episode_path,
                     featured_path=episode_path,
-                    featured_episode=episode["episode_number"] if episode and watching else None,
+                    featured_episode=ep_number if ep_info and watching else None,
                     poster_url=_tmdb_image(metadata.get("poster_url")),
                     backdrop_url=_tmdb_image(metadata.get("backdrop_url")),
                     summary=(metadata.get("overview") or "")[:650],
-                    episode_artwork=f"episode-artwork/tv/{row['tmdb_id']}/"
-                    f"{episode['season_number']}/{episode['episode_number']}"
-                    if watching and episode and episode["plex_present"]
+                    episode_artwork=f"episode-artwork/tv/{row['tmdb_id']}/{ep_season}/{ep_number}"
+                    if watching and ep_info and ep_plex_present
                     else None,
                     watching=watching,
                     watch_status=row["watch_status"] or "unwatched",
@@ -811,19 +844,29 @@ def next_watch_path(db, source, *, anime_monitor_id):
         if not 2 <= episode <= 5000:
             return None
         if isinstance(source, DebridTitleSource):
-            return (
-                f"/plus/watch/{anime_monitor_id}/{episode}"
-                if episode in anime_episodes(db, source._scope, anime_monitor_id)
-                else None
+            is_local = getattr(source.cloud, "account", None) == local_library.LOCAL_ACCOUNT
+            available = (
+                local_library.local_anime_episodes(db, source._scope.viewer_id, anime_monitor_id)
+                if is_local
+                else anime_episodes(db, source._scope, anime_monitor_id)
             )
+            return f"/plus/watch/{anime_monitor_id}/{episode}" if episode in available else None
         url = exact_next_url(db, source=source, monitor_id=anime_monitor_id)
         return urlsplit(url).path if url else None
     if source.domain != "tv" or not 2 <= episode <= 1000:
         return None
     scope = source._scope
     if isinstance(source, DebridTitleSource):
+        path = f"/plus/watch/title/tv/{source.canonical_id}/{source.season_number}/{episode}"
+        if getattr(source.cloud, "account", None) == local_library.LOCAL_ACCOUNT:
+            if not str(source.canonical_id).isdigit():
+                return None
+            tv_episodes = local_library.local_tv_episode_ids(
+                db, scope.viewer_id, int(source.canonical_id)
+            )
+            return path if (source.season_number, episode) in tv_episodes else None
         return (
-            f"/plus/watch/title/tv/{source.canonical_id}/{source.season_number}/{episode}"
+            path
             if debrid_catalog_title(
                 db, scope, "tv", source.canonical_id, source.season_number, episode
             )

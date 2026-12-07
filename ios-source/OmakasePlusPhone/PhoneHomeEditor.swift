@@ -88,7 +88,7 @@ struct PhoneHomeEditor: View {
             .foregroundStyle(Color.appText)
             .scrollIndicators(.hidden)
             .navigationTitle("Edit Home")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }

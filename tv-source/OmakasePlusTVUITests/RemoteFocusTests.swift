@@ -518,7 +518,7 @@ final class ShowcaseCaptureTests: XCTestCase {
         for (idKey, label, snapName) in [
             ("nav-anime", "Anime", "03-tvos-anime"),
             ("nav-tv", "TV Shows", "04-tvos-tv"),
-            ("nav-requests", "Requests", "05-tvos-requests"),
+            ("nav-for-you", "For You", "05-tvos-for-you"),
         ] {
             let tab = app.buttons.matching(
                 NSPredicate(format: "identifier == %@ OR label == %@", idKey, label)
@@ -529,6 +529,44 @@ final class ShowcaseCaptureTests: XCTestCase {
                 try await Task.sleep(for: .seconds(2.5))
                 attach(snapName, app)
             }
+        }
+    }
+
+    @MainActor
+    func testCaptureDemoModeTvOSViews() async throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-omakase.tv.server-origin", ""]
+        app.launch()
+
+        let demoButton = app.buttons["live.demo"]
+        XCTAssertTrue(demoButton.waitForExistence(timeout: 12), "Try Demo CTA must appear on onboarding")
+        attach("06-tvos-onboarding", app)
+        try await moveFocus(to: demoButton, in: app)
+        XCUIRemote.shared.press(.select)
+
+        let homeTab = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "nav-home", "Home")
+        ).firstMatch
+        XCTAssertTrue(homeTab.waitForExistence(timeout: 15), "Demo Mode Home must load without a server")
+        try await Task.sleep(for: .seconds(3))
+        attach("07-tvos-demo-home", app)
+
+        let moviesTab = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "nav-movie", "Movies")
+        ).firstMatch
+        if moviesTab.exists {
+            try await moveFocus(to: moviesTab, in: app)
+            XCUIRemote.shared.press(.select)
+            try await Task.sleep(for: .seconds(2))
+            attach("08-tvos-demo-movies", app)
+        }
+
+        let exitDemo = app.buttons["library.demo-connect"]
+        if exitDemo.exists {
+            try await moveFocus(to: exitDemo, in: app)
+            XCUIRemote.shared.press(.select)
+            XCTAssertTrue(app.buttons["live.enter"].waitForExistence(timeout: 8))
         }
     }
 

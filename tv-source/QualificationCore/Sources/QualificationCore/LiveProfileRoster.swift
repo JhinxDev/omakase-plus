@@ -5,6 +5,12 @@ public struct LiveLibraryProfile: Codable, Sendable {
     public let name: String
     public let hasAvatar: Bool
 
+    public init(accountID: String, name: String, hasAvatar: Bool = false) {
+        self.accountID = accountID
+        self.name = name
+        self.hasAvatar = hasAvatar
+    }
+
     private enum CodingKeys: String, CodingKey {
         case accountID = "id", name, hasAvatar = "has_avatar"
     }

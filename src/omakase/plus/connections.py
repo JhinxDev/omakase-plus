@@ -28,6 +28,7 @@ from omakase.plus.outbound import (
 )
 from omakase.plus.prowlarr import private_catalog_urls_allowed
 from omakase.plus.secrets import encrypt, read_secret
+from omakase.plus.web_security import private_plus_enabled
 
 _MAX_BYTES = 256 * 1024
 _DETAILS = {
@@ -143,7 +144,7 @@ _INTEGRATIONS = (
 
 
 def private_connections_enabled() -> bool:
-    return os.getenv("OMAKASE_PLUS_PRIVATE", "false").strip().lower() == "true"
+    return private_plus_enabled()
 
 
 def _guard() -> None:

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import io
-import os
 import warnings
 from dataclasses import dataclass, field
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from omakase.plus.secrets import read_secret
+from omakase.plus.web_security import private_plus_enabled
 
 MAX_INPUT_BYTES = 8 * 1024 * 1024
 MAX_STORED_BYTES = 256 * 1024
@@ -43,7 +43,7 @@ class Avatar:
 
 
 def private_avatar_enabled() -> bool:
-    return os.getenv("OMAKASE_PLUS_PRIVATE", "false").strip().lower() == "true"
+    return private_plus_enabled()
 
 
 def _guard() -> None:

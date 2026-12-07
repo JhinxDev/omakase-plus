@@ -217,6 +217,7 @@ from omakase.plus.watch.service import (
 )
 from omakase.plus.web_playback_routes import create_player_router
 from omakase.plus.web_security import csrf_token as _csrf_token
+from omakase.plus.web_security import private_plus_enabled as _private_plus_enabled
 from omakase.plus.web_security import require_csrf as _require_csrf
 from omakase.types import OmakaseConfig, resolve_model_preset
 
@@ -731,7 +732,7 @@ def _signup_allowed(db=None) -> bool:
     """
     if os.getenv("OMAKASE_PLUS_INVITE", "").strip():
         return True
-    private = os.getenv("OMAKASE_PLUS_PRIVATE", "false").strip().lower() in _TRUTHY
+    private = _private_plus_enabled()
     if not private or db is None:
         return False
     return db.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
@@ -789,7 +790,7 @@ async def login_post(
     db=Depends(get_db),
 ):
     ip = request.client.host if request.client else "unknown"
-    now = datetime.now(timezone.utc).timestamp()
+    now = time.monotonic()
     _prune_login_attempts(now)
     _login_attempts[ip] = [t for t in _login_attempts[ip] if now - t < _RATE_WINDOW]
 
@@ -888,9 +889,7 @@ async def signup_post(
 
     session_id = create_session(db, user_id)
     response = RedirectResponse(
-        url="/plus/onboarding"
-        if os.getenv("OMAKASE_PLUS_PRIVATE", "false").lower() == "true"
-        else "/plus/home",
+        url="/plus/onboarding" if _private_plus_enabled() else "/plus/home",
         status_code=302,
     )
     _set_session_cookie(response, session_id)
@@ -995,8 +994,7 @@ def _product_context(request: Request, user, *, active_page: str) -> dict[str, o
         "csrf_token": _csrf_token(request),
         "native_tv_test_enabled": native_tv_test_enabled(),
         "native_tv_library_enabled": native_tv_library_enabled(),
-        "movies_enabled": os.getenv("OMAKASE_PLUS_PRIVATE", "").strip().casefold()
-        in {"1", "true", "yes", "on"},
+        "movies_enabled": _private_plus_enabled(),
         "review_mode": os.getenv("OMAKASE_PLUS_REVIEW_MODE", "").strip().casefold()
         in {"1", "true", "yes", "on"},
     }
@@ -1008,7 +1006,7 @@ router.include_router(create_receipts_router(templates, _product_context))
 _cloud_web_streams = DebridStreams(
     subtitle_root=os.path.join(os.getenv("OMAKASE_DATA_DIR", "data"), "subtitles-web"),
     native_root=os.path.join(os.getenv("OMAKASE_DATA_DIR", "data"), "native-hls-web")
-    if os.getenv("OMAKASE_PLUS_PRIVATE", "").strip().casefold() in {"1", "true", "yes", "on"}
+    if _private_plus_enabled()
     else None,
     subtitle_embedded_only=True,
 )
@@ -2681,7 +2679,7 @@ async def setup_page(
     user=Depends(require_user),
     db=Depends(get_db),
 ):
-    if os.getenv("OMAKASE_PLUS_PRIVATE", "false").lower() == "true":
+    if _private_plus_enabled():
         return RedirectResponse("/plus/onboarding", status_code=303)
     live = setup_view(db, user_id=user.id)
     return templates.TemplateResponse(
@@ -2753,13 +2751,9 @@ async def reprobe_title_asset(
 ):
     _require_csrf(request, csrf_token)
     roots = {}
-    for backend, variable in (
-        ("local", "OMAKASE_IMPORT_ROOT"),
-        ("zurg", "OMAKASE_ZURG_ROOT"),
-    ):
-        value = os.getenv(variable, "")
-        if value:
-            roots[backend] = Path(value)
+    import_root = os.getenv("OMAKASE_IMPORT_ROOT", "")
+    if import_root:
+        roots["local"] = Path(import_root)
     try:
         receipt = reprobe_asset(
             db,
@@ -3973,14 +3967,23 @@ async def plan_api(
     """
     try:
         body = await request.json()
-    except Exception:
+    except (ValueError, UnicodeError):
+        return {"status": "error", "detail": "Invalid JSON body"}
+    if not isinstance(body, dict):
         return {"status": "error", "detail": "Invalid JSON body"}
 
     anilist_id = body.get("anilist_id")
     title = body.get("title", "")
     status_val = body.get("status", "PLANNING")
 
-    if not anilist_id or not title:
+    if (
+        type(anilist_id) is not int
+        or anilist_id <= 0
+        or not isinstance(title, str)
+        or not title.strip()
+        or not isinstance(status_val, str)
+        or not status_val.strip()
+    ):
         return {"status": "error", "detail": "anilist_id and title are required"}
 
     # Local dedupe
@@ -4044,11 +4047,21 @@ async def plan_and_download(
 
     Body: {"anilist_id": 123, "title": "Anime Title"}
     """
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (ValueError, UnicodeError):
+        return {"status": "error", "detail": "Invalid JSON body"}
+    if not isinstance(body, dict):
+        return {"status": "error", "detail": "Invalid JSON body"}
     anilist_id = body.get("anilist_id")
     title = body.get("title", "")
 
-    if not anilist_id or not title:
+    if (
+        type(anilist_id) is not int
+        or anilist_id <= 0
+        or not isinstance(title, str)
+        or not title.strip()
+    ):
         return {"status": "error", "detail": "anilist_id and title are required"}
 
     # 1. Add to AniList Planning if not already planned

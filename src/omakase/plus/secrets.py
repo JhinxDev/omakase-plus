@@ -19,6 +19,8 @@ def _derive_key() -> bytes:
     """Derive a 32-byte AES-256 key from the master env var via HKDF."""
     raw = os.getenv("OMAKASE_PLUS_MASTER_KEY", "")
     if not raw:
+        if os.getenv("OMAKASE_ENV", "").strip().lower() == "production":
+            raise RuntimeError("OMAKASE_PLUS_MASTER_KEY must be set when OMAKASE_ENV=production.")
         return secrets.token_bytes(32)  # dev fallback — never in production
     return HKDF(
         algorithm=hashes.SHA256(),

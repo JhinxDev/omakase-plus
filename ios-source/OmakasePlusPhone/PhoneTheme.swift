@@ -189,7 +189,6 @@ enum PhoneArtworkSource: Sendable {
     case entry(LiveLibraryClient, LiveLibraryEntry, Bool)
     case details(LiveLibraryClient, String)
     case recommendation(LiveLibraryClient, LiveRecommendation)
-    case request(LiveLibraryClient, LiveTitleRequest)
 
     func fetch() async throws -> Data? {
         switch self {
@@ -201,8 +200,6 @@ enum PhoneArtworkSource: Sendable {
             return try await client.detailsArtwork(path: path)
         case .recommendation(let client, let card):
             return try await client.recommendationArtwork(card)
-        case .request(let client, let request):
-            return try await client.requestArtwork(request)
         }
     }
 }
@@ -215,6 +212,26 @@ struct PhonePressButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
             .opacity(configuration.isPressed ? 0.92 : 1)
             .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: configuration.isPressed)
+    }
+}
+
+struct PhoneGlassGroup<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    init(spacing: CGFloat = 8, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    var body: some View {
+        if #available(iOS 26, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
     }
 }
 
@@ -234,6 +251,21 @@ extension View {
                 .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
         }
     }
+
+    @ViewBuilder
+    func phoneOverlayControl<S: InsettableShape>(in shape: S) -> some View {
+        background(.ultraThinMaterial, in: shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+    }
+
+    @ViewBuilder
+    func phoneSoftTopScrollEdge() -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
+        }
+    }
 }
 
 struct PhoneArtworkView: View {
@@ -244,6 +276,7 @@ struct PhoneArtworkView: View {
     let contentMode: ContentMode
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
     init(
@@ -263,7 +296,13 @@ struct PhoneArtworkView: View {
 
     var body: some View {
         Rectangle()
-            .fill(Color.appRaised)
+            .fill(
+                LinearGradient(
+                    colors: [Color.appRaised, Color.appSurface],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
             .overlay {
                 if let image {
                     if contentMode == .fit {
@@ -280,21 +319,24 @@ struct PhoneArtworkView: View {
                 } else {
                     Image(systemName: fallbackIcon)
                         .font(.title2)
-                        .foregroundStyle(Color.appMuted.opacity(0.65))
+                        .foregroundStyle(Color.appMuted.opacity(0.55))
+                        .accessibilityHidden(true)
                 }
             }
             .clipped()
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: image != nil)
-            .task(id: cacheKey) {
+            .task(id: "\(cacheKey):\(Int(displayScale.rounded()))") {
                 if let cached = PhoneArtworkCache.shared.image(for: cacheKey) {
                     image = cached
                     return
                 }
                 image = nil
                 guard let source else { return }
+                let scaleFactor = min(3, max(1, Int(displayScale.rounded())))
+                let targetPixels = min(1920, maxPixelSize * scaleFactor / 2)
                 let loaded = await PhoneArtworkCache.shared.load(
                     key: cacheKey,
-                    maxPixelSize: maxPixelSize,
+                    maxPixelSize: targetPixels,
                     source: source
                 )
                 guard !Task.isCancelled, let loaded else { return }

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from omakase.plus.discovery import DiscoveryRequest, save_preferences, saved_preferences
 from omakase.plus.update_service import PRODUCT_VERSION
+from omakase.plus.web_security import private_plus_enabled
 
 SCHEMA = "omakase-agent-v1"
 WRITE_SCOPES = frozenset({"preferences", "monitors"})
@@ -61,7 +62,7 @@ class AgentService:
 
     @contextmanager
     def _db(self, scope=None):
-        if os.getenv("OMAKASE_PLUS_PRIVATE", "").strip().lower() != "true":
+        if not private_plus_enabled():
             raise AgentError("private_required", "Enable the private Plus runtime first.")
         if scope and scope not in self.write_scopes:
             raise AgentError("scope_denied", "The operator has not enabled this write scope.")
