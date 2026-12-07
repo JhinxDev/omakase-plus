@@ -33,6 +33,7 @@ First public release (`v1.0.0`). Built and tested by a solo developer; bug repor
 - Resolved duplicate `.scrollTransition` opacity compounding on iOS Home cards, dismissed Settings server-add sheets cleanly, prevented duplicate Top Shelf watchlist target collisions in Demo Mode, and added `TEST_RUNNER_OMAKASE_SHOWCASE_DEMO=1` to simulator showcase captures.
 - Fixed local-storage Next Episode (`next_watch_path`) resolution in `native_tv_library.py` and web TV Next/Previous navigation in `debrid_routes.py` so anime and TV series stored on local NAS storage expose adjacent episodes cleanly instead of returning empty Real-Debrid lookups.
 - Hardened Apple TV playback recovery (`PlanExpiryRecovery.isRecoverablePassLoss`, `PlaybackSession`, `LiveTestScreen`) to automatically reopen a single fresh playback pass at the last reliable position if an active stream loses its server-side pass (`-12938` / HTTP `404`/`410`).
+- Fixed intermittent subtitle dropouts during long continuous Apple TV playback (`native_hls.py`) by evicting all passed spool segments across multi-window jumps in `_ContinuousSession._retain()`, exempting lightweight `subtitles_only` slices from `_SPOOL_TOTAL_LIMIT`, and trimming passed windows before raising `global_budget`.
 
 ## 0.10.14 - 2026-12-05
 

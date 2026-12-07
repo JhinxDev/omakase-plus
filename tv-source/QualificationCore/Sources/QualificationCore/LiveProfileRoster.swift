@@ -28,8 +28,8 @@ public struct LiveLibraryProfile: Codable, Sendable {
 
 public struct LiveSavedProfile: Codable, Identifiable, Sendable {
     public struct ID: Codable, Hashable, Sendable {
-        let origin: String
-        let accountID: String
+        public let origin: String
+        public let accountID: String
     }
 
     public let profile: LiveLibraryProfile

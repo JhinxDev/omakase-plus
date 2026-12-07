@@ -10,7 +10,7 @@ struct PhoneRootView: View {
         Group {
             if let client = store.client {
                 mainTabs(client: client)
-                    .id(store.isDemoMode ? "demo" : (store.activeProfile?.id.accountID ?? "live"))
+                    .id(store.isDemoMode ? "demo" : "\(store.activeProfile?.serverAddress ?? ""):\(store.activeProfile?.profile.accountID ?? "live")")
                     .sensoryFeedback(.selection, trigger: selectedTab)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if store.isDemoMode {

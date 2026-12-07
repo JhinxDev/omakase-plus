@@ -127,7 +127,7 @@ public struct LiveTestPass: Sendable {
     public let mediaInformation: LiveMediaInformation?
     public let intro: LiveIntro?
     let resumeScope: String?
-    let watchPath: String?
+    public let watchPath: String?
     private let cookie: HTTPCookie?
     private let playlist: String?
 

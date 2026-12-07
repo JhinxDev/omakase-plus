@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 
@@ -9,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.templating import Jinja2Templates
 from starlette.testclient import TestClient
 
-from omakase.plus import avatar, connections, local_library, native_tv_library
+from omakase.plus import avatar, connections, local_library, native_hls, native_tv_library
 from omakase.plus.agent_service import AgentService
 from omakase.plus.auth import create_session
 from omakase.plus.db import run_migrations
@@ -273,3 +274,103 @@ def test_local_next_watch_path_and_web_tv_navigation(monkeypatch, tmp_path):
 
     local_library.invalidate_cache()
     conn.close()
+
+
+def test_continuous_retain_evicts_all_windows_before_keep_from_on_jump(tmp_path):
+    streams = native_hls.NativeStreams(tmp_path / "spool")
+    plan = native_hls.NativePlan("retain", "https://mock.invalid/episode", 12, tmp_path / "plan")
+    plan.root.mkdir(parents=True, exist_ok=True)
+    audio = native_hls.NativeAudio(0, "aac")
+    segments = tuple((idx * 6, (idx + 1) * 6) for idx in range(20))
+    plan.timeline = native_hls.NativeTimeline(
+        plan.url,
+        120,
+        0,
+        segments,
+        tuple(idx * 100 for idx in range(20)),
+        2000,
+        b"",
+        b"",
+        b"",
+        "hevc",
+        audios=(audio,),
+    )
+    session = native_hls._ContinuousSession(streams, plan, 0)
+    for idx in range(18):
+        plan.video_segment_path(idx).write_bytes(b"v" * 32)
+        plan.audio_segment_path(audio, idx).write_bytes(b"a" * 32)
+
+    # Simulate jumping active window past >2 retention windows (e.g., Skip Intro / seek).
+    session.active = 15
+    keep_from = session.active - native_hls._KEEP_WINDOWS
+    assert keep_from > 3
+    session._retain()
+
+    for idx in range(keep_from):
+        assert not plan.video_segment_path(idx).exists()
+        assert not plan.audio_segment_path(audio, idx).exists()
+    for idx in range(keep_from, 18):
+        assert plan.video_segment_path(idx).exists()
+        assert plan.audio_segment_path(audio, idx).exists()
+
+
+def test_subtitle_generation_bypasses_global_budget_and_media_evicts_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(native_hls, "_SPOOL_TOTAL_LIMIT", 1024)
+    monkeypatch.setattr(native_hls, "_ADMISSION_MARGIN", 0)
+    monkeypatch.setattr(native_hls, "_RESERVE_BYTES", 0)
+    streams = native_hls.NativeStreams(tmp_path / "spool", free_bytes=lambda: 1024 * 1024)
+
+    stale_plan = native_hls.NativePlan(
+        "stale", "https://mock.invalid/old", 12, tmp_path / "spool" / "stale"
+    )
+    stale_plan.root.mkdir(parents=True, exist_ok=True)
+    stale_plan.video_segment_path(0).write_bytes(b"x" * 2048)
+
+    plan = native_hls.NativePlan(
+        "active", "https://mock.invalid/current", 12, tmp_path / "spool" / "active"
+    )
+    plan.root.mkdir(parents=True, exist_ok=True)
+    plan.timeline = native_hls.NativeTimeline(
+        plan.url,
+        12,
+        0,
+        ((0, 6), (6, 12)),
+        (100, 200),
+        300,
+        b"",
+        b"",
+        b"",
+        "hevc",
+    )
+    plan.video_segment_path(0).write_bytes(b"y" * 256)
+    streams.plans = {"stale": stale_plan, "active": plan}
+
+    assert streams.usage() > native_hls._SPOOL_TOTAL_LIMIT
+
+    produced = []
+
+    async def fake_produce(
+        target_plan, number, _args, video_part, audio_parts, subtitles, *, subtitles_only=False
+    ):
+        produced.append((number, subtitles_only))
+        if subtitles_only:
+            for _, path in subtitles:
+                path.write_text("WEBVTT\n\n00:00:06.000 --> 00:00:08.000\nLine\n", encoding="utf-8")
+            streams._commit_subtitles(target_plan, number, subtitles)
+        else:
+            video_part.unlink(missing_ok=True)
+            target_plan.video_segment_path(number).write_bytes(b"v" * 64)
+
+    monkeypatch.setattr(streams, "_produce", fake_produce)
+    monkeypatch.setattr(streams, "_reserve_estimate", lambda _timeline, _number: 128)
+
+    # Subtitles succeed even while total spool usage exceeds _SPOOL_TOTAL_LIMIT.
+    asyncio.run(streams.ensure_subtitles(plan, 1, 1))
+    assert (1, True) in produced
+    assert plan.subtitle_segment_path(0, 1).exists()
+    assert stale_plan.video_segment_path(0).exists()
+
+    # Non-subtitle media generation evicts stale spool files via _trim_global before checking global_budget.
+    asyncio.run(streams._generate(plan, 1, subtitles=0, subtitles_only=False))
+    assert (1, False) in produced
+    assert not stale_plan.video_segment_path(0).exists()
