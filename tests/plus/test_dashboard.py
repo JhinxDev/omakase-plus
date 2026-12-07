@@ -508,10 +508,9 @@ class TestAddRoutes:
 
             page = client.get("/plus/add", follow_redirects=False)
             assert page.status_code == 302
-            assert page.headers["location"] == "/plus/discover?mode=add"
-            add_mode = client.get(page.headers["location"])
-            assert "Add to your library" in add_mode.text
-            assert 'action="/plus/add/preview"' in add_mode.text
+            assert page.headers["location"] == "/plus/discover"
+            explore = client.get(page.headers["location"])
+            assert explore.status_code == 200
             with patch(
                 "omakase.plus.direct.search_direct_requests",
                 return_value=(target,),
@@ -617,7 +616,8 @@ class TestProductShell:
             assert "Continue Watching Movies" in home
             assert "Continue Watching TV Shows" in home
             assert "nav-number" not in home
-            assert 'list="library-title-suggestions"' in library
+            assert 'list="library-title-suggestions"' not in library
+            assert "data-collection-live-input" in library
             assert 'name="content_type"' in library
             assert ">Series</option>" in library
             assert ">Movies</option>" in library

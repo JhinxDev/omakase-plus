@@ -30,6 +30,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from omakase import __version__
 from omakase.adapters.anilist import AniListCatalogError
 from omakase.engine import LLMOutputParseError
 from omakase.engine import run as run_pipeline
@@ -276,6 +277,7 @@ _STATIC_ASSETS = {
     "inter-variable.woff2": "font/woff2",
     "requests.css": "text/css",
     "receipts.css": "text/css",
+    "receipts.js": "application/javascript",
     "requests.js": "application/javascript",
     "listbox.js": "application/javascript",
     "dashboard.js": "application/javascript",
@@ -991,6 +993,7 @@ def _product_context(request: Request, user, *, active_page: str) -> dict[str, o
         "household_navigation": getattr(request.state, "household_navigation", None),
         **getattr(request.state, "account_avatar", {}),
         "active_page": active_page,
+        "app_version": __version__,
         "csrf_token": _csrf_token(request),
         "native_tv_test_enabled": native_tv_test_enabled(),
         "native_tv_library_enabled": native_tv_library_enabled(),
@@ -1411,9 +1414,9 @@ async def add_page(
     user=Depends(require_user),
 ):
     del request, user
-    location = "/plus/discover?mode=add"
+    location = "/plus/discover"
     if message:
-        location += f"&message={quote(message, safe='')}"
+        location += f"?message={quote(message, safe='')}"
     return RedirectResponse(url=location, status_code=302)
 
 
@@ -2281,6 +2284,8 @@ async def discover_page(
 ):
     if mode not in {"browse", "recommend", "add"}:
         raise HTTPException(status_code=422, detail="Discover mode is unsupported")
+    if mode == "add":
+        return RedirectResponse(url="/plus/discover", status_code=302)
     from omakase.plus import for_you_layout
 
     if mode == "browse" and run is None:
@@ -2613,6 +2618,11 @@ async def activity_page(
             },
             headers=headers,
         )
+    inventory_events: list[dict] = []
+    if view == "system" and personal_collection:
+        from omakase.plus.tv_collection_activity import inventory_history
+
+        inventory_events = inventory_history(db, user_id=user.id)
     try:
         activity_data = (
             activity_view(db, user_id=user.id, outcome=outcome, page=page)
@@ -2634,6 +2644,7 @@ async def activity_page(
             **activity_data,
             "activity_view": view,
             "personal_collection_history": personal_collection,
+            "inventory_events": inventory_events,
             "cloud_playback": playback_providers.select(db, user.id).cloud_route,
             "local_playback": playback_providers.select(db, user.id).local_route,
             "direct_playback": playback_providers.select(db, user.id).direct_playback_route,
@@ -3359,6 +3370,8 @@ async def settings_page(
             "other_session_count": other_session_count,
             "backends": backends,
             "stored_backend": stored_backend,
+            "stored_model": read_secret(db, user.id, "llm_model") or "",
+            "codex_worker": get_worker_status(db),
             "anilist_username": anilist_username,
             "anilist_connected": anilist_connected,
             "anilist_oauth_ready": anilist_oauth_ready,
@@ -3473,7 +3486,24 @@ async def settings_post(
             )
             saved_keys.append("download criteria")
 
-    # AniList username is a plain (non-masked) preference, not a secret key —
+    # Model override is a plain non-secret preference: save when supplied or clear when blanked.
+    if form.get("llm_model_present") == "1":
+        raw_model = str(form.get("llm_model") or "").strip()
+        if any(ord(ch) < 32 for ch in raw_model) or len(raw_model) > 120:
+            return RedirectResponse(
+                url=f"{return_path}?error={quote('Enter a valid model identifier up to 120 characters.', safe='')}",
+                status_code=302,
+            )
+        if raw_model:
+            store_secret(db, user_id, "llm_model", raw_model)
+            saved_keys.append("llm_model")
+        else:
+            had_model = bool(read_secret(db, user_id, "llm_model"))
+            delete_secret(db, user_id, "llm_model")
+            if had_model:
+                saved_keys.append("llm_model removed")
+
+    # AniList username is a plain (non-masked) preference, not a secret key:
     # store the submitted value directly, or clear it when blanked.
     anilist_username = form.get("anilist_username", "").strip()
     if anilist_username:
@@ -3485,7 +3515,13 @@ async def settings_post(
         if had_anilist:
             saved_keys.append("anilist_username removed")
 
-    msg = f"Saved: {', '.join(saved_keys)}" if saved_keys else "No changes made."
+    label_map = {
+        "llm_backend": "AI provider",
+        "llm_model": "Model override",
+        "llm_model removed": "Model override removed",
+    }
+    display_saved = [label_map.get(item, item) for item in saved_keys]
+    msg = f"Saved: {', '.join(display_saved)}" if display_saved else "No changes made."
     return RedirectResponse(
         url=f"{return_path}?saved={quote(msg, safe='')}",
         status_code=302,

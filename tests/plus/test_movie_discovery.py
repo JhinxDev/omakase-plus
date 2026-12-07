@@ -278,3 +278,25 @@ def test_explore_detail_request_count_is_bounded_before_candidate_fanout(db, mon
     cards = run(discovery.discover(1))
     assert len(calls) <= 20
     assert len(cards) == 20
+
+
+def test_seerr_only_discovery_succeeds_without_riven_or_plex(db):
+    import importlib
+
+    fake = PublicDiscovery()
+    movies_mod = importlib.import_module("omakase.plus.movies")
+    discovery_mod = importlib.import_module("omakase.plus.movie_discovery")
+    seerr_only = movies_mod.MovieService(
+        db,
+        movies_mod.MovieConnections(
+            enabled=False,
+            seerr_enabled=True,
+            seerr_url="https://seerr.invalid",
+            seerr_api_key="seerr-secret",
+        ),
+        transport=httpx.MockTransport(fake),
+    )
+    discovery = discovery_mod.MovieDiscoveryService(seerr_only)
+    cards = run(discovery.discover(1, sort="popular"))
+    assert len(cards) == 2
+    assert {card["title"] for card in cards} == {"Comedy candidate", "Horror candidate"}

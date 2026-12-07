@@ -172,7 +172,7 @@ def test_unified_collection_mastheads_and_local_labels_across_libraries(client):
         db.commit()
 
     for path, title, cta_text in (
-        ("/plus/library", "Your anime", "Add anime"),
+        ("/plus/library", "Your anime", "Explore anime"),
         ("/plus/movies", "Your movies", "Explore movies"),
         ("/plus/tv", "Your TV shows", "Explore TV shows"),
     ):

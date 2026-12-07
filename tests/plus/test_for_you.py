@@ -909,5 +909,5 @@ def test_ai_recommendations_layout_provider_logos_and_clean_autocomplete(client)
     assert 'class="ai-provider-logo"' in rec_html
     assert 'class="discovery-controls-primary"' in rec_html
     assert 'class="discovery-controls-aside"' in rec_html
-    add_html = client.get("/plus/discover?mode=add").text
-    assert 'name="query"' in add_html and 'autocomplete="off"' in add_html
+    assert "Worker offline" not in rec_html
+    assert "Find anime" not in rec_html

@@ -220,7 +220,8 @@ def test_offline_codex_is_explicit_and_never_calls_paid_provider(client):
         assert "offline" in response.json()["detail"]
         pipeline.assert_not_called()
     page = client.get("/plus/discover?mode=recommend")
-    assert '<option value="codex" disabled' in page.text
+    assert '<option value="codex"' not in page.text
+    assert "Worker offline" not in page.text
 
 
 def test_online_codex_binds_user_and_accepts_only_ui_models(client):

@@ -191,7 +191,7 @@ def test_public_edition_has_no_onboarding_routes(browser, monkeypatch):
     assert client.post("/plus/onboarding/finish").status_code == 404
 
 
-@pytest.mark.parametrize("setup_path", ["standalone", "existing", "fresh_plex"])
+@pytest.mark.parametrize("setup_path", ["local_nas", "standalone", "existing", "fresh_plex"])
 def test_setup_paths_are_optional_scoped_guidance(browser, setup_path):
     client, db = browser
     token = login(client, db)
@@ -204,7 +204,10 @@ def test_setup_paths_are_optional_scoped_guidance(browser, setup_path):
     assert read_secret(db, 2, "onboarding_setup_path") is None
     page = client.get("/plus/onboarding?step=2")
     assert page.status_code == 200
-    if setup_path == "standalone":
+    if setup_path == "local_nas":
+        assert "Recommended local NAS workflow" in page.text
+        assert "/plus/settings/storage" in page.text
+    elif setup_path == "standalone":
         assert "compose.standalone.yaml" in page.text
         assert "no required media mounts" in page.text
     elif setup_path == "fresh_plex":
@@ -295,3 +298,124 @@ def test_standalone_compose_renders_without_media_paths(tmp_path):
     assert [volume["target"] for volume in app["volumes"]] == ["/home/omakase/data"]
     assert app["ports"][0]["host_ip"] == "127.0.0.1"
     assert app["environment"]["OMAKASE_ACQUISITION_MODE"] == "import-only"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/plus/onboarding/playback",
+        "/plus/onboarding/connections/qbittorrent/save",
+        "/plus/onboarding/connections/qbittorrent/test",
+        "/plus/onboarding/tracking",
+    ],
+)
+def test_inline_onboarding_setup_routes_require_login_and_csrf(browser, path):
+    client, db = browser
+    assert client.post(path).status_code == 401
+    login(client, db)
+    assert (
+        client.post(
+            path,
+            data={"provider": "local", "url": "http://localhost:8080", "anilist_username": "dev"},
+        ).status_code
+        == 403
+    )
+
+
+def test_end_to_end_real_onboarding_sets_playback_connection_and_tracking(browser, monkeypatch):
+    from omakase.plus import connections, providers
+
+    client, db = browser
+    token = login(client, db)
+    tested = []
+
+    async def fake_test(conn_db, uid, integration):
+        import json as _json
+
+        tested.append((uid, integration))
+        spec = connections._spec(integration)
+        url, key = connections._values(conn_db, uid, spec)
+        checked_at = "2026-12-07T12:00:00Z"
+        payload = connections._health(
+            "connected", "connected", checked_at=checked_at, connected=True
+        )
+        conn_db.execute(
+            """INSERT INTO user_connection_health
+                   (user_id, integration, fingerprint, health_json, checked_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, integration) DO UPDATE SET
+                   fingerprint = excluded.fingerprint,
+                   health_json = excluded.health_json,
+                   checked_at = excluded.checked_at""",
+            (
+                uid,
+                integration,
+                connections._fingerprint(url, key),
+                _json.dumps(payload, separators=(",", ":")),
+                checked_at,
+            ),
+        )
+        conn_db.commit()
+        return next(c for c in connections.connection_cards(conn_db, uid) if c["id"] == integration)
+
+    monkeypatch.setattr(connections, "test_connection", fake_test)
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", "/tank/media")
+
+    # 1. Choose Local NAS setup path
+    step1 = client.post(
+        "/plus/onboarding/intent",
+        data={"csrf_token": token, "intent": "local", "setup_path": "local_nas"},
+    )
+    assert step1.status_code == 303
+    assert step1.headers["location"] == "/plus/onboarding?step=2"
+
+    # 2. Save playback source = local
+    playback_resp = client.post(
+        "/plus/onboarding/playback",
+        data={"csrf_token": token, "provider": "local"},
+    )
+    assert playback_resp.status_code == 303
+    assert playback_resp.headers["location"] == "/plus/onboarding?step=2&notice=playback-saved"
+    assert providers.playback.saved_choice(db, 1) == "local"
+
+    # 3. Save & test a real connection (qbittorrent) inline
+    conn_resp = client.post(
+        "/plus/onboarding/connections/qbittorrent/save",
+        data={
+            "csrf_token": token,
+            "url": "https://qbittorrent.example.invalid",
+            "api_key": "admin:fixturepass",
+            "and_test": "1",
+        },
+    )
+    assert conn_resp.status_code == 303
+    assert conn_resp.headers["location"] == "/plus/onboarding?step=2&open=qbittorrent&notice=tested"
+    assert tested == [(1, "qbittorrent")]
+    assert read_secret(db, 1, "qbittorrent_url") == "https://qbittorrent.example.invalid"
+
+    # Secret URL and key must never leak into rendered HTML
+    step2_html = client.get("/plus/onboarding?step=2&open=qbittorrent").text
+    assert "qbittorrent.example.invalid" not in step2_html
+    assert "fixturepass" not in step2_html
+    assert "Connected" in step2_html
+    assert "Playback ready" in step2_html
+
+    # 4. Configure AniList tracking in Step 3
+    track_resp = client.post(
+        "/plus/onboarding/tracking",
+        data={"csrf_token": token, "anilist_username": "JhinxTester"},
+    )
+    assert track_resp.status_code == 303
+    assert track_resp.headers["location"] == "/plus/onboarding?step=3&notice=tracking-saved"
+    assert read_secret(db, 1, "anilist_username") == "JhinxTester"
+
+    step3_html = client.get("/plus/onboarding?step=3").text
+    assert "JhinxTester" in step3_html
+    assert "Tracking linked" in step3_html
+    assert "qbittorrent.example.invalid" not in step3_html
+
+    # 5. Finish onboarding
+    finish_resp = client.post("/plus/onboarding/finish", data={"csrf_token": token})
+    assert finish_resp.status_code == 303
+    assert finish_resp.headers["location"] == "/plus/home"
+    assert read_secret(db, 1, "onboarding_completed") == "true"

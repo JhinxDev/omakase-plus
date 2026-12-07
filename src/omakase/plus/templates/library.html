@@ -3,7 +3,7 @@
 {% from "_collection_search.html" import collection_search, collection_tabs %}
 {% from "_media_components.html" import progress_bar %}
 {% block title %}Anime · Omakase{% endblock %}
-{% block masthead %}<div class="product-masthead collection-masthead" role="region" aria-label="Page overview"><div><h1>Your anime</h1></div><div class="masthead-actions"><a class="button button-primary" href="/plus/add">Add anime</a></div></div>{% endblock %}
+{% block masthead %}<div class="product-masthead collection-masthead" role="region" aria-label="Page overview"><div><h1>Your anime</h1></div><div class="masthead-actions"><a class="button button-primary" href="/plus/discover">Explore anime</a></div></div>{% endblock %}
 {% block content %}
 <div class="watchlist-browser">
 {% set collection_extra = '&query=' ~ (query | urlencode) ~ '&state=' ~ state_filter ~ '&provider=' ~ provider_filter ~ '&content_type=' ~ content_type_filter %}
@@ -31,7 +31,6 @@
 {% set extra_active = (lifecycle_filter or 'all') in ['active','ready_to_start','waiting'] or (content_type_filter or 'all') != 'all' or (state_filter or 'all') != 'all' or (provider_filter or 'all') != 'all' %}
 {% call(slot) collection_search('/plus/library', 'anime', 'Filter this view', 'Search your anime', query or '', 'query', 'Find in your collection', titles | length, collapsible=true, expanded=extra_active) %}
 {% if slot == 'fields' %}
-  <datalist id="library-title-suggestions">{% for title in title_suggestions %}<option value="{{ title }}"></option>{% endfor %}</datalist>
 {% else %}
   <details class="watchlist-filter-details" {% if extra_active %}open{% endif %}>
   <summary>More filters{% if extra_active %} · active{% endif %}</summary>
@@ -96,7 +95,7 @@
 {% if titles %}<header class="stream-section-heading"><div><h2>{% if query %}Search results{% elif lifecycle_filter == 'in_progress' %}Watching now{% elif lifecycle_filter == 'completed' %}Watched anime{% elif lifecycle_filter == 'available' %}Available anime{% else %}Your collection{% endif %}</h2></div><span class="movie-result-count">{{ titles | length }} {{ 'title' if titles | length == 1 else 'titles' }}</span></header>{% endif %}
 <section class="library-grid watchlist-grid catalog-poster-grid" aria-label="Anime library">
   {% for item in titles %}
-  <article class="library-card watchlist-card catalog-card state-border-{{ item.state }}">
+  <article class="library-card watchlist-card catalog-card state-border-{{ item.state }}" data-collection-search="{{ item.title | lower }}" data-collection-type="{{ 'movies' if item.format == 'MOVIE' else 'series' }}" data-collection-state="{{ item.state }}">
     <a class="card-quick-delete" href="/plus/library/{{ item.id }}/remove" aria-label="Delete {{ item.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>
     <a class="library-card-main" href="/plus/library/{{ item.id }}" aria-label="Open {{ item.title }}">
       <div class="library-poster poster-frame" data-fallback-title="{{ item.title }}">
@@ -141,7 +140,7 @@
   <h2>{% if query %}No titles match these filters.{% elif lifecycle_filter == 'in_progress' %}Nothing in progress{% elif lifecycle_filter == 'completed' %}No watched anime yet{% else %}No titles match these filters.{% endif %}</h2>
   <p>{% if query %}Try a different search.{% elif lifecycle_filter == 'completed' %}Anime you finish appear here.{% else %}Titles with a copy ready to watch appear here.{% endif %}</p>
   <a class="button button-secondary" href="/plus/library">{% if lifecycle_filter in ['in_progress', 'completed'] %}Back to collection{% else %}Clear filters{% endif %}</a>
-  <a class="button button-primary" href="/plus/add">Add anime</a>
+  <a class="button button-primary" href="/plus/discover">Explore anime</a>
 </div>
 {% endif %}
 </div>

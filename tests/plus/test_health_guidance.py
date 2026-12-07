@@ -205,6 +205,39 @@ def test_animetosho_action_lands_on_rendered_operator_guidance_not_prowlarr_cont
     assert 'name="OMAKASE_ANIMETOSHO_ENABLED"' not in html
 
 
+def test_disabled_animetosho_hides_stale_catalog_error_in_health_view(monkeypatch):
+    from omakase.plus.product_views import health_view
+
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    run_migrations(db)
+    db.execute(
+        "INSERT INTO users(id,email,password_hash) VALUES(2,'viewer@example.invalid','synthetic')"
+    )
+    db.execute(
+        """INSERT INTO media_providers(id,user_id,kind,label,enabled,health_status,health_reason_code,health_detail)
+           VALUES(1,2,'qbittorrent','Qbittorrent',1,'healthy','READY','Ready')"""
+    )
+    db.execute(
+        """INSERT INTO media_catalog_health(user_id,catalog_kind,label,health_status,reason_code,detail,candidate_count,checked_at)
+           VALUES(2,'nyaa','Built-in anime source','healthy','READY','25 results',25,'2026-12-07T08:00:00Z'),
+                 (2,'animetosho','AnimeTosho release metadata','error','CATALOG_UNAVAILABLE','2 failed',0,'2026-12-07T08:00:00Z')"""
+    )
+    monkeypatch.setenv("OMAKASE_ANIMETOSHO_ENABLED", "false")
+    disabled_view = health_view(db, user_id=2)
+    disabled_kinds = [c["kind"] for c in disabled_view["catalogs"]]
+    assert "animetosho" not in disabled_kinds
+    assert "nyaa" in disabled_kinds
+    assert disabled_view["overall"] == "healthy"
+
+    monkeypatch.setenv("OMAKASE_ANIMETOSHO_ENABLED", "true")
+    enabled_view = health_view(db, user_id=2)
+    enabled_kinds = [c["kind"] for c in enabled_view["catalogs"]]
+    assert "animetosho" in enabled_kinds
+    assert enabled_view["overall"] == "attention"
+    db.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--render-to", required=True)

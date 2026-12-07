@@ -49,9 +49,18 @@
   {% if movies_enabled %}{% set viewer_nav = viewer_nav + [('movies', '/plus/movies', 'Movies', 'movies'), ('tv', '/plus/tv', 'TV Shows', 'tv')] %}{% endif %}
   {% set viewer_nav = viewer_nav + [('discover', '/plus/discover', 'For You', 'discover'), ('requests', '/plus/requests', 'Requests', 'requests'), ('receipts', '/plus/receipts', 'Receipts', 'receipt'), ('activity', '/plus/activity', 'History', 'history')] %}
 
-  {% macro project_links(class_name) -%}
+  {% macro project_links(class_name, link_version=true) -%}
   <nav class="{{ class_name }} project-links" aria-label="Project links">
-    <a class="project-credit" href="https://jhinx.dev" target="_blank" rel="noopener noreferrer"><span>Made by <strong>Jhinx Dev</strong></span></a>
+    <div class="project-credit-row">
+      <a class="project-credit" href="https://jhinx.dev" target="_blank" rel="noopener noreferrer"><span>Made by <strong>Jhinx Dev</strong></span></a>
+      {% if app_version | default('') %}
+        {% if link_version %}
+      <a class="project-version" href="/plus/settings/updates" title="About &amp; updates" aria-label="Version {{ app_version }}, open About and updates">v{{ app_version }}</a>
+        {% else %}
+      <span class="project-version" aria-label="Version {{ app_version }}">v{{ app_version }}</span>
+        {% endif %}
+      {% endif %}
+    </div>
     <div>
       <a href="https://omakase-plus.jhinx.dev/docs" target="_blank" rel="noopener noreferrer">Documentation</a>
       <a class="project-github" href="https://github.com/JhinxDev/omakase-plus" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
@@ -120,7 +129,7 @@
                 <input type="checkbox" role="switch" data-dim-artwork>
                 <span class="account-artwork-track" aria-hidden="true"></span>
               </label>
-              {{ project_links("mobile-project-links") }}
+              {{ project_links("mobile-project-links", link_version=false) }}
               <form method="post" action="/plus/logout">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit">Sign out</button>

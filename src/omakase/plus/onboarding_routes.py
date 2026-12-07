@@ -1,37 +1,56 @@
-"""Private first-run guidance; viewing never probes or configures services."""
+"""Private first-run guidance and real connection setup; viewing never probes services."""
 
 from __future__ import annotations
 
 import os
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from omakase import __version__
+from omakase.plus import connections
 from omakase.plus.connections import connection_cards, private_connections_enabled
 from omakase.plus.deps import get_db
 from omakase.plus.middleware import require_user
+from omakase.plus.native_tv_test import native_tv_library_enabled
+from omakase.plus.providers import playback as playback_providers
 from omakase.plus.request_limits import bounded_form_route
-from omakase.plus.secrets import read_secret, store_secret
+from omakase.plus.secrets import delete_secret, read_secret, store_secret
 from omakase.plus.web_security import csrf_token, require_csrf
 
 _HEADERS = {"Cache-Control": "private, no-store"}
 _SETUP_PATHS = {
-    "standalone": "Explore with Omakase only",
+    "local_nas": "Local NAS & media stack",
     "existing": "Connect an existing stack",
+    "standalone": "Explore with Omakase only",
     "fresh_plex": "Set up optional Plex",
 }
 _INTENTS = {"cloud": "Cloud downloads", "local": "Local or NAS library", "explore": "Explore first"}
+_NOTICES = {
+    "playback-saved": "Playback source saved.",
+    "saved": "Connection saved. Run a test to verify access.",
+    "tested": "Connection check finished. Review the status badge below.",
+    "tracking-saved": "Watch tracking preferences updated.",
+}
 
 
-async def _form(request: Request):
+async def _form(request: Request, *fields: str):
     if not request.headers.get("content-type", "").startswith("application/x-www-form-urlencoded"):
         raise HTTPException(415, "Use the onboarding form")
     form = await request.form()
-    for key in ("csrf_token", "intent", "setup_path"):
+    for key in ("csrf_token", *fields):
         if len(form.getlist(key)) > 1 or not isinstance(form.get(key, ""), str):
             raise HTTPException(422, "Invalid onboarding form")
     require_csrf(request, form.get("csrf_token", ""))
     return form
+
+
+def _valid_anilist_username(raw: str) -> str:
+    cleaned = raw.strip()
+    if len(cleaned) > 80 or any(ord(char) < 32 for char in cleaned):
+        raise ValueError("Enter a valid AniList username without control characters.")
+    return cleaned
 
 
 def create_onboarding_router(templates, context_factory=None) -> APIRouter:
@@ -45,12 +64,16 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
         route_class=bounded_form_route(4096, "Onboarding form is too large", guard=private_guard)
     )
 
-    @router.get("/onboarding", response_class=HTMLResponse)
-    async def page(
+    def _render_step(
         request: Request,
-        step: int = Query(1, ge=1, le=4),
-        user=Depends(require_user),
-        db=Depends(get_db),
+        user,
+        db,
+        *,
+        step: int,
+        notice: str = "",
+        open_id: str = "",
+        error: str = "",
+        status_code: int = 200,
     ):
         intent = read_secret(db, user.id, "onboarding_intent") or "explore"
         if intent not in _INTENTS:
@@ -61,11 +84,39 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
         context = (
             context_factory(request, user, active_page="setup")
             if context_factory
-            else {"email": user.email, "active_page": "setup"}
+            else {"email": user.email, "active_page": "setup", "app_version": __version__}
         )
         # Saved, credential-free receipts only. No live health_view/setup_view:
         # those may contact configured services or inspect host state.
         cards = connection_cards(db, user.id)
+        connections_by_id = {card["id"]: card for card in cards}
+        connected_count = sum(
+            1
+            for card in cards
+            if card.get("key_saved") or (card.get("health") or {}).get("state") == "connected"
+        )
+        playback_choice = playback_providers.saved_choice(db, user.id)
+        playback_selection = playback_providers.select(db, user.id)
+        import_configured = bool(os.getenv("OMAKASE_IMPORT_ROOT", "").strip())
+        library_configured = bool(os.getenv("OMAKASE_LIBRARY_ROOT", "").strip())
+        anilist_username = read_secret(db, user.id, "anilist_username") or ""
+        anilist_oauth = bool(read_secret(db, user.id, "anilist_oauth_token"))
+        ready_to_watch = bool(
+            (playback_choice == "local" and library_configured)
+            or (
+                playback_selection.provider is not None
+                and playback_selection.provider.linked(db, user.id)
+            )
+        )
+        ready_to_track = bool(anilist_username or anilist_oauth)
+
+        parsed_base = urlsplit(str(request.base_url))
+        server_origin = (
+            f"{parsed_base.scheme}://{parsed_base.netloc}"
+            if parsed_base.scheme in {"http", "https"} and parsed_base.netloc
+            else ""
+        )
+        open_clean = open_id if open_id in connections_by_id else ""
         return templates.TemplateResponse(
             request,
             "onboarding.html",
@@ -78,18 +129,47 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
                 "onboarding_setup_path_label": _SETUP_PATHS[setup_path],
                 "onboarding_intent_label": _INTENTS[intent],
                 "onboarding_connections": cards,
+                "onboarding_connections_by_id": connections_by_id,
+                "onboarding_connected_count": connected_count,
                 "onboarding_completed": read_secret(db, user.id, "onboarding_completed") == "true",
-                "onboarding_import_configured": bool(os.getenv("OMAKASE_IMPORT_ROOT", "").strip()),
-                "onboarding_library_configured": bool(
-                    os.getenv("OMAKASE_LIBRARY_ROOT", "").strip()
-                ),
+                "onboarding_import_configured": import_configured,
+                "onboarding_library_configured": library_configured,
+                "onboarding_devices_enabled": bool(native_tv_library_enabled()),
+                "onboarding_server_origin": server_origin,
+                "onboarding_playback_provider": playback_choice,
+                "onboarding_playback_options": playback_providers.provider_options(),
+                "onboarding_anilist_username": anilist_username,
+                "onboarding_anilist_oauth": anilist_oauth,
+                "onboarding_ready_to_watch": ready_to_watch,
+                "onboarding_ready_to_track": ready_to_track,
+                "onboarding_notice": _NOTICES.get(notice, ""),
+                "onboarding_open": open_clean,
+                "onboarding_error": error,
             },
+            status_code=status_code,
             headers=_HEADERS,
         )
 
+    def _require_integration(integration: str) -> None:
+        try:
+            connections._spec(integration)
+        except connections.ConnectionInputError:
+            raise HTTPException(status_code=404, detail="Unknown connection") from None
+
+    @router.get("/onboarding", response_class=HTMLResponse)
+    async def page(
+        request: Request,
+        step: int = Query(1, ge=1, le=4),
+        notice: str = Query(""),
+        open: str = Query(""),
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
+        return _render_step(request, user, db, step=step, notice=notice, open_id=open)
+
     @router.post("/onboarding/intent")
     async def intent(request: Request, user=Depends(require_user), db=Depends(get_db)):
-        form = await _form(request)
+        form = await _form(request, "intent", "setup_path")
         selected = form.get("intent", "")
         if selected not in _INTENTS:
             raise HTTPException(422, "Choose how you want to start")
@@ -101,6 +181,103 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
         if setup_path is not None:
             store_secret(db, user.id, "onboarding_setup_path", setup_path)
         return RedirectResponse("/plus/onboarding?step=2", status_code=303, headers=_HEADERS)
+
+    @router.post("/onboarding/playback")
+    async def save_playback(request: Request, user=Depends(require_user), db=Depends(get_db)):
+        form = await _form(request, "provider")
+        provider = form.get("provider", "")
+        if provider not in playback_providers.PLAYBACK_PROVIDERS:
+            raise HTTPException(422, "Choose a playback source")
+        store_secret(db, user.id, playback_providers.PROVIDER_KEY, provider)
+        return RedirectResponse(
+            "/plus/onboarding?step=2&notice=playback-saved", status_code=303, headers=_HEADERS
+        )
+
+    @router.post("/onboarding/connections/{integration}/save")
+    async def save_connection(
+        integration: str,
+        request: Request,
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
+        _require_integration(integration)
+        form = await _form(request, "url", "api_key", "and_test")
+        try:
+            connections.save_connection(
+                db, user.id, integration, url=form.get("url", ""), api_key=form.get("api_key", "")
+            )
+        except connections.ConnectionInputError as error:
+            return _render_step(
+                request,
+                user,
+                db,
+                step=2,
+                open_id=integration,
+                error=str(error),
+                status_code=422,
+            )
+        notice = "saved"
+        if form.get("and_test") == "1":
+            try:
+                await connections.test_connection(db, user.id, integration)
+                notice = "tested"
+            except connections.ConnectionInputError as error:
+                return _render_step(
+                    request,
+                    user,
+                    db,
+                    step=2,
+                    open_id=integration,
+                    error=str(error),
+                    status_code=422,
+                )
+        return RedirectResponse(
+            f"/plus/onboarding?step=2&open={quote(integration, safe='')}&notice={notice}",
+            status_code=303,
+            headers=_HEADERS,
+        )
+
+    @router.post("/onboarding/connections/{integration}/test")
+    async def test_connection(
+        integration: str,
+        request: Request,
+        user=Depends(require_user),
+        db=Depends(get_db),
+    ):
+        _require_integration(integration)
+        await _form(request)
+        try:
+            await connections.test_connection(db, user.id, integration)
+        except connections.ConnectionInputError as error:
+            return _render_step(
+                request,
+                user,
+                db,
+                step=2,
+                open_id=integration,
+                error=str(error),
+                status_code=422,
+            )
+        return RedirectResponse(
+            f"/plus/onboarding?step=2&open={quote(integration, safe='')}&notice=tested",
+            status_code=303,
+            headers=_HEADERS,
+        )
+
+    @router.post("/onboarding/tracking")
+    async def save_tracking(request: Request, user=Depends(require_user), db=Depends(get_db)):
+        form = await _form(request, "anilist_username")
+        try:
+            username = _valid_anilist_username(form.get("anilist_username", ""))
+        except ValueError as error:
+            return _render_step(request, user, db, step=3, error=str(error), status_code=422)
+        if username:
+            store_secret(db, user.id, "anilist_username", username)
+        else:
+            delete_secret(db, user.id, "anilist_username")
+        return RedirectResponse(
+            "/plus/onboarding?step=3&notice=tracking-saved", status_code=303, headers=_HEADERS
+        )
 
     @router.post("/onboarding/finish")
     async def finish(request: Request, user=Depends(require_user), db=Depends(get_db)):

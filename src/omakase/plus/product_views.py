@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cache, lru_cache
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -1008,8 +1009,26 @@ def activity_view(
     if page < 1 or page > 100_000:
         raise ProductViewError("activity page is invalid")
     success_outcomes = ("complete", "completed", "success", "healthy", "no_change", "refreshed")
+    lease = db.execute(
+        "SELECT entrypoint, expires_at FROM media_sync_lease WHERE id = 1"
+    ).fetchone()
+    now_utc = datetime.now(UTC)
+    now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale_running_cutoff = (now_utc - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    has_lease = lease is not None
+    lease_is_live = bool(
+        lease is not None
+        and lease["entrypoint"] != "released"
+        and str(lease["expires_at"]) > now_iso
+    )
     where = ["monitor.user_id = ?"]
     parameters: list[object] = [user_id]
+    if lease_is_live or not has_lease:
+        active_running_sql = "run.completed_at IS NULL AND run.created_at >= ?"
+        active_running_params: tuple[object, ...] = (stale_running_cutoff,)
+    else:
+        active_running_sql = "0 = 1"
+        active_running_params = ()
     if outcome == "success":
         where.append(
             "run.completed_at IS NOT NULL "
@@ -1017,12 +1036,16 @@ def activity_view(
         )
         parameters.extend(success_outcomes)
     elif outcome == "running":
-        where.append("run.completed_at IS NULL")
+        where.append(active_running_sql)
+        parameters.extend(active_running_params)
     elif outcome == "attention":
         where.append(
-            "run.completed_at IS NOT NULL "
-            f"AND run.outcome NOT IN ({','.join('?' for _ in success_outcomes)})"
+            f"NOT ({active_running_sql}) "
+            "AND (run.completed_at IS NULL "
+            f"OR run.outcome NOT IN ({','.join('?' for _ in success_outcomes)})) "
+            "AND run.id = (SELECT MAX(r2.id) FROM media_sync_runs AS r2 WHERE r2.monitor_id = run.monitor_id)"
         )
+        parameters.extend(active_running_params)
         parameters.extend(success_outcomes)
     where_sql = " AND ".join(where)
     total = int(
@@ -1049,7 +1072,18 @@ def activity_view(
     ).fetchall()
     events = []
     for row in rows:
-        category = _activity_category(str(row["outcome"]), row["completed_at"])
+        is_active_running = _is_active_running(
+            row["completed_at"],
+            row["created_at"],
+            has_lease=has_lease,
+            lease_is_live=lease_is_live,
+            stale_cutoff=stale_running_cutoff,
+        )
+        category = _activity_category(
+            str(row["outcome"]),
+            row["completed_at"],
+            is_active_running=is_active_running,
+        )
         if outcome != "all" and category != outcome:
             continue
         events.append(
@@ -1062,6 +1096,7 @@ def activity_view(
                     required=int(row["required_count"]),
                     covered=int(row["covered_count"]),
                     completed_at=row["completed_at"],
+                    is_active_running=is_active_running,
                 ),
                 "category": category,
                 "required": int(row["required_count"]),
@@ -1072,6 +1107,8 @@ def activity_view(
                     required=int(row["required_count"]),
                     covered=int(row["covered_count"]),
                     detail=row["detail"],
+                    completed_at=row["completed_at"],
+                    is_active_running=is_active_running,
                 ),
                 "created_at": row["created_at"],
                 "completed_at": row["completed_at"],
@@ -1268,6 +1305,7 @@ def health_view(db, *, user_id: int) -> dict[str, Any]:
     for item in plex_targets:
         item.setdefault("source", "Saved Plex connection")
         item["status_label"] = _component_status_label(item["status"], kind="plex")
+    animetosho_enabled = os.getenv("OMAKASE_ANIMETOSHO_ENABLED", "").strip().casefold() == "true"
     catalogs = [
         {
             "kind": row["catalog_kind"],
@@ -1288,6 +1326,7 @@ def health_view(db, *, user_id: int) -> dict[str, Any]:
                ORDER BY catalog_kind COLLATE NOCASE""",
             (user_id,),
         ).fetchall()
+        if animetosho_enabled or row["catalog_kind"] != "animetosho"
     ]
     present_catalogs = {str(item["kind"]) for item in catalogs}
     if "nyaa" not in present_catalogs:
@@ -1666,9 +1705,31 @@ def _required_count(row) -> int:
     return int(row["aired_episodes"] or 0)
 
 
-def _activity_category(outcome: str, completed_at: object) -> str:
-    if completed_at is None:
+def _is_active_running(
+    completed_at: object,
+    created_at: object,
+    *,
+    has_lease: bool,
+    lease_is_live: bool,
+    stale_cutoff: str,
+) -> bool:
+    if completed_at is not None:
+        return False
+    if not (lease_is_live or not has_lease):
+        return False
+    return str(created_at or "") >= stale_cutoff
+
+
+def _activity_category(
+    outcome: str,
+    completed_at: object,
+    *,
+    is_active_running: bool | None = None,
+) -> str:
+    if is_active_running is True or (is_active_running is None and completed_at is None):
         return "running"
+    if completed_at is None:
+        return "attention"
     if outcome in {"complete", "completed", "success", "healthy", "no_change", "refreshed"}:
         return "success"
     return "attention"
@@ -1700,10 +1761,13 @@ def _activity_outcome_label(
     required: int,
     covered: int,
     completed_at: object,
+    is_active_running: bool | None = None,
 ) -> str:
-    if completed_at is None:
+    if is_active_running is True or (is_active_running is None and completed_at is None):
         return "Checking now"
     normalized = outcome.strip().casefold()
+    if completed_at is None or normalized == "interrupted":
+        return "Interrupted"
     if normalized == "refreshed":
         return "Checked existing files"
     if normalized == "degraded":
@@ -1721,8 +1785,15 @@ def _activity_detail_label(
     required: int,
     covered: int,
     detail: object,
+    completed_at: object = None,
+    is_active_running: bool | None = None,
 ) -> str:
     normalized = outcome.strip().casefold()
+    if normalized == "interrupted" or (completed_at is None and is_active_running is False):
+        cleaned = clean_detail(detail)
+        if cleaned and cleaned.casefold() != "interrupted":
+            return cleaned
+        return "Sync stopped before this check finished."
     missing = max(0, required - covered)
     if normalized == "degraded" and missing:
         noun = "episode is" if missing == 1 else "episodes are"

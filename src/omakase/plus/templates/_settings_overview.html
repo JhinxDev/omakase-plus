@@ -38,6 +38,7 @@
     <a class="button button-secondary" href="/plus/settings/storage">Storage &amp; downloads</a>
     <a class="button button-secondary" href="/plus/settings/connections">Connections</a>
     <a class="button button-secondary" href="/plus/receipts">Package Receipts</a>
+    <a class="button button-secondary" href="/plus/onboarding">Setup guide</a>
   </div>
 </section>
 {% endif %}
@@ -54,6 +55,7 @@
   {{ entry('Security', 'Change your password and review signed-in sessions.', '/plus/settings/security') }}
   {{ entry('Storage & downloads', 'Inspect NAS disk usage, local folders, and Package Receipts.', '/plus/settings/storage') }}
   {{ entry('Connections', 'Manage qBittorrent, Radarr, Sonarr, Prowlarr, Seerr, and optional cloud services.', '/plus/settings/connections') }}
+  {{ entry('Setup guide', 'Walk through NAS storage, download services, watch sync, and iPhone or Apple TV pairing.', '/plus/onboarding') }}
   {% if native_tv_library_enabled %}{{ entry('Devices', 'Link an Apple TV and manage device access to your library.', '/plus/settings/devices') }}{% endif %}
   {{ entry('About & updates', 'Release version, update checks, and bug reporting for this solo-developed release.', '/plus/settings/updates') }}
 </section>

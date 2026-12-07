@@ -200,7 +200,7 @@ class MovieDiscoveryService:
         return result, False
 
     async def options(self, user_id: int, *, deadline=None) -> dict[str, Any]:
-        self.movies._guard(user_id)
+        self.movies._guard_seerr(user_id)
 
         async def load():
             raw = await self.movies._bytes(
@@ -295,7 +295,7 @@ class MovieDiscoveryService:
         page: int = 1,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        self.movies._guard(user_id)
+        self.movies._guard_seerr(user_id)
         if not isinstance(sort, str) or sort not in _SORTS or type(include_completed) is not bool:
             raise MovieError("invalid_input")
         if (

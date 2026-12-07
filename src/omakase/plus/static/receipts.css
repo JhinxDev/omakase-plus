@@ -89,6 +89,16 @@
   align-items: center;
 }
 
+.receipts-filter-empty {
+  padding: 1.5rem;
+  border-radius: 14px;
+  border: 1px solid var(--om-line-soft);
+  background: var(--om-surface, #12151e);
+  text-align: center;
+  color: var(--om-muted);
+}
+.receipts-filter-empty strong { color: var(--om-ink); }
+
 .receipts-section-head {
   display: flex;
   flex-wrap: wrap;

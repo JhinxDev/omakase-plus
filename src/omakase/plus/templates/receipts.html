@@ -2,6 +2,7 @@
 {% block title %}Package Receipts · Omakase{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="/plus/static/receipts.css?v={{ asset_version }}">
+<script src="/plus/static/receipts.js?v={{ asset_version }}" defer></script>
 {% endblock %}
 {% block masthead %}
 <div class="product-masthead collection-masthead" role="region" aria-label="Page overview">
@@ -36,10 +37,10 @@
     </div>
   </section>
 
-  <form class="receipts-toolbar" method="get" action="/plus/receipts">
+  <form class="receipts-toolbar" method="get" action="/plus/receipts" data-receipts-form>
     <label class="receipts-field">
       <span>Category</span>
-      <select name="domain">
+      <select name="domain" data-receipts-domain>
         {% for value, label in [('all','All media'),('anime','Anime'),('anime_movie','Anime Movies'),('movie','Movies'),('tv','TV Shows')] %}
         <option value="{{ value }}" {% if domain_filter == value %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
@@ -47,7 +48,7 @@
     </label>
     <label class="receipts-field">
       <span>Status</span>
-      <select name="status">
+      <select name="status" data-receipts-status>
         {% for value, label in [('all','All statuses'),('active','On local storage'),('deleted','Deleted (recoverable)'),('redownloading','Re-downloading')] %}
         <option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
@@ -55,11 +56,11 @@
     </label>
     <label class="receipts-field receipts-field-search">
       <span>Search</span>
-      <input type="search" name="q" value="{{ query }}" placeholder="Title or ID (e.g. tt0482571)">
+      <input type="search" name="q" value="{{ query }}" placeholder="Title or ID (e.g. tt0482571)" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" data-receipts-search>
     </label>
     <div class="receipts-toolbar-buttons">
-      <button class="button button-primary" type="submit">Filter</button>
-      <a class="button button-secondary" href="/plus/receipts">Reset</a>
+      <button class="button button-primary" type="submit" data-receipts-submit>Filter</button>
+      <a class="button button-secondary" href="/plus/receipts" data-receipts-reset>Reset</a>
     </div>
   </form>
 
@@ -68,13 +69,13 @@
 
   <header class="receipts-section-head">
     <h2>Recorded packages</h2>
-    <span class="receipts-result-count">{{ receipts | length }} {{ 'receipt' if receipts | length == 1 else 'receipts' }} · {{ total_size_label }}</span>
+    <span class="receipts-result-count" data-receipts-count>{{ receipts | length }} {{ 'receipt' if receipts | length == 1 else 'receipts' }} · {{ total_size_label }}</span>
   </header>
 
   {% if receipts %}
   <div class="receipts-grid">
     {% for r in receipts %}
-    <article class="receipt-card" data-receipt-status="{{ r.status }}">
+    <article class="receipt-card" data-receipt-status="{{ r.status }}" data-receipt-domain="{{ r.domain }}" data-receipt-bytes="{{ r.total_bytes | default(0) }}" data-receipt-search="{{ ((r.display_title | default(r.title)) ~ ' ' ~ (r.canonical_id | default('')) ~ ' ' ~ (r.year | default('')) ~ ' ' ~ (r.release_group_label | default(''))) | lower }}">
       <header class="receipt-card-header">
         <div class="receipt-card-heading">
           <div class="receipt-card-badges">
@@ -156,6 +157,10 @@
       </div>
     </article>
     {% endfor %}
+  </div>
+  <div class="receipts-filter-empty" data-receipts-empty hidden>
+    <strong>No matching packages</strong>
+    <p>Try a different category, status, or search term.</p>
   </div>
   {% else %}
   <div class="product-empty product-empty-large">

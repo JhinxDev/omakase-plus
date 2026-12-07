@@ -1,30 +1,18 @@
 {% extends "base.html" %}
 {% from "_watched_feedback.html" import watched_feedback %}
-{% block title %}For you · Omakase{% endblock %}
+{% block title %}AI recommendations · Omakase{% endblock %}
 {% block eyebrow %}{% endblock %}
-{% block page_title %}{% if discover_mode == 'add' %}Add to your library{% else %}AI recommendations{% endif %}{% endblock %}
-{% block page_actions %}<a class="button button-secondary" href="/plus/discover{% if discover_kind and discover_kind != 'anime' %}?kind={{ discover_kind }}{% endif %}">Back to For You</a>{% if discover_mode != 'add' and latest and latest.picks %}<a class="button button-primary" href="#recommendation-controls" data-open-details>New recommendations</a>{% endif %}{% endblock %}
+{% block page_title %}AI recommendations{% endblock %}
+{% block page_actions %}<a class="button button-secondary" href="/plus/discover{% if discover_kind and discover_kind != 'anime' %}?kind={{ discover_kind }}{% endif %}">Back to For You</a>{% if latest and latest.picks %}<a class="button button-primary" href="#recommendation-controls" data-open-details>New recommendations</a>{% endif %}{% endblock %}
 {% block content %}
 <nav class="hub-divisions discover-tool-tabs" aria-label="Discovery tools">
   <a href="/plus/discover">For You</a>
-  <a href="/plus/discover?mode=recommend"{% if discover_mode != 'add' %} aria-current="page"{% endif %}>AI recommendations</a>
-  <a href="/plus/discover?mode=add"{% if discover_mode == 'add' %} aria-current="page"{% endif %}>Find anime</a>
+  <a href="/plus/discover?mode=recommend" aria-current="page">AI recommendations</a>
 </nav>
-{% if discover_mode == 'add' %}
-<section class="utility-panel add-search" aria-labelledby="add-direct-heading">
-  <header class="panel-heading"><div><h2 id="add-direct-heading">Find an anime title</h2><p>Enter a title or paste an AniList link.</p></div></header>
-  <form class="product-form add-intake-form" method="post" action="/plus/add/preview" data-busy-form>
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label><span>Anime title or AniList link</span><input type="search" name="query" maxlength="500" placeholder="Frieren: Beyond Journey's End" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus></label>
-    <label><span>Season or arc <small>optional</small></span><input type="text" name="season" maxlength="100" placeholder="Season 2" autocomplete="off" spellcheck="false"></label>
-    <button class="button button-primary" type="submit" data-busy-label="Finding exact matches…">Find anime</button>
-  </form>
-</section>
-{% else %}
 {% set prefs = discovery_preferences or {} %}
 {% set worker = codex_worker or {} %}
 {% set backend_name = (configured_backend or 'ollama') | lower %}
-{% set provider_display = {'deepseek': 'DeepSeek', 'openai': 'OpenAI', 'anthropic': 'Anthropic', 'claude': 'Anthropic', 'gemini': 'Google Gemini', 'google': 'Google Gemini', 'ollama': 'Ollama Local'}.get(backend_name, backend_name | title) %}
+{% set provider_display = {'deepseek': 'DeepSeek', 'openai': 'OpenAI', 'anthropic': 'Anthropic', 'claude': 'Anthropic', 'gemini': 'Google Gemini', 'google': 'Google Gemini', 'openrouter': 'OpenRouter', 'groq': 'Groq', 'together': 'Together AI', 'ollama': 'Ollama Local'}.get(backend_name, backend_name | title) %}
 <section class="ai-provider-strip" aria-label="Connected AI providers">
   <div class="ai-provider-chips">
     <div class="ai-provider-chip{% if ai_api_configured %} is-connected{% endif %}">
@@ -47,16 +35,18 @@
       </div>
       <span class="ai-provider-state">{{ 'Connected' if ai_api_configured else 'Unconfigured' }}</span>
     </div>
-    <div class="ai-provider-chip{% if worker.online %} is-connected{% endif %}">
+    {% if worker.online %}
+    <div class="ai-provider-chip is-connected">
       <span class="ai-provider-logo" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 4.5 7.3v9.4L12 21l7.5-4.3V7.3L12 3Z"/><path d="m8.8 12 2.2 2.2 4.2-4.4"/></svg>
       </span>
       <div class="ai-provider-copy">
         <strong>Codex</strong>
-        <small>{{ 'Worker online' if worker.online else 'Worker offline' }}</small>
+        <small>Worker online</small>
       </div>
-      <span class="ai-provider-state">{{ 'Connected' if worker.online else 'Offline' }}</span>
+      <span class="ai-provider-state">Connected</span>
     </div>
+    {% endif %}
   </div>
   <a class="button button-secondary" href="/plus/settings/ai">AI settings</a>
 </section>
@@ -64,7 +54,7 @@
   <div class="discovery-sidebar">
     <div class="discovery-controls-primary">
       <details id="recommendation-controls" class="recommendation-builder" {% if not latest %}open{% endif %}>
-        <summary><div><strong>A menu made for you</strong><small>Choose a mood. Let your taste lead the way.</small></div><span>Customize <span aria-hidden="true">+</span></span></summary>
+        <summary><div><strong>A menu made for you</strong><small>Choose a mood and taste lane.</small></div><span>Customize <span aria-hidden="true">+</span></span></summary>
       <section class="editorial-panel discover-control" aria-labelledby="discover-control-heading">
         <header class="panel-heading"><div><span class="section-index">Your next watch</span><h2 id="discover-control-heading">Make it personal</h2></div></header>
         <form id="run-form" class="product-form" data-success-url="/plus/discover?mode=recommend" data-active-job="{{ active_job_id or '' }}">
@@ -86,13 +76,16 @@
           </div>
           <label class="check-preference"><input id="run-completed" type="checkbox" name="completed_only" {% if prefs.completed_only %}checked{% endif %}><span>Only finished seasons<small>A complete story I can watch at my own pace</small></span></label>
           <div class="discovery-engine">
-            <label><span>Choose your AI</span><select id="run-provider" name="provider"><option value="configured" {% if not worker.online or prefs.provider != 'codex' %}selected{% endif %}>Configured AI{% if configured_backend %} · {{ configured_backend | title }}{% endif %}</option><option value="codex" {% if not worker.online %}disabled{% elif prefs.provider == 'codex' %}selected{% endif %}>Codex subscription{% if not worker.online %} · PC offline{% endif %}</option></select></label>
-            <div id="codex-options" {% if prefs.provider != 'codex' or not worker.online %}hidden{% endif %}>
+            {% if worker.online %}
+            <label><span>Choose your AI</span><select id="run-provider" name="provider"><option value="configured" {% if prefs.provider != 'codex' %}selected{% endif %}>{{ provider_display }}{% if configured_model %} · {{ configured_model }}{% endif %}</option><option value="codex" {% if prefs.provider == 'codex' %}selected{% endif %}>Codex subscription</option></select></label>
+            <div id="codex-options" {% if prefs.provider != 'codex' %}hidden{% endif %}>
               <label><span>Model</span><select id="run-model" name="model"><option value="gpt-6-astra" {% if prefs.model != 'gpt-6.1-sol' %}selected{% endif %}>Astra · deepest reasoning</option><option value="gpt-6.1-sol" {% if prefs.model == 'gpt-6.1-sol' %}selected{% endif %}>Sol · balanced</option></select></label>
               <p class="field-help">Uses your signed-in Codex allowance and available credits.</p>
             </div>
-            <div id="configured-options" {% if prefs.provider == 'codex' and worker.online %}hidden{% endif %}><label><span>Reasoning</span><select id="run-mode" name="mode"><option value="pro" {% if prefs.mode != 'fast' %}selected{% endif %}>Thoughtful</option><option value="fast" {% if prefs.mode == 'fast' %}selected{% endif %}>Quick</option></select></label><p class="field-help">Uses the provider in Settings. API billing is separate from your Codex subscription.</p></div>
-            <span class="worker-connection {% if worker.online %}is-online{% endif %}"><i aria-hidden="true"></i>{% if worker.online %}Codex worker connected{% else %}Codex worker offline{% endif %}</span>
+            {% else %}
+            <input type="hidden" id="run-provider" name="provider" value="configured">
+            {% endif %}
+            <div id="configured-options" {% if worker.online and prefs.provider == 'codex' %}hidden{% endif %}><label><span>Reasoning depth</span><select id="run-mode" name="mode"><option value="pro" {% if prefs.mode != 'fast' %}selected{% endif %}>Thoughtful</option><option value="fast" {% if prefs.mode == 'fast' %}selected{% endif %}>Quick</option></select></label><p class="field-help">Using {{ provider_display }}{% if configured_model %} ({{ configured_model }}){% endif %}. Manage key and provider in Settings.</p></div>
           </div>
           <details class="discovery-advanced"><summary>List and account</summary><div class="form-pair"><label><span>Anime list</span><select id="run-source" name="source"><option value="anilist" {% if prefs.source != 'myanimelist' %}selected{% endif %}>AniList</option><option value="myanimelist" {% if prefs.source == 'myanimelist' %}selected{% endif %}>MyAnimeList</option></select></label><label><span>Username</span><input id="run-username" name="username" maxlength="100" value="{{ anilist_username }}" placeholder="Your list username" autocomplete="off" spellcheck="false"></label></div></details>
           <input id="run-temp" type="hidden" value="0.4"><input id="run-planning" type="checkbox" hidden><input id="run-skip" type="checkbox" hidden>
@@ -104,7 +97,7 @@
       </section>
       </details>
       {% set refresh_cfg = discover_refresh_settings or {} %}
-      <details class="taste-editor editorial-panel"><summary><span><strong>Auto-refresh schedule</strong><small>{% if not refresh_cfg.auto_ai_refresh or refresh_cfg.cadence == 'manual' %}Manual runs only{% elif discover_refresh_due %}New viewing signals ready{% elif refresh_cfg.cadence == 'on_new_data' %}Runs when new ratings or watches land{% else %}Refreshes weekly{% endif %}</small></span><span aria-hidden="true">+</span></summary><form class="product-form" method="post" action="/plus/discover/refresh-settings" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ discover_kind or 'anime' }}"><label><span>Refresh cadence</span><select name="cadence"><option value="manual" {% if not refresh_cfg.auto_ai_refresh or refresh_cfg.cadence == 'manual' %}selected{% endif %}>Manual only</option><option value="on_new_data" {% if refresh_cfg.auto_ai_refresh and refresh_cfg.cadence == 'on_new_data' %}selected{% endif %}>When new watches or ratings arrive</option><option value="weekly" {% if refresh_cfg.auto_ai_refresh and refresh_cfg.cadence == 'weekly' %}selected{% endif %}>Weekly background check</option></select></label><button class="button button-secondary" type="submit" data-busy-label="Saving…">Save refresh schedule</button></form></details>
+      <details class="taste-editor editorial-panel"><summary><span><strong>Auto-refresh schedule</strong><small>{% if not refresh_cfg.auto_ai_refresh or refresh_cfg.cadence == 'manual' %}Manual runs only{% elif discover_refresh_due %}New viewing signals ready{% elif refresh_cfg.cadence == 'on_new_data' %}Runs on new watches or ratings{% else %}Refreshes weekly{% endif %}</small></span><span aria-hidden="true">+</span></summary><form class="product-form" method="post" action="/plus/discover/refresh-settings" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="kind" value="{{ discover_kind or 'anime' }}"><label><span>Refresh cadence</span><select name="cadence"><option value="manual" {% if not refresh_cfg.auto_ai_refresh or refresh_cfg.cadence == 'manual' %}selected{% endif %}>Manual only</option><option value="on_new_data" {% if refresh_cfg.auto_ai_refresh and refresh_cfg.cadence == 'on_new_data' %}selected{% endif %}>When new watches or ratings arrive</option><option value="weekly" {% if refresh_cfg.auto_ai_refresh and refresh_cfg.cadence == 'weekly' %}selected{% endif %}>Weekly background check</option></select></label><button class="button button-secondary" type="submit" data-busy-label="Saving…">Save refresh schedule</button></form></details>
     </div>
     <div class="discovery-controls-aside">
       <details class="taste-editor editorial-panel"><summary><span><strong>Your taste notes</strong><small>{{ 'Included in your recommendations' if taste_profile else 'Tell Omakase what matters to you' }}</small></span><span aria-hidden="true">+</span></summary><form class="product-form" method="post" action="/plus/dashboard/profile" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="return_to" value="/plus/discover"><label><span>What you enjoy, what you avoid</span><textarea name="profile" maxlength="12000" rows="7" placeholder="Characters I care about, inventive worlds, satisfying endings. Avoid…">{{ taste_profile }}</textarea></label><button class="button button-secondary" type="submit" data-busy-label="Saving…">Save taste notes</button></form></details>
@@ -129,7 +122,7 @@
           <div class="pick-availability availability-{{ pick.availability_state or 'unknown' }}"><span class="availability-marker" aria-hidden="true"></span><span>{{ pick.availability or 'Availability not checked' }}{% if pick.library_id %} · {{ pick.verified_episodes }}/{{ pick.required_episodes }} verified{% endif %}</span></div>
           <div class="pick-actions">
             {% if pick.release_qualities %}<div class="release-quality" role="group" aria-label="Verified release quality">{% for quality in pick.release_qualities %}<span class="{{ 'quality-fallback' if quality == '720p' else '' }}">{{ quality }}{{ ' fallback' if quality == '720p' else ' release' }}</span>{% endfor %}</div>{% endif %}
-            {% if pick.library_id %}<a class="button button-primary" href="/plus/library/{{ pick.library_id }}">{{ 'View episodes' if pick.availability_state == 'ready' else 'Open library title' }}</a>{% elif recommendation_id and source == 'anilist' %}<form method="post" action="/plus/add/preview" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="query" value="https://anilist.co/anime/{{ recommendation_id }}/"><button type="submit" class="button button-secondary" data-busy-label="Checking title…">Check &amp; add to library</button></form>{% else %}<a class="button button-secondary" href="/plus/discover?mode=add">Find this anime</a>{% endif %}
+            {% if pick.library_id %}<a class="button button-primary" href="/plus/library/{{ pick.library_id }}">{{ 'View episodes' if pick.availability_state == 'ready' else 'Open library title' }}</a>{% elif recommendation_id and source == 'anilist' %}<form method="post" action="/plus/add/preview" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="query" value="https://anilist.co/anime/{{ recommendation_id }}/"><button type="submit" class="button button-secondary" data-busy-label="Checking title…">Check &amp; add to library</button></form>{% else %}<a class="button button-secondary" href="/plus/search?q={{ pick.title | urlencode }}">Search for this anime</a>{% endif %}
             <details class="pick-feedback-menu"><summary>Options <span aria-hidden="true">+</span></summary><div class="feedback-actions product-feedback" data-title="{{ pick.title }}" data-source="{{ source }}" data-media-id="{{ recommendation_id or '' }}" data-run-id="{{ latest.id }}">
               {% if recommendation_id and source == 'anilist' %}<button type="button" class="text-action btn-plan" data-media-id="{{ recommendation_id }}" data-title="{{ pick.title }}">Save to watchlist</button>{% endif %}
               <button type="button" class="text-action btn-feedback" data-feedback="not_for_me">Not for me</button>
@@ -147,5 +140,4 @@
     {% if runs | length > 1 %}<details class="run-archive editorial-panel"><summary>Earlier tasting menus <span>{{ runs | length - 1 }}</span></summary><div class="archive-grid">{% for run in runs %}{% if not latest or run.id != latest.id %}<a href="/plus/discover?run={{ run.id }}"><time data-local-datetime="{{ run.created_at }}" datetime="{{ run.created_at }}">{{ run.created_at }} UTC</time><span>{{ run.picks | length }} picks · {{ run.source | replace('anilist', 'AniList') | replace('myanimelist', 'MyAnimeList') }}</span></a>{% endif %}{% endfor %}</div></details>{% endif %}
   </section>
 </div>
-{% endif %}
 {% endblock %}
