@@ -22,7 +22,7 @@
 {% set status_known = history.status_source and history.status_source != 'none' %}
 {% set resolution = card.resolution | default('') | string | lower %}
 {% set plex_available = card.cloud_match is not defined and card.local_match is not defined and card.plex_present %}
-<article class="movie-card{% if collection %} catalog-card{% endif %}">
+<article class="movie-card{% if collection %} catalog-card{% endif %}"{% if collection %} data-collection-search="{{ (card.title ~ ' ' ~ (card.year | default('')) ~ ' ' ~ (card.imdb_id | default(''))) | lower }}"{% endif %}>
   {% if collection and card.imdb_id %}<a class="card-quick-delete" href="/plus/movies/{{ card.imdb_id }}/remove" aria-label="Delete {{ card.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>{% endif %}
   {% if card.imdb_id %}<a class="movie-card-link" href="/plus/movies/{{ card.imdb_id }}" aria-label="View {{ card.title }}{% if card.year %}, {{ card.year }}{% endif %}">{% endif %}
   {{ movie_poster(card, status=false) }}

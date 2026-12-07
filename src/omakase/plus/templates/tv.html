@@ -78,7 +78,7 @@
 <header class="stream-section-heading"><div><h2>{% if query %}Search results{% elif view == 'watching' %}Watching now{% elif view == 'completed' %}Watched TV shows{% elif view == 'available' %}Available shows{% else %}Your collection{% endif %}</h2></div><span class="movie-result-count">{{ cards | length }} {{ 'show' if cards | length == 1 else 'shows' }}</span></header>
 <div class="tv-grid catalog-poster-grid">
 {% for card in cards %}
-<article class="tv-card catalog-card">
+<article class="tv-card catalog-card" data-collection-search="{{ (card.title ~ ' ' ~ (card.year | default('')) ~ ' ' ~ (card.tmdb_id | default(''))) | lower }}">
 <a class="card-quick-delete" href="/plus/tv/{{ card.tmdb_id }}/remove" aria-label="Delete {{ card.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>
 <a class="tv-card-link" href="/plus/tv/{{ card.tmdb_id }}" aria-label="View {{ card.title }}{% if card.year %}, {{ card.year }}{% endif %}">
 <div class="tv-poster">{% if card.poster_url %}<img src="/plus/tv/{{ card.tmdb_id }}/artwork?variant=poster" alt="" width="300" height="450" loading="lazy" data-poster>{% else %}<span class="tv-art-fallback" aria-hidden="true">TV</span>{% endif %}</div>

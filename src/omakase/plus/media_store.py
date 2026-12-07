@@ -1109,6 +1109,29 @@ def complete_sync_run(
         raise ValueError("sync run is missing or already complete")
 
 
+def close_abandoned_sync_runs(
+    db: sqlite3.Connection,
+    *,
+    now: str,
+    detail: str = "Sync stopped before this check finished.",
+) -> int:
+    """Close incomplete sync runs left behind by an interrupted worker."""
+    completed_at = _timestamp("now", now)
+    bounded_detail = _bounded_detail("detail", detail)
+    cursor = db.execute(
+        """UPDATE media_sync_runs
+           SET outcome = 'interrupted',
+               detail = CASE
+                   WHEN TRIM(COALESCE(detail, '')) = '' THEN ?
+                   ELSE detail
+               END,
+               completed_at = ?
+           WHERE completed_at IS NULL""",
+        (bounded_detail, completed_at),
+    )
+    return int(cursor.rowcount)
+
+
 def record_candidate_attempt(
     db: sqlite3.Connection,
     *,

@@ -457,18 +457,21 @@ def test_health_leads_with_concise_status_and_disclosed_diagnostics(client):
     assert 'class="health-check-details"' in html or "No checks yet" in html
 
 
-def test_add_get_folds_into_discover_while_post_contract_stays_reachable(client):
+def test_add_get_redirects_to_discover_while_post_contract_stays_reachable(client):
     _signup(client)
 
     redirect = client.get("/plus/add", follow_redirects=False)
-    discover = client.get("/plus/discover?mode=add")
+    mode_add_redirect = client.get("/plus/discover?mode=add", follow_redirects=False)
+    discover = client.get("/plus/discover")
+    recommend = client.get("/plus/discover?mode=recommend")
 
     assert redirect.status_code == 302
-    assert redirect.headers["location"] == "/plus/discover?mode=add"
+    assert redirect.headers["location"] == "/plus/discover"
+    assert mode_add_redirect.status_code == 302
+    assert mode_add_redirect.headers["location"] == "/plus/discover"
     assert discover.status_code == 200
-    assert 'aria-current="page">Find anime</a>' in discover.text
-    assert 'action="/plus/add/preview"' in discover.text
-    assert 'name="csrf_token"' in discover.text
+    assert recommend.status_code == 200
+    assert "Find anime" not in recommend.text
 
 
 def test_title_page_leads_with_artwork_progress_and_separates_technical_details(client):

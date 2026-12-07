@@ -712,3 +712,76 @@ def test_removed_detail_clears_stale_verified_assets_and_plex_receipts(db):
     assert archived["usable_episodes"] == archived["current_assets"] == []
     assert archived["release_qualities"] == []
     assert len(archived["other_assets"]) == 1
+
+
+def test_activity_view_hides_orphaned_running_and_superseded_attention_runs(db):
+    from omakase.plus.media_store import (
+        acquire_sync_lease,
+        close_abandoned_sync_runs,
+        release_sync_lease,
+    )
+
+    user_id = _user(db, "sync-owner@example.test")
+    monitor_id = upsert_monitor(
+        db,
+        user_id=user_id,
+        anilist_id=180560,
+        title="Black Clover Season 2",
+        format="TV",
+        release_status="FINISHED",
+        expected_episodes=10,
+        aired_episodes=10,
+    )
+    stale_run_id = record_sync_run(db, monitor_id=monitor_id, outcome="running")
+    db.execute(
+        "UPDATE media_sync_runs SET created_at = '2026-11-29T05:00:00Z' WHERE id = ?",
+        (stale_run_id,),
+    )
+    record_sync_run(
+        db,
+        monitor_id=monitor_id,
+        outcome="degraded",
+        required_count=10,
+        covered_count=9,
+        detail="9 of 10 episodes found",
+        completed_at="2026-12-05T10:11:00Z",
+    )
+    record_sync_run(
+        db,
+        monitor_id=monitor_id,
+        outcome="complete",
+        required_count=10,
+        covered_count=10,
+        detail="All required episodes are ready.",
+        completed_at="2026-12-07T03:00:00Z",
+    )
+    acquire_sync_lease(
+        db,
+        owner="worker-1",
+        entrypoint="scheduled",
+        acquired_at="2026-12-07T03:00:00Z",
+        expires_at="2026-12-07T03:30:00Z",
+    )
+    release_sync_lease(db, owner="worker-1", released_at="2026-12-07T03:05:00Z")
+    db.commit()
+
+    running = activity_view(db, user_id=user_id, outcome="running")
+    attention = activity_view(db, user_id=user_id, outcome="attention")
+    all_runs = activity_view(db, user_id=user_id, outcome="all")
+
+    assert running["events"] == []
+    assert attention["events"] == []
+    interrupted = [item for item in all_runs["events"] if item["id"] == stale_run_id][0]
+    assert interrupted["outcome"] == "Interrupted"
+    assert interrupted["category"] == "attention"
+
+    closed = close_abandoned_sync_runs(db, now="2026-12-07T07:00:00Z")
+    db.commit()
+    assert closed == 1
+    row = db.execute(
+        "SELECT outcome, completed_at, detail FROM media_sync_runs WHERE id = ?",
+        (stale_run_id,),
+    ).fetchone()
+    assert row["outcome"] == "interrupted"
+    assert row["completed_at"] == "2026-12-07T07:00:00Z"
+    assert row["detail"] == "Sync stopped before this check finished."

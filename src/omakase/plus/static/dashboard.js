@@ -202,8 +202,10 @@
     if (provider) {
       const updateProvider = () => {
         const codex = provider.value === "codex";
-        byId("codex-options").hidden = !codex;
-        byId("configured-options").hidden = codex;
+        const codexOpts = byId("codex-options");
+        const configuredOpts = byId("configured-options");
+        if (codexOpts) codexOpts.hidden = !codex;
+        if (configuredOpts) configuredOpts.hidden = codex;
       };
       provider.addEventListener("change", updateProvider);
       updateProvider();
@@ -877,7 +879,107 @@
     setupCompletedSelection();
     setupBulkChoices();
     setupLocalDateTimes();
+    setupLiveCollectionFilter();
   });
+
+  function setupLiveCollectionFilter() {
+    document.querySelectorAll("[data-collection-live-form]").forEach((form) => {
+      const input = form.querySelector("[data-collection-live-input]");
+      const submitBtn = form.querySelector("[data-collection-live-submit]");
+      const grid = document.querySelector(".catalog-poster-grid");
+      if (!input || !grid) return;
+
+      const cards = Array.from(grid.querySelectorAll(".catalog-card"));
+      if (!cards.length) return;
+
+      const kind = form.dataset.collectionKind || "anime";
+      const nounMap = {
+        anime: ["title", "titles"],
+        movies: ["movie", "movies"],
+        tv: ["show", "shows"],
+      };
+      const nouns = nounMap[kind] || ["result", "results"];
+      const liveCount = form.querySelector("[data-collection-live-count]");
+      const sectionCount = document.querySelector(".movie-result-count");
+      const typeSelect = form.querySelector('select[name="content_type"]');
+      const stateSelect = form.querySelector('select[name="state"]');
+      const lifecycleSelect = form.querySelector('select[name="lifecycle"]');
+      const providerSelect = form.querySelector('select[name="provider"]');
+      const applyBtn = form.querySelector('.watchlist-extra-filters button[type="submit"]');
+
+      // Hide the secondary apply button when live JS filtering handles changes;
+      // keep the primary search button intact for full-collection server queries and keyboard order.
+      if (applyBtn) applyBtn.hidden = true;
+
+      let emptyBox = document.querySelector("[data-collection-filter-empty]");
+      if (!emptyBox) {
+        emptyBox = document.createElement("p");
+        emptyBox.className = "collection-filter-empty";
+        emptyBox.dataset.collectionFilterEmpty = "1";
+        emptyBox.textContent = "No matching titles in this view.";
+        emptyBox.hidden = true;
+        grid.after(emptyBox);
+      }
+
+      const canClientFilterFilters = () =>
+        (!lifecycleSelect || lifecycleSelect.value === "all") &&
+        (!providerSelect || providerSelect.value === "all");
+
+      const applyLive = () => {
+        const needle = input.value.trim().toLowerCase();
+        const typeVal = typeSelect ? typeSelect.value : "all";
+        const stateVal = stateSelect ? stateSelect.value : "all";
+        let visible = 0;
+
+        for (const card of cards) {
+          const text = (card.dataset.collectionSearch || card.textContent || "").toLowerCase();
+          const cardType = card.dataset.collectionType || "all";
+          const cardState = card.dataset.collectionState || "all";
+
+          const matchesQuery = !needle || text.includes(needle);
+          const matchesType = !typeSelect || typeVal === "all" || cardType === typeVal;
+          const matchesState = !stateSelect || stateVal === "all" || cardState === stateVal;
+          const show = matchesQuery && matchesType && matchesState;
+          card.hidden = !show;
+          if (show) visible += 1;
+        }
+
+        if (liveCount) {
+          liveCount.textContent = `${visible} ${visible === 1 ? "result" : "results"}`;
+        }
+        if (sectionCount) {
+          sectionCount.textContent = `${visible} ${visible === 1 ? nouns[0] : nouns[1]}`;
+        }
+        emptyBox.hidden = visible > 0;
+      };
+
+      input.addEventListener("input", applyLive);
+      if (typeSelect) {
+        typeSelect.addEventListener("change", () => {
+          if (canClientFilterFilters()) {
+            applyLive();
+          } else {
+            form.submit();
+          }
+        });
+      }
+      if (stateSelect) {
+        stateSelect.addEventListener("change", () => {
+          if (canClientFilterFilters()) {
+            applyLive();
+          } else {
+            form.submit();
+          }
+        });
+      }
+      if (lifecycleSelect) {
+        lifecycleSelect.addEventListener("change", () => form.submit());
+      }
+      if (providerSelect) {
+        providerSelect.addEventListener("change", () => form.submit());
+      }
+    });
+  }
 
   document.addEventListener('omakase:rows-ready', event => {
     setupFeedback(event.detail);

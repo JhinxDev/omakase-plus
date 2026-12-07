@@ -57,7 +57,7 @@
     {% endif %}
     <div class="requests-actions requests-primary-actions">
       {% if item.resolved or (item.progress and item.progress.ready > 0) %}
-      <a class="button button-primary request-action-btn" href="{{ item.href }}">{{ 'Open series' if item.kind == 'tv' else ('Watch movie' if item.state == 'ready' else 'Open in library') }}</a>
+      <a class="button button-primary request-action-btn" href="{{ item.href }}">{{ 'Open anime' if item.kind == 'anime' else ('Open series' if item.kind == 'tv' else ('Watch movie' if item.state == 'ready' else 'Open movie')) }}</a>
       {% endif %}
       <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/check" data-request-check data-busy-form data-single-flight{% if not item.can_check %} hidden{% endif %}>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

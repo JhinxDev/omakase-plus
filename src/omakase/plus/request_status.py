@@ -803,7 +803,7 @@ def build_movie(
         )
 
     if ready_at is not None:
-        state, detail = "ready", "The matching copy passed its playback check."
+        state, detail = "ready", "Ready to watch."
         done = {
             "saved": created,
             "received": updated,
@@ -813,7 +813,7 @@ def build_movie(
         }
         category, resolved, status_label = "history", True, LABELS["ready"]
     elif library_at is not None or in_library:
-        state, detail = "in_library", "A matching copy is in your Movies library."
+        state, detail = "in_library", "Ready in your Movies library."
         confirmed_library = normalize_time(library_at) or updated
         done = {
             "saved": created,
@@ -1016,7 +1016,7 @@ def build_anime(
     if playable:
         done["library"] = _latest(last_checked, created)
         status = "ready"
-        detail = "The first playable file has a verified match."
+        detail = "Ready to watch."
         category, resolved = "history", True
     elif withdrawn:
         status = "needs_attention"
@@ -1128,6 +1128,17 @@ def build_anime(
                 "percent": percent,
                 "is_movie": fmt == "MOVIE",
             }
+            if playable:
+                if fmt == "MOVIE":
+                    clean_ready_detail = "Ready to watch."
+                elif ready_count >= total_target:
+                    clean_ready_detail = f"All {ready_count} {'episode is' if ready_count == 1 else 'episodes are'} ready to watch."
+                elif ready_count > 0:
+                    clean_ready_detail = f"{ready_count} of {total_target} episodes ready to watch."
+                else:
+                    clean_ready_detail = "Ready to watch."
+                model["detail"] = clean_ready_detail
+                model["display_detail"] = clean_ready_detail
         status_labels = {
             "RELEASING": "Releasing weekly",
             "FINISHED": "Finished airing",

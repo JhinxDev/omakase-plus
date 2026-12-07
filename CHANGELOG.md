@@ -8,6 +8,30 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.1 - 2026-12-07
+
+### Added
+
+- Sidebar version pill (`v1.0.1`) beside `Made by Jhinx Dev` linking directly to `Settings -> About & updates`.
+- Inline real connection setup and testing (`Save & test`), playback source selection, and AniList username/OAuth watch-tracking configuration directly inside the `/plus/onboarding` wizard so first-run setup ends ready to watch and track.
+- Prominent `Setup guide` shortcuts on Settings Overview and directory navigation, plus a guided **Local NAS & media stack** path and iPhone/Apple TV device pairing steps in `/plus/onboarding`.
+- Explicit **AI provider & model** configuration controls (`Provider` selector, optional model override input, and properly capitalized `Save AI provider` action) on `Settings -> AI provider`.
+
+### Changed
+
+- Redesigned **System & Health** (`/plus/health/overview`) with balanced Obsidian Cinema 2x2 health cards (`Finding releases`, `Downloads & imports`, `Automatic media checks`, and quiet `Optional Plex`), crisp status indicators, and a de-emphasized Home Assistant bridge card.
+- Completely redesigned the 4-step **Setup guide** (`/plus/onboarding`) around modern local NAS, Arr/qBittorrent, and streaming setups, live connection badges, Apple TV/iPhone pairing steps, and a compact Step 1 layout.
+- Replaced the `Add anime` shortcut on **Your anime** with `Explore anime` -> `/plus/discover`, and removed the redundant `Find anime` tab from Discover.
+- Made search inputs and dropdown filters across **Your anime**, **Your movies**, **Your TV shows**, and **Package Receipts** filter live as you type or switch options (without requiring a Filter/Search button click or triggering browser `<datalist>` popups).
+- Reworked **History -> Library updates** into a full-width two-column Obsidian Cinema layout (`Automatic checks` beside `List updates` and fused `Collection changes`), removing wasted horizontal space and redundant top-level tab clutter.
+- Cleaned up **AI recommendations** (`/plus/discover?view=agent`) to hide offline worker badges when unused and balance its setup controls, plus simplified **Requests** cards to remove noisy verification copy and fix anime action labels (`Open anime` instead of `Watch movie`).
+
+### Fixed
+
+- Fixed `For You -> Movies` showing only one shelf (`Because You Liked ...`) by allowing `MovieDiscoveryService` to run discovery shelves against Seerr without requiring legacy Plex/Riven links.
+- Fixed stuck `Running` rows and stale `Needs action` entries in **History -> Library updates**: abandoned incomplete sync runs are marked `interrupted` when the singleton lease restarts, `Running` requires a live worker lease, and `Needs action` reflects each title's latest check outcome rather than already-resolved historical failures.
+- Filtered out stale `animetosho` catalog health receipts in `health_view()` when `OMAKASE_ANIMETOSHO_ENABLED` is disabled, preventing false `Needs attention` alerts once the broken upstream feed is turned off.
+
 ## 1.0.0 - 2026-12-07
 
 First public release (`v1.0.0`). Built and tested by a solo developer; bug reports and pull requests are welcome at [GitHub Issues](https://github.com/JhinxDev/omakase-plus/issues) to help prioritize fixes rapidly.

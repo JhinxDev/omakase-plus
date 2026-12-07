@@ -33,6 +33,7 @@ from omakase.plus.coverage import (
 from omakase.plus.identity import identity_rejection_reason
 from omakase.plus.media_store import (
     acquire_sync_lease,
+    close_abandoned_sync_runs,
     complete_sync_run,
     covered_episodes,
     ensure_media_provider,
@@ -2813,6 +2814,8 @@ async def run_media_sync(
         acquired_at=started_at,
         expires_at=_format_utc(_parse_utc(started_at) + timedelta(minutes=30)),
     )
+    if lease.acquired:
+        close_abandoned_sync_runs(db, now=started_at)
     db.commit()
     if not lease.acquired:
         return SchedulerReceipt(

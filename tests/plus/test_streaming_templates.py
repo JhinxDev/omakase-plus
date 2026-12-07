@@ -344,7 +344,8 @@ def test_collection_search_scope_and_form_contract_are_explicit():
         assert search["class"] == "collection-search"
         assert field in search["inputs"]
         if kind == "anime":
-            assert 'href="/plus/add"' in html
+            assert 'href="/plus/discover"' in html
+            assert "Explore anime" in html
             assert "collection-masthead" in html
             assert "Saved for your next watch" not in html
         else:
