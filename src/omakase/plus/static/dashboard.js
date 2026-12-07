@@ -907,8 +907,8 @@
       const providerSelect = form.querySelector('select[name="provider"]');
       const applyBtn = form.querySelector('.watchlist-extra-filters button[type="submit"]');
 
-      // Progressively hide redundant submit buttons when live JS filtering is active.
-      if (submitBtn) submitBtn.hidden = true;
+      // Hide the secondary apply button when live JS filtering handles changes;
+      // keep the primary search button intact for full-collection server queries and keyboard order.
       if (applyBtn) applyBtn.hidden = true;
 
       let emptyBox = document.querySelector("[data-collection-filter-empty]");
