@@ -419,3 +419,14 @@ def test_end_to_end_real_onboarding_sets_playback_connection_and_tracking(browse
     assert finish_resp.status_code == 303
     assert finish_resp.headers["location"] == "/plus/home"
     assert read_secret(db, 1, "onboarding_completed") == "true"
+
+
+def test_onboarding_css_scopes_subtitle_and_centers_nas_glyph():
+    css = (Path(__file__).parents[2] / "src/omakase/plus/static/onboarding.css").read_text(
+        encoding="utf-8"
+    )
+    assert ".onboarding-service-id > div span" in css
+    assert ".onboarding-service-id .onboarding-nas-glyph" in css
+    assert "justify-content: center;" in css
+    assert "min-height: 88px;" in css
+    assert "min-height: 86px;" in css

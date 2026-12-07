@@ -116,23 +116,23 @@ body.product-body {
 
 .app-sidebar-project {
   margin-block-start: auto;
-  padding: var(--om-space-3) var(--om-space-2) 0;
+  padding: var(--om-space-3) 0 0;
   border-block-start: 1px solid var(--om-line-soft);
 }
 .project-links { color: var(--om-muted); font-size: var(--om-text-sm); }
 .project-links > div { display: flex; align-items: center; justify-content: space-between; gap: var(--om-space-2); }
 .project-links a { display: inline-flex; align-items: center; min-block-size: 44px; gap: .25rem; color: inherit; text-decoration: none; }
 .project-links a:hover { color: var(--om-accent-strong); text-decoration: underline; }
-.project-links .project-credit-row { gap: .35rem; min-inline-size: 0; }
+.project-links .project-credit-row { flex-wrap: wrap; column-gap: .5rem; row-gap: .15rem; min-inline-size: 0; }
 .project-links .project-version {
   flex: none;
   min-block-size: 22px;
-  padding: .12rem .4rem;
+  padding: .14rem .4rem;
   border: 1px solid var(--om-line-soft);
   border-radius: 999px;
   background: rgba(255, 255, 255, .04);
   color: var(--om-muted);
-  font-size: .68rem;
+  font-size: .66rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -146,7 +146,7 @@ body.product-body {
 }
 .project-links .project-github { justify-content: center; min-inline-size: 44px; border-radius: var(--om-radius-sm); }
 .project-links .project-github:hover { background: var(--om-surface-2); }
-.project-links .project-credit { min-inline-size: 0; font-size: .72rem; }
+.project-links .project-credit { flex: 0 0 auto; font-size: .72rem; }
 .project-credit > span { white-space: nowrap; }
 .project-credit strong { color: var(--om-ink); font-weight: 600; }
 .mobile-project-links { display: none; }
