@@ -915,5 +915,5 @@ def test_completion_delete_prompt_setting_defaults_on_and_toggles(client):
 
 def test_product_shell_sidebar_prevents_credit_version_overlap(client):
     css = client.get("/plus/static/product-shell.css").text
-    assert "--om-sidebar: 216px;" in css
-    assert ".project-links .project-credit { flex: 0 0 auto; font-size: .74rem; }" in css
+    assert "padding: var(--om-space-3) 0 0;" in css
+    assert ".project-links .project-credit { flex: 0 0 auto; font-size: .72rem; }" in css

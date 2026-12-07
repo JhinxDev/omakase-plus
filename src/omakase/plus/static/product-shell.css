@@ -35,7 +35,7 @@ body.product-body {
   --om-text-lg: 1.05rem;
   --om-text-xl: clamp(1.5rem, 2.2vw, 2.15rem);
   --om-text-display: clamp(2rem, 3.4vw, 3.2rem);
-  --om-sidebar: 216px;
+  --om-sidebar: 192px;
   --om-topbar: 68px;
   --om-mobilebar: 62px;
   --om-gutter: clamp(1rem, 2.4vw, 2.5rem);
@@ -116,7 +116,7 @@ body.product-body {
 
 .app-sidebar-project {
   margin-block-start: auto;
-  padding: var(--om-space-3) var(--om-space-2) 0;
+  padding: var(--om-space-3) 0 0;
   border-block-start: 1px solid var(--om-line-soft);
 }
 .project-links { color: var(--om-muted); font-size: var(--om-text-sm); }
@@ -127,12 +127,12 @@ body.product-body {
 .project-links .project-version {
   flex: none;
   min-block-size: 22px;
-  padding: .14rem .45rem;
+  padding: .14rem .4rem;
   border: 1px solid var(--om-line-soft);
   border-radius: 999px;
   background: rgba(255, 255, 255, .04);
   color: var(--om-muted);
-  font-size: .68rem;
+  font-size: .66rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -146,7 +146,7 @@ body.product-body {
 }
 .project-links .project-github { justify-content: center; min-inline-size: 44px; border-radius: var(--om-radius-sm); }
 .project-links .project-github:hover { background: var(--om-surface-2); }
-.project-links .project-credit { flex: 0 0 auto; font-size: .74rem; }
+.project-links .project-credit { flex: 0 0 auto; font-size: .72rem; }
 .project-credit > span { white-space: nowrap; }
 .project-credit strong { color: var(--om-ink); font-weight: 600; }
 .mobile-project-links { display: none; }

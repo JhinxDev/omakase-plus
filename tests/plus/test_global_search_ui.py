@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from omakase import __version__
+
 
 def render_search(**context):
     env = Environment(
@@ -14,6 +16,7 @@ def render_search(**context):
     defaults = {
         "email": "sample@example.test",
         "active_page": "home",
+        "app_version": __version__,
         "query": "breaking bad",
         "kind": "all",
         "cards": [],
