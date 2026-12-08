@@ -13,7 +13,7 @@
 [![CI](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml)
 [![Container Image](https://github.com/JhinxDev/omakase-plus/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/JhinxDev/omakase-plus/actions/workflows/docker-publish.yml)
 
-[Quick Start](#quick-start) · [How It Works](#how-it-works) · [Interface Tour](#interface-tour) · [Documentation](https://omakase-plus.jhinx.dev/docs) · [Apple TV & iOS](docs/apple-tv.md) · [Changelog](CHANGELOG.md)
+[Quick Start](#quick-start) · [How It Works](#how-it-works) · [Interface Tour](#interface-tour) · [Video Overview](#video-overview) · [Documentation](https://omakase-plus.jhinx.dev/docs) · [Apple TV & iOS](docs/apple-tv.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -38,7 +38,7 @@ Prefer letting an agent inspect an existing stack first? [Copy the agent setup p
 | App only | `compose.standalone.yaml` | Your own server, watchlists, and optional AniList sync |
 | Local NAS storage & downloaders | [Local Storage & Downloads](docs/local-storage-plex-setup.md) | Host media folders with qBittorrent (behind VPN), Radarr, Sonarr, Prowlarr, and Package Receipts |
 | Authorized cloud storage or Plex | [Media connections](docs/media-library-and-connections.md) · [Real-Debrid guide](docs/real-debrid.md) | Optional Real-Debrid playback or an existing Plex library |
-| Apple TV & iPhone apps | [Apple TV](docs/apple-tv.md) · [App Store release docs](docs/app-store/README.md) | Xcode / App Store Connect team builds or instant **Demo Mode** |
+| Apple TV & iPhone apps | [Apple TV](docs/apple-tv.md) · [App Store release docs](docs/app-store/README.md) | Xcode / App Store Connect builds (official apps currently in Apple App Review) or instant **Demo Mode** |
 
 <details>
 <summary>Manual Docker Compose build &amp; environment setup from source</summary>
@@ -90,11 +90,11 @@ Open [http://127.0.0.1:8766/plus](http://127.0.0.1:8766/plus), create your admin
 - **Households, receipts & language rules:** Share library access while keeping watch state, ratings, tracker accounts, and audio/subtitle preferences separate per viewer ([Households](docs/households.md), [Audio & subtitles](docs/language-settings.md)), alongside full **Package Receipts** recovery and completion notifications.
 - **Scoped CLI & MCP automation:** Account-scoped JSON CLI and optional stdio MCP tools with explicit write grants and audit logs ([Agent tools](docs/agent-tools.md)).
 
-## Video walkthrough
+## Video overview
 
-[![Tired of Streaming Subscriptions? I Built a Free All-in-One Media Hub](https://i.ytimg.com/vi/_6rfTJXNMVs/maxresdefault.jpg)](https://youtu.be/_6rfTJXNMVs)
+[![Quit Paying for 6 Streaming Apps | Omakase Plus Full Overview](https://i.ytimg.com/vi/xuZ9pCZfEJs/maxresdefault.jpg)](https://youtu.be/xuZ9pCZfEJs)
 
-Watch the full 8-minute walkthrough on YouTube covering standalone setup, AniList and MyAnimeList sync, NAS/Real-Debrid/Plex connections, HLS playback, native Apple TV and iPhone pairing, and the 2-minute Docker quickstart: [Tired of Streaming Subscriptions? I Built a Free All-in-One Media Hub](https://youtu.be/_6rfTJXNMVs).
+Watch the [Omakase Plus Full Overview (2:50) on YouTube](https://youtu.be/xuZ9pCZfEJs) covering live Home browsing, the Shaka HLS/ASS web player, For You recommendations with AniList/MyAnimeList sync, optional qBittorrent/Radarr/Sonarr/Prowlarr/Seerr/Plex connectors, Requests and Package Receipts, native Apple TV and iPhone apps (currently in Apple App Review), Multi-User Households, zero-server Demo Mode, and the 2-minute Docker setup. Prefer a quick look? Watch the [52-second showcase](https://youtu.be/WEDeuNd5NPM) or [vertical Short](https://youtube.com/shorts/E1JHqQjZyEI).
 
 ## Releases & updates
 
@@ -123,4 +123,4 @@ uv run --frozen omakase --help
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release checks](docs/release-checklist.md) · [Updates](docs/updates.md) · [Browser QA](docs/browser-qa.md)
 - Source code: [MIT License](LICENSE) · Bundled Geist font: [SIL OFL](src/omakase/plus/static/GEIST-OFL.txt)
 - Third-party notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [JASSUB notices](THIRD-PARTY/jassub-2.5.23/README.md)
-- Apple TV (`tv-source/`) and iPhone (`ios-source/`) target public App Store distribution (`1.0.0`) with strict BYOM enforcement and built-in Demo Mode ([App Store release docs](docs/app-store/README.md)). Automated checks do not substitute for physical-device playback verification.
+- Apple TV (`tv-source/`) and iPhone (`ios-source/`) official App Store apps (`1.0.0`) are currently in Apple App Review with strict BYOM enforcement and built-in Demo Mode ([App Store release docs](docs/app-store/README.md)). Automated checks do not substitute for physical-device playback verification.
