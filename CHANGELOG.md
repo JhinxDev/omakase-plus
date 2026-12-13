@@ -8,6 +8,14 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.4 - 2026-12-12
+
+### Fixed
+
+- Attached Shaka's video container (`player.setVideoContainer(container)`) before `player.attach(video)` so Shaka 5.3.3 initializes `UITextDisplayer` (`.shaka-text-container`) instead of falling back to native `<video><track>` captions underneath the transport bar.
+- Timed `.shaka-bottom-controls`, `.web-player-timeline`, skip, and back controls with a delayed visibility transition (`opacity 180ms ease, visibility 0s linear 180ms`) and selector specificity so the bottom bar fades smoothly to `opacity: 0` on idle.
+- Closed stale background playback sessions quietly across Web, Apple TV, and iOS (`BackgroundReturnPolicy`), returning directly to the last-seen media's detail and episodes page instead of showing a retry error screen.
+
 ## 1.0.3 - 2026-12-12
 
 ### Fixed

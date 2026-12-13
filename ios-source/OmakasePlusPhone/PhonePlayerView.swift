@@ -15,6 +15,8 @@ struct PhonePlayerView: View {
     @State private var openingNext = false
     @State private var showMediaInfo = false
     @State private var skipHapticCount = 0
+    @State private var foregroundReturnedAt: Date?
+    @Environment(\.scenePhase) private var scenePhase
 
     private var activeIntro: LiveIntro? {
         guard let intro = pass.intro, duration > 0, intro.end < duration, intro.contains(position) else {
@@ -60,7 +62,10 @@ struct PhonePlayerView: View {
                     HStack(spacing: 12) {
                         Button("Retry") {
                             self.playbackError = nil
-                            reloadToken += 1
+                            Task {
+                                _ = await store.refreshActivePass()
+                                reloadToken += 1
+                            }
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(Color.appAccent)
@@ -149,6 +154,17 @@ struct PhonePlayerView: View {
             }
         }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: skipHapticCount)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                foregroundReturnedAt = Date()
+            }
+        }
+        .onChange(of: playbackError) { _, newValue in
+            guard newValue != nil, let returned = foregroundReturnedAt,
+                  Date().timeIntervalSince(returned) < 15 else { return }
+            playbackError = nil
+            Task { await store.closePlayer() }
+        }
         .sheet(isPresented: $showMediaInfo) {
             if let info = pass.mediaInformation {
                 NavigationStack {

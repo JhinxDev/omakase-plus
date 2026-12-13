@@ -196,6 +196,9 @@ struct LiveTestScreen: View {
     @State private var passSeries: LiveLibraryEntry?
     @State private var passEpisode: LiveLibraryEntry?
     @State private var pendingReturnSeries: LiveLibraryEntry?
+    @State private var pendingReturnForceDetail = false
+    @State private var backgroundedAt: Date?
+    @State private var foregroundReturnedAt: Date?
     @State private var topShelfRequest: TVTopShelfLibrary.Request?
     @State private var topShelfDestination: TVTopShelfDestination?
     @State private var topShelfUnavailable = false
@@ -290,7 +293,9 @@ struct LiveTestScreen: View {
                     topShelfDestination = nil
                     self.library = library.selecting(option)
                     libraryVersion = UUID()
-                }, returnSeries: $pendingReturnSeries, topShelfDestination: $topShelfDestination,
+                }, returnSeries: $pendingReturnSeries,
+                   forceReturnDetail: $pendingReturnForceDetail,
+                   topShelfDestination: $topShelfDestination,
                    kind: $libraryKind)
                     .id(libraryVersion)
                     .opacity(libraryVisible ? 1 : 0)
@@ -489,9 +494,25 @@ struct LiveTestScreen: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             player.scenePhaseChanged(AppScenePhase(phase))
             if phase == .background {
+                if pass != nil && backgroundedAt == nil {
+                    backgroundedAt = Date()
+                }
                 updateBackgroundShelf()
-            } else if phase == .active, let token = backgroundShelfToken {
-                finishBackgroundShelf(token, cancel: true)
+            } else if phase == .active {
+                if let token = backgroundShelfToken {
+                    finishBackgroundShelf(token, cancel: true)
+                }
+                if let awaySince = backgroundedAt {
+                    backgroundedAt = nil
+                    foregroundReturnedAt = Date()
+                    if let current = pass, library != nil,
+                       BackgroundReturnPolicy.shouldReturnToMediaPage(
+                           backgroundDuration: Date().timeIntervalSince(awaySince),
+                           passExpiresIn: current.expiresAt.timeIntervalSinceNow
+                       ) {
+                        closePass(current, returnToMediaDetail: true)
+                    }
+                }
             }
         }
     }
@@ -870,6 +891,11 @@ struct LiveTestScreen: View {
         }
     }
 
+    private var returnedFromBackgroundRecently: Bool {
+        guard let returned = foregroundReturnedAt else { return false }
+        return Date().timeIntervalSince(returned) < 15
+    }
+
     private func playbackAccessLost(_ loss: LivePlaybackAccessLoss) {
         switch loss {
         case .planExpired:
@@ -888,6 +914,10 @@ struct LiveTestScreen: View {
             disconnect()
             profileError = "This profile is no longer linked. Link it again to keep watching."
         case .media:
+            if returnedFromBackgroundRecently, let current = pass, library != nil {
+                closePass(current, returnToMediaDetail: true)
+                return
+            }
             player.stopForLostAccess()
             error = "This video is no longer available for playback. Try again to check access."
         }
@@ -912,6 +942,10 @@ struct LiveTestScreen: View {
         case .report(let message):
             // Second expiry for this pass: do not reopen it again automatically.
             pendingPlanRecovery = nil
+            if returnedFromBackgroundRecently {
+                closePass(current, returnToMediaDetail: true)
+                return
+            }
             player.stopForLostAccess()
             error = message
         case .reopen(let position, let pause):
@@ -952,6 +986,10 @@ struct LiveTestScreen: View {
                                    keepPaused: keepPaused) {
         case .report(let message):
             pendingPlanRecovery = nil
+            if returnedFromBackgroundRecently {
+                closePass(current, returnToMediaDetail: true)
+                return true
+            }
             player.stopForLostAccess()
             error = message
             return true
@@ -1010,6 +1048,10 @@ struct LiveTestScreen: View {
         } catch {
             guard stillCurrent() else { return }
             // Keep the position so the viewer's next Play is a deterministic retry.
+            if returnedFromBackgroundRecently {
+                closePass(current, returnToMediaDetail: true)
+                return
+            }
             if stopOnFailure {
                 pendingPlanRecovery = nil
                 player.stopForLostAccess()
@@ -1110,9 +1152,9 @@ struct LiveTestScreen: View {
         return true
     }
 
-    private func closePass(_ closing: LiveTestPass) {
+    private func closePass(_ closing: LiveTestPass, returnToMediaDetail: Bool = false) {
         guard !closingPass else { return }
-        let returnSeries = closing.card.episodeTitle == nil ? nil : passSeries
+        let returnSeries = returnToMediaDetail ? passSeries : (closing.card.episodeTitle == nil ? nil : passSeries)
         closingPass = true
         player.stop()
         // A recovery still in flight must not install into a closed presentation.
@@ -1120,6 +1162,8 @@ struct LiveTestScreen: View {
         recoveryTask = nil
         recoveryInFlight = false
         pendingPlanRecovery = nil
+        backgroundedAt = nil
+        foregroundReturnedAt = nil
         player.onResumeRequested = nil
         player.onMidPlaybackPassLoss = nil
         let writer = resumeWriter
@@ -1128,6 +1172,7 @@ struct LiveTestScreen: View {
         let version = libraryVersion
         // Leave the pre-play page first. The resume flush is a network call and
         // used to hold the player page open for its whole duration.
+        pendingReturnForceDetail = returnToMediaDetail
         pendingReturnSeries = returnSeries
         pass = nil
         passSeries = nil

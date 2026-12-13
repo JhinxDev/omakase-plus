@@ -11,6 +11,7 @@ struct LiveLibraryScreen: View {
     let openProfiles: () -> Void
     let chooseLibrary: (LiveLibraryOption?) -> Void
     @Binding var returnSeries: LiveLibraryEntry?
+    @Binding var forceReturnDetail: Bool
     @Binding var topShelfDestination: TVTopShelfDestination?
     @State private var catalogPresentation: CatalogPresentation?
     @State private var homeOpen = true
@@ -1424,9 +1425,21 @@ struct LiveLibraryScreen: View {
     }
 
     private func adoptReturnSeries() {
+        let force = forceReturnDetail
+        forceReturnDetail = false
         guard let entry = returnSeries else { return }
         returnSeries = nil
-        guard isPresented, !expired, !showingHome, title?.id != entry.id else { return }
+        guard isPresented, !expired else { return }
+        if force {
+            homeOpen = false
+            if title?.id == entry.id {
+                Task { await load(0) }
+                return
+            }
+            show(entry, origin: returnFocus ?? focus ?? kind.id)
+            return
+        }
+        guard !showingHome, title?.id != entry.id else { return }
         show(entry, origin: returnFocus ?? focus ?? kind.id)
     }
 

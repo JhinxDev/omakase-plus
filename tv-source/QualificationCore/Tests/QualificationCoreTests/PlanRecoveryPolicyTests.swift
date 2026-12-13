@@ -96,4 +96,40 @@ final class PlanRecoveryPolicyTests: XCTestCase {
             .reopen(position: 249.674, keepPaused: false)
         )
     }
+
+    func testBackgroundReturnPolicyKeepsFreshShortBackgroundPasses() {
+        XCTAssertFalse(
+            BackgroundReturnPolicy.shouldReturnToMediaPage(
+                backgroundDuration: 30,
+                passExpiresIn: 1800
+            )
+        )
+    }
+
+    func testBackgroundReturnPolicyReturnsToMediaPageAfterStaleBackgroundOrExpiringPass() {
+        XCTAssertTrue(
+            BackgroundReturnPolicy.shouldReturnToMediaPage(
+                backgroundDuration: BackgroundReturnPolicy.staleBackgroundInterval,
+                passExpiresIn: 1800
+            )
+        )
+        XCTAssertTrue(
+            BackgroundReturnPolicy.shouldReturnToMediaPage(
+                backgroundDuration: 86_400,
+                passExpiresIn: 1800
+            )
+        )
+        XCTAssertTrue(
+            BackgroundReturnPolicy.shouldReturnToMediaPage(
+                backgroundDuration: 10,
+                passExpiresIn: BackgroundReturnPolicy.passExpiryBuffer
+            )
+        )
+        XCTAssertTrue(
+            BackgroundReturnPolicy.shouldReturnToMediaPage(
+                backgroundDuration: 10,
+                passExpiresIn: -3600
+            )
+        )
+    }
 }

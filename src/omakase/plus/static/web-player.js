@@ -814,6 +814,9 @@
   const cloudTrackUrlById = new Map();
   let activeCloudTrackUrl = null;
   let customTextId = null;
+  const STALE_BACKGROUND_MS = 240_000;
+  let hiddenAt = null;
+  let returnedFromStaleBackgroundAt = 0;
   let subtitleOverride = null;
   let captionLoading = false;
   let subtitlePending = false;
@@ -1570,6 +1573,7 @@
       if (media.origin !== window.location.origin || !['http:', 'https:'].includes(media.protocol)) throw new Error('Invalid media source');
       mediaUri = media.href;
       player = new shaka.Player();
+      if (typeof player.setVideoContainer === 'function') player.setVideoContainer(container);
       await player.attach(video);
       if (typeof player.configure === 'function') {
         player.configure({
@@ -1596,6 +1600,11 @@
       });
       player.addEventListener('error', () => {
         if (starting && session?.source?.delivery === 'fragmented') return;
+        const staleReturn = returnedFromStaleBackgroundAt > 0 && (Date.now() - returnedFromStaleBackgroundAt < 15_000);
+        if (!leaving && staleReturn && overviewReturnUrl()) {
+          returnToOverviewSilently();
+          return;
+        }
         if (!leaving && (!session?.seek_url || activeSeekSession !== session)) showError(new Error('Unsupported stream'));
       });
       const position = find('resume').checked && !session.resume_version_changed ? Math.max(0, Number(session.position_seconds) || 0) : 0;
@@ -1926,23 +1935,62 @@
   });
   video.addEventListener('ended', () => { if (ready) { status.textContent = 'Playback finished. Saving your position…'; capture('ended'); } });
   // Navigation to another episode still requires a viewer action.
+  function overviewReturnUrl() {
+    const raw = document.querySelector('.web-player-quiet-back')?.getAttribute('href');
+    if (!raw) return null;
+    try {
+      const target = new URL(raw, window.location.origin);
+      if (target.origin !== window.location.origin || !['http:', 'https:'].includes(target.protocol)) return null;
+      return target.href;
+    } catch {
+      return null;
+    }
+  }
+  function sealPausedExit() {
+    if (!(ready && queue && session)) return;
+    const snapshot = activeSeekSession === session ? seekOrigin : playbackSnapshot('pause');
+    if (!snapshot) return;
+    const final_event = queue.seal(exitSnapshot(snapshot, queue, video.seeking || activeSeekSession === session, video.ended));
+    const closePath = sessionPath('/close');
+    const checkpoint = terminalCheckpoint.write(session.session_id, final_event);
+    ready = false;
+    session = null;
+    saved.textContent = 'Saving progress…';
+    void post(closePath, { final_event }, true, 10000, null, 204).then(() => terminalCheckpoint.clear(checkpoint)).catch(() => {});
+  }
+  function returnToOverviewSilently() {
+    if (leaving) return;
+    const target = overviewReturnUrl();
+    if (!target) {
+      failed = false;
+      find('error').hidden = true;
+      startPanel.hidden = false;
+      find('resume').checked = true;
+      return;
+    }
+    leaving = true;
+    sealPausedExit();
+    void dispose();
+    window.location.replace(target);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (ready && session && hiddenAt === null) hiddenAt = Date.now();
+      return;
+    }
+    const awayMs = hiddenAt !== null ? Date.now() - hiddenAt : 0;
+    hiddenAt = null;
+    if (ready && session && awayMs >= STALE_BACKGROUND_MS) {
+      returnedFromStaleBackgroundAt = Date.now();
+      if (video.paused || video.readyState < 2) {
+        returnToOverviewSilently();
+      }
+    }
+  });
   window.addEventListener('pagehide', () => {
     if (leaving) return;
     leaving = true;
-    if (ready && queue && session) {
-      const snapshot = activeSeekSession === session ? seekOrigin : playbackSnapshot('pause');
-      if (snapshot) {
-        // A single immediate request owns the paced terminal save on the server;
-        // no document timer or queued callback is required after navigation.
-        const final_event = queue.seal(exitSnapshot(snapshot, queue, video.seeking || activeSeekSession === session, video.ended));
-        const closePath = sessionPath('/close');
-        const checkpoint = terminalCheckpoint.write(session.session_id, final_event);
-        ready = false;
-        session = null;
-        saved.textContent = 'Saving progress…';
-        void post(closePath, { final_event }, true, 10000, null, 204).then(() => terminalCheckpoint.clear(checkpoint)).catch(() => {});
-      }
-    }
+    sealPausedExit();
     void dispose();
   });
   window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload(); });

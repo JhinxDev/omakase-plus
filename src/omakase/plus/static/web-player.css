@@ -319,13 +319,6 @@ body.product-body .web-player input[data-player-timeline]:focus { outline: none;
     display: block; width: 100%; height: 100%; aspect-ratio: 16 / 9; object-fit: contain;
   }
   .web-player-stage:not(:fullscreen) .web-player-skip { bottom: calc(var(--player-row-height) + 60px); }
-  .web-player-stage[data-cinema-idle] :is(.shaka-bottom-controls, .web-player-timeline,
-                                        .web-player-skip, .web-player-quiet-back) {
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .web-player-stage[data-cinema-idle] { cursor: none; }
   .web-player .web-player-error {
     position: absolute; z-index: 5; top: 50dvh; left: 50%; transform: translate(-50%, -50%);
     width: min(34rem, calc(100% - 2rem)); margin: 0;
@@ -335,8 +328,9 @@ body.product-body .web-player input[data-player-timeline]:focus { outline: none;
 /* One cinema surface: the timeline and transport share an opaque lower scrim.
    The video/ASS geometry remains unchanged by opening menus or hiding chrome. */
 .web-player .web-player-stage { --player-controls-band: 0px; padding-bottom: 0; }
-.web-player .shaka-bottom-controls { container: player-transport / inline-size; width: 100%; margin: 0; padding: 44px 20px 10px; border-radius: 0; background: #080d1a; transition: opacity 180ms ease; }
-.web-player .web-player-timeline { transition: opacity 180ms ease; }
+.web-player .shaka-bottom-controls { container: player-transport / inline-size; width: 100%; margin: 0; padding: 44px 20px 10px; border-radius: 0; background: #080d1a; transition: opacity 180ms ease, visibility 0s linear 0s; }
+.web-player .web-player-timeline { transition: opacity 180ms ease, visibility 0s linear 0s; }
+.web-player :is(.web-player-skip, .web-player-quiet-back) { transition: opacity 180ms ease, visibility 0s linear 0s; }
 .web-player .shaka-bottom-controls::before { content: ""; position: absolute; inset: -48px 0 auto; height: 48px; background: linear-gradient(transparent, #080d1a); pointer-events: none; }
 .web-player .shaka-controls-button-panel { display: flex; gap: 4px; }
 .web-player .shaka-bottom-controls .shaka-controls-button-panel { min-height: 0; }
@@ -374,16 +368,18 @@ body.product-body .web-player input[data-player-timeline]:focus { outline: none;
 .web-player .web-player-stage[data-cinema-idle] :is(.shaka-text-container, .shaka-speech-to-text-container) {
   bottom: 24px !important;
 }
-.web-player-stage[data-cinema-idle] :is(.shaka-bottom-controls, .web-player-timeline, .web-player-skip, .web-player-quiet-back) {
+.web-player .web-player-stage[data-cinema-idle] :is(.shaka-bottom-controls, .web-player-timeline, .web-player-skip, .web-player-quiet-back) {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+  transition: opacity 180ms ease, visibility 0s linear 180ms;
 }
-.web-player-stage[data-cinema-idle] { cursor: none; }
+.web-player .web-player-stage[data-cinema-idle] { cursor: none; }
 .web-player .web-player-stage[data-keyboard-focus] :is(.shaka-bottom-controls, .web-player-timeline) {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  transition: opacity 180ms ease, visibility 0s linear 0s;
 }
 .web-player .web-player-stage[data-keyboard-focus] :is(.shaka-text-container, .shaka-speech-to-text-container) {
   bottom: calc(var(--player-inline-controls, 108px) + 12px) !important;

@@ -142,13 +142,20 @@ test('bottom bar auto-hides after mouse clicks, clears subtitles, and respects f
   assert.equal(base.hostname, '127.0.0.1');
   const browser = await chromium.launch({...qaBrowser(), args: ['--mute-audio']});
   try {
-    const page = await browser.newPage({viewport: {width: 1280, height: 900}, reducedMotion: 'reduce'});
+    const page = await browser.newPage({viewport: {width: 1280, height: 900}});
     await page.addInitScript(() => {
       const play = HTMLMediaElement.prototype.play;
       HTMLMediaElement.prototype.play = function(...args) {
         this.muted = true;
         return play.apply(this, args);
       };
+    });
+    await page.route('**/review/subtitles.vtt', async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/vtt; charset=utf-8',
+        body: 'WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nSample subtitle cue\n',
+      });
     });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -160,15 +167,22 @@ test('bottom bar auto-hides after mouse clicks, clears subtitles, and respects f
 
     const stage = page.locator('[data-player-container]');
     const bar = page.locator('.shaka-bottom-controls');
-    await page.evaluate(() => {
-      let text = document.querySelector('.shaka-text-container');
-      if (!text) {
-        text = document.createElement('div');
-        text.className = 'shaka-text-container';
-        document.querySelector('[data-player-container]').appendChild(text);
-      }
-      text.style.bottom = '0px';
+    const attachedSubtitle = await page.evaluate(async () => {
+      const st = document.querySelector('[data-player-container]');
+      const player = st?.ui?.getControls?.()?.getLocalPlayer?.() || st?.ui?.getControls?.()?.getPlayer?.();
+      if (!player) return {ok: false, reason: 'missing player'};
+      const track = await player.addTextTrackAsync('/review/subtitles.vtt', 'en', 'subtitles', 'text/vtt');
+      player.selectTextTrack(track);
+      if (typeof player.setTextTrackVisibility === 'function') await player.setTextTrackVisibility(true);
+      return {ok: true, dummyTrackCount: document.querySelectorAll('video track[src^="data:,WEBVTT"]').length};
     });
+    assert.equal(attachedSubtitle.ok, true);
+    assert.equal(attachedSubtitle.dummyTrackCount, 0, 'Subtitles must render via Shaka UITextDisplayer, not dummy native WEBVTT tracks');
+
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.shaka-text-container');
+      return !!el && (el.innerText || '').includes('Sample subtitle cue');
+    }, null, {timeout: 5000});
 
     const clearance = await page.evaluate(() => {
       const text = document.querySelector('.shaka-text-container').getBoundingClientRect();
@@ -177,11 +191,17 @@ test('bottom bar auto-hides after mouse clicks, clears subtitles, and respects f
     });
     assert.ok(clearance.textBottom <= clearance.barTop + 0.5, `Subtitles must clear bottom bar (${JSON.stringify(clearance)})`);
 
-    // Mouse-clicking Play/Pause and leaving the pointer over the bottom bar must still auto-hide after 3s.
+    const idleBarHidden = () => page.waitForFunction(() => {
+      const s = getComputedStyle(document.querySelector('.shaka-bottom-controls'));
+      return s.opacity === '0' && s.visibility === 'hidden';
+    }, null, {timeout: 2000});
+
+    // Mouse-clicking Play/Pause and leaving the pointer over the bottom bar must still auto-hide after 3s with smooth fade.
     const playBtn = page.locator('.shaka-play-button');
     await playBtn.click();
     await playBtn.click();
     await page.waitForFunction(() => document.querySelector('[data-player-container]').hasAttribute('data-cinema-idle'), null, {timeout: 6000});
+    await idleBarHidden();
     assert.equal(await bar.isHidden(), true);
     const idleBottom = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.shaka-text-container')).bottom));
     assert.ok(Math.abs(idleBottom - 24) < 1, `Expected subtitles at 24px when idle, got ${idleBottom}`);
@@ -193,6 +213,7 @@ test('bottom bar auto-hides after mouse clicks, clears subtitles, and respects f
     const box = await timeline.boundingBox();
     await timeline.click({position: {x: Math.round(box.width / 3), y: box.height / 2}});
     await page.waitForFunction(() => document.querySelector('[data-player-container]').hasAttribute('data-cinema-idle'), null, {timeout: 6000});
+    await idleBarHidden();
     assert.equal(await bar.isHidden(), true);
 
     // Keyboard Tab focus wakes and keeps controls visible; mouse click clears keyboard lock.
@@ -206,6 +227,7 @@ test('bottom bar auto-hides after mouse clicks, clears subtitles, and respects f
     await page.getByRole('button', {name: 'Full screen', exact: true}).click();
     await page.waitForFunction(() => document.fullscreenElement?.matches('[data-player-container]'));
     await page.waitForFunction(() => document.querySelector('[data-player-container]').hasAttribute('data-cinema-idle'), null, {timeout: 6000});
+    await idleBarHidden();
     assert.equal(await bar.isHidden(), true);
 
     await page.locator('[data-player-video]').evaluate(video => video.pause());
