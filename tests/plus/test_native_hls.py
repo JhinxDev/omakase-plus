@@ -523,6 +523,41 @@ def test_matroska_audio_language_uses_bcp47_and_the_container_default():
     assert bitmaps == (native_hls.BitmapSubtitle(1, "en", ""),)
 
 
+def test_text_subtitles_orders_english_first_with_exact_ordinals():
+    def element(tag, payload):
+        size = len(payload)
+        assert size < 127
+        return tag.to_bytes((tag.bit_length() + 7) // 8, "big") + bytes([0x80 | size]) + payload
+
+    data = b"".join(
+        (
+            element(
+                0xAE,
+                element(0x83, b"\x11") + element(0x86, b"S_HDMV/PGS") + element(0x22B59D, b"en"),
+            ),
+            element(
+                0xAE,
+                element(0x83, b"\x11")
+                + element(0x86, b"S_TEXT/ASS")
+                + element(0x22B59C, b"spa")
+                + element(0x536E, b"Spanish"),
+            ),
+            element(
+                0xAE,
+                element(0x83, b"\x11")
+                + element(0x86, b"S_TEXT/UTF8")
+                + element(0x22B59D, b"en-US")
+                + element(0x536E, b"English SDH"),
+            ),
+        )
+    )
+    texts = native_hls._text_subtitles(data, (0, len(data)))
+    assert texts == (
+        native_hls.TextSubtitle(2, "en-us", "English SDH"),
+        native_hls.TextSubtitle(1, "spa", "Spanish"),
+    )
+
+
 def test_first_block_timing_accepts_only_this_tracks_keyframe():
     key = _synthetic_block(1, 6, True)
     track, relative, is_key = native_hls._first_block_timing(key, 1)
@@ -1346,6 +1381,47 @@ def test_subtitles_are_written_against_the_window_clock(tmp_path, provider):
     minutes, seconds = first.strip().split(":")
     local = int(minutes) * 60 + float(seconds)
     assert abs((start + local) - 7.25) < 0.1
+
+
+def test_commit_subtitles_uses_playlist_clock_for_browser_and_source_clock_for_apple_tv(tmp_path):
+    streams = NativeStreams(tmp_path / "spool")
+    timeline = NativeTimeline(
+        url="https://3.stream.real-debrid.com/video.mkv",
+        duration=24.0,
+        origin=2.5,
+        segments=((0.0, 8.0), (8.0, 16.0)),
+        clusters=(0, 100),
+        total=200,
+        header=b"\x1a\x45\xdf\xa3",
+        info=b"",
+        tracks=b"",
+        video_codec="h264",
+    )
+    cue_vtt = "WEBVTT\n\n00:00:11.000 --> 00:00:13.000\nLine\n"
+
+    browser_root = tmp_path / "browser"
+    browser_root.mkdir()
+    browser_plan = native_hls.NativePlan(
+        "browser", timeline.url, 24.0, browser_root, web_codecs="avc1.640028,mp4a.40.2"
+    )
+    browser_plan.timeline = timeline
+    browser_plan.continuous = True
+    src_browser = browser_root / "raw.vtt"
+    src_browser.write_text(cue_vtt, encoding="utf-8")
+    streams._commit_subtitles(browser_plan, 1, [(0, src_browser)])
+    browser_out = browser_plan.subtitle_segment_path(0, 1).read_text(encoding="utf-8")
+    assert f"MPEGTS:{round(8.0 * 90_000)}" in browser_out
+
+    tv_root = tmp_path / "tv"
+    tv_root.mkdir()
+    tv_plan = native_hls.NativePlan("tv", timeline.url, 24.0, tv_root)
+    tv_plan.timeline = timeline
+    tv_plan.continuous = True
+    src_tv = tv_root / "raw.vtt"
+    src_tv.write_text(cue_vtt, encoding="utf-8")
+    streams._commit_subtitles(tv_plan, 1, [(0, src_tv)])
+    tv_out = tv_plan.subtitle_segment_path(0, 1).read_text(encoding="utf-8")
+    assert f"MPEGTS:{round(10.5 * 90_000)}" in tv_out
 
 
 # --- playlists --------------------------------------------------------------

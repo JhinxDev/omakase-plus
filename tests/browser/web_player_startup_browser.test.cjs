@@ -136,3 +136,85 @@ for (const title of ['movie', 'tv']) {
     }
   });
 }
+
+test('bottom bar auto-hides after mouse clicks, clears subtitles, and respects fullscreen and keyboard focus', {timeout: 30000}, async () => {
+  const base = new URL(process.env.OMAKASE_PLAYER_REVIEW_URL || 'http://127.0.0.1:8126');
+  assert.equal(base.hostname, '127.0.0.1');
+  const browser = await chromium.launch({...qaBrowser(), args: ['--mute-audio']});
+  try {
+    const page = await browser.newPage({viewport: {width: 1280, height: 900}, reducedMotion: 'reduce'});
+    await page.addInitScript(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function(...args) {
+        this.muted = true;
+        return play.apply(this, args);
+      };
+    });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(new URL('/review/sign-in?title=tv', base).href);
+    await page.waitForFunction(() => {
+      const media = document.querySelector('[data-player-video]');
+      return !media.paused && media.currentTime > 0.2;
+    });
+
+    const stage = page.locator('[data-player-container]');
+    const bar = page.locator('.shaka-bottom-controls');
+    await page.evaluate(() => {
+      let text = document.querySelector('.shaka-text-container');
+      if (!text) {
+        text = document.createElement('div');
+        text.className = 'shaka-text-container';
+        document.querySelector('[data-player-container]').appendChild(text);
+      }
+      text.style.bottom = '0px';
+    });
+
+    const clearance = await page.evaluate(() => {
+      const text = document.querySelector('.shaka-text-container').getBoundingClientRect();
+      const bottomBar = document.querySelector('.shaka-bottom-controls').getBoundingClientRect();
+      return {textBottom: text.bottom, barTop: bottomBar.top};
+    });
+    assert.ok(clearance.textBottom <= clearance.barTop + 0.5, `Subtitles must clear bottom bar (${JSON.stringify(clearance)})`);
+
+    // Mouse-clicking Play/Pause and leaving the pointer over the bottom bar must still auto-hide after 3s.
+    const playBtn = page.locator('.shaka-play-button');
+    await playBtn.click();
+    await playBtn.click();
+    await page.waitForFunction(() => document.querySelector('[data-player-container]').hasAttribute('data-cinema-idle'), null, {timeout: 6000});
+    assert.equal(await bar.isHidden(), true);
+    const idleBottom = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.shaka-text-container')).bottom));
+    assert.ok(Math.abs(idleBottom - 24) < 1, `Expected subtitles at 24px when idle, got ${idleBottom}`);
+
+    // Mouse-clicking timeline seek bar must not pin controls open either.
+    await page.mouse.move(560, 370);
+    await bar.waitFor({state: 'visible'});
+    const timeline = page.locator('[data-player-timeline]');
+    const box = await timeline.boundingBox();
+    await timeline.click({position: {x: Math.round(box.width / 3), y: box.height / 2}});
+    await page.waitForFunction(() => document.querySelector('[data-player-container]').hasAttribute('data-cinema-idle'), null, {timeout: 6000});
+    assert.equal(await bar.isHidden(), true);
+
+    // Keyboard Tab focus wakes and keeps controls visible; mouse click clears keyboard lock.
+    await page.keyboard.press('Tab');
+    await bar.waitFor({state: 'visible'});
+    await page.waitForTimeout(3300);
+    assert.equal(await stage.getAttribute('data-cinema-idle'), null);
+    assert.equal(await bar.isVisible(), true);
+
+    // Playing fullscreen hides controls after 3s idle; paused fullscreen retains controls.
+    await page.getByRole('button', {name: 'Full screen', exact: true}).click();
+    await page.waitForFunction(() => document.fullscreenElement?.matches('[data-player-container]'));
+    await page.waitForFunction(() => document.querySelector('[data-player-container]').hasAttribute('data-cinema-idle'), null, {timeout: 6000});
+    assert.equal(await bar.isHidden(), true);
+
+    await page.locator('[data-player-video]').evaluate(video => video.pause());
+    await page.mouse.move(300, 260);
+    await bar.waitFor({state: 'visible'});
+    await page.waitForTimeout(3200);
+    assert.equal(await bar.isVisible(), true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

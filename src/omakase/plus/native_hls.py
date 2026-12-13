@@ -162,6 +162,33 @@ _PLAYABLE_VIDEO = {"h264", "hevc"}
 # Video is copied. Audio is copied when AVPlayer can decode it from fragmented
 # MP4; only the other codecs are converted, and only that track.
 _COPY_AUDIO = {"aac", "ac3", "eac3", "mp3"}
+_TEXT_SUBTITLE_CODECS = {
+    "S_TEXT/ASS",
+    "S_TEXT/SSA",
+    "S_TEXT/UTF8",
+    "S_TEXT/WEBVTT",
+    "S_HDMV/TEXTST",
+}
+_SUBTITLE_LANGUAGE_ORDER = (
+    "eng",
+    "en",
+    "fre",
+    "fra",
+    "fr",
+    "ger",
+    "deu",
+    "de",
+    "spa",
+    "es",
+    "ita",
+    "it",
+    "por",
+    "pt",
+    "rus",
+    "ru",
+    "ara",
+    "ar",
+)
 
 _DIRECT = re.compile(r"https?://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.real-debrid\.com/[^\s]{1,3000}")
 
@@ -368,6 +395,13 @@ class BitmapSubtitle:
 
 
 @dataclass(frozen=True)
+class TextSubtitle:
+    ordinal: int
+    language: str
+    name: str
+
+
+@dataclass(frozen=True)
 class NativeTimeline:
     """A complete VOD timeline. Every time is relative to ``origin``."""
 
@@ -390,6 +424,7 @@ class NativeTimeline:
     # CueRelativePosition per window, when the cue table publishes one.
     relatives: tuple[int | None, ...] = ()
     bitmap_subtitles: tuple[BitmapSubtitle, ...] = ()
+    text_subtitles: tuple[TextSubtitle, ...] = ()
     intro: tuple[float, float] | None = None
 
     @property
@@ -615,17 +650,11 @@ def _intro_chapter(data, chapter_range, origin, duration):
     return (start_seconds, end_seconds) if 0 <= start_seconds < end_seconds <= duration else None
 
 
-def _track_table(data, track_range):
-    """Describe the video, audio renditions and supported image subtitles."""
+def _track_entries(data, track_range):
+    """Yield normalized Matroska track metadata rows from a Tracks element."""
     if track_range is None:
-        return None, [], None, ()
+        return
     start, end = track_range
-    video = None
-    video_number = None
-    audios = []
-    bitmaps = []
-    ordinal = 0
-    subtitle_ordinal = 0
     for entry_start, entry_end in _children(data, start, end, {_TRACK_ENTRY}).get(_TRACK_ENTRY, []):
         fields = _children(
             data,
@@ -648,6 +677,33 @@ def _track_table(data, track_range):
         if track_type is None:
             continue
         codec = _text_field(data, fields, _CODEC_ID)
+        yield track_type, codec, fields
+
+
+def _track_language_and_name(data, fields):
+    # Matroska gives the BCP 47 element precedence. An omitted language defaults to English.
+    language = (
+        _text_field(data, fields, _LANGUAGE_BCP47, 36)
+        if _LANGUAGE_BCP47 in fields
+        else (_text_field(data, fields, _LANGUAGE, 36) if _LANGUAGE in fields else "eng")
+    ).lower()
+    if not re.fullmatch(r"[a-z]{1,8}(?:-[a-z0-9]{1,8}){0,5}", language):
+        language = ""
+    name = _text_field(data, fields, _TRACK_NAME, 40)
+    return language, name
+
+
+def _track_table(data, track_range):
+    """Describe the video, audio renditions and supported image subtitles."""
+    if track_range is None:
+        return None, [], None, ()
+    video = None
+    video_number = None
+    audios = []
+    bitmaps = []
+    ordinal = 0
+    subtitle_ordinal = 0
+    for track_type, codec, fields in _track_entries(data, track_range):
         if track_type == 1 and video is None:
             duration = _uint_field(data, fields, _DEFAULT_DURATION) or 0
             video = {
@@ -658,15 +714,7 @@ def _track_table(data, track_range):
                 "frame_rate": round(1e9 / duration, 3) if duration else None,
             }
         elif track_type in (2, 17):
-            # Matroska gives the BCP 47 element precedence. An omitted language defaults to English.
-            language = (
-                _text_field(data, fields, _LANGUAGE_BCP47, 36)
-                if _LANGUAGE_BCP47 in fields
-                else (_text_field(data, fields, _LANGUAGE, 36) if _LANGUAGE in fields else "eng")
-            ).lower()
-            if not re.fullmatch(r"[a-z]{1,8}(?:-[a-z0-9]{1,8}){0,5}", language):
-                language = ""
-            name = _text_field(data, fields, _TRACK_NAME, 40)
+            language, name = _track_language_and_name(data, fields)
             if track_type == 17:
                 if codec == "S_HDMV/PGS" and len(bitmaps) < 4:
                     bitmaps.append(BitmapSubtitle(subtitle_ordinal, language, name))
@@ -686,6 +734,30 @@ def _track_table(data, track_range):
     if video is not None:
         video_number = video.get("number")
     return video, audios, video_number, tuple(bitmaps)
+
+
+def _text_subtitles(data, track_range) -> tuple[TextSubtitle, ...]:
+    """Describe MKV text subtitle tracks in preference order with exact ordinals."""
+    if track_range is None:
+        return ()
+    texts = []
+    subtitle_ordinal = 0
+    for track_type, codec, fields in _track_entries(data, track_range):
+        if track_type != 17:
+            continue
+        if codec in _TEXT_SUBTITLE_CODECS:
+            language, name = _track_language_and_name(data, fields)
+            texts.append(TextSubtitle(subtitle_ordinal, language, name))
+        subtitle_ordinal += 1
+    texts.sort(
+        key=lambda track: (
+            _SUBTITLE_LANGUAGE_ORDER.index(track.language.split("-", 1)[0])
+            if track.language.split("-", 1)[0] in _SUBTITLE_LANGUAGE_ORDER
+            else 99,
+            track.ordinal,
+        )
+    )
+    return tuple(texts[:_MAX_SUBTITLE_TRACKS])
 
 
 def _cue_points(data, start, end, video_number, scale):
@@ -915,6 +987,7 @@ async def build_timeline(url, duration):
         tracks_bytes = first[elements[_TRACKS][0][0] : elements[_TRACKS][0][1]]
         info_bytes = first[elements[_INFO][0][0] : elements[_INFO][0][1]]
         video, audios, video_number, bitmaps = _track_table(first, tracks_range)
+        text_subtitles = _text_subtitles(first, tracks_range)
         if video is None or video["codec"] not in _PLAYABLE_VIDEO or video_number is None:
             return None
         if not audios:
@@ -1011,6 +1084,7 @@ async def build_timeline(url, duration):
             video_number=int(video_number),
             relatives=relatives,
             bitmap_subtitles=bitmaps,
+            text_subtitles=text_subtitles,
             intro=intro,
             bandwidth=max(1, int(total * 8 / float(duration))),
         )
@@ -2677,10 +2751,14 @@ class NativeStreams:
                 f'DEFAULT={"YES" if number == 0 else "NO"},AUTOSELECT=YES,URI="{audio.playlist}"'
             )
         for number, track in enumerate(subtitles[:_MAX_SUBTITLE_TRACKS]):
+            track_lang = getattr(track, "language", "") or ""
+            track_name = getattr(track, "name", "") or (
+                _language_name(track_lang) if track_lang else f"Track {number + 1}"
+            )
             lines.append(
                 f'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="'
-                f'{_escape(getattr(track, "name", "") or _language_name(getattr(track, "language", "")))}",'
-                f'LANGUAGE="{getattr(track, "language", "") or "und"}",'
+                f'{_escape(track_name)}",'
+                f'LANGUAGE="{track_lang or "und"}",'
                 f"DEFAULT={'YES' if number == 0 else 'NO'},AUTOSELECT=YES,FORCED=NO,"
                 f'URI="subtitles{number}.m3u8"'
             )
@@ -3088,7 +3166,12 @@ class NativeStreams:
                     ]
                 )
         for track, path in subtitle_paths:
-            args.extend(["-map", f"0:s:{track}", "-c:s", "webvtt", "-vn", "-an"])
+            mapped = (
+                timeline.text_subtitles[track].ordinal
+                if track < len(timeline.text_subtitles)
+                else track
+            )
+            args.extend(["-map", f"0:s:{mapped}", "-c:s", "webvtt", "-vn", "-an"])
             if not subtitles_only:
                 args.extend(["-t", f"{span:.3f}"])
             args.extend(["-f", "webvtt", str(path)])
@@ -3586,7 +3669,8 @@ class NativeStreams:
         source_end = timeline.origin + end
         # The continuous remux anchors its fMP4 samples to Matroska source PTS.
         # The window mux rebases its media to the VOD playlist clock instead.
-        media_start = source_start if plan.continuous else start
+        # Browser HLS (web_codecs) places cues on the [0..duration] VOD clock.
+        media_start = start if plan.web_codecs else (source_start if plan.continuous else start)
         written = 0
         for track, subtitle in subtitle_paths:
             _clip_webvtt(subtitle, source_start, source_end, media_start=media_start)

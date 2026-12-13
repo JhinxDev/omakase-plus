@@ -296,11 +296,75 @@ def test_browser_native_caption_uses_the_webvtt_sidecar_with_timeline_offset(tmp
     )
     plan.timeline = SimpleNamespace(origin=2.0)
     entry = SimpleNamespace(subtitle_key="caption")
-    request = Request({"type": "http", "method": "GET", "headers": []})
+    request = Request({"type": "http", "method": "GET", "headers": [], "query_string": b""})
     result = asyncio.run(streams._native_response(entry, plan, "subtitles0.vtt", request))
     assert result.status_code == 200
     assert result.media_type == "text/vtt"
     assert b"00:00:08.000 --> 00:00:10.000" in result.body
+
+
+def test_browser_native_master_and_segments_serve_text_subtitles_without_subtitle_job(
+    tmp_path, monkeypatch
+):
+    streams = DebridStreams(native_root=tmp_path)
+    plan = native_hls.NativePlan(
+        "browser-subs",
+        TIMELINE_ARGS["url"],
+        24.0,
+        tmp_path / "browser-subs",
+        web_codecs="avc1.640028,mp4a.40.2",
+    )
+    plan.root.mkdir(parents=True)
+    plan.continuous = True
+    plan.opening_prepared = True
+    plan.timeline = NativeTimeline(
+        **TIMELINE_ARGS,
+        text_subtitles=(native_hls.TextSubtitle(0, "eng", "English"),),
+    )
+    plan.ready.set()
+    plan.subtitle_segment_path(0, 0).write_text(
+        "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:01.000 --> 00:00:02.000\nHi\n",
+        encoding="utf-8",
+    )
+
+    async def fail_wait(_job):
+        raise AssertionError("Browser text_subtitles must not wait on SubtitleCache")
+
+    monkeypatch.setattr(streams, "_wait_for_subtitles", fail_wait)
+    entry = SimpleNamespace(subtitle_key="")
+    request = Request({"type": "http", "method": "GET", "headers": [], "query_string": b""})
+
+    master = asyncio.run(streams._native_response(entry, plan, "index.m3u8", request))
+    assert master.status_code == 200
+    assert b'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs"' in master.body
+
+    playlist = asyncio.run(streams._native_response(entry, plan, "subtitles0.m3u8", request))
+    assert playlist.status_code == 200
+    assert b"s0-00000.vtt" in playlist.body
+
+    segment = asyncio.run(streams._native_response(entry, plan, "s0-00000.vtt", request))
+    assert segment.status_code == 200
+    assert segment.media_type == "text/vtt"
+    assert b"Hi" in segment.body
+
+
+def test_direct_pass_preserves_subtitle_key(tmp_path):
+    from omakase.plus.debrid_library import CloudSource
+
+    streams = DebridStreams()
+    source = CloudSource(
+        identity="local-1",
+        title="Episode",
+        duration=120.0,
+        playlist="",
+        direct="local://v1/file",
+        media_version="a" * 64,
+        account="local",
+    )
+    key, _ = asyncio.run(
+        streams.issue(source, 1, "binding", 600, direct=tmp_path / "ep.mp4", subtitle_key="sub-key")
+    )
+    assert streams.passes[key].subtitle_key == "sub-key"
 
 
 def test_disconnected_caption_requests_release_the_producer(tmp_path, monkeypatch):
