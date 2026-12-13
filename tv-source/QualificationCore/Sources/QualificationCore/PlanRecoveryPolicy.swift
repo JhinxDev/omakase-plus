@@ -1,3 +1,5 @@
+import Foundation
+
 /// The single automatic recovery for a viewer whose media plan was reclaimed.
 ///
 /// The server keeps its idle reclamation but now says so: the pass is still
@@ -50,5 +52,22 @@ public struct PlanExpiryRecovery: Sendable {
         let code = failure.code.lowercased()
         let numeric = code.split(separator: ":").last.map(String.init) ?? code
         return ["-12938", "-1100", "-1008", "404", "410"].contains(numeric)
+    }
+}
+
+/// Decides whether returning from the background with a previously open
+/// playback pass should dismiss straight back to the media's detail/episodes
+/// page instead of keeping a stale player that would surface a retry error.
+public struct BackgroundReturnPolicy: Sendable {
+    /// Matches the server's 4-minute idle plan reclamation window.
+    public static let staleBackgroundInterval: TimeInterval = 240
+    /// Treat passes expired or expiring within 30 seconds as stale on return.
+    public static let passExpiryBuffer: TimeInterval = 30
+
+    public static func shouldReturnToMediaPage(
+        backgroundDuration: TimeInterval,
+        passExpiresIn: TimeInterval
+    ) -> Bool {
+        backgroundDuration >= staleBackgroundInterval || passExpiresIn <= passExpiryBuffer
     }
 }

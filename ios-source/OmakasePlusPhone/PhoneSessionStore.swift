@@ -297,6 +297,26 @@ final class PhoneSessionStore {
         await client.release(current)
     }
 
+    func flushResumeForBackground() async {
+        await resumeWriter?.flush(retryUnsaved: true)
+    }
+
+    func refreshActivePass() async -> Bool {
+        guard let client, let current = activePass else { return false }
+        do {
+            await resumeWriter?.flush(retryUnsaved: true)
+            let replacement = try await client.refreshPlayback(current)
+            installPass(replacement, using: client)
+            await client.release(current)
+            return true
+        } catch FixtureConnectionError.unauthorized {
+            handleUnauthorized()
+            return false
+        } catch {
+            return false
+        }
+    }
+
     func closePlayer() async {
         let closing = activePass ?? trackedPass
         let writer = resumeWriter
@@ -428,7 +448,7 @@ final class PhoneSessionStore {
                 case .profile:
                     self.handleUnauthorized()
                 case .media, .planExpired:
-                    self.errorMessage = "Stream access changed. Reopen playback to refresh."
+                    Task { await self.closePlayer() }
                 }
             }
         )

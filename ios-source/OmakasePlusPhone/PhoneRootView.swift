@@ -4,6 +4,7 @@ import SwiftUI
 struct PhoneRootView: View {
     @State private var store = PhoneSessionStore()
     @State private var selectedTab = 0
+    @State private var backgroundedAt: Date?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -32,6 +33,25 @@ struct PhoneRootView: View {
             guard scenePhase == .active else { return }
             store.resumeIfNeeded()
             await store.renewIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                if store.activePass != nil {
+                    if backgroundedAt == nil { backgroundedAt = Date() }
+                    Task { await store.flushResumeForBackground() }
+                }
+            } else if phase == .active {
+                if let awaySince = backgroundedAt {
+                    backgroundedAt = nil
+                    if let current = store.activePass,
+                       BackgroundReturnPolicy.shouldReturnToMediaPage(
+                           backgroundDuration: Date().timeIntervalSince(awaySince),
+                           passExpiresIn: current.expiresAt.timeIntervalSinceNow
+                       ) {
+                        Task { await store.closePlayer() }
+                    }
+                }
+            }
         }
         .alert("Omakase Plus", isPresented: $store.isShowingError) {
             Button("OK", role: .cancel) { store.errorMessage = nil }
