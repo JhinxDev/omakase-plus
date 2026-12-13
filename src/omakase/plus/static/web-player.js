@@ -721,29 +721,54 @@
   const container = find('container');
   const trackSlot = find('track-slot');
   let chromeTimer;
+  let keyboardFocus = false;
+  function hasKeyboardFocusInPlayer() {
+    const active = document.activeElement;
+    return Boolean(
+      keyboardFocus && active && root.contains(active) && active !== video
+    );
+  }
+  function syncKeyboardFocusState() {
+    container.toggleAttribute('data-keyboard-focus', hasKeyboardFocusInPlayer());
+  }
   function wakePlayerChrome() {
     window.clearTimeout(chromeTimer);
+    syncKeyboardFocusState();
     container.removeAttribute('data-fullscreen-idle');
     container.removeAttribute('data-cinema-idle');
     if (video.paused || video.ended) return;
     chromeTimer = window.setTimeout(() => {
-      if (video.paused || video.ended || root.contains(document.activeElement) && document.activeElement !== video) return;
+      syncKeyboardFocusState();
+      if (video.paused || video.ended || hasKeyboardFocusInPlayer() || timeline?.dragging) return;
       if (container.querySelector(':is(.shaka-overflow-menu, .shaka-settings-menu):not(.shaka-hidden), .web-player-timeline :active')) return;
-      if (root.querySelector('.web-player-quiet-back:hover, .shaka-bottom-controls:hover, .web-player-timeline:hover, .web-player-skip:hover')) return;
-      // The transport stays on screen in fullscreen. Hiding it left a viewer with no
-      // visible controls and no way to tell that a pointer move brings them back.
-      if (document.fullscreenElement) return;
+      const active = document.activeElement;
       container.setAttribute('data-cinema-idle', '');
+      if (active instanceof HTMLElement && root.contains(active) && active !== video) active.blur();
     }, 3000);
   }
   document.addEventListener('fullscreenchange', wakePlayerChrome);
-  document.addEventListener('keydown', wakePlayerChrome);
-  for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, wakePlayerChrome);
+  document.addEventListener('keydown', event => {
+    if (['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' '].includes(event.key)) {
+      keyboardFocus = true;
+    }
+    wakePlayerChrome();
+  }, { capture: true });
+  document.addEventListener('pointerdown', event => {
+    keyboardFocus = false;
+    syncKeyboardFocusState();
+    if (event.pointerType !== 'touch' && event.target instanceof Node && root.contains(event.target)) wakePlayerChrome();
+  }, { capture: true });
+  for (const event of ['play', 'playing', 'pause', 'ended']) video.addEventListener(event, wakePlayerChrome);
   for (const event of ['pointermove', 'pointerup', 'pointerleave']) {
     root.addEventListener(event, input => { if (input.pointerType !== 'touch') wakePlayerChrome(); });
   }
   root.addEventListener('focusin', wakePlayerChrome);
-  root.addEventListener('focusout', wakePlayerChrome);
+  root.addEventListener('focusout', () => {
+    window.setTimeout(() => {
+      syncKeyboardFocusState();
+      if (!container.hasAttribute('data-cinema-idle')) wakePlayerChrome();
+    }, 0);
+  });
   container.addEventListener('touchend', event => {
     if (container.hasAttribute('data-cinema-idle')) {
       event.preventDefault();
@@ -1548,6 +1573,7 @@
       await player.attach(video);
       if (typeof player.configure === 'function') {
         player.configure({
+          preferredTextLanguage: subtitlePolicy() === 'off' ? '' : 'en',
           manifest: {
             hls: {
               disableClosedCaptionsDetection: true,
@@ -1736,6 +1762,7 @@
       seekTo = time => {
         if (!seekCurrent()) return;
         pendingSeek = {time, deadline: Date.now() + 45000};
+        bitmapRenderer?.prefetch?.(time);
         status.textContent = 'Seeking to ' + playbackTime(time) + '…';
         setLoading(status.textContent);
         timeline.render();
@@ -1873,7 +1900,8 @@
     if (!enforcePlayback(video, playbackState())) return;
     const moveFocus = document.activeElement === start;
     startPanel.hidden = true;
-    if (moveFocus) container.querySelector('.shaka-play-button')?.focus();
+    if (moveFocus && keyboardFocus) container.querySelector('.shaka-play-button')?.focus();
+    wakePlayerChrome();
     if (activeSeekSession !== session) { setLoading(); status.textContent = 'Playing'; capture('play'); }
   });
   video.addEventListener('play', () => { enforcePlayback(video, playbackState()); });

@@ -723,7 +723,7 @@ class DebridStreams:
             # A direct pass forwards provider ranges, so it needs no provider HLS
             # playlist at all. That is the point: original-file playback must not
             # depend on transcode readiness.
-            media = DebridMedia(b"", ())
+            media = DebridMedia(b"", (), subtitle_key=subtitle_key)
         else:
             media = await self.prepare(source)
         for key, existing in tuple(self.passes.items()):
@@ -810,7 +810,14 @@ class DebridStreams:
         in, so far seeks never walk the file from the beginning.
         """
         job = self.subtitles.get(getattr(entry, "subtitle_key", ""))
-        tracks = tuple(getattr(job, "tracks", ()) or ())[:_NATIVE_SUBTITLE_LIMIT]
+        timeline_subs = tuple(getattr(plan.timeline, "text_subtitles", ()) or ())[
+            :_NATIVE_SUBTITLE_LIMIT
+        ]
+        tracks = (
+            timeline_subs
+            if plan.web_codecs and timeline_subs
+            else tuple(getattr(job, "tracks", ()) or ())[:_NATIVE_SUBTITLE_LIMIT]
+        )
         if plan.web_codecs and (sidecar := re.fullmatch(r"subtitles([0-9]{1,2})\.vtt", asset)):
             track = await self._subtitle_track(job, int(sidecar[1]))
             offset = plan.timeline.origin if plan.timeline is not None else 0
@@ -820,7 +827,9 @@ class DebridStreams:
             async def caption_tracks():
                 started = time.monotonic()
                 if plan.web_codecs:
-                    result = ()
+                    result = tuple(getattr(timeline, "text_subtitles", ()) or ())[
+                        :_NATIVE_SUBTITLE_LIMIT
+                    ]
                 else:
                     await self._wait_for_subtitles(job)
                     result = tuple(getattr(job, "tracks", ()) or ())[:_NATIVE_SUBTITLE_LIMIT]
@@ -868,7 +877,7 @@ class DebridStreams:
             return _playlist_reply(self.native.audio_playlist(plan, int(match[1])), request)
         if match := _SUBTITLE_PLAYLIST.fullmatch(asset):
             number = int(match[1])
-            if job is None or number >= len(tracks):
+            if not tracks or number >= len(tracks):
                 raise DebridLibraryError("This subtitle track is unavailable.", 404)
             return _playlist_reply(self.native.subtitle_playlist(plan, number), request)
         if asset == "init.mp4" or _AUDIO_INIT.fullmatch(asset):
@@ -912,7 +921,7 @@ class DebridStreams:
             return _binary_reply(path.read_bytes(), "video/mp4", request)
         if match := _SUBTITLE_SEGMENT.fullmatch(asset):
             track, number = int(match[1]), int(match[2])
-            if job is None or track >= len(tracks):
+            if not tracks or track >= len(tracks):
                 raise DebridLibraryError("This subtitle track is unavailable.", 404)
             timeline = plan.timeline
             if timeline is None or not 0 <= number < len(timeline.segments):

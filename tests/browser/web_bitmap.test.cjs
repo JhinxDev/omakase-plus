@@ -170,3 +170,38 @@ test('BitmapSubtitles uses bounded exponential backoff, reports status, and reco
   assert.equal(h.statuses.at(-1).state, 'ready');
   h.instance.destroy();
 });
+
+test('BitmapSubtitles prefetches seek targets immediately and caches up to 6 windows', async () => {
+  const requestedPositions = [];
+  const h = createHarness(async url => {
+    const parsed = new URL(url, 'https://test.invalid');
+    const pos = Number(parsed.searchParams.get('position'));
+    requestedPositions.push(pos);
+    const start = Math.floor(pos / 20) * 20;
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-length': '200' }),
+      async text() {
+        return JSON.stringify({
+          start,
+          end: start + 20,
+          cues: [{ start: start + 1, end: start + 5, box: [0.1, 0.8, 0.8, 0.1], image: 'iVBORw0KGgoAAA' }],
+        });
+      },
+    };
+  });
+  await h.flushMicrotasks();
+  assert.deepEqual(requestedPositions, [10]);
+
+  for (const pos of [25, 45, 65, 85, 105]) {
+    h.instance.prefetch(pos);
+    await h.flushMicrotasks();
+  }
+  assert.equal(h.instance.windows.length, 6);
+  // Seeking back to an already-cached window does not refetch.
+  h.instance.prefetch(25);
+  await h.flushMicrotasks();
+  assert.deepEqual(requestedPositions, [10, 25, 45, 65, 85, 105]);
+  h.instance.destroy();
+});

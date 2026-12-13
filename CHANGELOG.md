@@ -8,6 +8,14 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.3 - 2026-12-12
+
+### Fixed
+
+- Served embedded MKV text subtitles immediately inside the browser HLS master playlist (`index.m3u8` via `subtitlesN.m3u8` and `sN-MMMMM.vtt`), pre-warmed opening subtitle segments alongside opening video/audio windows, enabled Shaka `preferredTextLanguage`, preserved `subtitle_key` on direct passes, and prefetched PGS bitmap subtitle windows immediately on seeks so subtitles load with the video and stay ready after seeking or buffering.
+- Positioned `.shaka-text-container` dynamically above `.shaka-bottom-controls` (and above the mobile controls band) even when Shaka writes inline `bottom: 0px`, lowering cues smoothly to `24px` when controls hide.
+- Fixed the web player bottom bar never auto-hiding after mouse clicks on Play or the timeline, including preventing `visibility: hidden` blur `focusout` events from immediately re-waking controls and allowing playing fullscreen to auto-hide after 3 seconds of idle time while keeping paused fullscreen and keyboard `Tab` focus accessible.
+
 ## 1.0.2 - 2026-12-07
 
 ### Fixed

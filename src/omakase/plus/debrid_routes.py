@@ -119,7 +119,15 @@ def create_debrid_router(
                 return None
             if any(audio.copyable and audio.codec != "aac" for audio in timeline.audios):
                 return None
+            text_subtitles = getattr(timeline, "text_subtitles", ()) or ()
             opening = streams.native._position_index(timeline, position or 0)
+            captions = (
+                None
+                if text_subtitles
+                else streams.subtitles.start(
+                    subtitle_cache_key(source), source.direct, source.duration
+                )
+            )
             await streams.native.ensure(plan, opening, timeout=10)
             video = hls_init_metadata(plan.root, "init.mp4").codecs
             audio = {hls_audio_codec(plan.root, track.init) for track in timeline.audios}
@@ -127,9 +135,14 @@ def create_debrid_router(
                 return None
             plan.web_codecs = ",".join([video, *sorted(audio)])
             plan.opening_prepared = True
-            captions = streams.subtitles.start(
-                subtitle_cache_key(source), source.direct, source.duration
-            )
+            if text_subtitles:
+                try:
+                    async with asyncio.timeout(10):
+                        await streams.native.ensure_subtitles(
+                            plan, opening, len(text_subtitles[:6])
+                        )
+                except (NativeError, TimeoutError):
+                    pass
             key, cookie = await streams.issue(
                 source,
                 user_id,

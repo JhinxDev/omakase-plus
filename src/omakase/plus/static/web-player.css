@@ -321,7 +321,9 @@ body.product-body .web-player input[data-player-timeline]:focus { outline: none;
   .web-player-stage:not(:fullscreen) .web-player-skip { bottom: calc(var(--player-row-height) + 60px); }
   .web-player-stage[data-cinema-idle] :is(.shaka-bottom-controls, .web-player-timeline,
                                         .web-player-skip, .web-player-quiet-back) {
+    opacity: 0;
     visibility: hidden;
+    pointer-events: none;
   }
   .web-player-stage[data-cinema-idle] { cursor: none; }
   .web-player .web-player-error {
@@ -333,7 +335,8 @@ body.product-body .web-player input[data-player-timeline]:focus { outline: none;
 /* One cinema surface: the timeline and transport share an opaque lower scrim.
    The video/ASS geometry remains unchanged by opening menus or hiding chrome. */
 .web-player .web-player-stage { --player-controls-band: 0px; padding-bottom: 0; }
-.web-player .shaka-bottom-controls { container: player-transport / inline-size; width: 100%; margin: 0; padding: 44px 20px 10px; border-radius: 0; background: #080d1a; }
+.web-player .shaka-bottom-controls { container: player-transport / inline-size; width: 100%; margin: 0; padding: 44px 20px 10px; border-radius: 0; background: #080d1a; transition: opacity 180ms ease; }
+.web-player .web-player-timeline { transition: opacity 180ms ease; }
 .web-player .shaka-bottom-controls::before { content: ""; position: absolute; inset: -48px 0 auto; height: 48px; background: linear-gradient(transparent, #080d1a); pointer-events: none; }
 .web-player .shaka-controls-button-panel { display: flex; gap: 4px; }
 .web-player .shaka-bottom-controls .shaka-controls-button-panel { min-height: 0; }
@@ -361,9 +364,30 @@ body.product-body .web-player input[data-player-timeline]:focus { outline: none;
 .web-player .shaka-settings-menu:is(.omakase-subtitles-menu, .omakase-audio-menu) { bottom: calc(var(--player-row-height) + 62px) !important; max-height: min(360px, calc(100% - var(--player-row-height) - 80px)) !important; }
 
 .web-player .omakase-subtitles-menu [data-subtitle-choice] > span { margin-left: 0; min-width: 0; }
-.web-player-stage[data-cinema-idle] :is(.shaka-bottom-controls, .web-player-timeline, .web-player-skip, .web-player-quiet-back) { visibility: hidden; }
+.web-player :is(.shaka-text-container, .shaka-speech-to-text-container) {
+  z-index: 2;
+  bottom: calc(var(--player-inline-controls, 108px) + 12px) !important;
+  padding-inline: 5%;
+  box-sizing: border-box;
+  transition: bottom 180ms cubic-bezier(.2, .8, .2, 1);
+}
+.web-player .web-player-stage[data-cinema-idle] :is(.shaka-text-container, .shaka-speech-to-text-container) {
+  bottom: 24px !important;
+}
+.web-player-stage[data-cinema-idle] :is(.shaka-bottom-controls, .web-player-timeline, .web-player-skip, .web-player-quiet-back) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
 .web-player-stage[data-cinema-idle] { cursor: none; }
-.web-player-stage:focus-within :is(.shaka-bottom-controls, .web-player-timeline) { visibility: visible; }
+.web-player .web-player-stage[data-keyboard-focus] :is(.shaka-bottom-controls, .web-player-timeline) {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.web-player .web-player-stage[data-keyboard-focus] :is(.shaka-text-container, .shaka-speech-to-text-container) {
+  bottom: calc(var(--player-inline-controls, 108px) + 12px) !important;
+}
 @media (max-width: 1000px) {
   .web-player .shaka-controls-button-panel .shaka-volume-bar-container { display: none; }
 }
@@ -396,6 +420,10 @@ body.product-body .web-player input[data-player-timeline]:focus { outline: none;
     border-inline: 0; border-radius: 0;
   }
   .web-player .web-player-stage:not(:fullscreen) > video { display: block; width: 100%; height: auto; aspect-ratio: auto 16 / 9; flex: none; }
+
+  .web-player .web-player-stage:not(:fullscreen) :is(.shaka-text-container, .shaka-speech-to-text-container) {
+    bottom: calc(var(--player-controls-band, 148px) + 12px) !important;
+  }
 
   .web-player .web-player-stage:not(:fullscreen) .shaka-settings-menu:is(.omakase-subtitles-menu, .omakase-audio-menu) { position: fixed; top: var(--player-track-menu-top, 50dvh); bottom: auto !important; left: var(--player-track-menu-left, 12px) !important; right: auto !important; width: var(--player-track-menu-width, calc(100% - 24px)); max-height: var(--player-track-menu-height, 40dvh) !important; z-index: 10; }
 }

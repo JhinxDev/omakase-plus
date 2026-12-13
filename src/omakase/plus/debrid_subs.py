@@ -729,7 +729,18 @@ class SubtitleCache:
             # Every track was already converted for this source version.
             job.ready.set()
             return
-        args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", direct]
+        args = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            direct,
+            "-vn",
+            "-an",
+            "-dn",
+        ]
         for number in pending:
             args.extend(
                 [

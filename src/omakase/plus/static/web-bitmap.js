@@ -47,6 +47,11 @@ export class BitmapSubtitles {
       this.failures = 0;
       this.retryAt = 0;
       this.hide();
+      const target = this.video.currentTime;
+      if (Number.isFinite(target) && target >= 0 && (!Number.isFinite(this.video.duration) || target < this.video.duration)) {
+        const covered = this.windows.some(window => window.start <= target && target < window.end);
+        if (!covered) void this.load(target);
+      }
     };
     container.appendChild(this.image);
     this.resize = new ResizeObserver(() => this.place());
@@ -100,9 +105,22 @@ export class BitmapSubtitles {
     }
     if (this.pending || this.retryAt > performance.now()) return;
     const next = current ? current.end + .000001 : time;
-    if (current && (current.end - time > 3 || this.windows.some(window => window.start <= next && next < window.end))) return;
+    if (current && (current.end - time > 8 || this.windows.some(window => window.start <= next && next < window.end))) return;
     if (next >= this.video.duration - .000001) return;
     void this.load(next);
+  }
+
+  prefetch(position) {
+    if (this.closed || !Number.isFinite(position) || position < 0) return;
+    if (Number.isFinite(this.video.duration) && position >= this.video.duration) return;
+    if (this.windows.some(window => window.start <= position && position < window.end)) return;
+    this.pending?.abort();
+    this.pending = null;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.failures = 0;
+    this.retryAt = 0;
+    void this.load(position);
   }
 
   setStatus(state, message = '') {
@@ -139,7 +157,7 @@ export class BitmapSubtitles {
       const window = JSON.parse(data);
       if (!validWindow(window, position)) throw new Error('Invalid image subtitle window');
       if (this.pending !== controller) return;
-      this.windows = [...this.windows.filter(previous => previous.start !== window.start), window].slice(-2);
+      this.windows = [...this.windows.filter(previous => previous.start !== window.start), window].slice(-6);
       this.failures = 0;
       this.retryAt = 0;
       this.setStatus('ready', 'Image subtitles ready.');
