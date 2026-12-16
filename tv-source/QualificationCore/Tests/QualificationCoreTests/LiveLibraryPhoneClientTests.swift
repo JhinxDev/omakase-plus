@@ -156,7 +156,7 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
     @MainActor
     func testSpotlightAndContinueWatchingMutationsSendCanonicalEndpoints() async throws {
         let session = StubProtocol.session(host: "home") { req in
-            if req.url?.path.hasSuffix("/home/spotlight") == true {
+            if req.url?.path.hasSuffix("/home/layout") == true {
                 return .init(status: 200, body: #"{"status":"ok","spotlight_domain":"movie"}"#)
             }
             if req.url?.path.hasSuffix("/home/continue/hide") == true {
@@ -169,7 +169,8 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         }
         let homeClient = try client(host: "home", session: session, lifetime: 1000)
         let saved = try await homeClient.setSpotlightDomain("movie")
-        XCTAssertEqual(saved, "movie")
+        let savedJSON = try JSONSerialization.jsonObject(with: saved) as? [String: String]
+        XCTAssertEqual(savedJSON?["spotlight_domain"], "movie")
         try await homeClient.hideContinueWatching(domain: "movie", cardID: "tt1234567")
         let tracked = try await homeClient.trackTitle(
             kind: "anime",
@@ -182,7 +183,7 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(tracked.watchStatus, "completed")
         let seen = StubProtocol.requests(host: "home")
         XCTAssertEqual(seen.count, 3)
-        XCTAssertEqual(seen[0].url.path, base + "home/spotlight")
+        XCTAssertEqual(seen[0].url.path, base + "home/layout")
         XCTAssertEqual(seen[1].url.path, base + "home/continue/hide")
         XCTAssertEqual(seen[2].url.path, base + "discover/track")
     }

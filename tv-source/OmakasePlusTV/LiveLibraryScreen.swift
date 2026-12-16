@@ -111,77 +111,8 @@ struct LiveLibraryScreen: View {
                            }, onShelfMutated: onShelfMutated)
                     .disabled(busy || detailsEntry != nil)
             } else if !expired {
-                GeometryReader { viewport in
-                    ScrollViewReader { scroll in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 30) {
-                                if let title {
-                                    titleDetail(title)
-                                        .id("detail-start")
-                                } else if let pending = returnSeries {
-                                    titleDetail(pending)
-                                        .id("detail-start")
-                                } else {
-                                    shelves(minimumCatalogHeight: max(0, viewport.size.height - 60))
-                                        .id("catalog-start")
-                                }
-                                if busy && !openingVideo { ProgressView().frame(maxWidth: .infinity) }
-                            }
-                            .padding(.bottom, 50)
-                        }
-                        // Leave space for the focused artwork at both scrolling edges.
-                        .safeAreaPadding(.vertical, 36)
-                        .overlay(alignment: .top) {
-                            LinearGradient(colors: [.tvBackground, .clear],
-                                           startPoint: .top, endPoint: .bottom)
-                                .frame(height: 36)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                        .overlay(alignment: .bottom) {
-                            LinearGradient(colors: [.clear, .tvBackground],
-                                           startPoint: .top, endPoint: .bottom)
-                                .frame(height: 36)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.bottom, 60)
-                        .id(title?.id ?? "catalog-\(kind.rawValue)-\(libraryView.rawValue)-\(catalogOffset)-\(query)")
-                        .onChange(of: focus) { previous, current in
-                            guard let current else { return }
-                            if title != nil {
-                                if previous?.hasPrefix("episode-") == true && isNavigationFocus(current) {
-                                    scrollToShelf("detail-start", using: scroll)
-                                }
-                                return
-                            }
-                            let previousShelf = shelfAnchor(for: previous)
-                            if let section = shelfAnchor(for: current), section != previousShelf {
-                                scrollToShelf(current == catalogReturnFocus ? current : section, using: scroll)
-                            } else if previousShelf != nil && isNavigationFocus(current) {
-                                // The toolbar can win focus when the hero is fully above the viewport.
-                                scrollToShelf("catalog-start", using: scroll)
-                            }
-                        }
-                        .onChange(of: episodeOffset) { _, _ in
-                            guard title != nil, let episodes else { return }
-                            scrollToShelf("episode-grid", using: scroll)
-                            focus = episodes.items.first(where: { $0.watchPath != nil })
-                                .map { "episode-\($0.id)" } ?? "details-secondary"
-                        }
-                        .task(id: title?.id) {
-                            guard title == nil, let origin = catalogReturnFocus else { return }
-                            await Task.yield()
-                            guard !Task.isCancelled, title == nil else { return }
-                            scroll.scrollTo(origin, anchor: .top)
-                            await Task.yield()
-                            guard !Task.isCancelled, title == nil else { return }
-                            resetFocus(in: libraryFocusScope)
-                            focus = origin
-                        }
-                    }
-                }
-                .disabled(detailsEntry != nil)
+                libraryScrollContent
+                    .disabled(detailsEntry != nil)
             }
         }
         .background(Color.tvBackground.ignoresSafeArea())
@@ -192,29 +123,7 @@ struct LiveLibraryScreen: View {
         }
         .overlay {
             if let entry = detailsEntry {
-                let isContinue = detailsNamespace == "continue"
-                EpisodeDetailsOverlay(
-                    entry: entry,
-                    details: detailsPayload,
-                    loading: detailsLoading,
-                    client: client,
-                    canPlay: entry.watchPath != nil || entry.featuredPath != nil,
-                    actionBusy: detailsActionBusy,
-                    showSeriesLabel: isContinue && kind != .cloud ? (kind == .movie ? "Movie details" : "Show episodes") : nil,
-                    showSeries: isContinue && kind != .cloud ? {
-                        let key = detailsReturnKey ?? "catalog-start"
-                        closeEpisodeDetails()
-                        show(entry, origin: key, initialSeason: Self.seasonNumber(from: entry.note))
-                    } : nil,
-                    markWatched: isContinue && kind != .cloud && client.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) ? {
-                        Task { await markContinueWatched(entry) }
-                    } : nil,
-                    removeContinue: isContinue && kind != .cloud && client.selectedLibrary == nil ? {
-                        Task { await hideContinueFromLibrary(entry) }
-                    } : nil,
-                    play: { playFromEpisodeDetails(entry) },
-                    close: closeEpisodeDetails
-                )
+                episodeDetailsOverlay(for: entry)
             }
         }
         .foregroundStyle(Color.tvText)
@@ -305,6 +214,114 @@ struct LiveLibraryScreen: View {
                 TVSynopsisScreen(title: title.title, synopsis: synopsis) { synopsisOpen = false }
             }
         }
+    }
+
+    @ViewBuilder
+    private var libraryScrollContent: some View {
+        GeometryReader { viewport in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 30) {
+                        if let title {
+                            titleDetail(title)
+                                .id("detail-start")
+                        } else if let pending = returnSeries {
+                            titleDetail(pending)
+                                .id("detail-start")
+                        } else {
+                            shelves(minimumCatalogHeight: max(0, viewport.size.height - 60))
+                                .id("catalog-start")
+                        }
+                        if busy && !openingVideo { ProgressView().frame(maxWidth: .infinity) }
+                    }
+                    .padding(.bottom, 50)
+                }
+                // Leave space for the focused artwork at both scrolling edges.
+                .safeAreaPadding(.vertical, 36)
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [.tvBackground, .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 36)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .overlay(alignment: .bottom) {
+                    LinearGradient(colors: [.clear, .tvBackground],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 36)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .padding(.bottom, 60)
+                .id(title?.id ?? "catalog-\(kind.rawValue)-\(libraryView.rawValue)-\(catalogOffset)-\(query)")
+                .onChange(of: focus) { previous, current in
+                    guard let current else { return }
+                    if title != nil {
+                        if previous?.hasPrefix("episode-") == true && isNavigationFocus(current) {
+                            scrollToShelf("detail-start", using: scroll)
+                        }
+                        return
+                    }
+                    let previousShelf = shelfAnchor(for: previous)
+                    if let section = shelfAnchor(for: current), section != previousShelf {
+                        scrollToShelf(current == catalogReturnFocus ? current : section, using: scroll)
+                    } else if previousShelf != nil && isNavigationFocus(current) {
+                        // The toolbar can win focus when the hero is fully above the viewport.
+                        scrollToShelf("catalog-start", using: scroll)
+                    }
+                }
+                .onChange(of: episodeOffset) { _, _ in
+                    guard title != nil, let episodes else { return }
+                    scrollToShelf("episode-grid", using: scroll)
+                    focus = episodes.items.first(where: { $0.watchPath != nil })
+                        .map { "episode-\($0.id)" } ?? "details-secondary"
+                }
+                .task(id: title?.id) {
+                    guard title == nil, let origin = catalogReturnFocus else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, title == nil else { return }
+                    scroll.scrollTo(origin, anchor: .top)
+                    await Task.yield()
+                    guard !Task.isCancelled, title == nil else { return }
+                    resetFocus(in: libraryFocusScope)
+                    focus = origin
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func episodeDetailsOverlay(for entry: LiveLibraryEntry) -> some View {
+        let isContinue = detailsNamespace == "continue"
+        let canOpenSeries = isContinue && kind != .cloud
+        let showSeriesLabel = canOpenSeries ? (kind == .movie ? "Movie details" : "Show episodes") : nil
+        let showSeriesAction: (() -> Void)? = canOpenSeries ? {
+            let key = detailsReturnKey ?? "catalog-start"
+            closeEpisodeDetails()
+            show(entry, origin: key, initialSeason: Self.seasonNumber(from: entry.note))
+        } : nil
+        let canMutate = isContinue && kind != .cloud && client.selectedLibrary == nil
+        let canMarkWatched = canMutate && (entry.mediaIdentifier != nil || kind == .movie)
+        let markWatchedAction: (() -> Void)? = canMarkWatched ? {
+            Task { await markContinueWatched(entry) }
+        } : nil
+        let removeContinueAction: (() -> Void)? = canMutate ? {
+            Task { await hideContinueFromLibrary(entry) }
+        } : nil
+        EpisodeDetailsOverlay(
+            entry: entry,
+            details: detailsPayload,
+            loading: detailsLoading,
+            client: client,
+            canPlay: entry.watchPath != nil || entry.featuredPath != nil,
+            actionBusy: detailsActionBusy,
+            showSeriesLabel: showSeriesLabel,
+            showSeries: showSeriesAction,
+            markWatched: markWatchedAction,
+            removeContinue: removeContinueAction,
+            play: { playFromEpisodeDetails(entry) },
+            close: closeEpisodeDetails
+        )
     }
 
     private var navigation: some View {
