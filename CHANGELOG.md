@@ -8,6 +8,20 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.5 - 2026-12-15
+
+### Added
+
+- Per-category Apple TV Top Shelf shelves (`Continue Watching Anime`, `Continue Watching Movies`, `Continue Watching TV Shows`, and `Watchlist`) showing up to 5 Continue Watching items per section with real episode stills and landscape artwork.
+- Cross-surface **Mark as Watched** actions (`POST /plus/home/continue/mark-watched` on Web Home, long-press / Options menu on Apple TV Home and Show details, and swipe/context menus on iOS Home and Library) across Anime, Movies, and TV Shows.
+
+### Fixed
+
+- Dismissed expired or stale backgrounded playback sessions straight back to the title or episode list on Apple TV and iOS (in addition to Web), eliminating the middleman "Playback Unavailable / Retry playback" trap when returning to a paused episode later.
+- Backfilled missing `episode_total` from monitor metadata on existing anime watch entries, classified full-progress finished anime as `completed`, removed the unconditional Episode 1 fallback after finishing the last episode, and cleared stale playback resumes on completion so completed shows no longer loop back to Episode 1 in Continue Watching.
+- Fixed local and Real-Debrid TV playback leaving `tv_history` stuck on `unwatched`, so active shows now promote to `watching`, update the TV Shows spotlight banner and Continue Watching shelf immediately, and surface in Home Continue Watching.
+- Normalized legacy `"movies"` Home spotlight keys to `"movie"` across Backend, Apple TV, and iOS, and refreshed iOS Home, Library, and Title Detail screens automatically when closing playback.
+
 ## 1.0.4 - 2026-12-12
 
 ### Fixed

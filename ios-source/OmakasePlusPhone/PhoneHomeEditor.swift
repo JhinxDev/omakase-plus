@@ -31,7 +31,7 @@ struct PhoneHomeEditor: View {
         self.client = client
         self.onSaved = onSaved
         _rows = State(initialValue: rows.map { EditableRow(id: $0.id, label: $0.label, hidden: $0.hidden) })
-        _spotlightDomain = State(initialValue: spotlightDomain ?? "auto")
+        _spotlightDomain = State(initialValue: spotlightDomain == "movies" ? "movie" : (spotlightDomain ?? "auto"))
     }
 
     private var visibleCount: Int { rows.filter { !$0.hidden }.count }
@@ -43,7 +43,7 @@ struct PhoneHomeEditor: View {
                     Picker("Spotlight focus", selection: $spotlightDomain) {
                         Text("Auto (most recent)").tag("auto")
                         Text("Anime").tag("anime")
-                        Text("Movies").tag("movies")
+                        Text("Movies").tag("movie")
                         Text("TV Shows").tag("tv")
                     }
                     .pickerStyle(.segmented)

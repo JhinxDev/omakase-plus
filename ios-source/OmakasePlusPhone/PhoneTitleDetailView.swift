@@ -61,6 +61,11 @@ struct PhoneTitleDetailView: View {
                 await loadEpisodes(season: nil)
             }
         }
+        .onChange(of: store.playbackRefreshToken) { _, _ in
+            if kind != .movie {
+                Task { await loadEpisodes(season: selectedSeason) }
+            }
+        }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
     }
 

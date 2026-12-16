@@ -296,7 +296,8 @@ struct LiveTestScreen: View {
                 }, returnSeries: $pendingReturnSeries,
                    forceReturnDetail: $pendingReturnForceDetail,
                    topShelfDestination: $topShelfDestination,
-                   kind: $libraryKind)
+                   kind: $libraryKind,
+                   onShelfMutated: { refreshTopShelfNow() })
                     .id(libraryVersion)
                     .opacity(libraryVisible ? 1 : 0)
                     .disabled(!libraryVisible)
@@ -493,11 +494,13 @@ struct LiveTestScreen: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             player.scenePhaseChanged(AppScenePhase(phase))
-            if phase == .background {
+            if phase == .background || phase == .inactive {
                 if pass != nil && backgroundedAt == nil {
                     backgroundedAt = Date()
                 }
-                updateBackgroundShelf()
+                if phase == .background {
+                    updateBackgroundShelf()
+                }
             } else if phase == .active {
                 if let token = backgroundShelfToken {
                     finishBackgroundShelf(token, cancel: true)
@@ -512,7 +515,20 @@ struct LiveTestScreen: View {
                        ) {
                         closePass(current, returnToMediaDetail: true)
                     }
+                } else if pass == nil {
+                    refreshTopShelfNow()
                 }
+            }
+        }
+    }
+
+    private func refreshTopShelfNow() {
+        guard scenePhase == .active, let library, library.selectedLibrary == nil,
+              let profile = activeShelfProfile else { return }
+        let version = libraryVersion
+        Task {
+            await TVTopShelfLibrary.refresh(client: library, profile: profile, fetchArtwork: true) {
+                scenePhase == .active && libraryVersion == version && self.pass == nil
             }
         }
     }
@@ -914,7 +930,7 @@ struct LiveTestScreen: View {
             disconnect()
             profileError = "This profile is no longer linked. Link it again to keep watching."
         case .media:
-            if returnedFromBackgroundRecently, let current = pass, library != nil {
+            if let current = pass, library != nil {
                 closePass(current, returnToMediaDetail: true)
                 return
             }
@@ -942,7 +958,7 @@ struct LiveTestScreen: View {
         case .report(let message):
             // Second expiry for this pass: do not reopen it again automatically.
             pendingPlanRecovery = nil
-            if returnedFromBackgroundRecently {
+            if library != nil {
                 closePass(current, returnToMediaDetail: true)
                 return
             }
@@ -986,7 +1002,7 @@ struct LiveTestScreen: View {
                                    keepPaused: keepPaused) {
         case .report(let message):
             pendingPlanRecovery = nil
-            if returnedFromBackgroundRecently {
+            if library != nil {
                 closePass(current, returnToMediaDetail: true)
                 return true
             }
@@ -1048,7 +1064,7 @@ struct LiveTestScreen: View {
         } catch {
             guard stillCurrent() else { return }
             // Keep the position so the viewer's next Play is a deterministic retry.
-            if returnedFromBackgroundRecently {
+            if self.library != nil {
                 closePass(current, returnToMediaDetail: true)
                 return
             }
@@ -1076,6 +1092,10 @@ struct LiveTestScreen: View {
         } catch {
             await library.release(replacement)
             if stillCurrent() {
+                if self.library != nil {
+                    closePass(current, returnToMediaDetail: true)
+                    return
+                }
                 if stopOnFailure {
                     pendingPlanRecovery = nil
                     player.stopForLostAccess()
@@ -1188,7 +1208,7 @@ struct LiveTestScreen: View {
             await client?.release(closing)
             if scenePhase == .active, libraryVersion == version, let client, let profile,
                client.selectedLibrary == nil, !openingProfile, !showingProfiles {
-                await TVTopShelfLibrary.refresh(client: client, profile: profile, fetchArtwork: false) {
+                await TVTopShelfLibrary.refresh(client: client, profile: profile, fetchArtwork: true) {
                     scenePhase == .active && libraryVersion == version && self.pass == nil
                 }
             }

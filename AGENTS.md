@@ -26,6 +26,7 @@ uv run --frozen --extra dev ruff check .
 ## Guardrails and Security
 
 - Preserve concurrent work and keep changes scoped.
+- **Cross-surface parity:** Whenever fixing a bug, missing control, or state-sync issue on one surface, audit and fix the same pattern across all Omakase+ surfaces: Backend (`src/omakase/plus/`), Web (`templates/` and `static/`), iOS (`ios-source/`), tvOS (`tv-source/OmakasePlusTV/`), and Apple TV Top Shelf (`tv-source/OmakaseTopShelf/`).
 - Keep accounts owner-scoped, secrets encrypted, CSRF checks intact, network reads bounded, and source/import directories read-only.
 - Watch progress, availability, catalog metadata, and playback proof are separate; protect shared/adopted media and keep exact IDs and numbering contracts.
 - Use synthetic fixtures in tests; never commit runtime databases, credentials, account exports, private endpoints, or personal screenshots. Follow `SECURITY.md` and `THIRD-PARTY-NOTICES.md`.

@@ -217,6 +217,9 @@ struct PhoneHomeView: View {
             .task(id: "\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)") {
                 await loadHome()
             }
+            .onChange(of: store.playbackRefreshToken) { _, _ in
+                Task { await loadHome() }
+            }
             .navigationDestination(item: $selectedEntry) { item in
                 PhoneTitleDetailView(store: store, client: client, kind: item.kind, entry: item.entry)
             }
@@ -225,7 +228,7 @@ struct PhoneHomeView: View {
     }
 
     private func domainKey(_ domain: LiveLibraryKind) -> String {
-        domain == .movie ? "movies" : domain.rawValue
+        domain.rawValue
     }
 
     private func spotlightCard(for key: String, in projection: PhoneHomeProjection?) -> PhoneHomeCard? {
@@ -236,7 +239,7 @@ struct PhoneHomeView: View {
     }
 
     private var activeSpotlightDomain: String? {
-        projection?.layout?.spotlightDomain
+        projection?.layout?.spotlightDomain.map { $0 == "movies" ? "movie" : $0 }
     }
 
     private var heroCard: PhoneHomeCard? {
@@ -251,7 +254,7 @@ struct PhoneHomeView: View {
         let artPath = featured?.artwork.landscape ?? projection.banner.artwork.landscape
         let spotlightOptions: [(key: String, label: String)] = [
             ("anime", "Anime"),
-            ("movies", "Movies"),
+            ("movie", "Movies"),
             ("tv", "TV Shows"),
         ].filter { spotlightCard(for: $0.key, in: projection) != nil }
         return ZStack(alignment: .bottomLeading) {
@@ -419,6 +422,11 @@ struct PhoneHomeView: View {
                                         HStack {
                                             Spacer()
                                             Menu {
+                                                if card.domain != .cloud && (card.anilistID != nil || card.tmdbID != nil || card.domain == .movie || card.entry.mediaIdentifier != nil) {
+                                                    Button("Mark as Watched", systemImage: "checkmark.circle") {
+                                                        Task { await markWatched(card, row: row) }
+                                                    }
+                                                }
                                                 Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
                                                     Task { await hideContinueCard(card, row: row) }
                                                 }
@@ -509,6 +517,11 @@ struct PhoneHomeView: View {
                                 }
                             }
                             if row.id.hasPrefix("continue-") {
+                                if card.domain != .cloud && (card.anilistID != nil || card.tmdbID != nil || card.domain == .movie || card.entry.mediaIdentifier != nil) {
+                                    Button("Mark as Watched", systemImage: "checkmark.circle") {
+                                        Task { await markWatched(card, row: row) }
+                                    }
+                                }
                                 Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
                                     Task { await hideContinueCard(card, row: row) }
                                 }
@@ -552,6 +565,36 @@ struct PhoneHomeView: View {
             store.handleUnauthorized()
         } catch {
             store.errorMessage = "Couldn't remove this item from Continue Watching."
+        }
+    }
+
+    private func markWatched(_ card: PhoneHomeCard, row: PhoneHomeRow) async {
+        do {
+            _ = try await client.trackTitle(
+                kind: card.domain.rawValue,
+                mediaID: card.anilistID ?? card.tmdbID ?? card.entry.mediaIdentifier,
+                imdbID: card.domain == .movie ? card.titleID : nil,
+                title: card.title,
+                status: "completed",
+                progress: card.episodeTotal ?? card.progressEpisodes,
+                episodeTotal: card.episodeTotal
+            )
+            if var updated = projection {
+                updated.rows = updated.rows.map { existing in
+                    guard existing.id == row.id else { return existing }
+                    return PhoneHomeRow(
+                        id: existing.id,
+                        label: existing.label,
+                        cards: existing.cards.filter { $0.id != card.id }
+                    )
+                }
+                projection = updated
+            }
+            await loadHome()
+        } catch FixtureConnectionError.unauthorized {
+            store.handleUnauthorized()
+        } catch {
+            store.errorMessage = "Couldn't mark this title as watched."
         }
     }
 

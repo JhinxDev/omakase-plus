@@ -23,7 +23,7 @@ from omakase.plus import web_playback_compatible as compatibility
 from omakase.plus import web_playback_remux as remux
 from omakase.plus import web_playback_store as store
 from omakase.plus.auth import authenticate_session
-from omakase.plus.catalog_completion import credit_web_completion
+from omakase.plus.catalog_completion import credit_web_completion, note_web_playback_started
 from omakase.plus.completion_cleanup import process_deferred_completion_cleanup
 from omakase.plus.deps import get_db
 from omakase.plus.middleware import require_user
@@ -1450,6 +1450,11 @@ def create_player_router(
                     )
                     if body.event == "ended":
                         credit_web_completion(db, result)
+                    elif (
+                        result.get("domain") in {"movie", "tv"}
+                        and result.get("position_seconds", 0) > 0
+                    ):
+                        note_web_playback_started(db, result)
                 _mirror_cloud_position(db, cloud, result, user.id)
                 return JSONResponse(result, headers=HEADERS)
             except store.PlaybackStoreError as error:
@@ -1472,6 +1477,11 @@ def create_player_router(
                     observe_playback(db, source=source, state=result)
                 elif body.event == "ended":
                     credit_web_completion(db, result)
+                elif (
+                    result.get("domain") in {"movie", "tv"}
+                    and result.get("position_seconds", 0) > 0
+                ):
+                    note_web_playback_started(db, result)
             return JSONResponse(result, headers=HEADERS)
         except store.PlaybackStoreError as error:
             _LOG.warning("playback_event_rejected reason=%s", error.code)
@@ -1538,6 +1548,11 @@ def create_player_router(
                         )
                         if final.event == "ended":
                             credit_web_completion(db, result)
+                        elif (
+                            result.get("domain") in {"movie", "tv"}
+                            and result.get("position_seconds", 0) > 0
+                        ):
+                            note_web_playback_started(db, result)
                     _mirror_cloud_position(db, cloud, result, user.id)
                 with households._transaction(db):
                     store.close_session(
@@ -1608,6 +1623,11 @@ def create_player_router(
                         observe_playback(db, source=source, state=result)
                     elif final.event == "ended":
                         credit_web_completion(db, result)
+                    elif (
+                        result.get("domain") in {"movie", "tv"}
+                        and result.get("position_seconds", 0) > 0
+                    ):
+                        note_web_playback_started(db, result)
                 store.close_session(
                     db,
                     session_id=sid,

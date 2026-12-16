@@ -21,6 +21,7 @@ final class PhoneSessionStore {
     var pairingChallenge: LiveLibraryClient.DeviceChallenge?
     var activePass: LiveTestPass?
     var resumeWriter: LiveResumeWriter?
+    var playbackRefreshToken = UUID()
     var openingPlayback = false
     var connecting = false
     var errorMessage: String?
@@ -327,6 +328,7 @@ final class PhoneSessionStore {
         if let closing {
             await client?.release(closing)
         }
+        playbackRefreshToken = UUID()
     }
 
     // MARK: Authorization loss

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -59,6 +60,17 @@ def coerce_optional_score(value: object) -> float | None:
     return round(score, 1)
 
 
+def _clear_resumes(db, user_id: int, domains: tuple[str, ...], canonical_id: str) -> None:
+    placeholders = ",".join("?" for _ in domains)
+    try:
+        db.execute(
+            f"DELETE FROM web_playback_resumes WHERE user_id=? AND domain IN ({placeholders}) AND canonical_id=?",
+            (user_id, *domains, canonical_id),
+        )
+    except sqlite3.OperationalError:
+        return
+
+
 async def save_discover_track(
     db,
     user_id: int,
@@ -66,6 +78,8 @@ async def save_discover_track(
 ) -> tuple[int, dict[str, Any]]:
     """Save watch status, episode progress, rating, or dismissal without downloading."""
     kind = str(body.get("kind") or "").strip().lower()
+    if kind == "movies":
+        kind = "movie"
     if kind not in {"anime", "movie", "tv"}:
         return 422, {"status": "error", "detail": "Unsupported title type."}
 
@@ -134,9 +148,22 @@ async def save_discover_track(
             "paused": "PAUSED",
             "dropped": "DROPPED",
         }[status]
+        monitor = db.execute(
+            "SELECT id, season_number, expected_episodes FROM media_monitors "
+            "WHERE user_id = ? AND anilist_id = ? ORDER BY id DESC LIMIT 1",
+            (user_id, media_id),
+        ).fetchone()
+        monitor_expected = (
+            int(monitor["expected_episodes"])
+            if monitor is not None
+            and monitor["expected_episodes"]
+            and int(monitor["expected_episodes"]) > 0
+            else None
+        )
+        effective_total = episode_total or monitor_expected
         effective_progress = (
-            episode_total
-            if (status == "completed" and progress is None and episode_total)
+            effective_total
+            if (status == "completed" and progress is None and effective_total)
             else progress
         )
         observed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -173,9 +200,11 @@ async def save_discover_track(
                    ORDER BY (season_number = 0) DESC, (monitor_id IS NOT NULL) DESC, id DESC LIMIT 1""",
                 (user_id, media_id),
             ).fetchone()
-            final_total = episode_total or (
+            final_total = effective_total or (
                 existing_entry["episode_total"] if existing_entry else None
             )
+            if status == "completed" and prog == 0 and final_total:
+                prog = final_total
             if final_total is not None and prog > final_total:
                 final_total = None
             if existing_entry:
@@ -189,10 +218,6 @@ async def save_discover_track(
                     (entry_status, prog, final_total, observed_at, completed_at, entry_id),
                 )
             else:
-                monitor = db.execute(
-                    "SELECT id, season_number FROM media_monitors WHERE user_id = ? AND anilist_id = ? ORDER BY id LIMIT 1",
-                    (user_id, media_id),
-                ).fetchone()
                 monitor_id = int(monitor["id"]) if monitor else None
                 season_number = int(monitor["season_number"] or 0) if monitor else 0
                 cursor = db.execute(
@@ -247,6 +272,8 @@ async def save_discover_track(
                         json.dumps({"title": title}),
                     ),
                 )
+        if status in {"completed", "dropped"}:
+            _clear_resumes(db, user_id, ("anime", "anime-film"), str(media_id))
         db.commit()
         if status == "completed":
             save_feedback(db, user_id, "anilist", media_id, title, "already_watched", None)
@@ -326,6 +353,9 @@ async def save_discover_track(
             return 422, {"status": "error", "detail": detail}
         if status == "completed":
             save_feedback(db, user_id, "movie", media_id, title, "already_watched", None)
+        if status in {"completed", "dropped"}:
+            _clear_resumes(db, user_id, ("movie",), imdb_id)
+            db.commit()
         discover_hub.invalidate_screen_cache(user_id, "movies")
         return 200, {
             "status": "ok",
@@ -351,6 +381,9 @@ async def save_discover_track(
         return 422, {"status": "error", "detail": detail}
     if status == "completed":
         save_feedback(db, user_id, "tv", media_id, title, "already_watched", None)
+    if status in {"completed", "dropped"}:
+        _clear_resumes(db, user_id, ("tv",), str(media_id))
+        db.commit()
     discover_hub.invalidate_screen_cache(user_id, "tv")
     return 200, {
         "status": "ok",

@@ -64,13 +64,35 @@ struct TVTopShelfCard: Codable, Sendable {
     let kind: String
     let match: String
     let title: String
+    let subtitle: String?
+    let sectionTitle: String?
     let progress: Double?
+
+    init(
+        id: UUID,
+        action: TVTopShelfActionKind,
+        kind: String,
+        match: String,
+        title: String,
+        subtitle: String? = nil,
+        sectionTitle: String? = nil,
+        progress: Double? = nil
+    ) {
+        self.id = id
+        self.action = action
+        self.kind = kind
+        self.match = match
+        self.title = title
+        self.subtitle = subtitle
+        self.sectionTitle = sectionTitle
+        self.progress = progress
+    }
 
     var link: TVTopShelfLink { TVTopShelfLink(id: id, action: action) }
 }
 
 struct TVTopShelfSnapshot: Codable, Sendable {
-    static let maximumCards = 16
+    static let maximumCards = 18
     let scope: String
     let expiresAt: Date
     let cards: [TVTopShelfCard]
@@ -98,7 +120,7 @@ struct TVTopShelfStore {
     func snapshot(now: Date = Date()) -> TVTopShelfSnapshot? {
         let url = directory.appendingPathComponent("shelf.json")
         guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-              (1...32_768).contains(size), let data = try? Data(contentsOf: url), data.count <= 32_768,
+              (1...65_536).contains(size), let data = try? Data(contentsOf: url), data.count <= 65_536,
               let snapshot = try? JSONDecoder().decode(TVTopShelfSnapshot.self, from: data),
               snapshot.expiresAt > now, snapshot.cards.count <= TVTopShelfSnapshot.maximumCards,
               Set(snapshot.cards.map(\.id)).count == snapshot.cards.count else { return nil }

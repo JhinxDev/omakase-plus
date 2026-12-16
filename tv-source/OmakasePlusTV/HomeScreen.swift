@@ -32,17 +32,33 @@ struct HomeCard: Decodable, Identifiable {
     let playURL: String?
     let playLabel: String
     let artwork: HomeArtwork
+    let summary: String?
+    let year: Int?
+    let genres: [String]?
+    let watchStatus: String?
+    let rating: Double?
+    let anilistID: Int?
+    let tmdbID: Int?
+    let progressEpisodes: Int?
+    let episodeTotal: Int?
     let episodeArtwork: String?
     let lastWatchAt: String?
     let episode: Episode?
 
     enum CodingKeys: String, CodingKey {
-        case id, domain, title, subtitle, progress, artwork, episode
+        case id, domain, title, subtitle, progress, artwork, summary, year, genres, rating, episode
         case titleID = "title_id", detailLabel = "detail_label"
         case playURL = "play_url", playLabel = "play_label"
+        case watchStatus = "watch_status"
+        case anilistID = "anilist_id"
+        case tmdbID = "tmdb_id"
+        case progressEpisodes = "progress_episodes"
+        case episodeTotal = "episode_total"
         case episodeArtwork = "episode_artwork"
         case lastWatchAt = "last_watch_at"
     }
+
+    var trackMediaID: Int? { anilistID ?? tmdbID ?? entry.mediaIdentifier }
 
     private var validatedWatchPath: String? {
         let components = playURL.flatMap { URLComponents(string: $0) }
@@ -66,7 +82,16 @@ struct HomeCard: Decodable, Identifiable {
             artworkID: artworkID, posterURL: artwork.poster.flatMap(URL.init(string:)),
             backdropURL: artwork.landscape.flatMap(URL.init(string:)),
             episodeArtwork: episodeArtwork ?? animeEpisodeArtworkPath,
-            progress: progress.percent.map { Double($0) / 100 }
+            progress: progress.percent.map { Double($0) / 100 },
+            summary: summary,
+            watchStatus: watchStatus,
+            rating: rating,
+            year: year,
+            genres: genres,
+            anilistID: anilistID,
+            tmdbID: tmdbID,
+            progressEpisodes: progressEpisodes,
+            episodeTotal: episodeTotal
         )
     }
 
@@ -131,6 +156,8 @@ struct HomeScreen: View {
     let unavailable: () -> Void
     let expired: () -> Void
     var onDetails: ((HomeCard, String) -> Void)? = nil
+    var onOpenShow: ((HomeCard, String) -> Void)? = nil
+    var onShelfMutated: (() -> Void)? = nil
 
     @State private var projection: HomeProjection?
     @State private var settled: HomeCard?
@@ -139,8 +166,13 @@ struct HomeScreen: View {
     @State private var editing = false
     @State private var saving = false
     @State private var editError = false
+    @State private var actionCard: (card: HomeCard, row: HomeRow, focusKey: String)?
+    @State private var actionSaving = false
+    @State private var suppressCardTapKey: String?
     @ScaledMetric(relativeTo: .largeTitle) private var heroTitleSize: CGFloat = 66
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.resetFocus) private var resetFocus
+    @Namespace private var homeScope
 
     var body: some View {
         GeometryReader { viewport in
@@ -179,6 +211,46 @@ struct HomeScreen: View {
         }
         .task(id: refreshID) { await load() }
         .task(id: focus.wrappedValue) { await settleArtwork() }
+        .disabled(actionCard != nil)
+        .overlay {
+            if let active = actionCard {
+                HomeCardActionsOverlay(
+                    card: active.card,
+                    row: active.row,
+                    saving: actionSaving,
+                    canOpenShow: onOpenShow != nil && active.card.domain != .cloud && !active.card.id.hasPrefix("watchlist-"),
+                    canMarkWatched: active.card.domain != .cloud
+                        && (active.card.trackMediaID != nil || active.card.domain == .movie)
+                        && (active.row.id.hasPrefix("continue-") || active.row.id == "ready-to-watch"),
+                    canRemoveContinue: active.row.id.hasPrefix("continue-"),
+                    play: {
+                        let card = active.card
+                        let key = active.focusKey
+                        closeActionsOverlay()
+                        onSelect(card, key)
+                    },
+                    openShow: {
+                        let card = active.card
+                        let key = active.focusKey
+                        closeActionsOverlay()
+                        onOpenShow?(card, key)
+                    },
+                    markWatched: {
+                        Task { await markWatched(active.card, row: active.row) }
+                    },
+                    removeContinue: {
+                        closeActionsOverlay()
+                        hideContinue(active.card, row: active.row)
+                    },
+                    close: closeActionsOverlay
+                )
+            }
+        }
+        .onExitCommand {
+            if actionCard != nil {
+                closeActionsOverlay()
+            }
+        }
         .fullScreenCover(isPresented: $editing, onDismiss: { focus.wrappedValue = "home-edit" }) {
             HomeLayoutEditor(
                 rows: projection?.layout.rows ?? [],
@@ -245,6 +317,12 @@ struct HomeScreen: View {
                         }
                     }
                     if let selected, let row = continueRow(for: selected, in: projection) {
+                        if selected.trackMediaID != nil || selected.domain == .movie {
+                            action("Mark Watched", key: "home-hero-watched") {
+                                Task { await markWatched(selected, row: row) }
+                            }
+                            .disabled(actionSaving)
+                        }
                         action("Remove", key: "home-hero-remove") {
                             hideContinue(selected, row: row)
                         }
@@ -285,7 +363,13 @@ struct HomeScreen: View {
                         } else {
                             .fill
                         }
-                        Button { onSelect(card, key) } label: {
+                        Button {
+                            if suppressCardTapKey == key {
+                                suppressCardTapKey = nil
+                                return
+                            }
+                            onSelect(card, key)
+                        } label: {
                             VStack(alignment: .leading, spacing: 10) {
                                 ZStack(alignment: .bottomLeading) {
                                     RoundedRectangle(cornerRadius: 14).fill(Color.tvSurface)
@@ -316,13 +400,19 @@ struct HomeScreen: View {
                             }
                             .frame(width: 380, alignment: .leading)
                         }
-                        .buttonStyle(TVBareButtonStyle())
+                        .buttonStyle(TVBareButtonStyle(longPress: {
+                            suppressCardTapKey = key
+                            actionCard = (card, row, key)
+                        }))
                         .focusEffectDisabled()
                         .focused(focus, equals: key)
                         .zIndex(focused ? 1 : 0)
                         .scaleEffect(focused && !reduceMotion ? 1.04 : 1)
                         .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
                         .accessibilityIdentifier(key)
+                        .accessibilityAction(named: "Options") {
+                            actionCard = (card, row, key)
+                        }
                     }
                 }
                 .padding(.horizontal, 88)
@@ -333,7 +423,55 @@ struct HomeScreen: View {
     }
 
     private func domainKey(_ domain: LiveLibraryKind) -> String {
-        domain == .movie ? "movies" : domain.rawValue
+        domain.rawValue
+    }
+
+    private func closeActionsOverlay() {
+        let key = actionCard?.focusKey
+        actionCard = nil
+        suppressCardTapKey = nil
+        Task { @MainActor in
+            await Task.yield()
+            if let key { focus.wrappedValue = key }
+        }
+    }
+
+    private func markWatched(_ card: HomeCard, row: HomeRow) async {
+        guard !actionSaving else { return }
+        actionSaving = true
+        defer { actionSaving = false }
+        do {
+            _ = try await client.trackTitle(
+                kind: card.domain.rawValue,
+                mediaID: card.trackMediaID,
+                imdbID: card.domain == .movie ? card.titleID : nil,
+                title: card.title,
+                status: "completed",
+                progress: card.episodeTotal ?? card.progressEpisodes,
+                episodeTotal: card.episodeTotal,
+                score: nil
+            )
+            closeActionsOverlay()
+            if var updated = projection {
+                updated.rows = updated.rows.map { existing in
+                    guard existing.id == row.id else { return existing }
+                    return HomeRow(
+                        id: existing.id,
+                        label: existing.label,
+                        cards: existing.cards.filter { $0.id != card.id }
+                    )
+                }
+                projection = updated
+            }
+            onShelfMutated?()
+            await load()
+        } catch FixtureConnectionError.unauthorized {
+            closeActionsOverlay()
+            expired()
+        } catch {
+            closeActionsOverlay()
+            editError = true
+        }
     }
 
     private func continueRow(for card: HomeCard, in projection: HomeProjection) -> HomeRow? {
@@ -355,6 +493,7 @@ struct HomeScreen: View {
                     }
                     projection = updated
                 }
+                onShelfMutated?()
             } catch FixtureConnectionError.unauthorized {
                 expired()
             } catch {
@@ -402,9 +541,10 @@ struct HomeScreen: View {
                 return
             }
             let preferred = loaded.layout.spotlightDomain.flatMap { target -> (card: HomeCard, key: String)? in
-                guard ["anime", "movies", "tv"].contains(target) else { return nil }
+                let normalized = target == "movies" ? "movie" : target
+                guard ["anime", "movie", "tv"].contains(normalized) else { return nil }
                 return loaded.rows.lazy.compactMap { row in
-                    row.cards.first(where: { $0.entry.watchPath != nil && domainKey($0.domain) == target }).map {
+                    row.cards.first(where: { $0.entry.watchPath != nil && domainKey($0.domain) == normalized }).map {
                         (card: $0, key: row.focusKey(for: $0))
                     }
                 }.first
@@ -495,7 +635,7 @@ private struct HomeLayoutEditor: View {
     private static let spotlightOptions: [(key: String, label: String)] = [
         ("auto", "Auto"),
         ("anime", "Anime"),
-        ("movies", "Movies"),
+        ("movie", "Movies"),
         ("tv", "TV Shows"),
     ]
 
@@ -644,5 +784,99 @@ private struct NativeHomeArtwork: View {
         Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
             .frame(width: size.width, height: size.height)
             .clipped()
+    }
+}
+
+@MainActor
+private struct HomeCardActionsOverlay: View {
+    let card: HomeCard
+    let row: HomeRow
+    let saving: Bool
+    let canOpenShow: Bool
+    let canMarkWatched: Bool
+    let canRemoveContinue: Bool
+    let play: () -> Void
+    let openShow: () -> Void
+    let markWatched: () -> Void
+    let removeContinue: () -> Void
+    let close: () -> Void
+
+    @FocusState private var focus: Action?
+    @Namespace private var actionsScope
+    @Environment(\.resetFocus) private var resetFocus
+
+    private enum Action: Hashable { case play, show, watched, remove, close }
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.6))
+                .ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 18) {
+                Text(row.label.uppercased())
+                    .font(.caption.weight(.semibold)).tracking(2)
+                    .foregroundStyle(Color.tvMuted)
+                Text(card.title)
+                    .font(.title.bold())
+                    .lineLimit(2)
+                if !card.subtitle.isEmpty {
+                    Text(card.subtitle)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Color.tvFocus)
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    if card.entry.watchPath != nil {
+                        Button(card.playLabel, action: play)
+                            .buttonStyle(TVActionStyle(focused: focus == .play, tint: .tvFocus))
+                            .focusEffectDisabled()
+                            .focused($focus, equals: .play)
+                    }
+                    if canOpenShow {
+                        Button(card.domain == .movie ? "Movie details" : "Show episodes", action: openShow)
+                            .buttonStyle(TVActionStyle(focused: focus == .show))
+                            .focusEffectDisabled()
+                            .focused($focus, equals: .show)
+                    }
+                    if canMarkWatched {
+                        Button(saving ? "Saving…" : "Mark as Watched", action: markWatched)
+                            .buttonStyle(TVActionStyle(focused: focus == .watched, tint: .tvAccent))
+                            .focusEffectDisabled()
+                            .focused($focus, equals: .watched)
+                            .disabled(saving)
+                    }
+                    if canRemoveContinue {
+                        Button("Remove from Continue Watching", role: .destructive, action: removeContinue)
+                            .buttonStyle(TVActionStyle(focused: focus == .remove, tint: .red))
+                            .focusEffectDisabled()
+                            .focused($focus, equals: .remove)
+                            .disabled(saving)
+                    }
+                    Button("Cancel", action: close)
+                        .buttonStyle(TVActionStyle(focused: focus == .close))
+                        .focusEffectDisabled()
+                        .focused($focus, equals: .close)
+                }
+                .focusSection()
+                .padding(.top, 6)
+            }
+            .padding(34)
+            .frame(width: 640, alignment: .leading)
+            .background(Color.tvSurface)
+            .clipShape(.rect(cornerRadius: 22))
+            .overlay {
+                RoundedRectangle(cornerRadius: 22).strokeBorder(Color.tvKeyline, lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
+        }
+        .focusScope(actionsScope)
+        .defaultFocus($focus, card.entry.watchPath != nil ? .play : (canMarkWatched ? .watched : .close))
+        .task {
+            await Task.yield()
+            resetFocus(in: actionsScope)
+            focus = card.entry.watchPath != nil ? .play : (canMarkWatched ? .watched : .close)
+        }
+        .onExitCommand(perform: close)
+        .accessibilityAddTraits(.isModal)
     }
 }

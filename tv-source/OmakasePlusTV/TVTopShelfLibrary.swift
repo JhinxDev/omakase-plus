@@ -29,13 +29,19 @@ enum TVTopShelfLibrary {
         let entry: LiveLibraryEntry
         let kind: LiveLibraryKind
         let action: TVTopShelfActionKind
+        let sectionTitle: String?
+        let subtitle: String?
+        let homeEpisodeArtwork: String?
+        let homeLandscapePath: String?
+        let homePosterPath: String?
 
         var path: String? { entry.featuredPath ?? entry.watchPath }
     }
 
     private static var refreshGeneration = 0
     private static let maximumAge: TimeInterval = 6 * 60 * 60
-    private static let resumeLimit = 6
+    private static let resumePerSectionLimit = 5
+    private static let totalResumeLimit = 14
 
     static func request(for link: TVTopShelfLink) -> Request? {
         guard let snapshot = TVTopShelfStore.shared()?.snapshot(), let card = snapshot.card(for: link)
@@ -81,7 +87,7 @@ enum TVTopShelfLibrary {
             let (resumeRows, savedRows) = try await (resumes, saved)
             try Task.checkCancellation()
             guard refreshGeneration == generation, stillSelected() else { return }
-            let candidates = Array(resumeRows.prefix(resumeLimit)) + savedRows
+            let candidates = Array(resumeRows.prefix(totalResumeLimit)) + savedRows
             let previous = store.snapshot()
             var tiles: [(TVTopShelfCard, Candidate)] = []
             var fallbackImages: [UUID: Data] = [:]
@@ -93,8 +99,16 @@ enum TVTopShelfLibrary {
                     $0.action == candidate.action && $0.match == match
                 } : nil
                 let id = old?.id ?? UUID()
-                let card = TVTopShelfCard(id: id, action: candidate.action, kind: candidate.kind.rawValue,
-                                          match: match, title: title, progress: candidate.entry.progress)
+                let card = TVTopShelfCard(
+                    id: id,
+                    action: candidate.action,
+                    kind: candidate.kind.rawValue,
+                    match: match,
+                    title: title,
+                    subtitle: candidate.subtitle,
+                    sectionTitle: candidate.sectionTitle,
+                    progress: candidate.entry.progress
+                )
                 if !FileManager.default.fileExists(atPath: store.artworkURL(for: card).path) {
                     fallbackImages[id] = renderedArtwork(nil, isResume: card.action == .resume, title: title)
                 }
@@ -116,12 +130,25 @@ enum TVTopShelfLibrary {
                         let isResume = card.action == .resume
                         let title = card.title
                         tasks.addTask {
-                            let raw: Data?
-                            if isResume,
-                               let banner = try? await client.artwork(candidate.entry, banner: true) {
-                                raw = banner
+                            var raw: Data?
+                            if isResume {
+                                if let epPath = candidate.homeEpisodeArtwork {
+                                    raw = try? await client.detailsArtwork(path: epPath)
+                                }
+                                if raw == nil, let landscape = candidate.homeLandscapePath {
+                                    raw = try? await client.homeArtwork(landscape, tmdbWidth: "w1280")
+                                }
+                                if raw == nil {
+                                    raw = try? await client.artwork(candidate.entry, banner: true)
+                                }
+                                if raw == nil, let poster = candidate.homePosterPath {
+                                    raw = try? await client.homeArtwork(poster, tmdbWidth: "w780")
+                                }
                             } else {
                                 raw = try? await client.artwork(candidate.entry, banner: false)
+                                if raw == nil, let poster = candidate.homePosterPath {
+                                    raw = try? await client.homeArtwork(poster, tmdbWidth: "w500")
+                                }
                             }
                             guard !Task.isCancelled else { return (card.id, nil) }
                             return (card.id, renderedArtwork(raw, isResume: isResume, title: title))
@@ -148,21 +175,53 @@ enum TVTopShelfLibrary {
 
     private static func resumeCandidates(client: LiveLibraryClient) async throws -> [Candidate] {
         let home = try await client.homeProjection(as: HomeProjection.self)
-        let continueRows: Set<String> = ["continue-anime", "continue-movies", "continue-tv"]
-        let cards = home.rows.filter { continueRows.contains($0.id) }.flatMap(\.cards)
-        let order = TVTopShelfRecency()
-        return cards.compactMap { card -> (String, Date, Candidate)? in
-            let entry = card.entry
-            guard entry.watchPath != nil, card.domain != .cloud else { return nil }
-            return (card.id, order.date(card.lastWatchAt), Candidate(entry: entry, kind: card.domain, action: .resume))
+        let sectionTitles: [String: String] = [
+            "continue-anime": "Continue Watching Anime",
+            "continue-movies": "Continue Watching Movies",
+            "continue-tv": "Continue Watching TV Shows",
+        ]
+        var collected: [Candidate] = []
+        for row in home.rows {
+            guard let sectionTitle = sectionTitles[row.id] else { continue }
+            var count = 0
+            for card in row.cards {
+                let entry = card.entry
+                guard entry.watchPath != nil, card.domain != .cloud else { continue }
+                let subtitle = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                let stillPath = card.episodeArtwork ?? card.animeEpisodeArtworkPath
+                collected.append(
+                    Candidate(
+                        entry: entry,
+                        kind: card.domain,
+                        action: .resume,
+                        sectionTitle: sectionTitle,
+                        subtitle: subtitle.isEmpty ? nil : subtitle,
+                        homeEpisodeArtwork: stillPath,
+                        homeLandscapePath: card.artwork.landscape,
+                        homePosterPath: card.artwork.poster
+                    )
+                )
+                count += 1
+                if count >= resumePerSectionLimit { break }
+            }
         }
-        .sorted { ($0.1, $0.0) > ($1.1, $1.0) }
-        .map { $0.2 }
+        return collected
     }
 
     private static func savedCandidates(client: LiveLibraryClient) async throws -> [Candidate] {
         do {
-            return try await client.watchlist().prefix(4).map { Candidate(entry: $0, kind: .anime, action: .details) }
+            return try await client.watchlist().prefix(4).map {
+                Candidate(
+                    entry: $0,
+                    kind: .anime,
+                    action: .details,
+                    sectionTitle: TVTopShelfActionKind.details.sectionTitle,
+                    subtitle: nil,
+                    homeEpisodeArtwork: nil,
+                    homeLandscapePath: nil,
+                    homePosterPath: nil
+                )
+            }
         } catch FixtureConnectionError.unauthorized {
             throw FixtureConnectionError.unauthorized
         } catch {

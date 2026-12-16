@@ -258,7 +258,13 @@ def _attach_navigation(db, cards, user_id, scope):
                 )
                 continue
             card["episode_play_urls"] = {ep: _url(scope, monitor["id"], ep) for ep in candidates}
-            episode = card.get("next_episode") or 1
+            episode = card.get("next_episode")
+            if (
+                episode is None
+                and card.get("watch_status") != "completed"
+                and int(card.get("progress_episodes") or 0) == 0
+            ):
+                episode = 1
             resumed = False
             resume_updated = 0
             for watch in partial:
@@ -321,7 +327,7 @@ def _attach_navigation(db, cards, user_id, scope):
                         partial_playback=True,
                     )
                     break
-            if episode in candidates:
+            if episode is not None and episode in candidates:
                 card.update(
                     play_url=_url(scope, monitor["id"], episode),
                     play_label="Resume" if resumed else "Play",

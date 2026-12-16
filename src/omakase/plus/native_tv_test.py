@@ -30,7 +30,11 @@ from omakase.plus import web_playback_store as store
 from omakase.plus.anime_synopsis import cached_synopsis
 from omakase.plus.artwork_delivery import optimized_artwork
 from omakase.plus.auth import authenticate_session
-from omakase.plus.catalog_completion import credit_movie_completion, credit_tv_completion
+from omakase.plus.catalog_completion import (
+    credit_movie_completion,
+    credit_tv_completion,
+    note_playback_started,
+)
 from omakase.plus.connections import private_connections_enabled
 from omakase.plus.db import _connect_runtime
 from omakase.plus.debrid_anime import (
@@ -2084,6 +2088,7 @@ def create_native_tv_test_router(
                 debrid_torrents=debrid_torrents,
                 verified_only=True,
                 debrid_tv=debrid_tv,
+                local_mode=mode == "local",
                 view=view,
             )
             if mode == "realdebrid":
@@ -2279,7 +2284,7 @@ def create_native_tv_test_router(
         ]
         if not cards:
             return
-        anime_ids = sorted(
+        anime_raw_ids = sorted(
             {
                 int(str(c["title_id"]))
                 for c in cards
@@ -2303,37 +2308,56 @@ def create_native_tv_test_router(
         )
 
         anime_meta: dict[int, dict] = {}
-        if anime_ids:
-            ph = ",".join("?" for _ in anime_ids)
+        if anime_raw_ids:
+            ph = ",".join("?" for _ in anime_raw_ids)
+            monitor_by_id: dict[int, dict] = {}
+            monitor_by_anilist: dict[int, dict] = {}
+            for r in db.execute(
+                f"""SELECT id, anilist_id, genres_json, expected_episodes
+                    FROM media_monitors
+                    WHERE user_id=? AND (id IN ({ph}) OR anilist_id IN ({ph}))
+                    ORDER BY id DESC""",
+                (owner_id, *anime_raw_ids, *anime_raw_ids),
+            ):
+                row_dict = dict(r)
+                monitor_by_id[int(r["id"])] = row_dict
+                monitor_by_anilist.setdefault(int(r["anilist_id"]), row_dict)
+            resolved_anilist_ids = sorted(
+                set(anime_raw_ids) | {int(m["anilist_id"]) for m in monitor_by_id.values()}
+            )
+            aid_ph = ",".join("?" for _ in resolved_anilist_ids)
             synopses = {
                 int(r["anilist_id"]): str(r["description"] or "")[:650]
                 for r in db.execute(
-                    f"SELECT anilist_id, description FROM anime_synopses WHERE anilist_id IN ({ph})",
-                    anime_ids,
+                    f"SELECT anilist_id, description FROM anime_synopses WHERE anilist_id IN ({aid_ph})",
+                    resolved_anilist_ids,
                 )
             }
-            monitors = {}
+            watches_by_monitor: dict[int, dict] = {}
+            watches_by_anilist: dict[int, dict] = {}
             for r in db.execute(
-                f"SELECT id, anilist_id, genres_json, expected_episodes FROM media_monitors WHERE user_id=? AND anilist_id IN ({ph}) ORDER BY id DESC",
-                (owner_id, *anime_ids),
-            ):
-                monitors.setdefault(int(r["anilist_id"]), dict(r))
-            watches = {}
-            for r in db.execute(
-                f"""SELECT w.anilist_id, w.status, w.progress_episodes, w.episode_total,
+                f"""SELECT w.monitor_id, w.anilist_id, w.status, w.progress_episodes, w.episode_total,
                            (SELECT e.score_ten FROM watch_events e
                             WHERE e.user_id=w.user_id AND e.watch_entry_id=w.id
                               AND e.disposition='accepted' AND e.score_ten IS NOT NULL
                             ORDER BY e.id DESC LIMIT 1) AS rating
-                    FROM watch_entries w WHERE w.user_id=? AND w.anilist_id IN ({ph})
+                    FROM watch_entries w WHERE w.user_id=? AND w.anilist_id IN ({aid_ph})
                     ORDER BY w.updated_at DESC, w.id DESC""",
-                (viewer_id, *anime_ids),
+                (viewer_id, *resolved_anilist_ids),
             ):
-                watches.setdefault(int(r["anilist_id"]), dict(r))
-            for aid in anime_ids:
-                mon = monitors.get(aid, {})
-                w = watches.get(aid, {})
-                anime_meta[aid] = {
+                row_dict = dict(r)
+                if r["monitor_id"] is not None:
+                    watches_by_monitor.setdefault(int(r["monitor_id"]), row_dict)
+                watches_by_anilist.setdefault(int(r["anilist_id"]), row_dict)
+            for raw_id in anime_raw_ids:
+                mon = monitor_by_id.get(raw_id) or monitor_by_anilist.get(raw_id) or {}
+                aid = int(mon["anilist_id"]) if mon.get("anilist_id") else raw_id
+                w = (
+                    (watches_by_monitor.get(raw_id) if raw_id in monitor_by_id else None)
+                    or watches_by_anilist.get(aid)
+                    or {}
+                )
+                anime_meta[raw_id] = {
                     "anilist_id": aid,
                     "summary": synopses.get(aid) or None,
                     "genres": _clean_genres(mon.get("genres_json")),
@@ -3693,6 +3717,24 @@ def create_native_tv_test_router(
                         position=body.position_seconds,
                         observed_at=saved["updated_at"],
                     )
+                    if (
+                        credited is None
+                        and body.position_seconds > 0
+                        and grant.target.domain in {"movie", "tv"}
+                        and db.execute(
+                            "SELECT 1 FROM personal_libraries WHERE user_id=? AND library_id=?",
+                            (grant.target.user_id, grant.target.library_id),
+                        ).fetchone()
+                        is not None
+                    ):
+                        note_playback_started(
+                            db,
+                            grant.target,
+                            datetime.fromtimestamp(saved["updated_at"], timezone.utc).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            ),
+                            source="apple_tv",
+                        )
                     if credited is None:
                         fraction = native_watch_credit.completion_fraction(
                             grant.target.duration_seconds, body.position_seconds

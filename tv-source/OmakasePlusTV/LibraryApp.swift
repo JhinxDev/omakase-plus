@@ -33,8 +33,10 @@ extension Color {
 // A plain Button may still draw platform focus chrome on tvOS. Render the
 // primitive label itself as the focus target, with no nested system Button.
 struct TVBareButtonStyle: PrimitiveButtonStyle {
+    var longPress: (() -> Void)? = nil
+
     func makeBody(configuration: Configuration) -> some View {
-        TVButtonSurface(action: configuration.trigger) { _ in configuration.label }
+        TVButtonSurface(action: configuration.trigger, longPress: longPress) { _ in configuration.label }
     }
 }
 
@@ -557,7 +559,7 @@ struct TitleScreen: View {
         .fullScreenCover(isPresented: $showingPlayer, onDismiss: {
             session.stop()
             let hasFailure = session.errorMessage != nil || externalError != nil || needsReload
-            let leave = !hasFailure && (dismissedByPlayer || !isSaving)
+            let leave = resumeImmediately || (!hasFailure && (dismissedByPlayer || !isSaving))
             dismissedByPlayer = false
             guard !passClosed else { return }
             if leave {
@@ -700,8 +702,16 @@ struct TitleScreen: View {
             if started && !Task.isCancelled && scenePhase != .background {
                 TVArtworkCache.shared.clear()
                 showingPlayer = true
-            } else if started {
-                session.stop()
+            } else {
+                if started { session.stop() }
+                launch = nil
+                if resumeImmediately && !Task.isCancelled && !passClosed {
+                    passClosed = true
+                    back()
+                    return
+                }
+                if !showingPlayer { focus = .play }
+                return
             }
             launch = nil
             if !showingPlayer { focus = .play }
