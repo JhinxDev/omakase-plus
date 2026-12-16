@@ -897,3 +897,36 @@ def test_cloud_only_title_removal_queues_provider_cleanup_and_template_exposes_r
     assert rd.deleted == ["rd-solo-leveling"]
     row = db.execute("SELECT status, curator_run_id FROM media_title_removals").fetchone()
     assert tuple(row) == ("complete", "cloud-only")
+    assert "Quick delete copy" not in html
+
+
+def test_local_only_title_removal_renders_single_clean_action_without_duplicate_form(db):
+    owner, monitor, _ = _seed_title(db)
+    preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)
+    preview["cloud_only"] = True
+    preview["local_only"] = True
+    preview["local_file_count"] = 26
+    preview["local_list_removed"] = False
+
+    html = _render_removal(preview)
+    assert "Quick delete copy" not in html
+    assert 'name="quick_delete" value="1"' in html
+    assert 'name="confirmation"' not in html
+    assert ">Delete media copy</button>" in html
+    assert html.index("Delete media copy") < html.index("Remove from Omakase list")
+
+
+def test_anime_detail_places_delete_in_top_utility_bar_and_home_hides_cover_trash():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "src" / "omakase" / "plus" / "templates"
+    title_src = (root / "title.html").read_text(encoding="utf-8")
+    assert "detail_top_bar(" in title_src
+    assert 'class="series-management"' in title_src
+    management_block = title_src.split('class="series-management">', 1)[1].split(
+        "{% elif slot == 'body' %}", 1
+    )[0]
+    assert "watchlist_action()" not in management_block
+    assert "om-card-quick-delete" not in (root / "_home_components.html").read_text(
+        encoding="utf-8"
+    )

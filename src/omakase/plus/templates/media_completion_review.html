@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Review {{ review.kind_label }} · {{ review.title }} · Omakase{% endblock %}
 {% block eyebrow %}{{ 'Completed ' ~ review.kind_label if review.is_completed | default(true) else 'Manage ' ~ review.kind_label }}{% endblock %}
-{% block page_title %}{{ 'Rate & manage copy' if review.is_completed | default(true) else 'Delete copy' }}{% endblock %}
+{% block page_title %}{{ 'Rate & manage copy' if review.is_completed | default(true) else 'Delete media copy' }}{% endblock %}
 {% block page_intro %}<p class="page-intro">{{ review.title }}{% if review.year %} · {{ review.year }}{% endif %} · Nothing has been deleted yet.</p>{% endblock %}
 {% block page_actions %}
 <a class="button button-secondary" href="{{ review.back_href }}" autofocus>Back to {{ review.kind_label }}</a>
@@ -29,7 +29,7 @@
     <input type="hidden" name="confirmation" value="{{ review.confirmation }}">
     {% endif %}
 
-    <section class="completion-step" aria-labelledby="step-rate-heading">
+    <section class="removal-card completion-step" aria-labelledby="step-rate-heading">
       <span class="completion-step-badge">Step 1 · Optional</span>
       <h3 id="step-rate-heading">Rate this {{ review.kind_label }}</h3>
       <p class="removal-lead">Record your score and any private notes before choosing what to do with the files.</p>
@@ -45,7 +45,7 @@
       </div>
     </section>
 
-    <section class="completion-step" aria-labelledby="step-delete-heading">
+    <section class="removal-card removal-card--danger completion-step" aria-labelledby="step-delete-heading">
       <span class="completion-step-badge">Step 2 · Your choice</span>
       <h3 id="step-delete-heading">Delete media copy?</h3>
       {% if review.files %}
@@ -70,7 +70,7 @@
 
     <div class="removal-actions">
       <button
-        class="button button-danger button-wide"
+        class="button button-danger"
         type="submit"
         name="decision"
         value="delete"
