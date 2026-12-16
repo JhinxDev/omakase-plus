@@ -340,8 +340,7 @@ struct PhoneLibraryView: View {
 
     private func hideContinueEntry(_ entry: LiveLibraryEntry) async {
         do {
-            let cardID = (selectedKind == .anime ? entry.homeTitleID : nil) ?? entry.id
-            try await client.hideContinueWatching(domain: selectedKind.rawValue, cardID: cardID)
+            try await client.hideContinueWatching(domain: selectedKind.rawValue, cardID: entry.id)
             await loadPage(offset: 0, append: false)
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
