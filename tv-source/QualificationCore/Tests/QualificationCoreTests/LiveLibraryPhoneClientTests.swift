@@ -185,7 +185,7 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(seen.count, 3)
         XCTAssertEqual(seen[0].url.path, base + "home/layout")
         XCTAssertEqual(seen[1].url.path, base + "home/continue/hide")
-        XCTAssertEqual(seen[2].url.path, base + "discover/track")
+        XCTAssertEqual(seen[2].url.path, base + "track")
     }
 
     @MainActor
