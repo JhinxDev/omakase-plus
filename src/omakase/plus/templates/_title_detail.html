@@ -3,6 +3,12 @@
 <a href="{{ href }}" class="detail-back-link" data-nav-back><span aria-hidden="true">←</span>&nbsp; {{ label }}</a>
 {%- endmacro %}
 
+{% macro detail_top_bar() -%}
+<div class="detail-top-bar">
+  {% if caller is defined %}{{ caller() }}{% endif %}
+</div>
+{%- endmacro %}
+
 {% macro detail_hero(hero_class, heading_id, title_text, backdrop_url='', backdrop_alt='', backdrop_class='', series_backdrop=none, is_poster=false, copy_class='series-hero-copy') -%}
 <section class="{{ hero_class }}" aria-labelledby="{{ heading_id }}">
   {% if backdrop_url %}<picture class="detail-backdrop{% if backdrop_class %} {{ backdrop_class }}{% endif %}"><img src="{{ backdrop_url }}" alt="{{ backdrop_alt }}" fetchpriority="high"{% if series_backdrop is not none %} data-series-backdrop="{{ series_backdrop }}"{% endif %}{% if is_poster %} data-poster{% endif %}></picture>{% endif %}

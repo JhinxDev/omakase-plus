@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_movie_components.html" import movie_poster, movie_quality %}
-{% from "_title_detail.html" import detail_back, detail_hero %}
+{% from "_title_detail.html" import detail_back, detail_top_bar, detail_hero %}
 {% from "_request_timeline.html" import request_timeline %}
 {% from "_device_components.html" import apple_tv_link %}
 {% from "_watch_status.html" import watch_status_field %}
@@ -28,7 +28,10 @@
 {% elif notice == 'request_unchanged' %}<p class="product-notice" role="status">No change reported. This check did not submit another request.</p>
 {% elif notice == 'request_saved' %}<p class="product-notice" role="status">Request check skipped. Review the latest available status below.</p>
 {% elif notice == 'request_failed' %}<p class="product-notice" role="status">The request check did not complete. Review the connection details below.</p>{% endif %}
-{{ detail_back('/plus/movies', 'Your movies', back_href | default(none, true), back_label | default(none, true)) }}
+{% call detail_top_bar() %}
+  {{ detail_back('/plus/movies', 'Your movies', back_href | default(none, true), back_label | default(none, true)) }}
+  {% if in_library %}<div class="detail-top-actions title-library-actions" role="group" aria-label="Library actions"><a class="detail-delete-action" href="/plus/movies/{{ card.imdb_id }}/remove"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span>Delete copy</span></a></div>{% endif %}
+{% endcall %}
 {% call(slot) detail_hero(
   'movie-detail-hero series-hero',
   'movie-detail-heading',
@@ -57,7 +60,6 @@
       {% elif not direct_playback and in_library and not can_play %}
       {{ playback_check('button button-primary') }}
       {% endif %}
-      {% if in_library %}<a class="button button-secondary" href="/plus/movies/{{ card.imdb_id }}/remove">Delete copy</a>{% endif %}
       {% if card.trailer %}
       <button type="button" class="button button-secondary" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">Watch trailer</button>
       {% endif %}

@@ -85,13 +85,25 @@ def test_hover_delete_available_and_works_for_unwatched_movie_and_watching_tv(re
     movies_html = client.get("/plus/movies").text
     assert "/plus/movies/tt1111111/remove" in movies_html
     assert "card-quick-delete" in movies_html
-    assert "On local storage" in client.get("/plus/movies/tt1111111").text
+    # Detail pages place Delete copy in the top utility bar rather than inside hero actions or Watch progress rows.
+    movie_detail_html = client.get("/plus/movies/tt1111111").text
+    assert "On local storage" in movie_detail_html
+    assert 'class="detail-top-bar"' in movie_detail_html
+    assert 'class="detail-delete-action" href="/plus/movies/tt1111111/remove"' in movie_detail_html
+    movie_actions_chunk = movie_detail_html.split("data-request-play-slot>", 1)[1].split(
+        "</div>", 1
+    )[0]
+    assert "/plus/movies/tt1111111/remove" not in movie_actions_chunk
 
     tv_html = client.get("/plus/tv").text
     assert "/plus/tv/222/remove" in tv_html
     assert "card-quick-delete" in tv_html
     assert "On local storage" in tv_html
-    assert "on storage" in client.get("/plus/tv/222").text
+    tv_detail_html = client.get("/plus/tv/222").text
+    assert "on storage" in tv_detail_html
+    assert 'class="detail-top-bar"' in tv_detail_html
+    assert 'class="detail-delete-action" href="/plus/tv/222/remove"' in tv_detail_html
+    assert 'class="movie-after-watch"' not in tv_detail_html
 
     # Delete unwatched movie -> unlinks file, creates deleted Package Receipt.
     resp = client.post(

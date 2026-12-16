@@ -8,6 +8,14 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.6 - 2026-12-16
+
+### Changed
+
+- Unified title detail deletion controls (`title.html`, `movie_detail.html`, `tv_detail.html`, `_title_detail.html`) into one right-aligned `.detail-top-bar` ghost action beside the back link, keeping **Watch progress & rating** and **Watch on Apple TV** aligned cleanly inside the hero without awkward middle buttons.
+- Redesigned `/plus/library/<id>/remove` (`title_remove.html`) and `/remove` completion reviews (`media_completion_review.html`, `removal.css`) into crisp Obsidian Cinema surfaces with a single primary delete confirmation flow (removing the duplicate **Quick delete copy & save receipt** form and redundant type-title confirmation on one-click local storage deletions).
+- Removed the redundant cover trash icon overlay (`.om-card-quick-delete`) from Home Continue Watching cards while keeping card menu actions intact.
+
 ## 1.0.5 - 2026-12-15
 
 ### Added

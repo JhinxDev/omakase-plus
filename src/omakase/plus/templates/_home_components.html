@@ -62,9 +62,6 @@
 {% endif %}
 <article class="om-card" data-domain="{{ card.domain }}" data-card-id="{{ card.id }}">
   <div class="om-card-cover">
-    {% if remove_url %}
-    <a class="om-card-quick-delete" href="{{ remove_url }}" aria-label="Delete {{ card.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>
-    {% endif %}
     <span class="media-art-fallback om-card-art om-card-art--empty" data-fallback-title="{{ card.title }}" data-artwork-missing aria-hidden="true"><span>{{ card.title }}</span></span>
     <a class="om-card-link" href="{{ card.detail_url or card.play_url }}" aria-label="{{ card.title }} — More info">
       {% if card.artwork.landscape %}

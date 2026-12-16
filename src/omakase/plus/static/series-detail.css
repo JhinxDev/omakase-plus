@@ -522,3 +522,60 @@ body.product-body .movie-detail-hero.series-hero::after {
   color: var(--om-muted, #aeb6c7);
   font-variant-numeric: tabular-nums;
 }
+
+.detail-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem 1rem;
+  margin: 0 0 .85rem;
+}
+.detail-top-bar .detail-back-link { margin: 0; }
+.detail-top-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+.detail-delete-action,
+.detail-utility-action {
+  display: inline-flex;
+  align-items: center;
+  gap: .42rem;
+  min-height: 36px;
+  padding: .35rem .85rem;
+  border-radius: 999px;
+  font-size: .8rem;
+  font-weight: 500;
+  line-height: 1.2;
+  text-decoration: none;
+  color: var(--om-muted, #aeb6c7);
+  background: rgba(18, 21, 30, .78);
+  border: 1px solid rgba(255, 255, 255, .10);
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.detail-delete-action:hover,
+.detail-delete-action:focus-visible {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, .45);
+  background: rgba(244, 63, 94, .12);
+}
+.detail-utility-action:hover,
+.detail-utility-action:focus-visible {
+  color: #fff;
+  border-color: rgba(195, 177, 255, .45);
+  background: rgba(195, 177, 255, .12);
+}
+.detail-delete-action:focus-visible,
+.detail-utility-action:focus-visible {
+  outline: 2px solid #c3b1ff;
+  outline-offset: 2px;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .detail-delete-action,
+  .detail-utility-action {
+    min-height: 44px;
+  }
+}
