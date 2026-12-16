@@ -159,6 +159,9 @@ struct PhoneLibraryView: View {
                 activeQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
                 await loadPage(offset: 0, append: false)
             }
+            .onChange(of: store.playbackRefreshToken) { _, _ in
+                Task { await loadPage(offset: 0, append: false) }
+            }
             .sensoryFeedback(.selection, trigger: selectedKind)
             .sensoryFeedback(.selection, trigger: selectedView)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
@@ -191,10 +194,10 @@ struct PhoneLibraryView: View {
                                 }
                                 .buttonStyle(PhonePressButtonStyle())
 
-                                if entry.watchPath != nil {
+                                if entry.featuredPath != nil || entry.watchPath != nil {
                                     Button {
                                         playHapticCount += 1
-                                        Task { await store.play(entry) }
+                                        Task { await store.play(entry, featured: entry.featuredPath != nil) }
                                     } label: {
                                         Image(systemName: "play.fill")
                                             .font(.caption2.bold())
@@ -235,10 +238,48 @@ struct PhoneLibraryView: View {
                                     }
                                 }
                                 .frame(width: 190, alignment: .leading)
+                        .contextMenu {
+                            if entry.featuredPath != nil || entry.watchPath != nil {
+                                Button("Play", systemImage: "play.fill") {
+                                    playHapticCount += 1
+                                    Task { await store.play(entry, featured: entry.featuredPath != nil) }
+                                }
+                            }
+                            if selectedKind != .cloud, store.selectedLibrary == nil,
+                               entry.mediaIdentifier != nil || selectedKind == .movie {
+                                Button("Mark as Watched", systemImage: "checkmark.circle") {
+                                    Task { await markContinueWatched(entry) }
+                                }
+                            }
+                            if store.selectedLibrary == nil {
+                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
+                                    Task { await hideContinueEntry(entry) }
+                                }
+                            }
+                        }
                             }
                             .buttonStyle(PhonePressButtonStyle())
                         }
                         .frame(width: 190, alignment: .leading)
+                        .contextMenu {
+                            if entry.featuredPath != nil || entry.watchPath != nil {
+                                Button("Play", systemImage: "play.fill") {
+                                    playHapticCount += 1
+                                    Task { await store.play(entry, featured: entry.featuredPath != nil) }
+                                }
+                            }
+                            if selectedKind != .cloud, store.selectedLibrary == nil,
+                               entry.mediaIdentifier != nil || selectedKind == .movie {
+                                Button("Mark as Watched", systemImage: "checkmark.circle") {
+                                    Task { await markContinueWatched(entry) }
+                                }
+                            }
+                            if store.selectedLibrary == nil {
+                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
+                                    Task { await hideContinueEntry(entry) }
+                                }
+                            }
+                        }
                     }
                 }
                 .scrollTargetLayout()
@@ -276,6 +317,37 @@ struct PhoneLibraryView: View {
             .foregroundStyle(Color.appMuted)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func markContinueWatched(_ entry: LiveLibraryEntry) async {
+        do {
+            _ = try await client.trackTitle(
+                kind: selectedKind.rawValue,
+                mediaID: entry.mediaIdentifier,
+                imdbID: selectedKind == .movie ? entry.id : nil,
+                title: entry.title,
+                status: "completed",
+                progress: entry.episodeTotal ?? entry.progressEpisodes,
+                episodeTotal: entry.episodeTotal
+            )
+            await loadPage(offset: 0, append: false)
+        } catch FixtureConnectionError.unauthorized {
+            store.handleUnauthorized()
+        } catch {
+            store.errorMessage = "Couldn't mark this title as watched."
+        }
+    }
+
+    private func hideContinueEntry(_ entry: LiveLibraryEntry) async {
+        do {
+            let cardID = (selectedKind == .anime ? entry.homeTitleID : nil) ?? entry.id
+            try await client.hideContinueWatching(domain: selectedKind.rawValue, cardID: cardID)
+            await loadPage(offset: 0, append: false)
+        } catch FixtureConnectionError.unauthorized {
+            store.handleUnauthorized()
+        } catch {
+            store.errorMessage = "Couldn't remove this item from Continue Watching."
+        }
     }
 
     private func loadPage(offset: Int, append: Bool) async {

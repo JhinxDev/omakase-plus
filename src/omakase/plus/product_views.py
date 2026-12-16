@@ -430,7 +430,12 @@ def library_titles(
             and (progress_episodes >= required or progress_episodes >= usable)
             and not new_episode_available
         )
-        if watch_status == "completed" and not resurfaced:
+        if (watch_status == "completed" and not resurfaced) or (
+            not resurfaced
+            and episode_total is not None
+            and progress_episodes >= episode_total
+            and str(monitor["release_status"] or "") == "FINISHED"
+        ):
             title_lifecycle = "completed"
         elif caught_up:
             title_lifecycle = "waiting"

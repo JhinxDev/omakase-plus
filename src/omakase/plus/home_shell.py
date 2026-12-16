@@ -136,6 +136,8 @@ def _normalize_spotlight_domain(raw: Any) -> str | None:
     if not isinstance(raw, str):
         return None
     cleaned = raw.strip().lower()
+    if cleaned == "movies":
+        cleaned = "movie"
     return cleaned if cleaned in _SPOTLIGHT_DOMAINS else None
 
 
@@ -284,6 +286,8 @@ def save_spotlight_domain(
 ) -> str | None:
     """Persist one profile's default Home Spotlight domain without altering shelf order."""
     cleaned = str(domain or "").strip().lower()
+    if cleaned == "movies":
+        cleaned = "movie"
     if cleaned in {"", "auto"}:
         target: str | None = None
     elif cleaned in _SPOTLIGHT_DOMAINS:
@@ -309,6 +313,8 @@ def hide_continue_card(
 ) -> dict[str, Any]:
     """Hide one Continue Watching card without deleting its files or history."""
     cleaned_domain = str(domain or "").strip().lower()
+    if cleaned_domain == "movies":
+        cleaned_domain = "movie"
     cleaned_key = str(card_id or "").strip()
     if cleaned_domain not in _SPOTLIGHT_DOMAINS or not _CARD_KEY_RE.fullmatch(cleaned_key):
         raise HomeLayoutError("Choose a valid Continue Watching item")
@@ -857,7 +863,13 @@ def anime_signals(
         available = bool(item.get("new_episode_available"))
         caught_up = bool(item.get("caught_up"))
         partial = bool(item.get("partial_playback") or item.get("native_resume_at"))
+        episode_total = item.get("episode_total")
+        finished_episodes = bool(
+            episode_total and int(episode_total) > 0 and progress >= int(episode_total)
+        )
         if str(item.get("watch_status") or "") == "completed" and not resurfaced and not partial:
+            continue
+        if finished_episodes and not resurfaced and not (partial and item.get("episode_resume")):
             continue
         if not (progress > 0 or resurfaced or partial or (caught_up and available)):
             continue
@@ -929,12 +941,16 @@ def movie_signals(db, *, user_id: int, library_id: str | None = None) -> list[Co
         if not imdb_id.startswith("tt") or not imdb_id[2:].isdigit() or not title:
             continue
         completed = str(row["status"] or "") == "completed"
+        resume_stamp = _stamp_number(row["updated_at"]) or ""
+        viewed_stamp = _stamp(row["last_viewed_at"]) or ""
         finished = bool(
-            completed and not _resumable(row["position_seconds"], row["duration_seconds"])
+            completed
+            and (
+                not _resumable(row["position_seconds"], row["duration_seconds"])
+                or (viewed_stamp and resume_stamp and viewed_stamp >= resume_stamp)
+            )
         )
-        last_watch = (
-            max(_stamp(row["last_viewed_at"]) or "", _stamp_number(row["updated_at"]) or "") or None
-        )
+        last_watch = max(viewed_stamp, resume_stamp) or None
         signals.append(
             ContinueSignal(
                 domain="movie",
@@ -974,7 +990,7 @@ def tv_signals(
     rows = db.execute(
         """SELECT r.canonical_id, r.season_number, r.episode_number,
                   r.position_seconds, r.duration_seconds, r.updated_at,
-                  c.metadata_json, h.status
+                  c.metadata_json, h.status, h.updated_at AS history_updated_at
            FROM web_playback_resumes AS r
            LEFT JOIN tv_catalog AS c
              ON c.user_id = r.user_id AND c.tmdb_id = CAST(r.canonical_id AS INTEGER)
@@ -998,6 +1014,12 @@ def tv_signals(
         watched, lineup = states.get(int(tmdb_id), ({}, []))
         season, episode = int(row["season_number"]), int(row["episode_number"])
         resume = _resumable(row["position_seconds"], row["duration_seconds"])
+        resume_stamp = _stamp_number(row["updated_at"]) or ""
+        history_stamp = _stamp(row["history_updated_at"]) or ""
+        if str(row["status"] or "") == "completed" and (
+            not resume or not resume_stamp or (history_stamp and history_stamp >= resume_stamp)
+        ):
+            continue
         completed = not resume and bool(watched.get((season, episode)))
         next_episode = _next_episode(lineup, season, episode, moment=moment) if completed else None
         play_season, play_episode = next_episode or (season, episode)
@@ -1045,6 +1067,7 @@ def _tv_watched_signals(db, *, user_id: int, moment: str) -> list[ContinueSignal
            LEFT JOIN tv_catalog AS c ON c.user_id = e.user_id AND c.tmdb_id = e.tmdb_id
            LEFT JOIN tv_history AS h ON h.user_id = e.user_id AND h.tmdb_id = e.tmdb_id
            WHERE e.user_id = ? AND e.watched = 1 AND e.watch_source IN ('manual','plex')
+             AND COALESCE(h.status, 'unwatched') <> 'completed'
            GROUP BY e.tmdb_id
            ORDER BY last_change DESC
            LIMIT 100""",

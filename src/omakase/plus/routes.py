@@ -1215,6 +1215,91 @@ async def hide_home_continue_item(
     return RedirectResponse("/plus/home", status_code=303)
 
 
+@router.post("/home/continue/mark-watched")
+async def mark_home_continue_watched(
+    request: Request,
+    domain: str = Form(""),
+    card_id: str = Form(""),
+    csrf_token: str = Form(""),
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    """Mark one Home Continue Watching item as watched and remove it from Continue Watching."""
+    from omakase.plus.discover_tracking import save_discover_track
+
+    if not domain and request.headers.get("content-type", "").startswith("application/json"):
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(400, "Invalid JSON payload") from exc
+        if isinstance(body, dict):
+            domain = str(body.get("domain") or "")
+            card_id = str(body.get("card_id") or "")
+            csrf_token = csrf_token or str(body.get("csrf_token") or "")
+    _require_csrf(request, csrf_token or request.headers.get("X-CSRF-Token", ""))
+    cleaned_domain = domain.strip().lower()
+    if cleaned_domain == "movies":
+        cleaned_domain = "movie"
+    cleaned_key = card_id.strip()
+    track_body: dict[str, object] | None = None
+    if cleaned_domain == "anime" and cleaned_key.isdigit():
+        mon = db.execute(
+            "SELECT anilist_id, title, expected_episodes FROM media_monitors WHERE user_id=? AND id=?",
+            (user.id, int(cleaned_key)),
+        ).fetchone()
+        if mon is not None:
+            expected = (
+                int(mon["expected_episodes"])
+                if mon["expected_episodes"] and int(mon["expected_episodes"]) > 0
+                else None
+            )
+            track_body = {
+                "kind": "anime",
+                "media_id": int(mon["anilist_id"]),
+                "title": mon["title"],
+                "status": "completed",
+                "progress": expected,
+                "episode_total": expected,
+            }
+    elif cleaned_domain == "movie" and cleaned_key.startswith("tt") and cleaned_key[2:].isdigit():
+        row = db.execute(
+            "SELECT tmdb_id, title FROM movie_catalog WHERE user_id=? AND imdb_id=?",
+            (user.id, cleaned_key),
+        ).fetchone()
+        if row is not None:
+            track_body = {
+                "kind": "movie",
+                "media_id": row["tmdb_id"],
+                "imdb_id": cleaned_key,
+                "title": row["title"],
+                "status": "completed",
+            }
+    elif cleaned_domain == "tv" and cleaned_key.isdigit():
+        row = db.execute(
+            "SELECT metadata_json FROM tv_catalog WHERE user_id=? AND tmdb_id=?",
+            (user.id, int(cleaned_key)),
+        ).fetchone()
+        if row is not None:
+            try:
+                meta = json.loads(row["metadata_json"] or "{}")
+            except (TypeError, ValueError):
+                meta = {}
+            track_body = {
+                "kind": "tv",
+                "media_id": int(cleaned_key),
+                "title": str(meta.get("title") or f"TV {cleaned_key}"),
+                "status": "completed",
+            }
+    if track_body is None:
+        raise HTTPException(422, "Choose a valid Continue Watching item")
+    status_code, payload = await save_discover_track(db, user.id, track_body)
+    if status_code != 200:
+        raise HTTPException(status_code, str(payload.get("detail") or "Could not mark watched"))
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True}
+    return RedirectResponse("/plus/home", status_code=303)
+
+
 @router.get("/media/{anilist_id}/poster")
 async def anime_poster(
     anilist_id: int,

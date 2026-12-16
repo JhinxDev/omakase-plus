@@ -30,6 +30,27 @@ def credit_web_completion(db, state):
         credit_tv_completion(db, target, stamp, source="web_player")
 
 
+def note_web_playback_started(db, state):
+    """Promote an unwatched personal movie/TV title to watching on web resume saves."""
+    if state.get("domain") not in {"movie", "tv"} or state.get("position_seconds", 0) <= 0:
+        return
+    personal = db.execute(
+        "SELECT 1 FROM personal_libraries WHERE user_id=? AND library_id=?",
+        (state["user_id"], state["library_id"]),
+    ).fetchone()
+    if personal is None:
+        return
+    target = SimpleNamespace(
+        domain=state["domain"],
+        user_id=state["user_id"],
+        canonical_id=state["canonical_id"],
+        season_number=state["season_number"],
+        episode_number=state["episode_number"],
+    )
+    stamp = datetime.fromtimestamp(state["accepted_at"], UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    note_playback_started(db, target, stamp, source="web_player")
+
+
 def credit_movie_completion(db, target, stamp, *, source):
     catalog = db.execute(
         "SELECT tmdb_id FROM movie_catalog WHERE user_id=? AND imdb_id=?",
@@ -38,10 +59,14 @@ def credit_movie_completion(db, target, stamp, *, source):
     if catalog is None:
         return None
     history = db.execute(
-        "SELECT status_source FROM movie_history WHERE user_id=? AND imdb_id=?",
+        "SELECT status,status_source FROM movie_history WHERE user_id=? AND imdb_id=?",
         (target.user_id, target.canonical_id),
     ).fetchone()
-    if history is not None and history["status_source"] == "manual":
+    if (
+        history is not None
+        and history["status_source"] == "manual"
+        and history["status"] not in {"unwatched", "watching"}
+    ):
         return True
     if history is None:
         db.execute(
@@ -67,6 +92,88 @@ def credit_movie_completion(db, target, stamp, *, source):
             (source, stamp, stamp, stamp, target.user_id, target.canonical_id),
         )
     return True
+
+
+def note_playback_started(db, target, stamp, *, source):
+    """Promote an unwatched TV show or movie to watching when playback progress is saved."""
+    domain = getattr(target, "domain", "")
+    if domain == "movie":
+        catalog = db.execute(
+            "SELECT tmdb_id FROM movie_catalog WHERE user_id=? AND imdb_id=?",
+            (target.user_id, target.canonical_id),
+        ).fetchone()
+        if catalog is None:
+            return False
+        history = db.execute(
+            "SELECT status,status_source FROM movie_history WHERE user_id=? AND imdb_id=?",
+            (target.user_id, target.canonical_id),
+        ).fetchone()
+        if history is None:
+            db.execute(
+                "INSERT INTO movie_history(user_id,imdb_id,tmdb_id,status,status_source,"
+                "status_source_detail,status_updated_at,last_viewed_at,created_at,updated_at) "
+                "VALUES(?,?,?,'watching','plex',?,?,?,?,?)",
+                (
+                    target.user_id,
+                    target.canonical_id,
+                    catalog["tmdb_id"],
+                    source,
+                    stamp,
+                    stamp,
+                    stamp,
+                    stamp,
+                ),
+            )
+            return True
+        if history["status"] == "unwatched":
+            db.execute(
+                "UPDATE movie_history SET status='watching',status_source='plex',"
+                "status_source_detail=?,status_updated_at=?,last_viewed_at=?,"
+                "updated_at=? WHERE user_id=? AND imdb_id=?",
+                (source, stamp, stamp, stamp, target.user_id, target.canonical_id),
+            )
+            return True
+        if history["status"] == "watching":
+            db.execute(
+                "UPDATE movie_history SET last_viewed_at=?,updated_at=? "
+                "WHERE user_id=? AND imdb_id=?",
+                (stamp, stamp, target.user_id, target.canonical_id),
+            )
+            return True
+        return False
+    if domain == "tv":
+        catalog = db.execute(
+            "SELECT 1 FROM tv_catalog WHERE user_id=? AND tmdb_id=?",
+            (target.user_id, target.canonical_id),
+        ).fetchone()
+        if catalog is None:
+            return False
+        history = db.execute(
+            "SELECT status,status_source FROM tv_history WHERE user_id=? AND tmdb_id=?",
+            (target.user_id, target.canonical_id),
+        ).fetchone()
+        if history is None:
+            db.execute(
+                "INSERT INTO tv_history(user_id,tmdb_id,status,status_source,"
+                "status_source_detail,updated_at) VALUES(?,?,'watching','plex',?,?)",
+                (target.user_id, target.canonical_id, source, stamp),
+            )
+            return True
+        if history["status"] == "unwatched":
+            db.execute(
+                "UPDATE tv_history SET status='watching',status_source='plex',"
+                "status_source_detail=?,updated_at=? WHERE user_id=? AND tmdb_id=?",
+                (source, stamp, target.user_id, target.canonical_id),
+            )
+            return True
+        if history["status"] == "watching":
+            db.execute(
+                "UPDATE tv_history SET updated_at=? WHERE user_id=? AND tmdb_id=?",
+                (stamp, target.user_id, target.canonical_id),
+            )
+            return True
+        return False
+    return False
 
 
 def credit_tv_completion(db, target, stamp, *, source):
@@ -126,7 +233,7 @@ def credit_tv_completion(db, target, stamp, *, source):
             "status_source_detail,updated_at) VALUES(?,?,'watching','plex',?,?)",
             (target.user_id, target.canonical_id, source, stamp),
         )
-    elif history["status_source"] != "manual":
+    elif history["status_source"] != "manual" or history["status"] in {"unwatched", "watching"}:
         status = "completed" if history["status"] == "completed" else "watching"
         db.execute(
             "UPDATE tv_history SET status=?,status_source='plex',"

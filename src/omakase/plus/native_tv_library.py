@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sqlite3
 from collections import Counter
 from dataclasses import replace
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from omakase.plus import connections, household_views, households, local_library
@@ -96,7 +98,13 @@ def _anime(db, scope, *, debrid_torrents=None):
                 paths = card.setdefault("episode_play_urls", {})
                 for episode in episodes:
                     paths.setdefault(episode, f"/plus/watch/{monitor_id}/{episode}")
-                preferred = 0 if 0 in episodes else card.get("next_episode") or 1
+                preferred = 0 if 0 in episodes else card.get("next_episode")
+                if (
+                    preferred is None
+                    and card.get("watch_status") != "completed"
+                    and int(card.get("progress_episodes") or 0) == 0
+                ):
+                    preferred = 1
                 if preferred in episodes and not card.get("play_url"):
                     card.update(
                         play_url=paths[preferred], play_episode=preferred or None, play_label="Play"
@@ -230,7 +238,11 @@ def _anime_entries(db, scope, cards, *, ratings=None, genres=None):
                 episode_artwork=f"episode-artwork/anime/{monitor}/{row['season_number']}/{episode}"
                 if monitor and episode and row.get("season_number")
                 else None,
-                watch_status=row.get("watch_status"),
+                watch_status=(
+                    "completed"
+                    if row.get("lifecycle") == "completed" and not row.get("resurfaced")
+                    else row.get("watch_status")
+                ),
                 rating=rating,
                 genres=row_genres,
                 anilist_id=row.get("anilist_id"),
@@ -339,6 +351,8 @@ def collection(
     debrid_torrents=None,
     verified_only=False,
     debrid_tv=(),
+    debrid_tv_episodes: dict[int, set[tuple[int, int]]] | None = None,
+    local_mode: bool = False,
     view="collection",
 ):
     owner = scope.viewer_id
@@ -350,16 +364,26 @@ def collection(
             cards = [
                 card
                 for card in cards
-                if (card["lifecycle"] == "in_progress" or card["watch_status"] == "watching")
+                if (
+                    card["lifecycle"] == "in_progress"
+                    or (card["watch_status"] == "watching" and card["lifecycle"] != "completed")
+                )
                 and (not verified_only or card["play_url"] or card["episode_play_urls"])
             ]
         elif view == "watched":
-            cards = [card for card in cards if card["watch_status"] == "completed"]
+            cards = [
+                card
+                for card in cards
+                if card["watch_status"] == "completed" or card["lifecycle"] == "completed"
+            ]
         elif verified_only:
             cards = [
                 card
                 for card in cards
-                if (card["watch_status"] != "completed" or card["resurfaced"])
+                if (
+                    (card["watch_status"] != "completed" and card["lifecycle"] != "completed")
+                    or card["resurfaced"]
+                )
                 and (card["play_url"] or card["episode_play_urls"])
             ]
         ratings, genres = _anime_metadata_map(db, owner)
@@ -401,47 +425,71 @@ def collection(
             movie_genres.setdefault(g_row["imdb_id"], []).append(str(g_row["name"])[:40])
         active_set = debrid_movies if debrid_only else plex_movies
         hidden_movies = _hidden_personal_legacy_ids(db, scope, domain="movie")
-        entries = [
-            _entry(
-                row["imdb_id"],
+        movie_resumes: dict[str, tuple[float, float, str]] = {}
+        try:
+            for res_row in db.execute(
+                """SELECT canonical_id, position_seconds, duration_seconds, updated_at
+                   FROM web_playback_resumes
+                   WHERE user_id=? AND library_id=? AND domain='movie'
+                     AND position_seconds>0 AND duration_seconds>0
+                   ORDER BY updated_at DESC, revision DESC""",
+                (scope.viewer_id, scope.library_id),
+            ):
+                cid = str(res_row["canonical_id"] or "")
+                if cid and cid not in movie_resumes:
+                    ts = float(res_row["updated_at"] or 0)
+                    iso = (
+                        datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        if 0 < ts < 4102444800
+                        else ""
+                    )
+                    movie_resumes[cid] = (
+                        float(res_row["position_seconds"]),
+                        float(res_row["duration_seconds"]),
+                        iso,
+                    )
+        except sqlite3.OperationalError:
+            pass
+        entries = []
+        for row in rows:
+            imdb_id = str(row["imdb_id"])
+            if imdb_id in hidden_movies:
+                continue
+            res = movie_resumes.get(imdb_id)
+            has_resume = res is not None and 0 < res[0] < res[1]
+            raw_status = row["watch_status"] or "unwatched"
+            movie_watching = raw_status == "watching" or (raw_status != "completed" and has_resume)
+            if view == "watched":
+                if raw_status != "completed":
+                    continue
+            elif view == "watching":
+                if not movie_watching or (verified_only and imdb_id not in active_set):
+                    continue
+            elif verified_only and (raw_status == "completed" or imdb_id not in active_set):
+                continue
+            playable_movie = not row["copy_removed"] and (
+                not debrid_only or imdb_id in debrid_movies
+            )
+            entry = _entry(
+                imdb_id,
                 row["title"],
                 note=row["year"] or "",
-                watch_path=f"/plus/watch/title/movie/{row['imdb_id']}"
-                if not row["copy_removed"] and (not debrid_only or row["imdb_id"] in debrid_movies)
-                else None,
+                watch_path=f"/plus/watch/title/movie/{imdb_id}" if playable_movie else None,
                 poster_url=_tmdb_image(row["poster_url"]),
                 backdrop_url=_tmdb_image(row["backdrop_url"]),
                 summary=(row["overview"] or "")[:650],
-                watching=row["watch_status"] == "watching"
-                and not row["copy_removed"]
-                and (not debrid_only or row["imdb_id"] in debrid_movies),
-                watch_status=row["watch_status"] or "unwatched",
+                progress=(res[0] / res[1]) if has_resume else None,
+                watching=movie_watching and playable_movie,
+                watch_status=raw_status
+                if raw_status != "unwatched"
+                else ("watching" if movie_watching else "unwatched"),
                 rating=row["watch_rating"],
                 year=row["year"],
-                genres=(movie_genres.get(row["imdb_id"]) or [])[:4] or None,
+                genres=(movie_genres.get(imdb_id) or [])[:4] or None,
                 tmdb_id=row["tmdb_id"],
             )
-            for row in rows
-            if (
-                (view == "watched" and row["watch_status"] == "completed")
-                or (
-                    view == "watching"
-                    and row["watch_status"] == "watching"
-                    and (not verified_only or row["imdb_id"] in active_set)
-                )
-                or (
-                    view == "collection"
-                    and (
-                        not verified_only
-                        or (row["watch_status"] != "completed" and row["imdb_id"] in active_set)
-                    )
-                )
-            )
-            and row["imdb_id"] not in hidden_movies
-        ]
-        activity = {str(row["imdb_id"]): row["watch_updated_at"] or "" for row in rows}
-        for entry in entries:
-            entry["_activity"] = activity.get(str(entry["id"]), "")
+            entry["_activity"] = max(str(row["watch_updated_at"] or ""), res[2] if res else "")
+            entries.append(entry)
     else:
         from omakase.plus.tv_service import TVService
 
@@ -470,79 +518,171 @@ def collection(
             (plex_scope, owner),
         )
         hidden_tv = _hidden_personal_legacy_ids(db, scope, domain="tv")
-        episode_by_tmdb: dict[int, tuple[int, int, int]] = {}
+        tv_resumes: dict[int, tuple[int, int, float, float, str]] = {}
+        try:
+            for res_row in db.execute(
+                """SELECT canonical_id, season_number, episode_number,
+                          position_seconds, duration_seconds, updated_at
+                   FROM web_playback_resumes
+                   WHERE user_id=? AND library_id=? AND domain='tv'
+                     AND position_seconds>0 AND duration_seconds>0
+                   ORDER BY updated_at DESC, revision DESC""",
+                (scope.viewer_id, scope.library_id),
+            ):
+                cid = str(res_row["canonical_id"] or "")
+                if cid.isdigit() and int(cid) not in tv_resumes:
+                    ts = float(res_row["updated_at"] or 0)
+                    iso = (
+                        datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        if 0 < ts < 4102444800
+                        else ""
+                    )
+                    tv_resumes[int(cid)] = (
+                        int(res_row["season_number"]),
+                        int(res_row["episode_number"]),
+                        float(res_row["position_seconds"]),
+                        float(res_row["duration_seconds"]),
+                        iso,
+                    )
+        except sqlite3.OperationalError:
+            pass
+        tv_ep_rows_by_tmdb: dict[int, list[tuple[int, int, int, int, str]]] = {}
         for ep_row in db.execute(
-            """SELECT tmdb_id, season_number, episode_number, plex_present
-               FROM (
-                   SELECT tmdb_id, season_number, episode_number, plex_present,
-                          ROW_NUMBER() OVER (
-                              PARTITION BY tmdb_id
-                              ORDER BY
-                                  CASE WHEN watched=0 AND plex_present=1 THEN 0 ELSE 1 END,
-                                  CASE WHEN watched=0 AND plex_present=1 THEN season_number END ASC,
-                                  CASE WHEN watched=0 AND plex_present=1 THEN episode_number END ASC,
-                                  season_number DESC,
-                                  episode_number DESC
-                          ) AS rn
-                   FROM tv_episodes
-                   WHERE user_id=?
-               )
-               WHERE rn=1""",
+            """SELECT tmdb_id, season_number, episode_number, watched, plex_present, updated_at
+               FROM tv_episodes
+               WHERE user_id=?
+               ORDER BY tmdb_id, season_number, episode_number""",
             (owner,),
         ):
-            episode_by_tmdb[int(ep_row["tmdb_id"])] = (
-                int(ep_row["season_number"]),
-                int(ep_row["episode_number"]),
-                int(ep_row["plex_present"]),
+            tv_ep_rows_by_tmdb.setdefault(int(ep_row["tmdb_id"]), []).append(
+                (
+                    int(ep_row["season_number"]),
+                    int(ep_row["episode_number"]),
+                    int(ep_row["watched"]),
+                    int(ep_row["plex_present"]),
+                    str(ep_row["updated_at"] or ""),
+                )
             )
+        cloud_ep_map: dict[int, set[tuple[int, int]]] = {}
+        if debrid_tv_episodes is not None:
+            cloud_ep_map = debrid_tv_episodes
+        elif debrid_only and not local_mode:
+            try:
+                for snap_row in db.execute(
+                    "SELECT title_id, snapshot_json FROM tv_provider_requests WHERE user_id=?",
+                    (owner,),
+                ):
+                    try:
+                        snap = json.loads(snap_row["snapshot_json"] or "{}")
+                    except (TypeError, ValueError):
+                        continue
+                    lib = snap.get("library") if isinstance(snap, dict) else None
+                    if isinstance(lib, dict) and lib.get("provider") == "Real-Debrid":
+                        cloud_ep_map[int(snap_row["title_id"])] = {
+                            (int(ep[0]), int(ep[1]))
+                            for ep in lib.get("episodes") or ()
+                            if isinstance(ep, (list, tuple)) and len(ep) == 2
+                        }
+            except sqlite3.OperationalError:
+                pass
+        rows_list = list(rows)
         entries = []
-        for row in rows:
-            tv_present = row["tmdb_id"] in debrid_tv if debrid_only else row["in_plex"]
+        for row in rows_list:
+            tid = int(row["tmdb_id"])
+            if str(tid) in hidden_tv:
+                continue
+            ep_rows = tv_ep_rows_by_tmdb.get(tid, [])
+            if local_mode:
+                playable_eps = local_library.local_tv_episode_ids(db, owner, tid)
+            elif debrid_only:
+                playable_eps = cloud_ep_map.get(tid) or (
+                    {(s, e) for s, e, _, plex_p, _ in ep_rows if plex_p}
+                    if tid in debrid_tv
+                    else set()
+                )
+            else:
+                playable_eps = {(s, e) for s, e, _, plex_p, _ in ep_rows if plex_p}
+            watched_eps = {(s, e) for s, e, w, _, _ in ep_rows if w}
+            latest_watched_iso = max((u for _, _, w, _, u in ep_rows if w and u), default="")
+            res = tv_resumes.get(tid)
+            has_resume = res is not None and 0 < res[2] < res[3]
+            raw_status = row["watch_status"] or "unwatched"
+            tv_present = (
+                (tid in debrid_tv or bool(playable_eps)) if debrid_only else bool(row["in_plex"])
+            )
+            unwatched_playable = sorted(ep for ep in playable_eps if ep not in watched_eps)
+            inferred_watching = (
+                raw_status != "completed"
+                and (has_resume or bool(watched_eps))
+                and bool(unwatched_playable or (has_resume and (res[0], res[1]) in playable_eps))
+            )
+            watching = (raw_status == "watching") or inferred_watching
             if view == "watched":
-                if row["watch_status"] != "completed":
+                if raw_status != "completed":
                     continue
             elif view == "watching":
-                if row["watch_status"] != "watching" or (verified_only and not tv_present):
+                if not watching or (verified_only and not tv_present):
                     continue
-            elif verified_only and (row["watch_status"] == "completed" or not tv_present):
+            elif verified_only and (raw_status == "completed" or not tv_present):
                 continue
-            if str(row["tmdb_id"]) not in hidden_tv:
-                metadata = json.loads(row["metadata_json"])
-                watching = row["watch_status"] == "watching"
-                ep_info = episode_by_tmdb.get(int(row["tmdb_id"]))
-                ep_season, ep_number, ep_plex_present = ep_info if ep_info else (0, 0, 0)
-                note = (
-                    f"S{ep_season} E{ep_number}"
-                    if watching and ep_info and ep_plex_present
-                    else metadata.get("year") or ""
-                )
-                episode_path = (
-                    f"/plus/watch/title/tv/{row['tmdb_id']}/{ep_season}/{ep_number}"
-                    if ep_info and ep_plex_present and not debrid_only
-                    else None
-                )
-                entry = _entry(
-                    row["tmdb_id"],
-                    metadata["title"],
-                    note=note,
-                    watch_path=episode_path,
-                    featured_path=episode_path,
-                    featured_episode=ep_number if ep_info and watching else None,
-                    poster_url=_tmdb_image(metadata.get("poster_url")),
-                    backdrop_url=_tmdb_image(metadata.get("backdrop_url")),
-                    summary=(metadata.get("overview") or "")[:650],
-                    episode_artwork=f"episode-artwork/tv/{row['tmdb_id']}/{ep_season}/{ep_number}"
-                    if watching and ep_info and ep_plex_present
-                    else None,
-                    watching=watching,
-                    watch_status=row["watch_status"] or "unwatched",
-                    rating=row["watch_rating"],
-                    year=metadata.get("year"),
-                    genres=_clean_genres(metadata.get("genres")),
-                    tmdb_id=row["tmdb_id"],
-                )
-                entry["_activity"] = row["watch_updated_at"] or ""
-                entries.append(entry)
+            metadata = json.loads(row["metadata_json"])
+            chosen_ep: tuple[int, int] | None = None
+            ep_progress: float | None = None
+            if (
+                has_resume
+                and (res[0], res[1]) in playable_eps
+                and (res[0], res[1]) not in watched_eps
+            ):
+                chosen_ep = (res[0], res[1])
+                ep_progress = res[2] / res[3]
+            elif unwatched_playable:
+                regular = [ep for ep in unwatched_playable if ep[0] > 0]
+                chosen_ep = regular[0] if regular else unwatched_playable[0]
+            elif playable_eps and raw_status != "completed":
+                regular = sorted(ep for ep in playable_eps if ep[0] > 0)
+                idx = -1 if watched_eps else 0
+                chosen_ep = regular[idx] if regular else sorted(playable_eps)[idx]
+            episode_path = (
+                f"/plus/watch/title/tv/{tid}/{chosen_ep[0]}/{chosen_ep[1]}"
+                if chosen_ep is not None and chosen_ep in playable_eps
+                else None
+            )
+            note = (
+                f"S{chosen_ep[0]} E{chosen_ep[1]}"
+                if watching and chosen_ep is not None and episode_path
+                else (metadata.get("year") or "")
+            )
+            entry = _entry(
+                tid,
+                metadata["title"],
+                note=note,
+                watch_path=episode_path,
+                featured_path=episode_path,
+                featured_episode=chosen_ep[1]
+                if (chosen_ep is not None and watching and episode_path)
+                else None,
+                poster_url=_tmdb_image(metadata.get("poster_url")),
+                backdrop_url=_tmdb_image(metadata.get("backdrop_url")),
+                summary=(metadata.get("overview") or "")[:650],
+                progress=ep_progress,
+                episode_artwork=f"episode-artwork/tv/{tid}/{chosen_ep[0]}/{chosen_ep[1]}"
+                if watching and chosen_ep is not None and episode_path
+                else None,
+                watching=watching,
+                watch_status=raw_status
+                if raw_status != "unwatched"
+                else ("watching" if watching else "unwatched"),
+                rating=row["watch_rating"],
+                year=metadata.get("year"),
+                genres=_clean_genres(metadata.get("genres")),
+                tmdb_id=tid,
+            )
+            entry["_activity"] = max(
+                str(row["watch_updated_at"] or ""),
+                res[4] if res else "",
+                latest_watched_iso,
+            )
+            entries.append(entry)
     if query:
         entries = [entry for entry in entries if query.casefold() in entry["title"].casefold()]
     return _feature(db, scope, _page(entries, offset), entries, kind, offset, query)
@@ -732,7 +872,10 @@ def episodes(
                     if (season, episode) in debrid_episodes
                     or (row["plex_present"] and not debrid_only)
                     else None,
-                    watched=bool(row["watched"] and row["watch_source"] in {"manual", "plex"}),
+                    watched=bool(
+                        row["watched"]
+                        and row["watch_source"] in {"manual", "plex", "web_player", "apple_tv"}
+                    ),
                     **(
                         {"availability": "partial"}
                         if season in debrid_partial_seasons

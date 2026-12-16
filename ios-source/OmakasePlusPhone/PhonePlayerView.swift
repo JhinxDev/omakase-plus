@@ -160,8 +160,10 @@ struct PhonePlayerView: View {
             }
         }
         .onChange(of: playbackError) { _, newValue in
-            guard newValue != nil, let returned = foregroundReturnedAt,
-                  Date().timeIntervalSince(returned) < 15 else { return }
+            guard newValue != nil else { return }
+            let recentForeground = foregroundReturnedAt.map { Date().timeIntervalSince($0) < 15 } ?? false
+            let passExpiring = pass.expiresAt.timeIntervalSinceNow <= BackgroundReturnPolicy.passExpiryBuffer
+            guard recentForeground || passExpiring else { return }
             playbackError = nil
             Task { await store.closePlayer() }
         }

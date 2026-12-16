@@ -905,6 +905,10 @@
     return 'The player could not load this stream. Check your connection and try again.';
   }
   function showError(error, saving = false) {
+    if (!leaving && returnedFromStaleBackgroundAt > 0 && (Date.now() - returnedFromStaleBackgroundAt < 15_000) && overviewReturnUrl()) {
+      returnToOverviewSilently();
+      return;
+    }
     const controlsHadFocus = container.contains(document.activeElement);
     setLoading();
     startPanel.hidden = true;

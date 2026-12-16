@@ -72,6 +72,24 @@ def ensure_watch_entry(
     """Load or create a projection from one owner-scoped media monitor."""
     existing = get_watch_entry(db, user_id=user_id, monitor_id=monitor_id)
     if existing is not None:
+        if existing.episode_total is None:
+            monitor_meta = db.execute(
+                "SELECT expected_episodes FROM media_monitors WHERE id = ? AND user_id = ?",
+                (monitor_id, user_id),
+            ).fetchone()
+            expected = (
+                int(monitor_meta["expected_episodes"] or 0) if monitor_meta is not None else 0
+            )
+            if expected > 0 and expected >= existing.progress_episodes:
+                db.execute(
+                    """UPDATE watch_entries
+                       SET episode_total = ?
+                       WHERE id = ? AND user_id = ? AND episode_total IS NULL""",
+                    (expected, existing.id, user_id),
+                )
+                refreshed = get_watch_entry_by_id(db, user_id=user_id, entry_id=existing.id)
+                if refreshed is not None:
+                    return refreshed
         return existing
     monitor = db.execute(
         """SELECT monitor.*, planning.status AS planning_status

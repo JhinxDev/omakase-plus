@@ -154,6 +154,40 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
     }
 
     @MainActor
+    func testSpotlightAndContinueWatchingMutationsSendCanonicalEndpoints() async throws {
+        let session = StubProtocol.session(host: "home") { req in
+            if req.url?.path.hasSuffix("/home/spotlight") == true {
+                return .init(status: 200, body: #"{"status":"ok","spotlight_domain":"movie"}"#)
+            }
+            if req.url?.path.hasSuffix("/home/continue/hide") == true {
+                return .init(status: 200, body: #"{"ok":true}"#)
+            }
+            return .init(
+                status: 200,
+                body: #"{"status":"ok","watch_status":"completed","detail":"Saved","progress":12,"score":null}"#
+            )
+        }
+        let homeClient = try client(host: "home", session: session, lifetime: 1000)
+        let saved = try await homeClient.setSpotlightDomain("movie")
+        XCTAssertEqual(saved, "movie")
+        try await homeClient.hideContinueWatching(domain: "movie", cardID: "tt1234567")
+        let tracked = try await homeClient.trackTitle(
+            kind: "anime",
+            mediaID: 204389,
+            title: "Synthetic Series",
+            status: "completed",
+            progress: 12,
+            episodeTotal: 12
+        )
+        XCTAssertEqual(tracked.watchStatus, "completed")
+        let seen = StubProtocol.requests(host: "home")
+        XCTAssertEqual(seen.count, 3)
+        XCTAssertEqual(seen[0].url.path, base + "home/spotlight")
+        XCTAssertEqual(seen[1].url.path, base + "home/continue/hide")
+        XCTAssertEqual(seen[2].url.path, base + "discover/track")
+    }
+
+    @MainActor
     func testEnrichedRecommendationRequestLibraryEntryAndTracking() async throws {
         let recJSON = #"""
         {
