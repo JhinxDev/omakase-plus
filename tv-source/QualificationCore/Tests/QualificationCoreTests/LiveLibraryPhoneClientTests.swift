@@ -311,7 +311,7 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(page.rows.first?.cards.first?.title, "Breaking Bad")
         XCTAssertEqual(StubProtocol.requests(host: "searchretry").count, 2)
 
-        let demo = LiveLibraryClient.demo
+        let demo = LiveLibraryClient.demo()
         let movieResult = try await demo.trackTitle(
             kind: "movie",
             mediaID: 27205,
