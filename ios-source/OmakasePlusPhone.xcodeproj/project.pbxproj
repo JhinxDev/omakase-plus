@@ -23,6 +23,7 @@
 		11000000000000000000010C /* PhoneRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11000000000000000000020C; };
 		110000000000000000000111 /* PhoneTrackSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000211; };
 		110000000000000000000113 /* PhoneCatalogDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000213; };
+		110000000000000000000115 /* PhoneWatchlistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000215; };
 		11000000000000000000010D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 11000000000000000000020D; };
 		110000000000000000000114 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000214; };
 		110000000000000000000027 /* PrototypeJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000017; };
@@ -47,6 +48,7 @@
 		11000000000000000000020C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRootView.swift; sourceTree = "<group>"; };
 		110000000000000000000211 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTrackSheet.swift; sourceTree = "<group>"; };
 		110000000000000000000213 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCatalogDetailView.swift; sourceTree = "<group>"; };
+		110000000000000000000215 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneWatchlistView.swift; sourceTree = "<group>"; };
 		11000000000000000000020D = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		11000000000000000000020E = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		110000000000000000000214 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -81,6 +83,7 @@
 				11000000000000000000020C,
 				110000000000000000000211,
 				110000000000000000000213,
+				110000000000000000000215,
 				110000000000000000000010,
 				11000000000000000000020D,
 				11000000000000000000020E,
@@ -157,6 +160,7 @@
 			11000000000000000000010C,
 			110000000000000000000111,
 			110000000000000000000113,
+			110000000000000000000115,
 			110000000000000000000020,
 		); runOnlyForDeploymentPostprocessing = 0; };
 		110000000000000000000061 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (110000000000000000000028,); runOnlyForDeploymentPostprocessing = 0; };
@@ -171,7 +175,7 @@
 			ALWAYS_SEARCH_USER_PATHS = NO;
 			ENABLE_USER_SCRIPT_SANDBOXING = YES;
 			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-			OMAKASE_IOS_BUILD_NUMBER = 3;
+			OMAKASE_IOS_BUILD_NUMBER = 4;
 			OMAKASE_IOS_MARKETING_VERSION = 1.0.0;
 			ONLY_ACTIVE_ARCH = YES;
 			SDKROOT = iphoneos;
@@ -183,7 +187,7 @@
 			ALWAYS_SEARCH_USER_PATHS = NO;
 			ENABLE_USER_SCRIPT_SANDBOXING = YES;
 			IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-			OMAKASE_IOS_BUILD_NUMBER = 3;
+			OMAKASE_IOS_BUILD_NUMBER = 4;
 			OMAKASE_IOS_MARKETING_VERSION = 1.0.0;
 			SDKROOT = iphoneos;
 			SWIFT_VERSION = 5.0;

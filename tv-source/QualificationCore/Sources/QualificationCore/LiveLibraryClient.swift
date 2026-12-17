@@ -18,7 +18,7 @@ public enum LiveLibraryKind: String, CaseIterable, Decodable, Identifiable, Send
 }
 
 public enum LiveLibraryViewFilter: String, CaseIterable, Identifiable, Sendable {
-    case collection, watching, watched
+    case collection, watching, watched, watchlist
     public var id: String { rawValue }
 
     public var label: String {
@@ -26,6 +26,7 @@ public enum LiveLibraryViewFilter: String, CaseIterable, Identifiable, Sendable 
         case .collection: "Collection"
         case .watching: "Watching"
         case .watched: "Watched"
+        case .watchlist: "Watchlist"
         }
     }
 }
@@ -790,10 +791,34 @@ public struct LiveLibraryClient: Sendable {
         }
     }
 
-    private func catalogPage(_ path: String, query: URLQueryItem, category: String,
+    public func watchlistCatalog() async throws -> LiveRecommendationsPage {
+        if let demoSession { return await demoSession.watchlistCatalog() }
+        return try await catalogPage("watchlist/all", query: nil, category: "watchlist",
+                                     kinds: ["anime", "movie", "tv"])
+    }
+
+    public func removeFromWatchlist(kind: String, id: String) async throws {
+        if let demoSession {
+            await demoSession.removeFromWatchlist(kind: kind, id: id)
+            return
+        }
+        struct RemoveRequest: Encodable {
+            let kind: String
+            let id: String
+        }
+        struct RemoveReply: Decodable { let status: String }
+        let body = try JSONEncoder().encode(RemoveRequest(kind: kind, id: id))
+        let data = try await send(
+            Self.endpoint(origin, "watchlist/remove"), method: "POST", body: body, maxBytes: 16_384, timeout: 15
+        )
+        let reply = try JSONDecoder().decode(RemoveReply.self, from: data)
+        guard reply.status == "ok" else { throw FixtureConnectionError.requestRejected }
+    }
+
+    private func catalogPage(_ path: String, query: URLQueryItem?, category: String,
                              kinds: Set<String>) async throws -> LiveRecommendationsPage {
         var components = URLComponents(url: Self.endpoint(origin, path), resolvingAgainstBaseURL: false)
-        components?.queryItems = [query]
+        if let query { components?.queryItems = [query] }
         guard let url = components?.url else { throw FixtureConnectionError.invalidOrigin }
         let data = try await send(url, maxBytes: 524_288, timeout: 35)
         let page = try JSONDecoder().decode(LiveRecommendationsPage.self, from: data)
@@ -1008,17 +1033,31 @@ public struct LiveLibraryClient: Sendable {
         if let demoSession {
             return await demoSession.artworkData(forURL: card.posterURL, banner: false)
         }
-        guard let raw = card.posterURL, raw.scheme == "https", raw.port == nil,
-              raw.user == nil, raw.password == nil, raw.query == nil, raw.fragment == nil else { return nil }
-        let url = Self.sizedTMDBURL(raw, width: "w500")
-        switch url.host {
-        case "image.tmdb.org" where url.path.hasPrefix("/t/p/"): break
-        case "s4.anilist.co", "s.anilist.co":
-            guard url.path.hasPrefix("/file/anilistcdn/") else { return nil }
-        default: return nil
+        if let raw = card.posterURL {
+            if raw.scheme == nil,
+               raw.path.range(of: #"^watchlist/[1-9][0-9]{0,9}/poster\z"#, options: .regularExpression) != nil {
+                return try await homeArtwork(raw.path, scoped: false)
+            }
+            guard raw.scheme == "https", raw.port == nil,
+                  raw.user == nil, raw.password == nil, raw.query == nil, raw.fragment == nil else { return nil }
+            let url = Self.sizedTMDBURL(raw, width: "w500")
+            switch url.host {
+            case "image.tmdb.org" where url.path.hasPrefix("/t/p/"): break
+            case "s4.anilist.co", "s.anilist.co":
+                guard url.path.hasPrefix("/file/anilistcdn/") else { return nil }
+            default: return nil
+            }
+            if let data = try? await Self.load(URLRequest(url: url, timeoutInterval: 12),
+                                               session: session, maxBytes: 4 * 1024 * 1024),
+               !data.isEmpty {
+                return data
+            }
         }
-        return try await Self.load(URLRequest(url: url, timeoutInterval: 12),
-                                   session: session, maxBytes: 4 * 1024 * 1024)
+        if card.kind == "anime",
+           card.id.range(of: #"^[1-9][0-9]{0,9}\z"#, options: .regularExpression) != nil {
+            return try? await homeArtwork("watchlist/\(card.id)/poster", scoped: false)
+        }
+        return nil
     }
 
     public func watchlist() async throws -> [LiveLibraryEntry] {

@@ -8,6 +8,19 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.8 - 2026-12-16
+
+### Added
+
+- Unified `/plus/watchlist` Web view with category tabs (`All`, `Anime`, `Movies`, `TV Shows`), title filter, 1-click Request (`next=/plus/watchlist`), safe Watchlist removal redirects, and desktop sidebar / mobile Browse drawer navigation.
+- Unified native Watchlist endpoints (`GET /watchlist/all`, `POST /watchlist/remove`, and `GET /catalog?view=watchlist`) plus uncapped `/watchlist/{title_id}/poster` artwork and `QualificationCore` (`watchlistCatalog`, `removeFromWatchlist`, `LiveLibraryViewFilter.watchlist`, and Demo Mode parity).
+- Dedicated iPhone Watchlist screen (`PhoneWatchlistView`) accessible from Discover, alongside **Remove from Watchlist** in `PhoneCatalogDetailView` and `Library -> Watchlist` filtering.
+- Dedicated Apple TV **Watchlist** top navigation item opening the Watchlist catalog overlay, `Library -> Watchlist` filter support, and `Remove from Watchlist` actions inside `TVForYouScreen`.
+
+### Fixed
+
+- Fixed `TVRecommendationPoster` task identity to key on `card.key` alongside `posterURL` so anime watchlist cards without a CDN URL reliably fetch native poster artwork.
+
 ## 1.0.7 - 2026-12-16
 
 ### Added

@@ -2038,7 +2038,7 @@ def create_native_tv_test_router(
         kind: Literal["anime", "movie", "tv", "cloud"],
         offset: int = 0,
         q: str = Query("", max_length=100),
-        view: Literal["collection", "watching", "watched"] = "collection",
+        view: Literal["collection", "watching", "watched", "watchlist"] = "collection",
         db=Depends(get_db),
     ):
         key, _, scope = requested_scope(request, db)
@@ -2697,6 +2697,151 @@ def create_native_tv_test_router(
                 )
         return JSONResponse({"items": items, "next_offset": None}, headers=NO_STORE)
 
+    @router.get(LIBRARY_API + "/watchlist/all")
+    async def library_watchlist_all(request: Request, db=Depends(get_db)):
+        from omakase.plus import discover_hub, for_you
+        from omakase.plus.product_views import saved_media_watchlist
+
+        _, _, scope = requested_scope(request, db)
+        if scope.kind != "personal":
+            raise HTTPException(404, "Personal watchlist unavailable", headers=NO_STORE)
+        fy_scope = for_you._scope(db, scope.viewer_id)
+        rows = []
+        anime_cards = []
+        for row in saved_watchlist(db, user_id=scope.viewer_id)[:30]:
+            aid = int(row["anilist_id"])
+            syn = cached_synopsis(db, aid)
+            anime_cards.append(
+                {
+                    "id": aid,
+                    "title": row["title"],
+                    "summary": syn.get("description_preview") or "",
+                    "format": "Anime",
+                    "owned": False,
+                    "saved": True,
+                    "watch_status": "planned",
+                }
+            )
+        if anime_cards:
+            rows.append(discover_hub._shelf("anime", "Anime", anime_cards))
+
+        movie_cards = []
+        movie_ids: set[str] = set()
+        for row in saved_media_watchlist(db, user_id=scope.viewer_id, kind="movie")[:30]:
+            cid = str(row["canonical_id"])
+            movie_ids.add(cid)
+            movie_cards.append(
+                {
+                    "id": cid,
+                    "tmdb_id": row.get("media_id"),
+                    "title": row["title"],
+                    "poster_url": row.get("poster_url"),
+                    "year": row.get("year"),
+                    "format": "Movie",
+                    "owned": False,
+                    "saved": True,
+                    "watch_status": "planned",
+                }
+            )
+        if movie_cards:
+            rows.append(discover_hub._shelf("movies", "Movies", movie_cards))
+
+        tv_cards = []
+        for row in saved_media_watchlist(db, user_id=scope.viewer_id, kind="tv")[:30]:
+            cid = str(row["canonical_id"])
+            media_id = row.get("media_id")
+            if isinstance(media_id, int):
+                tv_cards.append(
+                    {
+                        "id": media_id,
+                        "tmdb_id": media_id,
+                        "title": row["title"],
+                        "poster_url": row.get("poster_url"),
+                        "year": row.get("year"),
+                        "format": "TV show",
+                        "owned": False,
+                        "saved": True,
+                        "watch_status": "planned",
+                    }
+                )
+        if tv_cards:
+            rows.append(discover_hub._shelf("tv", "TV Shows", tv_cards))
+
+        movie_library = (
+            await for_you._movie_library(db, fy_scope, candidates=movie_ids) if movie_ids else {}
+        )
+        projected_rows = for_you._project_shelves(
+            db,
+            fy_scope,
+            rows,
+            publication=for_you._publication_reader(db),
+            movie_library=movie_library,
+        )
+        page = {
+            "category": "watchlist",
+            "rows": projected_rows,
+            "requests": [
+                card["request"]
+                for r in projected_rows
+                for card in r["cards"]
+                if card["request"] and for_you._active_request(card["request"])
+            ],
+            "warnings": [],
+        }
+        return native_catalog_page(page, "watchlist")
+
+    @router.post(LIBRARY_API + "/watchlist/remove")
+    async def library_watchlist_remove(request: Request, db=Depends(get_db)):
+        from omakase.plus import discover_hub
+        from omakase.plus.product_views import remove_media_watchlist
+
+        _, _, scope = requested_scope(request, db)
+        if scope.kind != "personal":
+            raise HTTPException(404, "Personal watchlist unavailable", headers=NO_STORE)
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Invalid JSON body", headers=NO_STORE) from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Invalid JSON body", headers=NO_STORE)
+        kind = str(body.get("kind") or "").strip().lower()
+        if kind == "movies":
+            kind = "movie"
+        canonical_id = str(body.get("id") or "").strip()
+        if kind == "anime":
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", canonical_id):
+                raise HTTPException(422, "Invalid anime identity", headers=NO_STORE)
+            anilist_id = int(canonical_id)
+            cursor = db.execute(
+                "DELETE FROM anilist_plannings WHERE user_id = ? AND anilist_id = ? "
+                "AND NOT EXISTS (SELECT 1 FROM media_monitors "
+                "WHERE user_id = ? AND anilist_id = ?)",
+                (scope.viewer_id, anilist_id, scope.viewer_id, anilist_id),
+            )
+            db.commit()
+            discover_hub.invalidate_tracker_cache(scope.viewer_id)
+            return JSONResponse(
+                {"status": "ok", "removed": cursor.rowcount > 0},
+                headers=NO_STORE,
+            )
+        if kind == "movie":
+            if not re.fullmatch(r"tt[0-9]{7,10}", canonical_id):
+                raise HTTPException(422, "Invalid movie identity", headers=NO_STORE)
+            removed = remove_media_watchlist(
+                db, user_id=scope.viewer_id, kind="movie", canonical_id=canonical_id
+            )
+            discover_hub.invalidate_screen_cache(scope.viewer_id, "movies")
+            return JSONResponse({"status": "ok", "removed": removed}, headers=NO_STORE)
+        if kind == "tv":
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", canonical_id):
+                raise HTTPException(422, "Invalid TV identity", headers=NO_STORE)
+            removed = remove_media_watchlist(
+                db, user_id=scope.viewer_id, kind="tv", canonical_id=canonical_id
+            )
+            discover_hub.invalidate_screen_cache(scope.viewer_id, "tv")
+            return JSONResponse({"status": "ok", "removed": removed}, headers=NO_STORE)
+        raise HTTPException(422, "Unsupported watchlist category", headers=NO_STORE)
+
     @router.get(LIBRARY_API + "/watchlist/{title_id}/poster")
     async def library_watchlist_artwork(
         request: Request,
@@ -2707,7 +2852,7 @@ def create_native_tv_test_router(
             _, _, scope = requested_scope(request, db)
             if scope.kind != "personal" or not any(
                 row["anilist_id"] == title_id
-                for row in saved_watchlist(db, user_id=scope.viewer_id)[:8]
+                for row in saved_watchlist(db, user_id=scope.viewer_id)
             ):
                 raise HTTPException(404, "Artwork unavailable", headers=NO_STORE)
 

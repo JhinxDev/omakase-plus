@@ -1096,3 +1096,121 @@ def test_movie_and_tv_watchlist_tracking_and_web_surface(client, monkeypatch):
             ).fetchone()[0]
             == 0
         )
+
+
+def test_unified_watchlist_page_filters_redirects_and_sidebar_nav(client, monkeypatch):
+    monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+    _signup_and_login(client)
+    user_id = _user_id(client)
+    csrf = _csrf_token(client)
+
+    from omakase.plus import for_you
+
+    with _connect_client_db(client) as db:
+        db.execute(
+            "INSERT INTO anilist_plannings(user_id, anilist_id, title, status) "
+            "VALUES (?, ?, ?, 'PLANNING')",
+            (user_id, 9988, "Pluto"),
+        )
+        db.commit()
+
+    assert (
+        client.post(
+            "/plus/api/discover/track",
+            json={
+                "kind": "movie",
+                "media_id": 27205,
+                "imdb_id": "tt1375666",
+                "title": "Inception",
+                "status": "planned",
+            },
+            headers={"X-CSRF-Token": csrf},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/plus/api/discover/track",
+            json={
+                "kind": "tv",
+                "media_id": 1396,
+                "title": "Breaking Bad",
+                "status": "planned",
+            },
+            headers={"X-CSRF-Token": csrf},
+        ).status_code
+        == 200
+    )
+
+    home_res = client.get("/plus/home")
+    assert home_res.status_code == 200
+    assert 'href="/plus/watchlist"' in home_res.text
+
+    all_res = client.get("/plus/watchlist")
+    assert all_res.status_code == 200
+    assert "Pluto" in all_res.text
+    assert "Inception" in all_res.text
+    assert "Breaking Bad" in all_res.text
+
+    anime_res = client.get("/plus/watchlist?kind=anime")
+    assert anime_res.status_code == 200
+    assert "Pluto" in anime_res.text
+    assert "Inception" not in anime_res.text
+    assert "Breaking Bad" not in anime_res.text
+
+    movie_res = client.get("/plus/watchlist?kind=movie")
+    assert movie_res.status_code == 200
+    assert "Inception" in movie_res.text
+    assert "Pluto" not in movie_res.text
+
+    tv_res = client.get("/plus/watchlist?kind=tv")
+    assert tv_res.status_code == 200
+    assert "Breaking Bad" in tv_res.text
+    assert "Pluto" not in tv_res.text
+
+    search_res = client.get("/plus/watchlist?q=Incep")
+    assert search_res.status_code == 200
+    assert "Inception" in search_res.text
+    assert "Breaking Bad" not in search_res.text
+
+    # Safe next redirect back to /plus/watchlist for anime removal.
+    anime_rm = client.post(
+        "/plus/watchlist/9988/remove",
+        data={"csrf_token": csrf, "next": "/plus/watchlist"},
+        follow_redirects=False,
+    )
+    assert anime_rm.status_code == 303
+    assert anime_rm.headers["location"] == "/plus/watchlist"
+
+    # Untrusted external next is rejected and falls back to /plus/movies.
+    movie_rm = client.post(
+        "/plus/watchlist/media/movie/tt1375666/remove",
+        data={"csrf_token": csrf, "next": "https://evil.example/phish"},
+        follow_redirects=False,
+    )
+    assert movie_rm.status_code == 303
+    assert movie_rm.headers["location"] == "/plus/movies"
+
+    # Request submit honors next=/plus/watchlist and rejects open redirects.
+    async def fake_submit(_db, uid, kind, title_id):
+        del _db, uid, kind
+        return {"label": "Requested", "title": "Breaking Bad", "title_id": title_id}
+
+    monkeypatch.setattr(for_you, "submit_request", fake_submit)
+    monkeypatch.setattr("omakase.plus.routes._personal_for_you", lambda _db, _uid: True)
+
+    req_ok = client.post(
+        "/plus/discover/requests/submit",
+        data={"csrf_token": csrf, "kind": "tv", "title_id": "1396", "next": "/plus/watchlist"},
+        follow_redirects=False,
+    )
+    assert req_ok.status_code == 303
+    assert req_ok.headers["location"].startswith("/plus/watchlist?message=")
+
+    req_bad_next = client.post(
+        "/plus/discover/requests/submit",
+        data={"csrf_token": csrf, "kind": "tv", "title_id": "1396", "next": "//evil.example/steal"},
+        follow_redirects=False,
+    )
+    assert req_bad_next.status_code == 303
+    assert req_bad_next.headers["location"].startswith("/plus/discover?")

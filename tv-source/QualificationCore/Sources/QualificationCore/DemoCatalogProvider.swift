@@ -635,7 +635,47 @@ actor DemoCatalogSession {
     }
 
     func watchlist() -> [LiveLibraryEntry] {
-        provider.watchlistEntries()
+        provider.titles.enumerated().compactMap { index, item in
+            let status = trackedStatuses[item.id] ?? item.watchStatus
+            guard status == "planned" else { return nil }
+            return LiveLibraryEntry(
+                homeTitleID: String(item.anilistID ?? item.tmdbID ?? (910001 + index)),
+                title: item.title,
+                note: item.subtitle,
+                watchPath: nil,
+                posterURL: item.posterURL,
+                backdropURL: item.backdropURL,
+                summary: item.summary,
+                year: item.year,
+                genres: item.genres
+            )
+        }
+    }
+
+    func watchlistCatalog() -> LiveRecommendationsPage {
+        let planned = provider.titles.filter {
+            (trackedStatuses[$0.id] ?? $0.watchStatus) == "planned"
+        }
+        let rows: [LiveRecommendationsPage.Row] = [
+            ("anime", "Anime Watchlist"),
+            ("movie", "Movie Watchlist"),
+            ("tv", "TV Watchlist"),
+        ].compactMap { kind, title in
+            let cards = planned.filter { $0.kind.rawValue == kind }.map { recommendation(from: $0) }
+            guard !cards.isEmpty else { return nil }
+            return LiveRecommendationsPage.Row(key: "watchlist-\(kind)", title: title, cards: cards)
+        }
+        return LiveRecommendationsPage(category: "watchlist", rows: rows)
+    }
+
+    func removeFromWatchlist(kind: String, id: String) {
+        _ = kind
+        if let match = provider.titles.first(where: {
+            $0.id == id || $0.anilistID.map(String.init) == id || $0.tmdbID.map(String.init) == id
+        }) {
+            trackedStatuses[match.id] = "untracked"
+        }
+        trackedStatuses[id] = "untracked"
     }
 
     func homeProjectionData() -> Data {
@@ -796,6 +836,8 @@ actor DemoCatalogSession {
                 if effectiveStatus != "watching" && item.progress == nil { return false }
             case .watched:
                 if effectiveStatus != "completed" && !item.watched { return false }
+            case .watchlist:
+                if effectiveStatus != "planned" { return false }
             }
             if !cleanQuery.isEmpty {
                 let haystack = "\(item.title) \(item.summary) \(item.genres.joined(separator: " "))".lowercased()
@@ -831,12 +873,12 @@ actor DemoCatalogSession {
                 episodeTotal: item.episodes.isEmpty ? nil : item.episodes.count
             )
         }
-        let continueList = entries.filter { ($0.progress ?? 0) > 0 && $0.watched != true }
+        let continueList = view == .watchlist ? [] : entries.filter { ($0.progress ?? 0) > 0 && $0.watched != true }
         return LiveLibraryPage(
             items: entries,
             nextOffset: nil,
-            featured: entries.first,
-            featuredRecent: continueList.first != nil,
+            featured: view == .watchlist ? nil : entries.first,
+            featuredRecent: view == .watchlist ? false : continueList.first != nil,
             continueWatching: continueList
         )
     }
@@ -891,8 +933,11 @@ actor DemoCatalogSession {
     ) -> LiveTrackResult {
         _ = kind
         let key = imdbID ?? mediaID.map(String.init) ?? provider.titles.first(where: { $0.title == title })?.id ?? title
-        trackedStatuses[key] = status
-        if let score { trackedScores[key] = score }
+        let resolvedKey = provider.titles.first(where: {
+            $0.id == key || $0.anilistID == mediaID || $0.tmdbID == mediaID || $0.title == title
+        })?.id ?? key
+        trackedStatuses[resolvedKey] = status
+        if let score { trackedScores[resolvedKey] = score }
         let label = LiveTrackStatus(rawValue: status)?.label ?? status.capitalized
         return LiveTrackResult(
             status: "ok",

@@ -3135,3 +3135,84 @@ def test_native_track_accepts_planned_watchlist_for_movies_and_tv(system, monkey
         ("movie", "tt1375666", "Inception"),
         ("tv", "1396", "Breaking Bad"),
     ]
+
+
+def test_native_unified_watchlist_all_remove_and_catalog_view(system, monkeypatch):
+    app, db, sessions, _ = system
+    monkeypatch.setenv("OMAKASE_NATIVE_TV_LIBRARY", "1")
+    owner, csrf = browser(app, sessions[1])
+    device = TestClient(app, base_url=ORIGIN)
+    issued = owner.post(LIBRARY_PAGE, data={"csrf_token": csrf, "action": "issue"})
+    link = re.search(r"https://testserver#library-([A-F0-9]{20})", issued.text)[1]
+    paired = device.post(LIBRARY_API + "/redeem", json={"code": link})
+    device.headers["Authorization"] = "Bearer " + paired.json()["token"]
+
+    db.execute(
+        "INSERT INTO anilist_plannings(user_id, anilist_id, title, status) VALUES(?, ?, ?, 'PLANNING')",
+        (1, 5114, "Fullmetal Alchemist"),
+    )
+    db.execute(
+        "INSERT INTO media_watchlist(user_id, kind, canonical_id, media_id, title) "
+        "VALUES(?, 'movie', ?, ?, ?)",
+        (1, "tt1375666", 27205, "Inception"),
+    )
+    db.execute(
+        "INSERT INTO media_watchlist(user_id, kind, canonical_id, media_id, title) "
+        "VALUES(?, 'tv', ?, ?, ?)",
+        (1, "1396", 1396, "Breaking Bad"),
+    )
+    db.commit()
+
+    # Legacy GET /watchlist contract stays capped at 8 anime-only entries.
+    legacy = device.get(LIBRARY_API + "/watchlist")
+    assert legacy.status_code == 200
+    assert [item["id"] for item in legacy.json()["items"]] == ["5114"]
+
+    # Unified GET /watchlist/all returns all categories under category=watchlist.
+    unified = device.get(LIBRARY_API + "/watchlist/all")
+    assert unified.status_code == 200, unified.text
+    payload = unified.json()
+    assert payload["category"] == "watchlist"
+    by_kind = {card["kind"]: card for row in payload["rows"] for card in row["cards"]}
+    assert by_kind["anime"]["title"] == "Fullmetal Alchemist"
+    assert by_kind["anime"]["saved"] is True
+    assert by_kind["movie"]["title"] == "Inception"
+    assert by_kind["movie"]["id"] == "tt1375666"
+    assert by_kind["tv"]["title"] == "Breaking Bad"
+    assert by_kind["tv"]["id"] == "1396"
+
+    # GET /catalog?view=watchlist returns saved titles with empty continue_watching.
+    for kind_val, expected_title in [
+        ("anime", "Fullmetal Alchemist"),
+        ("movie", "Inception"),
+        ("tv", "Breaking Bad"),
+    ]:
+        cat_res = device.get(f"{LIBRARY_API}/catalog?kind={kind_val}&view=watchlist")
+        assert cat_res.status_code == 200, cat_res.text
+        cat_json = cat_res.json()
+        assert cat_json["continue_watching"] == []
+        assert cat_json["featured"] is None
+        assert [item["title"] for item in cat_json["items"]] == [expected_title]
+
+    # POST /watchlist/remove rejects bad identities and removes each kind cleanly.
+    bad = device.post(
+        LIBRARY_API + "/watchlist/remove",
+        json={"kind": "movie", "id": "not-an-imdb-id"},
+    )
+    assert bad.status_code == 422
+
+    for kind_val, target_id in [
+        ("anime", "5114"),
+        ("movie", "tt1375666"),
+        ("tv", "1396"),
+    ]:
+        rm = device.post(
+            LIBRARY_API + "/watchlist/remove",
+            json={"kind": kind_val, "id": target_id},
+        )
+        assert rm.status_code == 200, rm.text
+        assert rm.json() == {"status": "ok", "removed": True}
+
+    after = device.get(LIBRARY_API + "/watchlist/all")
+    assert after.status_code == 200
+    assert after.json()["rows"] == []
