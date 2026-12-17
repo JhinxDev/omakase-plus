@@ -35,7 +35,7 @@ struct PhoneLibraryView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        if selectedView != .watched,
+                        if selectedView != .watched && selectedView != .watchlist,
                            let continueList = page?.continueWatching,
                            !continueList.isEmpty,
                            activeQuery.isEmpty {
@@ -70,9 +70,13 @@ struct PhoneLibraryView: View {
                                     .frame(maxWidth: .infinity, minHeight: 220)
                             } else {
                                 ContentUnavailableView(
-                                    "No \(selectedKind.label) Yet",
-                                    systemImage: "film.stack",
-                                    description: Text("Add titles to your watchlist in Discover or connect your server library.")
+                                    selectedView == .watchlist ? "No Watchlist \(selectedKind.label)" : "No \(selectedKind.label) Yet",
+                                    systemImage: selectedView == .watchlist ? "bookmark" : "film.stack",
+                                    description: Text(
+                                        selectedView == .watchlist
+                                            ? "Save \(selectedKind.label.lowercased()) in Discover to track or request them here."
+                                            : "Add titles to your watchlist in Discover or connect your server library."
+                                    )
                                 )
                                 .frame(maxWidth: .infinity, minHeight: 220)
                             }
@@ -80,7 +84,21 @@ struct PhoneLibraryView: View {
                             LazyVGrid(columns: columns, spacing: 16) {
                                 ForEach(items) { entry in
                                     NavigationLink {
-                                        PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
+                                        if selectedView == .watchlist && entry.watchPath == nil && selectedKind != .cloud {
+                                            PhoneCatalogDetailView(
+                                                store: store,
+                                                client: client,
+                                                card: catalogCard(from: entry),
+                                                initiallySaved: true,
+                                                onSavedUpdated: { saved in
+                                                    if !saved {
+                                                        Task { await loadPage(offset: 0, append: false) }
+                                                    }
+                                                }
+                                            )
+                                        } else {
+                                            PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
+                                        }
                                     } label: {
                                         posterTile(entry)
                                     }
@@ -298,6 +316,29 @@ struct PhoneLibraryView: View {
             }
             .scrollTargetBehavior(.viewAligned)
         }
+    }
+
+    private func catalogCard(from entry: LiveLibraryEntry) -> LiveRecommendation {
+        let resolvedID: String = switch selectedKind {
+        case .anime: entry.anilistID.map(String.init) ?? entry.id
+        case .tv: entry.tmdbID.map(String.init) ?? entry.id
+        case .movie, .cloud: entry.id
+        }
+        return LiveRecommendation(
+            id: resolvedID,
+            kind: selectedKind.rawValue,
+            title: entry.title,
+            posterURL: entry.posterURL,
+            summary: entry.summary,
+            canRequest: selectedKind != .cloud,
+            year: entry.year,
+            episodes: entry.episodeTotal,
+            genres: entry.genres,
+            tmdbID: entry.tmdbID,
+            owned: entry.watchPath != nil,
+            saved: true,
+            watchStatus: entry.watchStatus ?? "planned"
+        )
     }
 
     private func posterTile(_ entry: LiveLibraryEntry) -> some View {

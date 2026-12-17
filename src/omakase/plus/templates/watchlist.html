@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_media_components.html" import empty_state %}
+{% block title %}Watchlist · Omakase{% endblock %}
+{% block masthead %}
+<div class="product-masthead collection-masthead" role="region" aria-label="Page overview">
+  <div>
+    <h1>Watchlist</h1>
+    <p class="page-intro">Saved Anime, Movies, and TV Shows ready to request or watch.</p>
+  </div>
+  <div class="masthead-actions">
+    <a class="button button-secondary" href="/plus/search">Search catalog</a>
+    <a class="button button-primary" href="/plus/discover">Browse For You</a>
+  </div>
+</div>
+{% endblock %}
+{% block content %}
+<div class="watchlist-page">
+  <nav class="movie-tabs collection-view-tabs" aria-label="Watchlist categories">
+    {% for value, label in [('all', 'All'), ('anime', 'Anime'), ('movie', 'Movies'), ('tv', 'TV Shows')] %}
+    <a href="/plus/watchlist?kind={{ value }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}"{% if active_kind == value %} aria-current="page"{% endif %}>{{ label }} <span class="watchlist-tab-count">{{ counts[value] }}</span></a>
+    {% endfor %}
+  </nav>
+
+  <form class="collection-search watchlist-filter-form" method="get" action="/plus/watchlist" role="search" aria-label="Filter watchlist">
+    <input type="hidden" name="kind" value="{{ active_kind }}">
+    <div class="collection-search-heading">
+      <div>
+        <span>Filter your watchlist</span>
+        <span class="collection-search-count" role="status">{{ items | length }} {{ 'title' if items | length == 1 else 'titles' }}</span>
+      </div>
+    </div>
+    <div class="collection-search-controls">
+      <label class="collection-search-query">
+        <span class="sr-only">Filter watchlist by title</span>
+        <input type="search" name="q" value="{{ query }}" maxlength="100" placeholder="Filter saved titles…" autocomplete="off" autocapitalize="none" spellcheck="false">
+      </label>
+      <button class="button button-secondary" type="submit">Filter</button>
+    </div>
+  </form>
+
+  {% if items %}
+  <div class="movie-grid catalog-poster-grid watchlist-grid">
+    {% for item in items %}
+    <article class="movie-card catalog-poster-card watchlist-card">
+      <a class="watchlist-card-link" href="{{ item.detail_url }}">
+        <div class="movie-poster poster-frame">
+          {% if item.poster_url %}
+          <img src="{{ item.poster_url }}" width="342" height="513" alt="" loading="{{ 'eager' if loop.index <= 6 else 'lazy' }}" decoding="async" data-poster>
+          {% endif %}
+          <span class="movie-poster-fallback" aria-hidden="true">{{ item.title }}</span>
+        </div>
+        <h2 class="watchlist-card-title">{{ item.title }}</h2>
+      </a>
+      <div class="movie-meta">
+        <span>{{ item.kind_label }}</span>
+        {% if item.year %}<span>{{ item.year }}</span>{% endif %}
+        {% if item.request %}<span>{{ item.request.label }}</span>{% endif %}
+      </div>
+      <div class="watchlist-card-actions">
+        {% if personal_requests and item.can_request %}
+        <form method="post" action="/plus/discover/requests/submit" data-busy-form data-single-flight>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="kind" value="{{ item.kind }}">
+          <input type="hidden" name="title_id" value="{{ item.canonical_id }}">
+          <input type="hidden" name="next" value="/plus/watchlist">
+          <button class="button button-primary button-sm" type="submit" data-busy-label="Requesting…">Request</button>
+        </form>
+        {% else %}
+        <a class="button button-secondary button-sm" href="{{ item.detail_url }}">{{ 'View status' if item.request else 'Open' }}</a>
+        {% endif %}
+        <form method="post" action="{{ item.remove_url }}" data-busy-form data-single-flight>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="next" value="/plus/watchlist">
+          <button class="text-action watchlist-remove-btn" type="submit" aria-label="Remove {{ item.title }} from watchlist" data-busy-label="Removing…">Remove</button>
+        </form>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% elif query %}
+  {{ empty_state('No matching watchlist titles', 'Try another search term or clear the filter.', 'Show all', '/plus/watchlist?kind=' ~ active_kind) }}
+  {% else %}
+  {{ empty_state('Your watchlist is empty', 'Save Anime, Movies, or TV Shows from Discover or Search to see them here across Web, iPhone, and Apple TV.', 'Browse For You', '/plus/discover') }}
+  {% endif %}
+</div>
+{% endblock %}

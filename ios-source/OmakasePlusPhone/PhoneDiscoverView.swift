@@ -82,6 +82,18 @@ struct PhoneDiscoverView: View {
             .navigationTitle("Discover")
             .toolbarTitleDisplayMode(.inline)
             .phoneDemoToolbar(store: store)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        PhoneWatchlistView(store: store, client: client)
+                    } label: {
+                        Label("Watchlist", systemImage: "bookmark.fill")
+                            .labelStyle(.iconOnly)
+                    }
+                    .accessibilityIdentifier("phone.discover.watchlist")
+                    .accessibilityLabel("Open Watchlist")
+                }
+            }
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),

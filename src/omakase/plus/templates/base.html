@@ -47,7 +47,7 @@
 
   {% set viewer_nav = [('home', '/plus/home', 'Home', 'home'), ('library', '/plus/library', 'Anime', 'library')] %}
   {% if movies_enabled %}{% set viewer_nav = viewer_nav + [('movies', '/plus/movies', 'Movies', 'movies'), ('tv', '/plus/tv', 'TV Shows', 'tv')] %}{% endif %}
-  {% set viewer_nav = viewer_nav + [('discover', '/plus/discover', 'For You', 'discover'), ('requests', '/plus/requests', 'Requests', 'requests'), ('receipts', '/plus/receipts', 'Receipts', 'receipt'), ('activity', '/plus/activity', 'History', 'history')] %}
+  {% set viewer_nav = viewer_nav + [('watchlist', '/plus/watchlist', 'Watchlist', 'watchlist'), ('discover', '/plus/discover', 'For You', 'discover'), ('requests', '/plus/requests', 'Requests', 'requests'), ('receipts', '/plus/receipts', 'Receipts', 'receipt'), ('activity', '/plus/activity', 'History', 'history')] %}
 
   {% macro project_links(class_name, link_version=true) -%}
   <nav class="{{ class_name }} project-links" aria-label="Project links">
@@ -157,7 +157,7 @@
         {% endif %}
 
         {% block masthead %}
-        <div class="product-masthead{% if active_page in ['library', 'movies', 'tv', 'discover', 'requests', 'activity', 'search'] %} overview-masthead{% endif %}" role="region" aria-label="Page overview">
+        <div class="product-masthead{% if active_page in ['library', 'movies', 'tv', 'watchlist', 'discover', 'requests', 'activity', 'search'] %} overview-masthead{% endif %}" role="region" aria-label="Page overview">
           <div>
             <span class="page-kicker">{% block eyebrow %}Your private library{% endblock %}</span>
             <h1>{% block page_title %}Omakase Plus{% endblock %}</h1>
@@ -179,8 +179,8 @@
   <nav class="mobile-primary-nav" aria-label="Mobile primary navigation">
     <a href="/plus/home" {% if active_page == 'home' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('home') }}</span><span>Home</span></a>
     <details class="mobile-more" data-mobile-browse>
-      <summary {% if active_page in ['library','movies','tv'] %}class="is-active"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('library') }}</span><span>Browse</span></summary>
-      <div class="mobile-more-panel"><strong>Your library</strong><a href="/plus/library" {% if active_page == 'library' %}aria-current="page"{% endif %}>{{ icon('library') }}<span>Anime</span></a>{% if movies_enabled %}<a href="/plus/movies" {% if active_page == 'movies' %}aria-current="page"{% endif %}>{{ icon('movies') }}<span>Movies</span></a><a href="/plus/tv" {% if active_page == 'tv' %}aria-current="page"{% endif %}>{{ icon('tv') }}<span>TV Shows</span></a>{% endif %}</div>
+      <summary {% if active_page in ['library','movies','tv','watchlist'] %}class="is-active"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('library') }}</span><span>Browse</span></summary>
+      <div class="mobile-more-panel"><strong>Your library</strong><a href="/plus/library" {% if active_page == 'library' %}aria-current="page"{% endif %}>{{ icon('library') }}<span>Anime</span></a>{% if movies_enabled %}<a href="/plus/movies" {% if active_page == 'movies' %}aria-current="page"{% endif %}>{{ icon('movies') }}<span>Movies</span></a><a href="/plus/tv" {% if active_page == 'tv' %}aria-current="page"{% endif %}>{{ icon('tv') }}<span>TV Shows</span></a>{% endif %}<a href="/plus/watchlist" {% if active_page == 'watchlist' %}aria-current="page"{% endif %}>{{ icon('watchlist') }}<span>Watchlist</span></a></div>
     </details>
     <a href="/plus/discover" {% if active_page == 'discover' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('discover') }}</span><span>For You</span></a>
     <a href="/plus/requests" {% if active_page == 'requests' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('requests') }}</span><span>Requests</span></a>

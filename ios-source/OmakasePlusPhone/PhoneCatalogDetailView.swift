@@ -11,6 +11,7 @@ struct PhoneCatalogDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isSaved: Bool
     @State private var savingWatchlist = false
+    @State private var removingWatchlist = false
     @State private var dismissing = false
     @State private var showTrackSheet = false
     @State private var showTrailer = false
@@ -202,8 +203,24 @@ struct PhoneCatalogDetailView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Color.appAccent)
                     .foregroundStyle(Color.appBackground)
-                    .disabled(savingWatchlist || dismissing)
+                    .disabled(savingWatchlist || removingWatchlist || dismissing)
                     .accessibilityIdentifier("phone.catalog.watchlist")
+                } else if isSaved && card.owned != true {
+                    Button {
+                        Task { await removeFromWatchlist() }
+                    } label: {
+                        Label(
+                            removingWatchlist ? "Removing…" : "Remove from Watchlist",
+                            systemImage: "bookmark.slash"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Color.appMuted)
+                    .disabled(savingWatchlist || removingWatchlist || dismissing)
+                    .accessibilityIdentifier("phone.catalog.removeWatchlist")
                 }
 
                 if canTrack {
@@ -217,7 +234,7 @@ struct PhoneCatalogDetailView: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(Color.appAccent)
-                    .disabled(savingWatchlist || dismissing)
+                    .disabled(savingWatchlist || removingWatchlist || dismissing)
                     .accessibilityIdentifier("phone.catalog.track")
                 }
             }
@@ -248,7 +265,7 @@ struct PhoneCatalogDetailView: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(Color.appWarning)
-                    .disabled(savingWatchlist || dismissing)
+                    .disabled(savingWatchlist || removingWatchlist || dismissing)
                     .accessibilityIdentifier("phone.catalog.dismiss")
                 }
             }
@@ -304,6 +321,24 @@ struct PhoneCatalogDetailView: View {
             store.handleUnauthorized()
         } catch {
             errorMessage = "Could not save to watchlist."
+        }
+    }
+
+    private func removeFromWatchlist() async {
+        removingWatchlist = true
+        errorMessage = nil
+        feedbackMessage = nil
+        defer { removingWatchlist = false }
+        do {
+            try await client.removeFromWatchlist(kind: card.kind, id: card.id)
+            isSaved = false
+            saveHapticCount += 1
+            feedbackMessage = "Removed from watchlist."
+            onSavedUpdated?(false)
+        } catch FixtureConnectionError.unauthorized {
+            store.handleUnauthorized()
+        } catch {
+            errorMessage = "Could not remove from watchlist."
         }
     }
 

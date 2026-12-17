@@ -998,6 +998,90 @@ def remove_media_watchlist(db, *, user_id: int, kind: str, canonical_id: str) ->
         return False
 
 
+def unified_watchlist(
+    db,
+    *,
+    user_id: int,
+    kind: str = "all",
+    query: str = "",
+) -> list[dict[str, Any]]:
+    """Merged Anime, Movie, and TV Watchlist items sorted newest first."""
+    from omakase.plus import for_you
+
+    clean_kind = str(kind or "all").strip().lower()
+    if clean_kind == "movies":
+        clean_kind = "movie"
+    if clean_kind not in {"all", "anime", "movie", "tv"}:
+        clean_kind = "all"
+
+    items: list[dict[str, Any]] = []
+    if clean_kind in {"all", "anime"}:
+        for row in saved_watchlist(db, user_id=user_id, query=query):
+            anilist_id = int(row["anilist_id"])
+            syn = cached_synopsis(db, anilist_id)
+            req = None
+            try:
+                req = for_you.request_status(db, user_id, "anime", anilist_id)
+            except Exception:
+                req = None
+            items.append(
+                {
+                    "kind": "anime",
+                    "kind_label": "Anime",
+                    "canonical_id": str(anilist_id),
+                    "media_id": anilist_id,
+                    "title": str(row["title"]),
+                    "year": None,
+                    "summary": syn.get("description_preview") or "",
+                    "poster_url": f"/plus/media/{anilist_id}/poster",
+                    "detail_url": f"/plus/catalog/anime/{anilist_id}",
+                    "remove_url": f"/plus/watchlist/{anilist_id}/remove",
+                    "request": req,
+                    "can_request": req is None,
+                    "added_at": str(row.get("added_at") or ""),
+                }
+            )
+    if clean_kind in {"all", "movie", "tv"}:
+        media_kind = None if clean_kind == "all" else clean_kind
+        for row in saved_media_watchlist(db, user_id=user_id, kind=media_kind, query=query):
+            item_kind = str(row["kind"])
+            canonical_id = str(row["canonical_id"])
+            req = None
+            try:
+                req = for_you.request_status(db, user_id, item_kind, canonical_id)
+            except Exception:
+                req = None
+            detail_url = (
+                f"/plus/movies/{canonical_id}"
+                if item_kind == "movie"
+                else f"/plus/tv/{canonical_id}"
+            )
+            fallback_poster = (
+                f"/plus/movies/{canonical_id}/artwork"
+                if item_kind == "movie"
+                else f"/plus/tv/{canonical_id}/artwork"
+            )
+            items.append(
+                {
+                    "kind": item_kind,
+                    "kind_label": "Movie" if item_kind == "movie" else "TV Show",
+                    "canonical_id": canonical_id,
+                    "media_id": row.get("media_id"),
+                    "title": str(row["title"]),
+                    "year": row.get("year") if isinstance(row.get("year"), int) else None,
+                    "summary": "",
+                    "poster_url": row.get("poster_url") or fallback_poster,
+                    "detail_url": detail_url,
+                    "remove_url": f"/plus/watchlist/media/{item_kind}/{canonical_id}/remove",
+                    "request": req,
+                    "can_request": req is None,
+                    "added_at": str(row.get("added_at") or ""),
+                }
+            )
+    items.sort(key=lambda item: (item["added_at"], item["canonical_id"]), reverse=True)
+    return items
+
+
 def discover_view(db, *, user_id: int, run_id: int | None = None) -> dict[str, Any]:
     handled_rows = db.execute(
         """SELECT source, media_id, title

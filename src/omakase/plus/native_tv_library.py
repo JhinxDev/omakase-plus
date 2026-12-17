@@ -358,6 +358,41 @@ def collection(
     owner = scope.viewer_id
     if scope.kind == "household":
         return _shared_cards(db, scope, kind, offset, query, view=view)
+    if view == "watchlist":
+        from omakase.plus.product_views import saved_media_watchlist, saved_watchlist
+
+        if kind == "anime":
+            entries = [
+                _entry(
+                    str(row["anilist_id"]),
+                    row["title"],
+                    note="On your watchlist",
+                    summary=cached_synopsis(db, int(row["anilist_id"]))["description_preview"],
+                    watchlist_artwork=True,
+                    watch_status="planned",
+                    anilist_id=int(row["anilist_id"]),
+                )
+                for row in saved_watchlist(db, user_id=owner, query=query)
+            ]
+        elif kind in {"movie", "tv"}:
+            entries = [
+                _entry(
+                    str(row["canonical_id"]),
+                    row["title"],
+                    note="On your watchlist",
+                    poster_url=_tmdb_image(row.get("poster_url")),
+                    watch_status="planned",
+                    year=row["year"] if isinstance(row.get("year"), int) else None,
+                    tmdb_id=int(row["media_id"]) if isinstance(row.get("media_id"), int) else None,
+                )
+                for row in saved_media_watchlist(db, user_id=owner, kind=kind, query=query)
+            ]
+        else:
+            entries = []
+        reply = _page(entries, offset)
+        reply["continue_watching"] = []
+        reply["featured"] = None
+        return reply
     if kind == "anime":
         cards = _anime(db, scope, debrid_torrents=debrid_torrents)
         if view == "watching":

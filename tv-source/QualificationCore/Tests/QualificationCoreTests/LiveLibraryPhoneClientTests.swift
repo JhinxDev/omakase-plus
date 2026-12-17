@@ -334,6 +334,94 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(tvResult.removeFromForYou, false)
     }
 
+    @MainActor
+    func testUnifiedWatchlistFilterCatalogRemoveArtworkAndDemo() async throws {
+        XCTAssertEqual(LiveLibraryViewFilter.watchlist.label, "Watchlist")
+        let origin = try FixtureOrigin("https://wl.example.invalid")
+        let catalogURL = try XCTUnwrap(
+            LiveLibraryClient.pageRequestURL(origin: origin, kind: .tv, title: nil, offset: 0, view: .watchlist)
+        )
+        XCTAssertEqual(catalogURL.query, "kind=tv&offset=0&view=watchlist")
+
+        let session = StubProtocol.session(host: "wl") { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/watchlist/all") {
+                return .init(
+                    status: 200,
+                    body: #"""
+                    {
+                        "category": "watchlist",
+                        "rows": [
+                            {
+                                "key": "anime",
+                                "title": "Anime",
+                                "cards": [
+                                    {
+                                        "id": "5114",
+                                        "kind": "anime",
+                                        "title": "Fullmetal Alchemist",
+                                        "can_request": true,
+                                        "owned": false,
+                                        "saved": true,
+                                        "watch_status": "planned"
+                                    }
+                                ]
+                            }
+                        ],
+                        "requests": [],
+                        "warnings": []
+                    }
+                    """#
+                )
+            }
+            if path.hasSuffix("/watchlist/5114/poster") {
+                return .init(status: 200, body: "poster-bytes")
+            }
+            if path.hasSuffix("/watchlist/remove") {
+                return .init(status: 200, body: #"{"status":"ok","removed":true}"#)
+            }
+            return .init(status: 404, body: "{}")
+        }
+
+        let api = try client(host: "wl", session: session, lifetime: 1000)
+        let page = try await api.watchlistCatalog()
+        XCTAssertEqual(page.category, "watchlist")
+        XCTAssertEqual(page.rows.first?.cards.first?.title, "Fullmetal Alchemist")
+
+        if let card = page.rows.first?.cards.first {
+            let poster = try await api.recommendationArtwork(card)
+            XCTAssertEqual(poster, Data("poster-bytes".utf8))
+        }
+
+        // Untrusted scheme/host must still be rejected even for numeric anime IDs.
+        let hostile = LiveRecommendation(
+            id: "5114",
+            kind: "anime",
+            title: "Evil",
+            posterURL: URL(string: "http://evil.example/poster.jpg")
+        )
+        let rejectedPoster = try await api.recommendationArtwork(hostile)
+        XCTAssertNil(rejectedPoster)
+
+        try await api.removeFromWatchlist(kind: "anime", id: "5114")
+        let seen = StubProtocol.requests(host: "wl")
+        XCTAssertTrue(seen.contains { $0.method == "POST" && $0.url.path.hasSuffix("/watchlist/remove") })
+
+        // Demo Mode unified watchlist + remove + library view filter.
+        let demo = LiveLibraryClient.demo()
+        let demoWatchlist = try await demo.watchlistCatalog()
+        let initialCards = demoWatchlist.rows.flatMap(\.cards)
+        XCTAssertFalse(initialCards.isEmpty)
+        let demoFilterPage = try await demo.page(kind: .movie, title: nil, offset: 0, view: .watchlist)
+        XCTAssertTrue(demoFilterPage.continueWatching?.isEmpty ?? true)
+
+        if let first = initialCards.first {
+            try await demo.removeFromWatchlist(kind: first.kind, id: first.id)
+            let updatedCards = try await demo.watchlistCatalog().rows.flatMap(\.cards)
+            XCTAssertFalse(updatedCards.contains { $0.key == first.key })
+        }
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))

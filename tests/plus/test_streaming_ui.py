@@ -267,6 +267,7 @@ def test_mobile_navigation_exposes_search_history_and_available_media_destinatio
         expected.extend([("/plus/movies", "Movies"), ("/plus/tv", "TV Shows")])
     expected.extend(
         [
+            ("/plus/watchlist", "Watchlist"),
             ("/plus/discover", "For You"),
             ("/plus/requests", "Requests"),
             # Extra destinations are reachable from More inside the same bar.

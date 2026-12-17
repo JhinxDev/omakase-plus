@@ -1447,11 +1447,53 @@ async def library_page(
     )
 
 
+@router.get("/watchlist", response_class=HTMLResponse)
+async def watchlist_page(
+    request: Request,
+    kind: str = "all",
+    q: str = "",
+    message: str = "",
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    from omakase.plus.product_views import unified_watchlist
+
+    clean_kind = str(kind or "all").strip().lower()
+    if clean_kind == "movies":
+        clean_kind = "movie"
+    if clean_kind not in {"all", "anime", "movie", "tv"}:
+        clean_kind = "all"
+    all_items = unified_watchlist(db, user_id=user.id, kind="all", query="")
+    counts = {
+        "all": len(all_items),
+        "anime": sum(1 for item in all_items if item["kind"] == "anime"),
+        "movie": sum(1 for item in all_items if item["kind"] == "movie"),
+        "tv": sum(1 for item in all_items if item["kind"] == "tv"),
+    }
+    clean_query = q.strip()[:100]
+    filtered_items = unified_watchlist(db, user_id=user.id, kind=clean_kind, query=clean_query)
+    return templates.TemplateResponse(
+        request,
+        "watchlist.html",
+        {
+            **_product_context(request, user, active_page="watchlist"),
+            "items": filtered_items,
+            "counts": counts,
+            "active_kind": clean_kind,
+            "query": clean_query,
+            "message": message.strip()[:240],
+            "personal_requests": _personal_for_you(db, user.id),
+        },
+        headers={"Cache-Control": "private, no-store", "Vary": "Cookie"},
+    )
+
+
 @router.post("/watchlist/{anilist_id}/remove")
 async def remove_saved_pick(
     request: Request,
     anilist_id: int,
     csrf_token: str = Form(""),
+    next: str = Form(""),
     user=Depends(require_user),
     db=Depends(get_db),
 ):
@@ -1465,7 +1507,8 @@ async def remove_saved_pick(
         (user.id, anilist_id, user.id, anilist_id),
     )
     db.commit()
-    return RedirectResponse("/plus/library", status_code=303)
+    target = "/plus/watchlist" if next == "/plus/watchlist" else "/plus/library"
+    return RedirectResponse(target, status_code=303)
 
 
 @router.post("/watchlist/media/{kind}/{canonical_id}/remove")
@@ -1474,6 +1517,7 @@ async def remove_saved_media_pick(
     kind: str,
     canonical_id: str,
     csrf_token: str = Form(""),
+    next: str = Form(""),
     user=Depends(require_user),
     db=Depends(get_db),
 ):
@@ -1489,7 +1533,11 @@ async def remove_saved_media_pick(
         raise HTTPException(422, "Invalid TV identity")
     remove_media_watchlist(db, user_id=user.id, kind=kind, canonical_id=clean_id)
     discover_hub.invalidate_screen_cache(user.id, "movies" if kind == "movie" else "tv")
-    return RedirectResponse("/plus/movies" if kind == "movie" else "/plus/tv", status_code=303)
+    if next == "/plus/watchlist":
+        target = "/plus/watchlist"
+    else:
+        target = "/plus/movies" if kind == "movie" else "/plus/tv"
+    return RedirectResponse(target, status_code=303)
 
 
 def _render_add_page(
@@ -2589,6 +2637,7 @@ async def discover_title_request(
     kind: Literal["anime", "movie", "tv"] = Form(...),
     title_id: str = Form(..., max_length=12),
     csrf_token: str = Form(""),
+    next: str = Form(""),
     user=Depends(require_user),
     db=Depends(get_db),
 ):
@@ -2606,8 +2655,12 @@ async def discover_title_request(
         params["request"] = f"{kind}:{result['title_id']}"
     except for_you.ForYouError as error:
         params["message"] = error.detail
+    if next == "/plus/watchlist":
+        redirect_target = "/plus/watchlist?" + urlencode({"message": params["message"]})
+    else:
+        redirect_target = "/plus/discover?" + urlencode(params)
     return RedirectResponse(
-        "/plus/discover?" + urlencode(params),
+        redirect_target,
         status_code=303,
         headers={"Cache-Control": "private, no-store", "Vary": "Cookie"},
     )
