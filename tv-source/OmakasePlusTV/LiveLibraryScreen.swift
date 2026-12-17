@@ -2,6 +2,20 @@ import QualificationCore
 import SwiftUI
 import UIKit
 
+private enum TVCatalogMode: Equatable {
+    case forYou
+    case search(String)
+    case watchlist
+
+    var id: String {
+        switch self {
+        case .forYou: "for-you"
+        case .search(let query): "search:" + query
+        case .watchlist: "watchlist"
+        }
+    }
+}
+
 @MainActor
 struct LiveLibraryScreen: View {
     let client: LiveLibraryClient
@@ -44,20 +58,6 @@ struct LiveLibraryScreen: View {
     @State private var searchOpen = false
     @State private var catalogSearchQuery: String?
     @State private var lastCatalogFocusKey = "for-you"
-
-    private enum TVCatalogMode: Equatable {
-        case forYou
-        case search(String)
-        case watchlist
-
-        var id: String {
-            switch self {
-            case .forYou: "for-you"
-            case .search(let query): "search:" + query
-            case .watchlist: "watchlist"
-            }
-        }
-    }
 
     private struct CatalogPresentation: Identifiable {
         let mode: TVCatalogMode

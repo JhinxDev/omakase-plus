@@ -412,7 +412,7 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         let initialCards = demoWatchlist.rows.flatMap(\.cards)
         XCTAssertFalse(initialCards.isEmpty)
         let demoFilterPage = try await demo.page(kind: .movie, title: nil, offset: 0, view: .watchlist)
-        XCTAssertTrue(demoFilterPage.continueWatching.isEmpty)
+        XCTAssertTrue(demoFilterPage.continueWatching?.isEmpty ?? true)
 
         if let first = initialCards.first {
             try await demo.removeFromWatchlist(kind: first.kind, id: first.id)
