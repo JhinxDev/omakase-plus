@@ -635,21 +635,7 @@ actor DemoCatalogSession {
     }
 
     func watchlist() -> [LiveLibraryEntry] {
-        provider.titles.enumerated().compactMap { index, item in
-            let status = trackedStatuses[item.id] ?? item.watchStatus
-            guard status == "planned" else { return nil }
-            return LiveLibraryEntry(
-                homeTitleID: String(item.anilistID ?? item.tmdbID ?? (910001 + index)),
-                title: item.title,
-                note: item.subtitle,
-                watchPath: nil,
-                posterURL: item.posterURL,
-                backdropURL: item.backdropURL,
-                summary: item.summary,
-                year: item.year,
-                genres: item.genres
-            )
-        }
+        provider.watchlistEntries()
     }
 
     func watchlistCatalog() -> LiveRecommendationsPage {

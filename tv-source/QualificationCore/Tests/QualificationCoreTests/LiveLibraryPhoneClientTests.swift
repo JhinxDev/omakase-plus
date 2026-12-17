@@ -360,6 +360,7 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
                                         "id": "5114",
                                         "kind": "anime",
                                         "title": "Fullmetal Alchemist",
+                                        "can_request": true,
                                         "owned": false,
                                         "saved": true,
                                         "watch_status": "planned"
