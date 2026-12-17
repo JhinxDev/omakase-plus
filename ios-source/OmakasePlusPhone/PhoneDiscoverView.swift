@@ -6,21 +6,38 @@ struct PhoneDiscoverView: View {
     let client: LiveLibraryClient
 
     @State private var category: LiveRecommendationCategory = .anime
-    @State private var page: LiveRecommendationsPage?
+    @State private var recommendationsPage: LiveRecommendationsPage?
+    @State private var searchPage: LiveRecommendationsPage?
+    @State private var activeSearchQuery = ""
     @State private var savedKeys: Set<String> = []
     @State private var dismissedKeys: Set<String> = []
     @State private var searchText = ""
-    @State private var searching = false
+    @State private var searchSubmitToken = 0
+    @State private var lastSubmittedToken = 0
     @State private var loading = false
+    @State private var searchLoading = false
     @State private var savingKey: String?
     @State private var feedbackMessage: String?
     @State private var loadError: String?
+    @State private var searchError: String?
     @State private var watchlistSuccessCount = 0
+
+    private var trimmedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSearchMode: Bool {
+        !trimmedSearch.isEmpty
+    }
+
+    private var displayedPage: LiveRecommendationsPage? {
+        isSearchMode ? searchPage : recommendationsPage
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if !searching {
+                if !isSearchMode {
                     Picker("Discover category", selection: $category) {
                         ForEach(LiveRecommendationCategory.allCases) { item in
                             Text(item.label).tag(item)
@@ -39,7 +56,7 @@ struct PhoneDiscoverView: View {
                                 .foregroundStyle(Color.appAccent)
                                 .padding(.horizontal, 16)
                         }
-                        if let warnings = page?.warnings, !warnings.isEmpty {
+                        if let warnings = displayedPage?.warnings, !warnings.isEmpty {
                             ForEach(warnings) { warning in
                                 Label(warning.detail, systemImage: "info.circle")
                                     .font(.caption)
@@ -47,48 +64,10 @@ struct PhoneDiscoverView: View {
                                     .padding(.horizontal, 16)
                             }
                         }
-                        if loading && page == nil {
-                            ProgressView("Loading recommendations…")
-                                .tint(Color.appAccent)
-                                .frame(maxWidth: .infinity, minHeight: 240)
-                        } else if let loadError, page == nil {
-                            VStack(spacing: 14) {
-                                Text(loadError)
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color.appWarning)
-                                    .multilineTextAlignment(.center)
-                                Button("Retry") {
-                                    Task { await retryLastLoad() }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Color.appAccent)
-                                .foregroundStyle(Color.appBackground)
-                            }
-                            .padding(24)
-                            .frame(maxWidth: .infinity, minHeight: 240)
-                        } else if let page {
-                            if let loadError {
-                                Text(loadError)
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.appWarning)
-                                    .padding(.horizontal, 16)
-                            }
-                            ForEach(page.rows) { row in
-                                rowSection(row)
-                            }
-                            if page.rows.isEmpty {
-                                if searching && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    ContentUnavailableView.search(text: searchText.trimmingCharacters(in: .whitespacesAndNewlines))
-                                        .frame(maxWidth: .infinity, minHeight: 220)
-                                } else {
-                                    ContentUnavailableView(
-                                        "No Recommendations Yet",
-                                        systemImage: "sparkles",
-                                        description: Text("Pull to refresh or switch categories above.")
-                                    )
-                                    .frame(maxWidth: .infinity, minHeight: 220)
-                                }
-                            }
+                        if isSearchMode {
+                            searchContent
+                        } else {
+                            recommendationsContent
                         }
                     }
                     .padding(.vertical, 12)
@@ -103,26 +82,157 @@ struct PhoneDiscoverView: View {
             .navigationTitle("Discover")
             .toolbarTitleDisplayMode(.inline)
             .phoneDemoToolbar(store: store)
-            .searchable(text: $searchText, prompt: "Search anime, movies, or TV")
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "Search anime, movies, or TV"
+            )
+            .autocorrectionDisabled(true)
             .onSubmit(of: .search) {
-                let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                searching = true
-                Task { await runSearch(trimmed) }
+                guard !trimmedSearch.isEmpty else { return }
+                searchSubmitToken += 1
             }
-            .onChange(of: searchText) { _, newValue in
-                if newValue.isEmpty && searching {
-                    searching = false
-                    Task { await reload() }
+            .task(id: "\(trimmedSearch)|\(searchSubmitToken)|\(client.isDemo)") {
+                let query = trimmedSearch
+                let isImmediateSubmit = searchSubmitToken != lastSubmittedToken
+                lastSubmittedToken = searchSubmitToken
+                if query.isEmpty {
+                    searchPage = nil
+                    activeSearchQuery = ""
+                    searchError = nil
+                    searchLoading = false
+                    return
                 }
+                if query.count < 2 {
+                    searchPage = nil
+                    activeSearchQuery = ""
+                    searchError = nil
+                    searchLoading = false
+                    return
+                }
+                searchLoading = true
+                searchError = nil
+                if !isImmediateSubmit {
+                    do {
+                        try await Task.sleep(for: .milliseconds(320))
+                    } catch {
+                        return
+                    }
+                }
+                guard !Task.isCancelled, trimmedSearch == query else { return }
+                await runSearch(query)
             }
             .task(id: "\(category.rawValue):\(client.isDemo)") {
-                if !searching {
-                    await reload()
-                }
+                await reload()
             }
             .sensoryFeedback(.selection, trigger: category)
             .sensoryFeedback(.success, trigger: watchlistSuccessCount)
+        }
+    }
+
+    @ViewBuilder
+    private var searchContent: some View {
+        if trimmedSearch.count < 2 {
+            ContentUnavailableView(
+                "Keep Typing to Search",
+                systemImage: "magnifyingglass",
+                description: Text("Type at least 2 characters to search anime, movies, or TV shows.")
+            )
+            .frame(maxWidth: .infinity, minHeight: 220)
+        } else if searchLoading && searchPage == nil {
+            ProgressView("Searching for “\(trimmedSearch)”…")
+                .tint(Color.appAccent)
+                .frame(maxWidth: .infinity, minHeight: 240)
+        } else if let searchError, searchPage == nil {
+            VStack(spacing: 14) {
+                Text(searchError)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.appWarning)
+                    .multilineTextAlignment(.center)
+                Button("Retry") {
+                    Task { await runSearch(trimmedSearch) }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.appAccent)
+                .foregroundStyle(Color.appBackground)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, minHeight: 240)
+        } else {
+            if searchLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Color.appAccent)
+                    Text("Searching for “\(trimmedSearch)”…")
+                        .font(.footnote)
+                        .foregroundStyle(Color.appMuted)
+                }
+                .padding(.horizontal, 16)
+            }
+            if let searchError {
+                Text(searchError)
+                    .font(.footnote)
+                    .foregroundStyle(Color.appWarning)
+                    .padding(.horizontal, 16)
+            }
+            if let searchPage {
+                let visibleRows = searchPage.rows.filter { row in
+                    row.cards.contains { !dismissedKeys.contains($0.key) }
+                }
+                ForEach(visibleRows) { row in
+                    rowSection(row)
+                }
+                if visibleRows.isEmpty && !searchLoading {
+                    ContentUnavailableView.search(text: activeSearchQuery.isEmpty ? trimmedSearch : activeSearchQuery)
+                        .frame(maxWidth: .infinity, minHeight: 220)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var recommendationsContent: some View {
+        if loading && recommendationsPage == nil {
+            ProgressView("Loading recommendations…")
+                .tint(Color.appAccent)
+                .frame(maxWidth: .infinity, minHeight: 240)
+        } else if let loadError, recommendationsPage == nil {
+            VStack(spacing: 14) {
+                Text(loadError)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.appWarning)
+                    .multilineTextAlignment(.center)
+                Button("Retry") {
+                    Task { await reload() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.appAccent)
+                .foregroundStyle(Color.appBackground)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, minHeight: 240)
+        } else if let recommendationsPage {
+            if let loadError {
+                Text(loadError)
+                    .font(.footnote)
+                    .foregroundStyle(Color.appWarning)
+                    .padding(.horizontal, 16)
+            }
+            let visibleRows = recommendationsPage.rows.filter { row in
+                row.cards.contains { !dismissedKeys.contains($0.key) }
+            }
+            ForEach(visibleRows) { row in
+                rowSection(row)
+            }
+            if visibleRows.isEmpty {
+                ContentUnavailableView(
+                    "No Recommendations Yet",
+                    systemImage: "sparkles",
+                    description: Text("Pull to refresh or switch categories above.")
+                )
+                .frame(maxWidth: .infinity, minHeight: 220)
+            }
         }
     }
 
@@ -150,7 +260,7 @@ struct PhoneDiscoverView: View {
     }
 
     private func discoverCard(_ card: LiveRecommendation) -> some View {
-        let isSaved = savedKeys.contains(card.key) || card.saved == true
+        let isSaved = savedKeys.contains(card.key) || card.saved == true || card.watchStatus == "planned"
         let isOwned = card.owned == true
         let canTrack = card.trackMediaID != nil || card.kind == "movie"
         return VStack(alignment: .leading, spacing: 8) {
@@ -251,10 +361,10 @@ struct PhoneDiscoverView: View {
     }
 
     private func retryLastLoad() async {
-        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if searching && !trimmed.isEmpty {
+        let trimmed = trimmedSearch
+        if trimmed.count >= 2 {
             await runSearch(trimmed)
-        } else {
+        } else if trimmed.isEmpty {
             await reload()
         }
     }
@@ -268,7 +378,7 @@ struct PhoneDiscoverView: View {
         }
         defer { loading = false }
         do {
-            page = try await client.recommendations(category)
+            recommendationsPage = try await client.recommendations(category)
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch is CancellationError {
@@ -279,19 +389,27 @@ struct PhoneDiscoverView: View {
     }
 
     private func runSearch(_ query: String) async {
-        loading = true
-        loadError = nil
+        searchLoading = true
+        searchError = nil
         feedbackMessage = nil
         dismissedKeys = []
-        defer { loading = false }
+        defer {
+            if trimmedSearch == query {
+                searchLoading = false
+            }
+        }
         do {
-            page = try await client.searchCatalog(query)
+            let fetched = try await client.searchCatalog(query)
+            guard !Task.isCancelled, trimmedSearch == query else { return }
+            searchPage = fetched
+            activeSearchQuery = query
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch is CancellationError {
             return
         } catch {
-            loadError = "Search failed. Check your connection."
+            guard !Task.isCancelled, trimmedSearch == query else { return }
+            searchError = "Search failed. Check your connection."
         }
     }
 
@@ -299,6 +417,7 @@ struct PhoneDiscoverView: View {
         savingKey = card.key
         feedbackMessage = nil
         loadError = nil
+        searchError = nil
         defer { savingKey = nil }
         do {
             let result = try await client.trackTitle(
@@ -314,7 +433,12 @@ struct PhoneDiscoverView: View {
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch {
-            loadError = "Could not save \(card.title) to your watchlist."
+            let message = "Could not save \(card.title) to your watchlist."
+            if isSearchMode {
+                searchError = message
+            } else {
+                loadError = message
+            }
         }
     }
 }

@@ -34,8 +34,8 @@
             <button type="button" class="text-action" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">Watch trailer</button>
             {% endif %}
             <button type="button" class="text-action" data-track-open data-kind="{{ card.kind }}" data-media-id="{{ fb_id }}" data-imdb-id="{{ card.id if card.kind == 'movie' else '' }}" data-title="{{ card.title }}" data-episodes="{{ card.episodes or '' }}" data-status="{{ 'planned' if card.saved else '' }}">Track &amp; rate…</button>
-            {% if card.kind == "anime" and not card.owned and not card.saved %}
-            <button type="button" class="text-action btn-plan" data-media-id="{{ card.id }}" data-title="{{ card.title }}">Save to watchlist</button>
+            {% if not card.owned and not card.saved %}
+            <button type="button" class="text-action btn-plan" data-kind="{{ card.kind }}" data-media-id="{{ card.id if card.kind == 'anime' else fb_id }}" data-imdb-id="{{ card.id if card.kind == 'movie' else '' }}" data-title="{{ card.title }}">Save to watchlist</button>
             {% endif %}
             {{ watched_feedback() }}
             <button type="button" class="text-action btn-feedback" data-feedback="not_for_me">Not for me</button>

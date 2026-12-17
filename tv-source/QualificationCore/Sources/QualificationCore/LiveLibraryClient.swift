@@ -54,7 +54,7 @@ public enum LiveTrackStatus: String, CaseIterable, Identifiable, Sendable {
     public static func options(for kind: String) -> [Self] {
         kind == "anime"
             ? [.watching, .completed, .planned, .paused, .dropped]
-            : [.watching, .completed, .dropped]
+            : [.watching, .completed, .planned, .dropped]
     }
 }
 
@@ -521,8 +521,9 @@ public struct LiveRecommendationsPage: Decodable, Sendable {
     }
 }
 
-public enum LiveLibraryError: Error {
+public enum LiveLibraryError: Error, Equatable, Sendable {
     case copyUnavailable, copyChanged, unsupportedCopy, resumeSuperseded, plexConnectionRequired
+    case rateLimited(retryAfter: Int)
 }
 
 public struct LiveLibraryOption: Decodable, Identifiable, Hashable, Sendable {
@@ -778,8 +779,15 @@ public struct LiveLibraryClient: Sendable {
 
     public func searchCatalog(_ query: String) async throws -> LiveRecommendationsPage {
         if let demoSession { return await demoSession.searchCatalog(query) }
-        return try await catalogPage("catalog-search", query: .init(name: "q", value: query),
-                                     category: "all", kinds: ["anime", "movie", "tv"])
+        do {
+            return try await catalogPage("catalog-search", query: .init(name: "q", value: query),
+                                         category: "all", kinds: ["anime", "movie", "tv"])
+        } catch LiveLibraryError.rateLimited(let retryAfter) where retryAfter <= 2 {
+            try await Task.sleep(for: .milliseconds(1050))
+            try Task.checkCancellation()
+            return try await catalogPage("catalog-search", query: .init(name: "q", value: query),
+                                         category: "all", kinds: ["anime", "movie", "tv"])
+        }
     }
 
     private func catalogPage(_ path: String, query: URLQueryItem, category: String,
@@ -1347,6 +1355,11 @@ public struct LiveLibraryClient: Sendable {
         case 404: throw LiveLibraryError.copyUnavailable
         case 409: throw LiveLibraryError.resumeSuperseded
         case 415: throw LiveLibraryError.unsupportedCopy
+        case 429:
+            let header = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let retryAfter = header.flatMap(Int.init).map { max(1, $0) } ?? 1
+            throw LiveLibraryError.rateLimited(retryAfter: retryAfter)
         default: throw FixtureConnectionError.requestRejected
         }
     }

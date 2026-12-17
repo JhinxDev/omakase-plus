@@ -261,12 +261,17 @@ def create_tv_router(
                 for card in cards
                 if personal_legacy_visible(db, personal, domain="tv", canonical_id=card["tmdb_id"])
             ]
+        from omakase.plus.product_views import saved_media_watchlist
+
         return templates.TemplateResponse(
             request,
             "tv.html",
             {
                 **context(request, user),
                 "cards": cards,
+                "saved_picks": (
+                    saved_media_watchlist(db, user_id=user.id, kind="tv") if view == "all" else []
+                ),
                 "cloud_playback": cloud_playback,
                 "local_playback": local_playback,
                 "direct_playback": direct_playback,

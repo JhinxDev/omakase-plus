@@ -8,6 +8,19 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.7 - 2026-12-16
+
+### Added
+
+- Persistent `media_watchlist` storage (migration `075-media-watchlist.sql`) and Web Watchlist sections on `/plus/movies`, `/plus/tv`, and Home Watchlist so Movies and TV Shows watchlisted on iOS, Apple TV, or Web appear immediately on Web for requesting or removal.
+- Live debounced type-ahead search on iOS Discover (`PhoneDiscoverView`) and iOS Library (`PhoneLibraryView`) as you write, keeping browse recommendations cached when returning from search and showing a short-query prompt under 2 characters.
+
+### Fixed
+
+- Fixed Movie and TV Watchlist (`status = "planned"`) returning HTTP 422 in `save_discover_track`, and unified `LiveTrackStatus.options(for:)`, Web Discover `Track & rate` status options, and Web `Save to watchlist` actions across Anime, Movies, and TV Shows.
+- Updated `for_you._project_shelves` so saved Movie, TV Show, and Anime watchlist entries consistently project `saved = true` and `watch_status = "planned"` across recommendations and catalog search.
+- Added automatic single retry on transient HTTP 429 (`Retry-After <= 2`) in `LiveLibraryClient.searchCatalog` and raised `CatalogSearchBudget` owner concurrency slightly for smooth live typing.
+
 ## 1.0.6 - 2026-12-16
 
 ### Changed

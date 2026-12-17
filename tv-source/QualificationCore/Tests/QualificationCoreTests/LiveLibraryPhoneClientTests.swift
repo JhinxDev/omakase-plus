@@ -281,6 +281,59 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(req.nextAiringAt, 1796459400)
     }
 
+    @MainActor
+    func testLiveTrackOptionsAndCatalogSearch429RetryAndDemoWatchlist() async throws {
+        XCTAssertTrue(LiveTrackStatus.options(for: "movie").contains(.planned))
+        XCTAssertTrue(LiveTrackStatus.options(for: "tv").contains(.planned))
+        XCTAssertTrue(LiveTrackStatus.options(for: "anime").contains(.planned))
+
+        let attemptLock = NSLock()
+        nonisolated(unsafe) var attempts = 0
+        let session = StubProtocol.session(host: "searchretry") { _ in
+            let current = attemptLock.withLock {
+                attempts += 1
+                return attempts
+            }
+            if current == 1 {
+                return .init(
+                    status: 429,
+                    body: #"{"detail":"Search is already running."}"#,
+                    headers: ["Retry-After": "1"]
+                )
+            }
+            return .init(
+                status: 200,
+                body: #"{"category":"all","rows":[{"key":"tv","title":"TV Shows","cards":[{"id":"1396","kind":"tv","title":"Breaking Bad","can_request":true,"saved":false,"owned":false}]}],"requests":[]}"#
+            )
+        }
+        let api = try client(host: "searchretry", session: session, lifetime: 1000)
+        let page = try await api.searchCatalog("Breaking Bad")
+        XCTAssertEqual(page.rows.first?.cards.first?.title, "Breaking Bad")
+        XCTAssertEqual(StubProtocol.requests(host: "searchretry").count, 2)
+
+        let demo = LiveLibraryClient.demo
+        let movieResult = try await demo.trackTitle(
+            kind: "movie",
+            mediaID: 27205,
+            imdbID: "tt1375666",
+            title: "Inception",
+            status: LiveTrackStatus.planned.rawValue
+        )
+        XCTAssertEqual(movieResult.status, "ok")
+        XCTAssertEqual(movieResult.savedToWatchlist, true)
+        XCTAssertEqual(movieResult.removeFromForYou, false)
+
+        let tvResult = try await demo.trackTitle(
+            kind: "tv",
+            mediaID: 1396,
+            title: "Breaking Bad",
+            status: LiveTrackStatus.planned.rawValue
+        )
+        XCTAssertEqual(tvResult.status, "ok")
+        XCTAssertEqual(tvResult.savedToWatchlist, true)
+        XCTAssertEqual(tvResult.removeFromForYou, false)
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))
@@ -288,7 +341,17 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
 }
 
 private final class StubProtocol: URLProtocol {
-    struct Reply { let status: Int; let body: String }
+    struct Reply {
+        let status: Int
+        let body: String
+        let headers: [String: String]?
+
+        init(status: Int, body: String, headers: [String: String]? = nil) {
+            self.status = status
+            self.body = body
+            self.headers = headers
+        }
+    }
     struct Seen { let method: String; let url: URL; let authorization: String?; let body: Data? }
 
     private static let lock = NSLock()
@@ -329,7 +392,9 @@ private final class StubProtocol: URLProtocol {
             )
         }
         let reply = handler(request)
-        let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        let response = HTTPURLResponse(
+            url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers
+        )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
         client?.urlProtocolDidFinishLoading(self)

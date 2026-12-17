@@ -9,6 +9,9 @@ struct PhoneLibraryView: View {
     @State private var selectedView: LiveLibraryViewFilter = .collection
     @State private var searchText = ""
     @State private var activeQuery = ""
+    @State private var searchSubmitToken = 0
+    @State private var lastSubmittedToken = 0
+    @State private var lastFilterContext = ""
     @State private var page: LiveLibraryPage?
     @State private var items: [LiveLibraryEntry] = []
     @State private var nextOffset: Int?
@@ -141,22 +144,30 @@ struct PhoneLibraryView: View {
                 }
             }
             .searchable(text: $searchText, prompt: "Filter \(selectedKind.label.lowercased())")
+            .autocorrectionDisabled(true)
             .onChange(of: selectedKind) { _, _ in
                 items = []
                 nextOffset = nil
             }
             .onSubmit(of: .search) {
-                activeQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-                Task { await loadPage(offset: 0, append: false) }
+                searchSubmitToken += 1
             }
-            .onChange(of: searchText) { _, newValue in
-                if newValue.isEmpty && !activeQuery.isEmpty {
-                    activeQuery = ""
-                    Task { await loadPage(offset: 0, append: false) }
+            .task(id: "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo):\(searchText.trimmingCharacters(in: .whitespacesAndNewlines)):\(searchSubmitToken)") {
+                let context = "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)"
+                let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let contextChanged = context != lastFilterContext
+                let isImmediateSubmit = searchSubmitToken != lastSubmittedToken
+                lastFilterContext = context
+                lastSubmittedToken = searchSubmitToken
+                if !contextChanged && !isImmediateSubmit && !query.isEmpty {
+                    do {
+                        try await Task.sleep(for: .milliseconds(250))
+                    } catch {
+                        return
+                    }
                 }
-            }
-            .task(id: "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)") {
-                activeQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !Task.isCancelled else { return }
+                activeQuery = query
                 await loadPage(offset: 0, append: false)
             }
             .onChange(of: store.playbackRefreshToken) { _, _ in
