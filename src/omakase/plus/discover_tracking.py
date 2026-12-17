@@ -71,6 +71,29 @@ def _clear_resumes(db, user_id: int, domains: tuple[str, ...], canonical_id: str
         return
 
 
+def _clear_media_watchlist(
+    db, user_id: int, kind: str, *, canonical_id: str = "", media_id: int | None = None
+) -> None:
+    try:
+        if canonical_id and media_id is not None:
+            db.execute(
+                "DELETE FROM media_watchlist WHERE user_id = ? AND kind = ? AND (canonical_id = ? OR media_id = ?)",
+                (user_id, kind, canonical_id, media_id),
+            )
+        elif canonical_id:
+            db.execute(
+                "DELETE FROM media_watchlist WHERE user_id = ? AND kind = ? AND canonical_id = ?",
+                (user_id, kind, canonical_id),
+            )
+        elif media_id is not None:
+            db.execute(
+                "DELETE FROM media_watchlist WHERE user_id = ? AND kind = ? AND media_id = ?",
+                (user_id, kind, media_id),
+            )
+    except sqlite3.OperationalError:
+        return
+
+
 async def save_discover_track(
     db,
     user_id: int,
@@ -90,8 +113,8 @@ async def save_discover_track(
     status = str(body.get("status") or "").strip().lower()
     allowed_statuses = {
         "anime": {"watching", "completed", "planned", "paused", "dropped", "not_for_me"},
-        "movie": {"watching", "completed", "dropped", "not_for_me"},
-        "tv": {"watching", "completed", "dropped", "not_for_me"},
+        "movie": {"watching", "completed", "planned", "dropped", "not_for_me"},
+        "tv": {"watching", "completed", "planned", "dropped", "not_for_me"},
     }[kind]
     if status not in allowed_statuses:
         return 422, {"status": "error", "detail": "Choose a valid watch status."}
@@ -113,7 +136,10 @@ async def save_discover_track(
         if row and row["tmdb_id"]:
             media_id = int(row["tmdb_id"])
 
-    if media_id is None or not 0 < media_id <= 2_147_483_647:
+    if not (kind == "movie" and status == "planned"):
+        if media_id is None or not 0 < media_id <= 2_147_483_647:
+            return 422, {"status": "error", "detail": "A valid media ID is required."}
+    elif media_id is not None and not 0 < media_id <= 2_147_483_647:
         return 422, {"status": "error", "detail": "A valid media ID is required."}
     if progress is not None and not 0 <= progress <= 100000:
         return 422, {"status": "error", "detail": "Progress must be between 0 and 100000."}
@@ -128,6 +154,15 @@ async def save_discover_track(
     source = "anilist" if kind == "anime" else kind
     if status == "not_for_me":
         save_feedback(db, user_id, source, media_id, title, "not_for_me", None)
+        if kind in {"movie", "tv"}:
+            _clear_media_watchlist(
+                db,
+                user_id,
+                kind,
+                canonical_id=imdb_id if kind == "movie" else str(media_id),
+                media_id=media_id,
+            )
+            db.commit()
         if kind == "anime":
             discover_hub.invalidate_tracker_cache(user_id)
         else:
@@ -337,6 +372,40 @@ async def save_discover_track(
     if kind == "movie":
         if not re.fullmatch(r"tt[0-9]{7,10}", imdb_id):
             return 422, {"status": "error", "detail": "A valid movie IMDb ID is required."}
+        if status == "planned":
+            catalog_row = db.execute(
+                "SELECT tmdb_id, poster_url, year FROM movie_catalog WHERE user_id = ? AND imdb_id = ?",
+                (user_id, imdb_id),
+            ).fetchone()
+            effective_media_id = media_id or (
+                int(catalog_row["tmdb_id"]) if catalog_row and catalog_row["tmdb_id"] else None
+            )
+            poster_url = catalog_row["poster_url"] if catalog_row else None
+            year = catalog_row["year"] if catalog_row else None
+            db.execute(
+                """INSERT INTO media_watchlist
+                   (user_id, kind, canonical_id, media_id, title, poster_url, year, added_at)
+                   VALUES (?, 'movie', ?, ?, ?, ?, ?, datetime('now'))
+                   ON CONFLICT(user_id, kind, canonical_id) DO UPDATE SET
+                       media_id = COALESCE(excluded.media_id, media_watchlist.media_id),
+                       title = excluded.title,
+                       poster_url = COALESCE(excluded.poster_url, media_watchlist.poster_url),
+                       year = COALESCE(excluded.year, media_watchlist.year),
+                       added_at = datetime('now')""",
+                (user_id, imdb_id, effective_media_id, title, poster_url, year),
+            )
+            db.commit()
+            discover_hub.invalidate_screen_cache(user_id, "movies")
+            return 200, {
+                "status": "ok",
+                "local_saved": True,
+                "tracker_status": "local_only",
+                "watch_status": "planned",
+                "score": score,
+                "remove_from_for_you": False,
+                "saved_to_watchlist": True,
+                "detail": "Saved to your Movies watchlist.",
+            }
         from omakase.plus.movie_history import UNSET as MOVIE_UNSET
         from omakase.plus.movie_history import MovieHistoryService
 
@@ -351,11 +420,12 @@ async def save_discover_track(
         except (MovieError, ValueError) as exc:
             detail = exc.detail if isinstance(exc, MovieError) else str(exc)
             return 422, {"status": "error", "detail": detail}
+        _clear_media_watchlist(db, user_id, "movie", canonical_id=imdb_id, media_id=media_id)
         if status == "completed":
             save_feedback(db, user_id, "movie", media_id, title, "already_watched", None)
         if status in {"completed", "dropped"}:
             _clear_resumes(db, user_id, ("movie",), imdb_id)
-            db.commit()
+        db.commit()
         discover_hub.invalidate_screen_cache(user_id, "movies")
         return 200, {
             "status": "ok",
@@ -365,6 +435,48 @@ async def save_discover_track(
             "score": score,
             "remove_from_for_you": True,
             "detail": "Saved to your Movies watch history without downloading.",
+        }
+
+    if status == "planned":
+        canonical_id = str(media_id)
+        tv_row = db.execute(
+            "SELECT metadata_json FROM tv_catalog WHERE user_id = ? AND tmdb_id = ?",
+            (user_id, media_id),
+        ).fetchone()
+        poster_url = None
+        year = None
+        if tv_row and tv_row["metadata_json"]:
+            try:
+                tv_meta = json.loads(tv_row["metadata_json"])
+            except (TypeError, ValueError):
+                tv_meta = {}
+            if isinstance(tv_meta, dict):
+                poster_url = tv_meta.get("poster_url")
+                if isinstance(tv_meta.get("year"), int):
+                    year = tv_meta["year"]
+        db.execute(
+            """INSERT INTO media_watchlist
+               (user_id, kind, canonical_id, media_id, title, poster_url, year, added_at)
+               VALUES (?, 'tv', ?, ?, ?, ?, ?, datetime('now'))
+               ON CONFLICT(user_id, kind, canonical_id) DO UPDATE SET
+                   media_id = COALESCE(excluded.media_id, media_watchlist.media_id),
+                   title = excluded.title,
+                   poster_url = COALESCE(excluded.poster_url, media_watchlist.poster_url),
+                   year = COALESCE(excluded.year, media_watchlist.year),
+                   added_at = datetime('now')""",
+            (user_id, canonical_id, media_id, title, poster_url, year),
+        )
+        db.commit()
+        discover_hub.invalidate_screen_cache(user_id, "tv")
+        return 200, {
+            "status": "ok",
+            "local_saved": True,
+            "tracker_status": "local_only",
+            "watch_status": "planned",
+            "score": score,
+            "remove_from_for_you": False,
+            "saved_to_watchlist": True,
+            "detail": "Saved to your TV Shows watchlist.",
         }
 
     from omakase.plus.tv_service import UNSET as TV_UNSET
@@ -379,11 +491,12 @@ async def save_discover_track(
     except (TVError, ValueError) as exc:
         detail = exc.detail if isinstance(exc, TVError) else str(exc)
         return 422, {"status": "error", "detail": detail}
+    _clear_media_watchlist(db, user_id, "tv", canonical_id=str(media_id), media_id=media_id)
     if status == "completed":
         save_feedback(db, user_id, "tv", media_id, title, "already_watched", None)
     if status in {"completed", "dropped"}:
         _clear_resumes(db, user_id, ("tv",), str(media_id))
-        db.commit()
+    db.commit()
     discover_hub.invalidate_screen_cache(user_id, "tv")
     return 200, {
         "status": "ok",

@@ -31,7 +31,7 @@ from omakase.plus.tv_service import TVError, TVService
 from omakase.plus.web_security import csrf_token
 
 _SEARCH_TIMEOUT = 15.0
-_SEARCH_RATE_LIMIT = 30
+_SEARCH_RATE_LIMIT = 45
 _SEARCH_WINDOW = 60
 _SEARCH_OWNER_INFLIGHT = 2
 _SEARCH_GLOBAL_INFLIGHT = 8

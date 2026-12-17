@@ -1327,41 +1327,97 @@ def projection(
 
 
 def _watchlist_cards(db, *, user_id: int) -> list[dict[str, Any]]:
-    from omakase.plus.product_views import saved_watchlist
+    from omakase.plus.product_views import saved_media_watchlist, saved_watchlist
 
-    cards = []
+    entries: list[tuple[str, dict[str, Any]]] = []
     for item in saved_watchlist(db, user_id=user_id)[:20]:
         anilist_id = int(item["anilist_id"])
-        cards.append(
-            {
-                "id": f"watchlist-{anilist_id}",
-                "sort_key": f"watchlist:{anilist_id}",
-                "domain": "anime",
-                "key": str(anilist_id),
-                "title": _clean_title(item["title"]),
-                "title_id": str(anilist_id),
-                "subtitle": "On your watchlist",
-                "detail_label": "Not added yet",
-                "progress": _progress_block(None),
-                "episode": {
-                    "season": None,
-                    "episode": None,
-                    "next_episode": None,
-                    "next_playable": False,
+        entries.append(
+            (
+                str(item.get("added_at") or ""),
+                {
+                    "id": f"watchlist-{anilist_id}",
+                    "sort_key": f"watchlist:{anilist_id}",
+                    "domain": "anime",
+                    "key": str(anilist_id),
+                    "title": _clean_title(item["title"]),
+                    "title_id": str(anilist_id),
+                    "subtitle": "On your watchlist",
+                    "detail_label": "Not added yet",
+                    "watch_status": "planned",
+                    "progress": _progress_block(None),
+                    "episode": {
+                        "season": None,
+                        "episode": None,
+                        "next_episode": None,
+                        "next_playable": False,
+                    },
+                    "play_url": None,
+                    "play_label": "Add to library",
+                    "play_action": "detail",
+                    "detail_url": f"/plus/catalog/anime/{anilist_id}",
+                    "artwork": {
+                        "landscape": f"/plus/media/{anilist_id}/banner?display=hero-v3",
+                        "poster": f"/plus/media/{anilist_id}/poster",
+                    },
+                    "last_watch_at": "",
+                    "hidden": False,
                 },
-                "play_url": None,
-                "play_label": "Add to library",
-                "play_action": "detail",
-                "detail_url": f"/plus/catalog/anime/{anilist_id}",
-                "artwork": {
-                    "landscape": f"/plus/media/{anilist_id}/banner?display=hero-v3",
-                    "poster": f"/plus/media/{anilist_id}/poster",
-                },
-                "last_watch_at": "",
-                "hidden": False,
-            }
+            )
         )
-    return cards
+    for item in saved_media_watchlist(db, user_id=user_id)[:20]:
+        kind = str(item["kind"])
+        canonical_id = str(item["canonical_id"])
+        media_id = item.get("media_id")
+        detail_url = (
+            f"/plus/movies/{canonical_id}" if kind == "movie" else f"/plus/tv/{canonical_id}"
+        )
+        fallback_poster = (
+            f"/plus/movies/{canonical_id}/artwork"
+            if kind == "movie"
+            else f"/plus/tv/{canonical_id}/artwork"
+        )
+        entries.append(
+            (
+                str(item.get("added_at") or ""),
+                {
+                    "id": f"watchlist-{kind}-{canonical_id}",
+                    "sort_key": f"watchlist:{kind}:{canonical_id}",
+                    "domain": kind,
+                    "key": canonical_id,
+                    "title": _clean_title(item["title"]),
+                    "title_id": canonical_id,
+                    "tmdb_id": int(media_id) if isinstance(media_id, int) else None,
+                    "year": item.get("year") if isinstance(item.get("year"), int) else None,
+                    "subtitle": (
+                        "Movie · On your watchlist"
+                        if kind == "movie"
+                        else "TV show · On your watchlist"
+                    ),
+                    "detail_label": "Saved for later",
+                    "watch_status": "planned",
+                    "progress": _progress_block(None),
+                    "episode": {
+                        "season": None,
+                        "episode": None,
+                        "next_episode": None,
+                        "next_playable": False,
+                    },
+                    "play_url": None,
+                    "play_label": "Open movie" if kind == "movie" else "Open TV show",
+                    "play_action": "detail",
+                    "detail_url": detail_url,
+                    "artwork": {
+                        "landscape": None,
+                        "poster": item.get("poster_url") or fallback_poster,
+                    },
+                    "last_watch_at": "",
+                    "hidden": False,
+                },
+            )
+        )
+    entries.sort(key=lambda pair: pair[0], reverse=True)
+    return [card for _, card in entries[:20]]
 
 
 def _ready_cards(titles: list[dict[str, Any]]) -> list[dict[str, Any]]:

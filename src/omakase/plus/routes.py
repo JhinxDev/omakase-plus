@@ -1468,6 +1468,30 @@ async def remove_saved_pick(
     return RedirectResponse("/plus/library", status_code=303)
 
 
+@router.post("/watchlist/media/{kind}/{canonical_id}/remove")
+async def remove_saved_media_pick(
+    request: Request,
+    kind: str,
+    canonical_id: str,
+    csrf_token: str = Form(""),
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    from omakase.plus.product_views import remove_media_watchlist
+
+    _require_csrf(request, csrf_token)
+    if kind not in {"movie", "tv"}:
+        raise HTTPException(404, "Not found")
+    clean_id = canonical_id.strip()
+    if kind == "movie" and not re.fullmatch(r"tt[0-9]{7,10}", clean_id):
+        raise HTTPException(422, "Invalid movie identity")
+    if kind == "tv" and not re.fullmatch(r"[1-9][0-9]{0,9}", clean_id):
+        raise HTTPException(422, "Invalid TV identity")
+    remove_media_watchlist(db, user_id=user.id, kind=kind, canonical_id=clean_id)
+    discover_hub.invalidate_screen_cache(user.id, "movies" if kind == "movie" else "tv")
+    return RedirectResponse("/plus/movies" if kind == "movie" else "/plus/tv", status_code=303)
+
+
 def _render_add_page(
     request: Request,
     user,

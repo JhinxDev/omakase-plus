@@ -188,12 +188,19 @@ def create_movies_router(
                     db, personal, domain="movie", canonical_id=card["imdb_id"]
                 )
             ]
+        from omakase.plus.product_views import saved_media_watchlist
+
         return templates.TemplateResponse(
             request,
             "movies.html",
             {
                 **context(request, user),
                 "cards": cards,
+                "saved_picks": (
+                    saved_media_watchlist(db, user_id=user.id, kind="movie")
+                    if view == "all"
+                    else []
+                ),
                 "query": q,
                 "view": view,
                 "movies_error": error,

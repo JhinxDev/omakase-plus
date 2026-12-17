@@ -31,7 +31,7 @@ struct PhoneCatalogDetailView: View {
         self.card = card
         self.onSavedUpdated = onSavedUpdated
         self.onDismissed = onDismissed
-        _isSaved = State(initialValue: initiallySaved || card.saved == true)
+        _isSaved = State(initialValue: initiallySaved || card.saved == true || card.watchStatus == "planned")
     }
 
     var body: some View {

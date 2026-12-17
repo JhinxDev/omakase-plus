@@ -6,6 +6,22 @@
 {% block masthead %}<div class="product-masthead collection-masthead" role="region" aria-label="Page overview"><div><h1>Your movies</h1></div><div class="masthead-actions"><a class="button button-primary" href="/plus/discover?kind=movies">Explore movies</a></div></div>{% endblock %}
 {% block content %}
 {{ collection_tabs('/plus/movies', view) }}
+{% if saved_picks %}
+<details class="watchlist-compact">
+  <summary>Watchlist <span>{{ saved_picks | length }} saved</span></summary>
+  <ul>
+    {% for item in saved_picks %}
+    <li><strong><a href="/plus/movies/{{ item.canonical_id }}">{{ item.title }}</a>{% if item.year %} <small>({{ item.year }})</small>{% endif %}</strong><div>
+      <a class="text-action" href="/plus/movies/{{ item.canonical_id }}">Open &amp; request</a>
+      <form method="post" action="/plus/watchlist/media/movie/{{ item.canonical_id }}/remove">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="text-action" type="submit">Remove<span class="sr-only"> {{ item.title }} from watchlist</span></button>
+      </form>
+    </div></li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
 {% call(slot) collection_search('/plus/movies', 'movies', 'Search the movie catalog' if view == 'discover' else 'Filter this view', 'Find a movie', query, placeholder='Title, year or IMDb ID', count=cards | length, collapsible=true, expanded=view == 'requests') %}
   {% if slot == 'fields' %}<input type="hidden" name="view" value="{{ view }}">
   {% else %}<details class="watchlist-filter-details"{% if view == 'requests' %} open{% endif %}>

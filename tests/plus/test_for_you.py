@@ -911,3 +911,188 @@ def test_ai_recommendations_layout_provider_logos_and_clean_autocomplete(client)
     assert 'class="discovery-controls-aside"' in rec_html
     assert "Worker offline" not in rec_html
     assert "Find anime" not in rec_html
+
+
+def test_movie_and_tv_watchlist_tracking_and_web_surface(client, monkeypatch):
+    monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+    _signup_and_login(client)
+    user_id = _user_id(client)
+    csrf = _csrf_token(client)
+
+    from omakase.plus import home_shell
+    from omakase.plus.movie_history import MovieHistoryService
+    from omakase.plus.tv_service import TVService
+
+    # Movie watchlisted via IMDb ID alone (as returned by catalog search before catalog cache)
+    movie_plan = client.post(
+        "/plus/api/discover/track",
+        json={
+            "kind": "movie",
+            "media_id": None,
+            "imdb_id": "tt1375666",
+            "title": "Inception",
+            "status": "planned",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert movie_plan.status_code == 200, movie_plan.text
+    movie_body = movie_plan.json()
+    assert movie_body["saved_to_watchlist"] is True
+    assert movie_body["remove_from_for_you"] is False
+    assert movie_body["watch_status"] == "planned"
+
+    tv_plan = client.post(
+        "/plus/api/discover/track",
+        json={
+            "kind": "tv",
+            "media_id": 1396,
+            "title": "Breaking Bad",
+            "status": "planned",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert tv_plan.status_code == 200, tv_plan.text
+    tv_body = tv_plan.json()
+    assert tv_body["saved_to_watchlist"] is True
+    assert tv_body["remove_from_for_you"] is False
+    assert tv_body["watch_status"] == "planned"
+
+    with _connect_client_db(client) as db:
+        scope = for_you._scope(db, user_id)
+        projected = for_you._project_shelves(
+            db,
+            scope,
+            [
+                {
+                    "key": "movies",
+                    "title": "Movies",
+                    "kind": "movie",
+                    "cards": [{"id": "tt1375666", "tmdb_id": 27205, "title": "Inception"}],
+                },
+                {
+                    "key": "tv",
+                    "title": "TV Shows",
+                    "kind": "tv",
+                    "cards": [{"id": 1396, "tmdb_id": 1396, "title": "Breaking Bad"}],
+                },
+            ],
+            publication=for_you._publication_reader(db),
+        )
+        assert projected[0]["cards"][0]["saved"] is True
+        assert projected[0]["cards"][0]["watch_status"] == "planned"
+        assert projected[1]["cards"][0]["saved"] is True
+        assert projected[1]["cards"][0]["watch_status"] == "planned"
+
+        home_cards = home_shell._watchlist_cards(db, user_id=user_id)
+        by_id = {card["id"]: card for card in home_cards}
+        assert by_id["watchlist-movie-tt1375666"]["detail_url"] == "/plus/movies/tt1375666"
+        assert by_id["watchlist-tv-1396"]["detail_url"] == "/plus/tv/1396"
+
+    movies_page = client.get("/plus/movies")
+    assert movies_page.status_code == 200
+    assert "Inception" in movies_page.text
+    assert "/plus/watchlist/media/movie/tt1375666/remove" in movies_page.text
+
+    tv_page = client.get("/plus/tv")
+    assert tv_page.status_code == 200
+    assert "Breaking Bad" in tv_page.text
+    assert "/plus/watchlist/media/tv/1396/remove" in tv_page.text
+
+    removed_movie = client.post(
+        "/plus/watchlist/media/movie/tt1375666/remove",
+        data={"csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert removed_movie.status_code == 303
+    assert removed_movie.headers["location"] == "/plus/movies"
+
+    removed_tv = client.post(
+        "/plus/watchlist/media/tv/1396/remove",
+        data={"csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert removed_tv.status_code == 303
+    assert removed_tv.headers["location"] == "/plus/tv"
+
+    with _connect_client_db(client) as db:
+        assert (
+            db.execute(
+                "SELECT count(*) FROM media_watchlist WHERE user_id = ?", (user_id,)
+            ).fetchone()[0]
+            == 0
+        )
+
+    # Re-add and verify marking as completed removes from media_watchlist.
+    assert (
+        client.post(
+            "/plus/api/discover/track",
+            json={
+                "kind": "movie",
+                "media_id": 27205,
+                "imdb_id": "tt1375666",
+                "title": "Inception",
+                "status": "planned",
+            },
+            headers={"X-CSRF-Token": csrf},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/plus/api/discover/track",
+            json={
+                "kind": "tv",
+                "media_id": 1396,
+                "title": "Breaking Bad",
+                "status": "planned",
+            },
+            headers={"X-CSRF-Token": csrf},
+        ).status_code
+        == 200
+    )
+
+    async def fake_movie_save(_self, uid, *, imdb_id, tmdb_id, status, rating, comment=None):
+        del _self, uid, imdb_id, tmdb_id, rating, comment
+        return {"status": status}
+
+    async def fake_tv_save(_self, uid, tmdb_id, *, status, rating, **kwargs):
+        del _self, uid, kwargs
+        return {"tmdb_id": tmdb_id, "status": status, "rating": rating}
+
+    monkeypatch.setattr(MovieHistoryService, "save", fake_movie_save)
+    monkeypatch.setattr(TVService, "save_history", fake_tv_save)
+
+    assert (
+        client.post(
+            "/plus/api/discover/track",
+            json={
+                "kind": "movie",
+                "media_id": 27205,
+                "imdb_id": "tt1375666",
+                "title": "Inception",
+                "status": "completed",
+            },
+            headers={"X-CSRF-Token": csrf},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/plus/api/discover/track",
+            json={
+                "kind": "tv",
+                "media_id": 1396,
+                "title": "Breaking Bad",
+                "status": "completed",
+            },
+            headers={"X-CSRF-Token": csrf},
+        ).status_code
+        == 200
+    )
+    with _connect_client_db(client) as db:
+        assert (
+            db.execute(
+                "SELECT count(*) FROM media_watchlist WHERE user_id = ?", (user_id,)
+            ).fetchone()[0]
+            == 0
+        )

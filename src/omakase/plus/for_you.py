@@ -583,8 +583,27 @@ def _publication_reader(db):
     return publication
 
 
+def _saved_watchlist_keys(db, user_id: int) -> set[tuple[str, str]]:
+    from omakase.plus.product_views import saved_media_watchlist
+
+    keys: set[tuple[str, str]] = set()
+    try:
+        rows = db.execute(
+            "SELECT anilist_id FROM anilist_plannings WHERE user_id = ? AND status = 'PLANNING'",
+            (user_id,),
+        ).fetchall()
+        for row in rows:
+            keys.add(("anime", str(row["anilist_id"])))
+    except Exception:
+        pass
+    for item in saved_media_watchlist(db, user_id=user_id):
+        keys.add((str(item["kind"]), str(item["canonical_id"])))
+    return keys
+
+
 def _project_shelves(db, scope, rows, *, publication, requests=(), movie_library=None):
     known = {(status["kind"], status["title_id"]): status for status in requests}
+    watchlist_keys = _saved_watchlist_keys(db, scope.viewer_id)
     shelves = []
     for row in rows:
         cards = []
@@ -601,6 +620,8 @@ def _project_shelves(db, scope, rows, *, publication, requests=(), movie_library
                 db, scope, kind, title_id, publication=publication, movie_library=movie_library
             )
             poster = source.get("poster_url")
+            is_saved = bool(source.get("saved")) or (kind, title_id) in watchlist_keys
+            watch_status = source.get("watch_status") or ("planned" if is_saved else None)
             cards.append(
                 {
                     **source,
@@ -611,6 +632,8 @@ def _project_shelves(db, scope, rows, *, publication, requests=(), movie_library
                     else None,
                     "summary": (source.get("summary") or "")[:650],
                     "request": status,
+                    "saved": is_saved,
+                    "watch_status": watch_status,
                     "can_request": not status
                     and not source.get("owned")
                     and not source.get("available")

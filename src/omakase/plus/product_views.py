@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from functools import cache, lru_cache
 from typing import Any
@@ -912,6 +913,89 @@ def saved_watchlist(db, *, user_id: int, query: str = "") -> list[dict[str, Any]
     ).fetchall()
     text = query.strip().casefold()
     return [dict(row) for row in rows if not text or text in str(row["title"]).casefold()]
+
+
+def saved_media_watchlist(
+    db,
+    *,
+    user_id: int,
+    kind: str | None = None,
+    query: str = "",
+) -> list[dict[str, Any]]:
+    """Locally saved movie and TV watchlist picks awaiting later viewing or request."""
+    if kind is not None and kind not in {"movie", "tv"}:
+        raise ValueError("Unsupported media watchlist kind.")
+    where = "w.user_id = ?"
+    params: list[Any] = [user_id]
+    if kind is not None:
+        where += " AND w.kind = ?"
+        params.append(kind)
+    try:
+        rows = db.execute(
+            f"""SELECT w.kind,
+                       w.canonical_id,
+                       w.media_id,
+                       w.title,
+                       COALESCE(
+                           w.poster_url,
+                           mc.poster_url,
+                           json_extract(tc.metadata_json, '$.poster_url')
+                       ) AS poster_url,
+                       COALESCE(
+                           w.year,
+                           mc.year,
+                           json_extract(tc.metadata_json, '$.year')
+                       ) AS year,
+                       w.added_at
+                  FROM media_watchlist AS w
+                  LEFT JOIN movie_catalog AS mc
+                    ON w.kind = 'movie' AND mc.user_id = w.user_id AND mc.imdb_id = w.canonical_id
+                  LEFT JOIN movie_history AS mh
+                    ON w.kind = 'movie' AND mh.user_id = w.user_id AND mh.imdb_id = w.canonical_id
+                  LEFT JOIN tv_catalog AS tc
+                    ON w.kind = 'tv' AND tc.user_id = w.user_id AND tc.tmdb_id = w.media_id
+                  LEFT JOIN tv_history AS th
+                    ON w.kind = 'tv' AND th.user_id = w.user_id AND th.tmdb_id = w.media_id
+                 WHERE {where}
+                   AND (w.kind != 'movie' OR COALESCE(mh.status, 'unwatched') NOT IN ('watching', 'completed', 'dropped'))
+                   AND (w.kind != 'tv' OR COALESCE(th.status, 'unwatched') NOT IN ('watching', 'completed', 'dropped'))
+                   AND NOT EXISTS (
+                       SELECT 1 FROM recommendation_feedback AS rf
+                        WHERE rf.user_id = w.user_id
+                          AND rf.source = w.kind
+                          AND w.media_id IS NOT NULL
+                          AND rf.media_id = w.media_id
+                          AND rf.feedback_type IN ('not_for_me', 'already_watched')
+                   )
+                 ORDER BY w.added_at DESC, w.id DESC
+                 LIMIT 100""",
+            tuple(params),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    text = query.strip().casefold()
+    items = []
+    for row in rows:
+        item = dict(row)
+        if text and text not in str(item["title"]).casefold():
+            continue
+        items.append(item)
+    return items
+
+
+def remove_media_watchlist(db, *, user_id: int, kind: str, canonical_id: str) -> bool:
+    """Remove a saved movie or TV title from the local watchlist."""
+    if kind not in {"movie", "tv"} or not canonical_id:
+        return False
+    try:
+        cursor = db.execute(
+            "DELETE FROM media_watchlist WHERE user_id = ? AND kind = ? AND canonical_id = ?",
+            (user_id, kind, canonical_id),
+        )
+        db.commit()
+        return cursor.rowcount > 0
+    except sqlite3.OperationalError:
+        return False
 
 
 def discover_view(db, *, user_id: int, run_id: int | None = None) -> dict[str, Any]:

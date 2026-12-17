@@ -54,6 +54,22 @@
 {% block content %}
 <div class="tv-page">
 {{ collection_tabs('/plus/tv', view | default('all')) }}
+{% if saved_picks %}
+<details class="watchlist-compact">
+  <summary>Watchlist <span>{{ saved_picks | length }} saved</span></summary>
+  <ul>
+    {% for item in saved_picks %}
+    <li><strong><a href="/plus/tv/{{ item.canonical_id }}">{{ item.title }}</a>{% if item.year %} <small>({{ item.year }})</small>{% endif %}</strong><div>
+      <a class="text-action" href="/plus/tv/{{ item.canonical_id }}">Open &amp; request</a>
+      <form method="post" action="/plus/watchlist/media/tv/{{ item.canonical_id }}/remove">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="text-action" type="submit">Remove<span class="sr-only"> {{ item.title }} from watchlist</span></button>
+      </form>
+    </div></li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
 {% call(slot) collection_search('/plus/tv', 'tv', 'Filter this view', 'Find a TV show', query | default(''), placeholder='Title or TMDB ID', count=cards | length, collapsible=true) %}
   {% if slot == 'fields' %}<input type="hidden" name="view" value="{{ view | default('all') }}">{% endif %}
 {% endcall %}

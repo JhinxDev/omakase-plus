@@ -370,25 +370,39 @@
       button.addEventListener("click", async () => {
         const original = button.textContent;
         const group = button.closest(".feedback-actions, .pick-actions");
+        const kind = (button.dataset.kind || "anime").toLowerCase();
         button.disabled = true;
         setButtonBusy(button, "Saving…");
         try {
-          const response = await fetch("/plus/api/plan", {
-            method: "POST",
-            headers: jsonHeaders(),
-            body: JSON.stringify({
-              anilist_id: intOrNull(button.dataset.mediaId),
-              title: button.dataset.title,
-              status: "PLANNING",
-            }),
-          });
-          const data = await response.json();
-          if (
-            !response.ok ||
-            !data ||
-            !["ok", "already_planned"].includes(data.status)
-          ) {
-            throw new Error(data?.detail || "Could not add to plan");
+          let data;
+          if (kind === "movie" || kind === "tv") {
+            data = await submitTrackPayload({
+              kind,
+              media_id: intOrNull(button.dataset.mediaId),
+              imdb_id: button.dataset.imdbId || null,
+              title: button.dataset.title || "",
+              status: "planned",
+            });
+            const hub = button.closest(".discover-hub");
+            applyDiscoverPlanBadge(hub, kind, String(button.dataset.mediaId || button.dataset.imdbId || ""));
+          } else {
+            const response = await fetch("/plus/api/plan", {
+              method: "POST",
+              headers: jsonHeaders(),
+              body: JSON.stringify({
+                anilist_id: intOrNull(button.dataset.mediaId),
+                title: button.dataset.title,
+                status: "PLANNING",
+              }),
+            });
+            data = await response.json();
+            if (
+              !response.ok ||
+              !data ||
+              !["ok", "already_planned"].includes(data.status)
+            ) {
+              throw new Error(data?.detail || "Could not add to plan");
+            }
           }
           clearButtonBusy(button);
           button.textContent = data.status === "already_planned" ? "Already saved" : "Saved to watchlist";
@@ -636,6 +650,7 @@
         : [
             ["completed", "Completed"],
             ["watching", "Watching"],
+            ["planned", "Plan to Watch"],
             ["dropped", "Dropped"],
           ];
       statusSelect.replaceChildren();
@@ -721,10 +736,11 @@
             score: Number.isFinite(scoreVal) ? scoreVal : null,
           });
           const source = activeState.kind === "anime" ? "anilist" : activeState.kind;
+          const targetId = String(activeState.media_id || activeState.imdb_id || "");
           if (data.remove_from_for_you) {
-            removeDiscoverCards(activeState.hub, source, String(activeState.media_id));
+            removeDiscoverCards(activeState.hub, source, targetId);
           } else if (data.saved_to_watchlist) {
-            applyDiscoverPlanBadge(activeState.hub, source, String(activeState.media_id));
+            applyDiscoverPlanBadge(activeState.hub, source, targetId);
           }
           const hubStatus = activeState.hub?.querySelector("[data-hub-status]");
           if (hubStatus) {

@@ -3089,3 +3089,49 @@ def test_native_home_spotlight_hide_continue_and_request_airing_fields(system, m
     )
     assert projected["release_status"] == "RELEASING"
     assert projected["next_airing_at"] == 1796459400
+
+
+def test_native_track_accepts_planned_watchlist_for_movies_and_tv(system, monkeypatch):
+    app, db, sessions, _ = system
+    monkeypatch.setenv("OMAKASE_NATIVE_TV_LIBRARY", "1")
+    owner, csrf = browser(app, sessions[1])
+    device = TestClient(app, base_url=ORIGIN)
+    issued = owner.post(LIBRARY_PAGE, data={"csrf_token": csrf, "action": "issue"})
+    link = re.search(r"https://testserver#library-([A-F0-9]{20})", issued.text)[1]
+    paired = device.post(LIBRARY_API + "/redeem", json={"code": link})
+    device.headers["Authorization"] = "Bearer " + paired.json()["token"]
+
+    movie_res = device.post(
+        LIBRARY_API + "/track",
+        json={
+            "kind": "movie",
+            "media_id": None,
+            "imdb_id": "tt1375666",
+            "title": "Inception",
+            "status": "planned",
+        },
+    )
+    assert movie_res.status_code == 200, movie_res.text
+    assert movie_res.json()["saved_to_watchlist"] is True
+    assert movie_res.json()["remove_from_for_you"] is False
+
+    tv_res = device.post(
+        LIBRARY_API + "/track",
+        json={
+            "kind": "tv",
+            "media_id": 1396,
+            "title": "Breaking Bad",
+            "status": "planned",
+        },
+    )
+    assert tv_res.status_code == 200, tv_res.text
+    assert tv_res.json()["saved_to_watchlist"] is True
+    assert tv_res.json()["remove_from_for_you"] is False
+
+    rows = db.execute(
+        "SELECT kind, canonical_id, title FROM media_watchlist ORDER BY id"
+    ).fetchall()
+    assert [(r["kind"], r["canonical_id"], r["title"]) for r in rows] == [
+        ("movie", "tt1375666", "Inception"),
+        ("tv", "1396", "Breaking Bad"),
+    ]
