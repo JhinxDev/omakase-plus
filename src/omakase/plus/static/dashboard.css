@@ -15,7 +15,7 @@
   --green: #86efac;
   --yellow: #fde68a;
   --red: #fca5a5;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   --sans: "Zen Kaku Gothic New", ui-sans-serif, system-ui, sans-serif;
   --dur-hover: 150ms;
 }
