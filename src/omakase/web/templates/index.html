@@ -6,7 +6,7 @@
   <title>Omakase — an anime sommelier</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&family=Inter:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 </head>
@@ -95,11 +95,11 @@
             <label class="field__label">Mode</label>
             <div style="display:flex; gap: var(--space-2); margin-top: var(--space-1);">
               <button type="button" id="mode-fast" class="btn btn--primary mode-btn mode-btn--active" onclick="setMode('fast')" style="flex:1;justify-content:center;">
-                <span style="font-family:'JetBrains Mono',monospace;font-size:0.75rem;">⚡</span>
+                <span style="font-size:0.75rem;">⚡</span>
                 <span>Fast</span>
               </button>
               <button type="button" id="mode-pro" class="btn btn--secondary mode-btn" onclick="setMode('pro')" style="flex:1;justify-content:center;">
-                <span style="font-family:'JetBrains Mono',monospace;font-size:0.75rem;">🧠</span>
+                <span style="font-size:0.75rem;">🧠</span>
                 <span>Pro</span>
               </button>
             </div>
@@ -138,7 +138,7 @@
             <div class="upload">
               <input id="mal_export_file" class="upload__input" type="file" accept=".xml,.gz,application/xml,text/xml,application/gzip" onchange="onMalFileSelected()">
               <label for="mal_export_file" class="btn btn--secondary upload__trigger">
-                <span style="font-family:'JetBrains Mono',monospace;font-size:0.85rem;">📂</span>
+                <span style="font-size:0.85rem;">📂</span>
                 <span id="upload-trigger-label">Choose export file</span>
               </label>
               <button type="button" class="upload__clear" id="upload-clear" onclick="clearMalFile()" style="display:none" aria-label="Remove uploaded file">×</button>
@@ -184,7 +184,7 @@
         <div style="display:flex; gap: var(--space-3); align-items: center;">
           <button type="submit" class="btn btn--primary" id="run-btn">
             <span>Try it with your API key</span>
-            <span style="font-family:'JetBrains Mono',monospace;font-size:1rem;">→</span>
+            <span style="font-size:1rem;">→</span>
           </button>
           <button type="button" class="btn btn--secondary" onclick="loadProfile()">Load from file</button>
         </div>
