@@ -1,9 +1,22 @@
 /* Native scrolling remains the fallback; controls enhance overflowing shelves. */
 (() => {
   'use strict';
-  document.querySelectorAll('[data-mobile-browse]').forEach(menu => {
-    document.addEventListener('click', event => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
-    menu.addEventListener('keydown', event => { if (event.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus(); } });
+  const mobileMenus = [...document.querySelectorAll('[data-mobile-browse]')];
+  if (mobileMenus.length) {
+    document.addEventListener('click', event => {
+      mobileMenus.forEach(menu => {
+        if (menu.open && !menu.contains(event.target)) menu.open = false;
+      });
+    });
+    mobileMenus.forEach(menu => {
+      menu.addEventListener('keydown', event => {
+        if (event.key === 'Escape') { menu.open = false; menu.querySelector('summary')?.focus(); }
+      });
+    });
+  }
+  const railObservers = [];
+  window.addEventListener('pagehide', () => {
+    while (railObservers.length) railObservers.pop().disconnect();
   });
   document.querySelectorAll('.settings-navigation').forEach(nav => {
     nav.addEventListener('focusin', event => {
@@ -59,7 +72,9 @@
       controls[1].disabled = rail.scrollLeft >= end - 2;
     };
     rail.addEventListener('scroll', update, {passive: true});
-    new ResizeObserver(update).observe(rail);
+    const ro = new ResizeObserver(update);
+    ro.observe(rail);
+    railObservers.push(ro);
     rail.classList.add('shelf-enhanced');
     update();
   }

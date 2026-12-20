@@ -1,32 +1,13 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#090b10">
-  <title>Sign in · Omakase</title>
-  <link rel="preload" href="/plus/static/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="icon" type="image/svg+xml" href="/plus/static/omakase-icon.svg?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/dashboard.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/atmosphere.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/cinema.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/semantic-states.css?v={{ asset_version }}">
-  <script src="/plus/static/dashboard.js?v={{ asset_version }}" defer></script>
-</head>
-<body class="auth-body">
-  <div id="navigation-loading" class="navigation-loading" role="status" aria-live="polite" aria-atomic="true" hidden><span class="navigation-loading-track" aria-hidden="true"></span><span class="navigation-loading-label sr-only">Signing in…</span></div>
-  <main class="auth-shell">
-    <section class="auth-story" aria-labelledby="auth-brand">
-      <div>
-        <img class="brand-seal" src="/plus/static/omakase-seal.svg?v={{ asset_version }}" alt="">
+{% extends "_auth_base.html" %}
+{% block title %}Sign in · Omakase{% endblock %}
+{% block extra_head %}<script src="/plus/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block before_main %}<div id="navigation-loading" class="navigation-loading" role="status" aria-live="polite" aria-atomic="true" hidden><span class="navigation-loading-track" aria-hidden="true"></span><span class="navigation-loading-label sr-only">Signing in…</span></div>{% endblock %}
+{% block story_content %}
         <h2 id="auth-brand">Omakase <i>Plus</i></h2>
         <p>Your favorite stories. Your next great watch.</p>
-      </div>
-      <footer><span>Your account.</span><span>Your collection.</span></footer>
-    </section>
-    <section class="auth-form-panel" aria-labelledby="login-heading">
-      <div class="auth-form-wrap">
+{% endblock %}
+{% block panel_id %}login-heading{% endblock %}
+{% block panel_content %}
         <span class="page-kicker">Welcome back</span>
         <h1 id="login-heading">Sign in to your library.</h1>
         <p>Your collection is waiting for you.</p>
@@ -42,8 +23,4 @@
           <button type="submit" class="button button-primary button-wide">Sign in</button>
         </form>
         <div class="auth-switch"><span>New to this server?</span><a href="/plus/signup">Create an account →</a></div>
-      </div>
-    </section>
-  </main>
-</body>
-</html>
+{% endblock %}

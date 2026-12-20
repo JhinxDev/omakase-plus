@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% from "_settings_nav.html" import settings_nav, settings_subtabs %}
 {% from "_credential_fields.html" import credential_input %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/connections.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/credentials.css?v={{ asset_version }}">
+  <script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>
+{% endblock %}
 {% block title %}Connections · Omakase{% endblock %}
 {% block eyebrow %}Settings{% endblock %}
 {% block page_title %}Your connections{% endblock %}
 {% block page_intro %}<p class="page-intro">Connect your own services, confirm access, and see what needs attention.</p>{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="/plus/static/connections.css?v={{ asset_version }}">
-<link rel="stylesheet" href="/plus/static/credentials.css?v={{ asset_version }}">
-<script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>
 <div class="settings-workspace">{{ settings_nav('connections', households_enabled | default(false)) }}<div class="settings-content">
 {{ settings_subtabs('connections', households_enabled | default(false)) }}
 {% if connections_notice %}<div class="product-notice" role="status">{{ connections_notice }}</div>{% endif %}

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#090b10">
+  <title>{% block title %}Omakase{% endblock %}</title>
+  <link rel="preload" href="/plus/static/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" type="image/svg+xml" href="/plus/static/omakase-icon.svg?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/dashboard.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/atmosphere.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/cinema.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/semantic-states.css?v={{ asset_version }}">
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="auth-body">
+  {% block before_main %}{% endblock %}
+  <main class="auth-shell">
+    <section class="auth-story" aria-labelledby="{% block story_id %}auth-brand{% endblock %}">
+      <div>
+        <img class="brand-seal" src="/plus/static/omakase-seal.svg?v={{ asset_version }}" alt="">
+        {% block story_content %}{% endblock %}
+      </div>
+      <footer><span>Your account.</span><span>Your collection.</span></footer>
+    </section>
+    <section class="auth-form-panel" aria-labelledby="{% block panel_id %}auth-heading{% endblock %}">
+      <div class="auth-form-wrap">
+        {% block panel_content %}{% endblock %}
+      </div>
+    </section>
+  </main>
+</body>
+</html>

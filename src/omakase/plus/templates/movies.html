@@ -2,6 +2,9 @@
 {% from "_collection_search.html" import collection_search, collection_tabs %}
 {% from "_movie_components.html" import movie_card %}
 {% from "_media_components.html" import empty_state %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}Movies · Omakase{% endblock %}
 {% block masthead %}<div class="product-masthead collection-masthead" role="region" aria-label="Page overview"><div><h1>Your movies</h1></div><div class="masthead-actions"><a class="button button-primary" href="/plus/discover?kind=movies">Explore movies</a></div></div>{% endblock %}
 {% block content %}

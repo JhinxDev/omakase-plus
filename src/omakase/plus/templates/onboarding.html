@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/onboarding.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}Setup guide · Omakase Plus{% endblock %}
 {% block eyebrow %}Guided Setup{% endblock %}
 {% block page_title %}Make Omakase Plus yours.{% endblock %}
@@ -70,7 +73,6 @@
 </details>
 {%- endmacro %}
 
-<link rel="stylesheet" href="/plus/static/onboarding.css?v={{ asset_version }}">
 <div class="onboarding">
   <nav class="onboarding-steps" aria-label="Getting started steps">
     {% for label in ['Choose path', 'Connect stack', 'Track & devices', 'Launch'] %}

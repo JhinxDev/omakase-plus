@@ -109,8 +109,9 @@ button {
 .eyebrow,
 .section-kicker {
   color: var(--purple-glow);
-  font-family: var(--mono);
-  font-size: 0.68rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -195,7 +196,7 @@ h2 {
   border-radius: 6px;
   background: rgba(19, 7, 36, 0.86);
   color: var(--quiet);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   line-height: 1.1;
   text-align: center;
@@ -206,7 +207,8 @@ h2 {
 .summary-pill strong {
   margin-right: 0.24rem;
   color: var(--text);
-  font-family: var(--mono);
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   font-size: 0.8rem;
 }
 
@@ -337,7 +339,8 @@ h2 {
 .field textarea {
   min-height: 12rem;
   resize: vertical;
-  font-family: var(--mono);
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   font-size: 0.82rem;
   line-height: 1.55;
 }
@@ -531,7 +534,7 @@ h2 {
   border-color: rgba(252, 165, 165, 0.26);
   background: transparent;
   color: var(--red);
-  font-size: 0.73rem;
+  font-size: 0.75rem;
 }
 
 .loading-state {
@@ -617,7 +620,8 @@ h2 {
   flex: 0 0 auto;
   padding: 0.18rem 0.5rem;
   border-radius: 5px;
-  font-family: var(--mono);
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   font-size: 0.78rem;
   font-weight: 800;
 }
@@ -651,14 +655,15 @@ h2 {
   min-height: 1.45rem;
   padding: 0.16rem 0.52rem;
   border-radius: 5px;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 900;
   line-height: 1.15;
   overflow-wrap: anywhere;
 }
 
 .badge {
-  font-family: var(--mono);
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -733,8 +738,9 @@ h2 {
   padding: 0.45rem 0.55rem;
   border-bottom: 1px solid rgba(143, 122, 181, 0.18);
   color: var(--quiet);
-  font-family: var(--mono);
-  font-size: 0.65rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.06em;
   text-align: left;
@@ -772,7 +778,7 @@ h2 {
   max-width: 24rem;
   margin-top: 0.34rem;
   color: var(--quiet);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -780,7 +786,7 @@ h2 {
 .download-attempts {
   margin-top: 0.48rem;
   color: var(--quiet);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
 }
 
 .download-attempts summary {
@@ -818,8 +824,9 @@ h2 {
 .attempt-meta {
   margin-top: 0.14rem;
   color: var(--quiet);
-  font-family: var(--mono);
-  font-size: 0.66rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -864,8 +871,9 @@ h2 {
 
 .run-date {
   color: var(--quiet);
-  font-family: var(--mono);
-  font-size: 0.66rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .run-meta {
@@ -878,8 +886,9 @@ h2 {
 
 .run-count {
   color: var(--purple-glow);
-  font-family: var(--mono);
-  font-size: 0.72rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   justify-self: end;
 }
 
@@ -961,8 +970,9 @@ h2 {
 .preview-query,
 .job-identity {
   color: var(--quiet);
-  font-family: var(--mono);
-  font-size: 0.68rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   overflow-wrap: anywhere;
 }
 
@@ -975,8 +985,9 @@ h2 {
   width: max-content;
   max-width: 100%;
   color: var(--quiet);
-  font-family: var(--mono);
-  font-size: 0.68rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -1030,7 +1041,8 @@ h2 {
 
 .choice-option small {
   color: var(--quiet);
-  font-family: var(--mono);
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
@@ -1098,7 +1110,8 @@ h2 {
 
 .coverage-copy strong {
   color: var(--text);
-  font-family: var(--mono);
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
 }
 
 .coverage-line progress {
@@ -1132,8 +1145,9 @@ h2 {
 
 .job-facts dt {
   color: var(--quiet);
-  font-family: var(--mono);
-  font-size: 0.62rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -1157,7 +1171,7 @@ h2 {
 .job-footer p {
   min-width: 0;
   color: var(--quiet);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   overflow-wrap: anywhere;
 }
 
@@ -1229,8 +1243,9 @@ h2 {
   .queue-table td::before {
     content: attr(data-label);
     color: var(--quiet);
-    font-family: var(--mono);
-    font-size: 0.63rem;
+    font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+    font-size: 0.75rem;
     font-weight: 900;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -1424,8 +1439,9 @@ h2 {
 .privacy-stamp,
 .mono-data {
   color: var(--stream-quiet);
-  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  font-size: 0.72rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .discover-mode-switch,
@@ -1540,7 +1556,7 @@ h2 {
 
 .lane-selector small {
   color: var(--stream-quiet);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   line-height: 1.35;
 }
 
@@ -1728,7 +1744,7 @@ h2 {
 
 .activity-table th {
   color: var(--stream-quiet);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 680;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1763,7 +1779,7 @@ h2 {
 .tracker-action-list small,
 .component-list small {
   color: var(--stream-muted);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
 }
 
 .health-banner {
@@ -1978,7 +1994,7 @@ h2 {
   border: 1px solid var(--stream-keyline);
   border-radius: var(--stream-radius);
   background: var(--stream-surface-raised);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 740;
 }
 
@@ -2074,7 +2090,7 @@ h2 {
   display: grid;
   gap: 0.35rem;
   color: var(--stream-muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .watch-history,
@@ -2149,7 +2165,8 @@ h2 {
 
 .removal-sequence li > span {
   color: var(--stream-quiet);
-  font-family: ui-monospace, Consolas, monospace;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   font-size: 0.75rem;
 }
 
@@ -2451,8 +2468,9 @@ h2 {
   display: block;
   margin-top: 0.18rem;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.62rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.12em;
 }
 
@@ -2473,7 +2491,7 @@ h2 {
   color: #464950;
   background: var(--p-ink-soft);
   font-family: "Yu Mincho", "Hiragino Mincho ProN", serif;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   letter-spacing: 0.45em;
   writing-mode: vertical-rl;
 }
@@ -2522,8 +2540,9 @@ h2 {
 
 .nav-number {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.61rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .sidebar-footer {
@@ -2539,8 +2558,9 @@ h2 {
   align-items: center;
   gap: 0.5rem;
   color: var(--p-celadon);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.64rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -2561,7 +2581,7 @@ h2 {
 .sidebar-account {
   overflow: hidden;
   color: var(--p-muted);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2615,8 +2635,9 @@ h2 {
 .auth-index {
   display: block;
   color: var(--p-vermilion);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.64rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -2790,8 +2811,9 @@ h2 {
 
 .removal-sequence li > span {
   color: var(--p-vermilion);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.72rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
 }
 
@@ -2847,8 +2869,9 @@ h2 {
   border-top: 1px solid var(--p-keyline);
   padding: 1rem clamp(1rem, 4vw, 4.5rem);
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.62rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.05em;
 }
 
@@ -2876,8 +2899,9 @@ h2 {
 .metric-ledger small {
   display: block;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.62rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -2949,7 +2973,7 @@ h2 {
 
 .panel-heading > a {
   color: var(--p-paper-dim);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   text-decoration: none;
 }
 
@@ -2961,8 +2985,9 @@ h2 {
 .mono-data,
 .privacy-stamp {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.64rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.05em;
 }
 
@@ -3005,8 +3030,9 @@ h2 {
   top: 0.55rem;
   right: 0.65rem;
   color: #4d5056;
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.6rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .poster-frame {
@@ -3050,7 +3076,7 @@ h2 {
   display: block;
   margin: 0;
   color: var(--p-muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
 }
 
 .state-tag {
@@ -3059,8 +3085,9 @@ h2 {
   border: 1px solid var(--p-keyline);
   padding: 0.18rem 0.38rem;
   color: var(--p-paper-dim);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   line-height: 1.2;
@@ -3128,14 +3155,14 @@ h2 {
   max-width: 23rem;
   margin-top: 0.18rem;
   color: var(--p-muted);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .attention-list > a > span:last-child {
   color: var(--p-paper-dim);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 
 .brief-list {
@@ -3160,8 +3187,9 @@ h2 {
 
 .brief-list time {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.55rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .brief-list strong,
@@ -3170,7 +3198,7 @@ h2 {
 }
 
 .brief-list strong {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 650;
 }
 
@@ -3178,7 +3206,7 @@ h2 {
   overflow: hidden;
   max-width: 28rem;
   color: var(--p-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3211,7 +3239,7 @@ h2 {
 .quiet-state p,
 .product-empty p {
   color: var(--p-muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .quiet-state p,
@@ -3237,7 +3265,7 @@ h2 {
   display: inline-block;
   margin-top: 0.8rem;
   color: var(--p-celadon) !important;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   text-decoration: none;
 }
 
@@ -3262,8 +3290,9 @@ h2 {
 .form-pair label > span,
 .auth-form label > span {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.59rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -3299,8 +3328,9 @@ h2 {
   gap: 0.8rem;
   margin: 1.25rem 0 0.65rem;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.62rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
@@ -3371,7 +3401,7 @@ h2 {
 .card-meta-line > span:last-child,
 .library-card-copy p {
   color: var(--p-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
 }
 
 .library-card-copy h2 {
@@ -3400,13 +3430,14 @@ h2 {
 
 .coverage-triptych span {
   color: var(--p-muted);
-  font-size: 0.55rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
 .coverage-triptych strong {
   margin-top: 0.15rem;
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   font-size: 0.78rem;
 }
 
@@ -3441,7 +3472,7 @@ h2 {
   border-top: 1px solid var(--p-keyline-soft);
   padding: 0.55rem 0.8rem;
   color: var(--p-muted);
-  font-size: 0.58rem;
+  font-size: 0.75rem;
 }
 
 .library-card footer a {
@@ -3479,7 +3510,7 @@ h2 {
 .title-status-board p {
   margin: 0;
   color: var(--p-muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .title-status-board dl {
@@ -3499,13 +3530,14 @@ h2 {
 
 .title-status-board dt {
   color: var(--p-muted);
-  font-size: 0.55rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
 .title-status-board dd {
   margin: 0.2rem 0 0;
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   font-size: 1.15rem;
 }
 
@@ -3518,7 +3550,7 @@ h2 {
   align-items: center;
   gap: 0.4rem;
   color: var(--p-muted);
-  font-size: 0.6rem;
+  font-size: 0.75rem;
 }
 
 .legend-line i {
@@ -3541,8 +3573,9 @@ h2 {
   place-items: center;
   color: #666970;
   background: var(--p-ink-soft);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .episode-rail .episode-usable {
@@ -3583,8 +3616,9 @@ h2 {
 
 .provider-mark {
   color: var(--p-indigo);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -3593,7 +3627,7 @@ h2 {
   overflow: hidden;
   margin: 0.4rem 0 0.8rem;
   color: var(--p-muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3603,7 +3637,7 @@ h2 {
   justify-content: space-between;
   border-top: 1px solid var(--p-keyline-soft);
   padding: 0.6rem 0;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 
 .asset-coverage span {
@@ -3628,13 +3662,14 @@ h2 {
 }
 
 .subtitle-ledger b {
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.65rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .subtitle-ledger small {
   color: var(--p-muted);
-  font-size: 0.52rem;
+  font-size: 0.75rem;
 }
 
 .subtitle-ledger .subtitle-trusted {
@@ -3648,7 +3683,7 @@ h2 {
   padding: 0.35rem 0.55rem;
   color: var(--p-danger);
   background: var(--p-vermilion-soft);
-  font-size: 0.63rem;
+  font-size: 0.75rem;
 }
 
 .evidence-drawer {
@@ -3660,7 +3695,7 @@ h2 {
   padding: 0.55rem 0;
   color: var(--p-paper-dim);
   cursor: pointer;
-  font-size: 0.62rem;
+  font-size: 0.75rem;
 }
 
 .evidence-drawer dl {
@@ -3676,13 +3711,14 @@ h2 {
 
 .evidence-drawer dt {
   color: var(--p-muted);
-  font-size: 0.52rem;
+  font-size: 0.75rem;
 }
 
 .evidence-drawer dd {
   margin: 0.15rem 0 0;
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .asset-actions {
@@ -3700,7 +3736,7 @@ h2 {
   padding: 0.85rem 1rem;
   color: var(--p-muted);
   cursor: pointer;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 
 .other-release-list {
@@ -3723,7 +3759,7 @@ h2 {
 .other-release-list p,
 .other-release-list small {
   color: var(--p-muted);
-  font-size: 0.6rem;
+  font-size: 0.75rem;
 }
 
 .other-release-list p {
@@ -3762,13 +3798,13 @@ h2 {
 }
 
 .repair-list strong {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .repair-list span {
   margin-top: 0.2rem;
   color: var(--p-muted);
-  font-size: 0.6rem;
+  font-size: 0.75rem;
 }
 
 .discover-layout {
@@ -3796,8 +3832,9 @@ h2 {
   padding: 0 0.4rem;
   color: var(--p-muted);
   background: var(--p-panel);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
@@ -3830,8 +3867,9 @@ h2 {
   display: block;
   grid-row: span 2;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   font-weight: 400;
 }
 
@@ -3841,13 +3879,13 @@ h2 {
 }
 
 .lane-selector label > span strong {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .lane-selector label > span small {
   margin-top: 0.15rem;
   color: var(--p-muted);
-  font-size: 0.6rem;
+  font-size: 0.75rem;
 }
 
 .lane-selector input:checked + span {
@@ -3901,13 +3939,14 @@ h2 {
 }
 
 .product-loading strong {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .product-loading small {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .tasting-list > article {
@@ -3922,8 +3961,9 @@ h2 {
 .tasting-order {
   display: block;
   color: var(--p-vermilion);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .tasting-list > article > div {
@@ -3937,14 +3977,14 @@ h2 {
 .tasting-list p {
   margin: 0;
   color: var(--p-paper-dim);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .tasting-list small {
   display: block;
   margin-top: 0.45rem;
   color: var(--p-muted);
-  font-size: 0.6rem;
+  font-size: 0.75rem;
 }
 
 .product-feedback {
@@ -3969,7 +4009,7 @@ h2 {
 .watched-control summary {
   color: var(--p-paper-dim, var(--muted));
   cursor: pointer;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .watched-control[open] {
@@ -3985,7 +4025,7 @@ h2 {
   display: grid;
   gap: 0.3rem;
   color: var(--p-muted, var(--quiet));
-  font-size: 0.6rem;
+  font-size: 0.75rem;
 }
 
 .watched-control select {
@@ -3996,7 +4036,7 @@ h2 {
   flex-basis: 100%;
   margin: 0;
   color: var(--p-muted, var(--quiet));
-  font-size: 0.6rem;
+  font-size: 0.75rem;
 }
 
 .feedback-status[data-state="success"] {
@@ -4040,13 +4080,14 @@ h2 {
 .archive-grid span,
 .archive-grid small {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.55rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .archive-grid strong {
   margin: 0.3rem 0;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .segmented-filter {
@@ -4059,7 +4100,7 @@ h2 {
   border-right: 1px solid var(--p-keyline);
   padding: 0.55rem 0.85rem;
   color: var(--p-muted);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   text-decoration: none;
 }
 
@@ -4081,15 +4122,16 @@ h2 {
   width: 100%;
   border-collapse: collapse;
   background: var(--p-panel);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .activity-table th {
   border-bottom: 1px solid var(--p-keyline);
   padding: 0.7rem 0.8rem;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.56rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.08em;
   text-align: left;
@@ -4110,8 +4152,9 @@ h2 {
 .activity-table small {
   display: block;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.57rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .activity-table td > span:not(.state-tag) {
@@ -4134,7 +4177,8 @@ h2 {
   border: 1px solid var(--p-keyline);
   padding: 0.45rem 0.6rem;
   color: var(--p-muted);
-  font: 0.62rem "SFMono-Regular", Consolas, monospace;
+  font: 0.75rem var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   text-align: center;
   text-decoration: none;
 }
@@ -4168,14 +4212,15 @@ h2 {
 }
 
 .tracker-action-list strong {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .tracker-action-list small {
   margin-top: 0.15rem;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.55rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .health-banner {
@@ -4227,7 +4272,7 @@ h2 {
 .health-banner span,
 .health-banner p {
   color: var(--p-muted);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 
 .health-banner h2 {
@@ -4243,7 +4288,7 @@ h2 {
 
 .health-banner code {
   color: var(--p-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
 }
 
 .health-grid {
@@ -4293,11 +4338,12 @@ h2 {
 
 .component-list strong,
 .component-list b {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .component-list b {
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   font-weight: 500;
   text-align: right;
   text-transform: uppercase;
@@ -4305,7 +4351,7 @@ h2 {
 
 .component-list small {
   color: var(--p-muted);
-  font-size: 0.58rem;
+  font-size: 0.75rem;
 }
 
 .component-list article > div:last-child small {
@@ -4329,12 +4375,12 @@ h2 {
 }
 
 .scheduler-state strong {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .scheduler-state small {
   color: var(--p-muted);
-  font-size: 0.6rem;
+  font-size: 0.75rem;
 }
 
 .operator-note {
@@ -4349,15 +4395,16 @@ h2 {
 
 .operator-note span {
   color: #a8b5d8;
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
 .operator-note p {
   margin: 0;
   color: var(--p-paper-dim);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
 }
 
 .operator-note code {
@@ -4395,7 +4442,7 @@ h2 {
 
 .setup-progress > div:last-child > span {
   color: var(--p-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
@@ -4409,7 +4456,7 @@ h2 {
   display: block;
   margin-bottom: 0.7rem;
   color: var(--p-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
 }
 
 .setup-steps {
@@ -4458,8 +4505,9 @@ h2 {
 
 .setup-step > summary > div > span {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.56rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
@@ -4473,12 +4521,12 @@ h2 {
 .setup-step p {
   margin: 0;
   color: var(--p-muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
 }
 
 .setup-open {
   color: var(--p-paper-dim);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 
 .setup-open::after {
@@ -4498,7 +4546,7 @@ h2 {
   max-width: 48rem;
   margin: 0 0 0.65rem;
   color: var(--p-paper-dim);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .subtitle-summary {
@@ -4512,12 +4560,12 @@ h2 {
 
 .subtitle-summary strong {
   color: var(--p-paper);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
 }
 
 .subtitle-summary small {
   color: var(--p-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
 }
 
 .subtitle-selectable {
@@ -4537,7 +4585,7 @@ h2 {
 .asset-action-help {
   margin: 0.45rem 0 0;
   color: var(--p-muted);
-  font-size: 0.58rem;
+  font-size: 0.75rem;
 }
 
 .add-search {
@@ -4558,8 +4606,9 @@ h2 {
 
 .add-intake-form label > span {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
@@ -4601,7 +4650,7 @@ h2 {
 .add-result small {
   margin: 0;
   color: var(--p-muted);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
 }
 
 .add-result-actions {
@@ -4630,8 +4679,9 @@ h2 {
   border: 1px solid var(--p-keyline);
   color: var(--p-celadon);
   background: var(--p-ink-soft);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.68rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
 }
 
@@ -4643,7 +4693,7 @@ h2 {
 .integration-card p {
   margin: 0.2rem 0 0;
   color: var(--p-muted);
-  font-size: 0.64rem;
+  font-size: 0.75rem;
 }
 
 .integration-action {
@@ -4654,7 +4704,7 @@ h2 {
 .integration-help {
   max-width: 14rem;
   color: var(--p-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   text-align: right;
 }
 
@@ -4666,14 +4716,14 @@ h2 {
 
 .settings-explainer strong {
   color: var(--p-paper);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .settings-explainer p {
   max-width: 74rem;
   margin: 0.35rem 0 0;
   color: var(--p-paper-dim);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   line-height: 1.6;
 }
 
@@ -4691,8 +4741,9 @@ h2 {
 
 .settings-criteria dt {
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.54rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -4700,13 +4751,13 @@ h2 {
 .settings-criteria dd {
   margin: 0.22rem 0 0;
   color: var(--p-paper);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   line-height: 1.45;
 }
 
 .settings-explainer .policy-revision {
   color: var(--p-muted);
-  font-size: 0.58rem;
+  font-size: 0.75rem;
 }
 
 .setting-warning {
@@ -4728,14 +4779,14 @@ h2 {
 
 .settings-field label {
   display: block;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 650;
 }
 
 .settings-field p {
   margin: 0.2rem 0 0;
   color: var(--p-muted);
-  font-size: 0.62rem;
+  font-size: 0.75rem;
 }
 
 .field-control {
@@ -4760,7 +4811,7 @@ h2 {
   min-height: 1.8rem;
   align-items: center;
   color: var(--p-paper-dim);
-  font-size: 0.66rem;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -4780,8 +4831,9 @@ h2 {
 .setting-state {
   flex: 0 0 auto;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.56rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
@@ -4799,8 +4851,9 @@ h2 {
   padding: 0.65rem 0.75rem;
   color: var(--p-muted);
   background: var(--p-ink-soft);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.6rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 .stored-secret b {
@@ -4815,7 +4868,7 @@ h2 {
 .secret-replace summary {
   color: var(--p-paper-dim);
   cursor: pointer;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 
 .secret-replace[open] {
@@ -4840,7 +4893,7 @@ h2 {
 .settings-submit p {
   margin: 0;
   color: var(--p-muted);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 
 .rematch-receipt {
@@ -4861,7 +4914,7 @@ h2 {
   overflow: hidden;
   max-width: 70%;
   color: var(--p-muted);
-  font-size: 0.58rem;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
 }
 
@@ -4879,13 +4932,13 @@ h2 {
 
 .rematch-receipt dt {
   color: var(--p-muted);
-  font-size: 0.56rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
 .rematch-receipt dd {
   margin: 0.2rem 0 0;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .rematch-receipt ol {
@@ -4899,13 +4952,14 @@ h2 {
   grid-template-columns: 3rem 1fr;
   border-bottom: 1px solid var(--p-keyline-soft);
   padding: 0.8rem 1rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .rematch-receipt li span {
   color: var(--p-vermilion);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.58rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
 }
 
 /* Authentication */
@@ -4983,8 +5037,9 @@ h2 {
   flex-wrap: wrap;
   gap: 0.5rem 1.2rem;
   color: var(--p-muted);
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 0.55rem;
+  font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -5022,7 +5077,7 @@ h2 {
 .auth-form-wrap > p {
   margin: 0 0 1.5rem;
   color: var(--p-muted);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .auth-form {
@@ -5042,7 +5097,7 @@ h2 {
   border-top: 1px solid var(--p-keyline-soft);
   padding-top: 1rem;
   color: var(--p-muted);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 
 .auth-switch a {
@@ -5102,13 +5157,14 @@ h2 {
     gap: 0.1rem;
     border-right: 1px solid var(--p-keyline-soft);
     color: var(--p-muted);
-    font-size: 0.57rem;
+    font-size: 0.75rem;
     text-decoration: none;
   }
 
   .mobile-dock a span {
-    font-family: "SFMono-Regular", Consolas, monospace;
-    font-size: 0.48rem;
+    font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+    font-size: 0.75rem;
   }
 
   .mobile-dock a[aria-current="page"] {
@@ -5344,8 +5400,9 @@ h2 {
   .activity-table td::before {
     color: var(--p-muted);
     content: attr(data-label);
-    font-family: "SFMono-Regular", Consolas, monospace;
-    font-size: 0.52rem;
+    font-family: var(--sans, "Inter", system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+    font-size: 0.75rem;
     text-transform: uppercase;
   }
 
@@ -5753,7 +5810,7 @@ body.product-body {
   margin: 0 0 0.5rem;
   color: var(--stream-accent);
   font-family: inherit;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 720;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -5914,7 +5971,7 @@ body.product-body {
   display: block;
   margin-bottom: 0.18rem;
   color: var(--stream-quiet);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 650;
   letter-spacing: 0.075em;
   text-transform: uppercase;
@@ -5945,7 +6002,7 @@ body.product-body {
 
 .media-kicker {
   color: var(--stream-accent);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 740;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -6297,7 +6354,7 @@ body.product-body {
 .viewer-activity-list time {
   margin-left: auto;
   color: var(--stream-quiet);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 
@@ -6357,7 +6414,7 @@ body.product-body {
   gap: 0.35rem;
   min-width: 0;
   color: var(--stream-muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 630;
 }
 
@@ -6476,7 +6533,7 @@ body.product-body {
 
 .card-meta-line {
   color: var(--stream-quiet);
-  font-size: 0.69rem;
+  font-size: 0.75rem;
 }
 
 .state-tag {
@@ -6492,7 +6549,7 @@ body.product-body {
 
 .watch-progress-summary span {
   color: var(--stream-quiet);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .coverage-triptych,
@@ -6506,7 +6563,7 @@ body.product-body {
   padding: 0.6rem 0.9rem;
   border-top: 1px solid var(--stream-keyline-soft);
   color: var(--stream-quiet);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 
 .library-card footer a {
@@ -6681,7 +6738,7 @@ body.product-body {
     justify-content: center;
     border-radius: 8px;
     color: var(--stream-quiet);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 650;
     text-decoration: none;
   }
@@ -6895,7 +6952,7 @@ body.product-body {
 .title-watch-summary { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; font-size: 0.85rem; }
 .title-watch-summary span { color: var(--stream-muted); }
 .title-view-progress > div:first-child > progress { max-width: 36rem; margin: 0.7rem 0 0.4rem; height: 4px; }
-.title-view-progress .title-progress-source { font-size: 0.74rem; color: var(--stream-muted); }
+.title-view-progress .title-progress-source { font-size: 0.75rem; color: var(--stream-muted); }
 .title-watch-controls { border-top: 1px solid var(--stream-keyline-soft); scroll-margin-top: 6rem; }
 .title-watch-controls summary { padding: 0.85rem 0; cursor: pointer; color: var(--stream-muted); font-size: 0.82rem; min-height: 44px; }
 .title-watch-controls .watch-actions { padding: 0.35rem 0 0.75rem; }
@@ -6909,7 +6966,7 @@ body.product-body {
 .viewer-episode { display: flex; align-items: center; gap: 0.85rem; min-width: 0; min-height: 78px; padding: 0.8rem 1rem; background: var(--stream-surface-quiet); border: 1px solid var(--stream-keyline-soft); border-radius: 6px; }
 .episode-number { font-variant-numeric: tabular-nums; font-size: 1.3rem; font-weight: 700; color: var(--stream-muted); }
 .viewer-episode h3 { margin: 0 0 0.25rem; font-size: 0.87rem; font-weight: 650; }
-.episode-readiness, .episode-watch-state { font-size: 0.72rem; color: var(--stream-muted); }
+.episode-readiness, .episode-watch-state { font-size: 0.75rem; color: var(--stream-muted); }
 .episode-watch-state { margin-left: auto; white-space: nowrap; }
 .is-verified .episode-readiness { color: var(--stream-success); }
 .viewer-episode.is-next { border-left: 3px solid var(--stream-accent); }
@@ -6920,11 +6977,11 @@ body.product-body {
 .library-card-copy { padding: 0.85rem 0.15rem 0; }
 .library-card-copy h2, .media-card-body h3 { white-space: normal; overflow: visible; line-height: 1.35; overflow-wrap: anywhere; }
 .library-card .watch-progress-summary { padding: 0.65rem 0.15rem 0; }
-.library-card footer { padding: 0.5rem 0.15rem; font-size: 0.72rem; }
+.library-card footer { padding: 0.5rem 0.15rem; font-size: 0.75rem; }
 .library-card footer a { display: inline-flex; align-items: center; min-height: 44px; }
 .library-card footer > span { display: inline; }
 .media-card-body > p { color: var(--stream-muted); white-space: normal; }
-.media-card-body .source-badge { margin-top: 0.4rem; font-size: 0.68rem; }
+.media-card-body .source-badge { margin-top: 0.4rem; font-size: 0.75rem; }
 
 @media (max-width: 620px) {
   .title-view-hero { grid-template-columns: 86px minmax(0, 1fr); gap: 1rem; padding: 1rem; }
@@ -6991,30 +7048,30 @@ body.product-body {
 .product-workspace { width: min(100%, 1440px); margin-inline: auto; }
 .product-masthead { gap: 1.5rem; padding-top: 2rem; padding-bottom: 1.5rem; }
 .product-masthead h1 { font-size: clamp(1.8rem, 3.2vw, 2.8rem); letter-spacing: -.045em; line-height: 1.12; }
-.page-kicker { color: var(--stream-quiet); font-size: .72rem; letter-spacing: .13em; }
+.page-kicker { color: var(--stream-quiet); font-size: 0.75rem; letter-spacing: .13em; }
 .page-intro { margin-top: .65rem; max-width: 48rem; font-size: .91rem; line-height: 1.6; }
 .product-body .button { border-radius: 5px; font-size: .82rem; }
 .product-body .button:hover { transform: none; }
-.product-footer { font-size: .73rem; }
+.product-footer { font-size: 0.75rem; }
 .queue-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--stream-keyline-soft); background: #11151a; }
 .queue-overview a { display: grid; grid-template-columns: 1fr auto; column-gap: .5rem; align-content: center; min-height: 92px; padding: 1rem 1.2rem; text-decoration: none; border-right: 1px solid var(--stream-keyline-soft); }
 .queue-overview a:last-child { border-right: 0; }
 .queue-overview span { font-size: .8rem; font-weight: 650; }
 .queue-overview strong { grid-row: span 2; align-self: center; font-size: 1.7rem; font-weight: 500; font-variant-numeric: tabular-nums; }
-.queue-overview small { margin-top: .3rem; color: var(--stream-quiet); font-size: .68rem; }
+.queue-overview small { margin-top: .3rem; color: var(--stream-quiet); font-size: 0.75rem; }
 .queue-overview a:hover { background: #191e25; }
 .home-section { margin-top: 2rem; }
 .stream-section-heading { margin-bottom: .9rem; gap: .8rem; align-items: center; }
 .stream-section-heading h2 { font-size: 1.2rem; letter-spacing: -.02em; }
-.stream-section-heading > div > span { font-size: .67rem; color: var(--stream-quiet); }
+.stream-section-heading > div > span { font-size: 0.75rem; color: var(--stream-quiet); }
 .stream-section-heading > a { display: inline-flex; align-items: center; min-height: 44px; font-size: .77rem; white-space: nowrap; }
 .attention-strip { padding: 1rem 1.25rem; border: 1px solid #5e4937; border-left: 3px solid #e1b47a; background: #1a1714; }
 .attention-strip .stream-section-heading { margin-bottom: .2rem; }
 .viewer-attention-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem 1.25rem; }
 .viewer-attention-list a { min-width: 0; min-height: 54px; padding-block: .6rem; gap: .8rem; }
 .viewer-attention-list strong { font-size: .84rem; }
-.viewer-attention-list small { color: #d3baa0; font-size: .73rem; }
-.viewer-attention-list a > span:last-child { color: #f2cd9f; font-size: .73rem; }
+.viewer-attention-list small { color: #d3baa0; font-size: 0.75rem; }
+.viewer-attention-list a > span:last-child { color: #f2cd9f; font-size: 0.75rem; }
 .media-rail { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-flow: row; grid-auto-columns: auto; overflow: visible; gap: 1rem; padding-bottom: 0; }
 .media-rail > div { min-width: 0; }
 .media-card { width: auto; min-width: 0; background: #11151a; border: 1px solid var(--stream-keyline-soft); border-radius: 5px; overflow: hidden; }
@@ -7022,10 +7079,10 @@ body.product-body {
 .media-card .media-art { width: 84px; aspect-ratio: 2 / 3; height: 100%; min-height: 145px; border-radius: 0; }
 .media-card-body { min-width: 0; padding: .9rem .7rem; }
 .media-card-body h3 { font-size: .84rem; line-height: 1.4; margin: 0 0 .4rem; }
-.media-card-body > p { font-size: .69rem; line-height: 1.5; }
-.media-card-body .source-badge { font-size: .62rem; line-height: 1.4; }
+.media-card-body > p { font-size: 0.75rem; line-height: 1.5; }
+.media-card-body .source-badge { font-size: 0.75rem; line-height: 1.4; }
 .media-progress { margin-top: .6rem; }
-.media-progress span { font-size: .68rem; }
+.media-progress span { font-size: 0.75rem; }
 .confirmation-card { border-radius: 5px; }
 .stream-empty, .product-empty { border-radius: 5px; border: 1px dashed #3e454e; background: #11151a; }
 .page-library .product-empty-large { flex-direction: column; gap: .5rem; }
@@ -7036,7 +7093,7 @@ body.product-body {
 .library-lifecycle-tabs a, .segmented-filter a, .discover-mode-switch a { min-height: 44px; display: inline-flex; align-items: center; border-radius: 4px; font-size: .8rem; }
 .filter-bar { grid-template-columns: minmax(14rem, 2fr) repeat(3, minmax(7rem, 1fr)) auto auto; align-items: end; gap: .7rem; padding: 1.1rem 0; background: transparent; border: 0; }
 .filter-bar label { min-width: 0; }
-.filter-bar label > span, .product-form label > span { color: var(--stream-muted); font-size: .74rem; }
+.filter-bar label > span, .product-form label > span { color: var(--stream-muted); font-size: 0.75rem; }
 .product-body :is(input:not([type=radio]):not([type=checkbox]), select, textarea) { min-width: 0; max-width: 100%; border-radius: 4px; border-color: #444c57; background: #11151a; min-height: 44px; }
 .filter-reset { display: inline-flex; align-items: center; min-height: 44px; font-size: .76rem; color: var(--stream-muted); text-underline-offset: 4px; }
 .library-count { margin-block: .2rem 1rem; font-size: .76rem; line-height: 1.7; }
@@ -7049,13 +7106,13 @@ body.product-body {
 .library-card-copy, .library-card .watch-progress-summary { padding-inline: .9rem; }
 .library-card-copy h2 { font-size: .96rem; min-height: 2.7em; }
 .library-card-copy p { min-height: 1.5em; font-size: .76rem; color: var(--stream-muted); }
-.library-card .state-tag { font-size: .64rem; }
+.library-card .state-tag { font-size: 0.75rem; }
 .library-card .coverage-triptych { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: .8rem .9rem; gap: .4rem; background: transparent; }
 .coverage-triptych > div { padding: 0; border: 0; }
-.coverage-triptych span { font-size: .62rem; color: var(--stream-quiet); }
+.coverage-triptych span { font-size: 0.75rem; color: var(--stream-quiet); }
 .coverage-triptych strong { font-size: .94rem; font-variant-numeric: tabular-nums; }
 .library-card .coverage-track { margin: 0 .9rem; width: calc(100% - 1.8rem); }
-.library-card footer { padding: .25rem .9rem; gap: .3rem; font-size: .68rem; }
+.library-card footer { padding: .25rem .9rem; gap: .3rem; font-size: 0.75rem; }
 .library-card footer a { min-height: 44px; }
 .discover-layout { grid-template-columns: minmax(18rem, .8fr) minmax(0, 1.2fr); gap: 1.4rem; align-items: start; }
 .editorial-panel { border-radius: 5px; border-color: var(--stream-keyline-soft); background: #11151a; }
@@ -7063,14 +7120,14 @@ body.product-body {
 .panel-heading { gap: .8rem; }
 .panel-heading h2 { font-size: 1.12rem; letter-spacing: -.025em; }
 .product-body .panel-heading h2 { font-family: inherit; }
-.section-index { color: var(--stream-quiet); font-size: .65rem; letter-spacing: .08em; }
-.mono-data { font-size: .67rem; }
+.section-index { color: var(--stream-quiet); font-size: 0.75rem; letter-spacing: .08em; }
+.mono-data { font-size: 0.75rem; }
 .lane-selector { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 .lane-selector label { min-width: 0; }
 .lane-selector label > span { height: 100%; min-height: 110px; border-radius: 4px; padding: .8rem; }
 .lane-selector strong { font-size: .82rem; }
-.lane-selector small { font-size: .71rem; line-height: 1.45; color: var(--stream-muted); }
-.lane-selector b { font-size: .67rem; }
+.lane-selector small { font-size: 0.75rem; line-height: 1.45; color: var(--stream-muted); }
+.lane-selector b { font-size: 0.75rem; }
 .product-body .lane-selector label > span :is(b, small) { color: #c5c9d0; }
 .lane-selector input:focus-visible + span { outline: 2px solid #f4f1eb; outline-offset: 3px; }
 .tasting-list article { gap: .9rem; padding-block: 1.25rem; grid-template-columns: 24px minmax(0, 1fr) auto; }
@@ -7081,7 +7138,7 @@ body.product-body {
 .product-feedback :is(button, summary) { min-height: 44px; }
 .archive-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
 .activity-table-wrap { border: 1px solid var(--stream-keyline-soft); border-radius: 5px; overflow-x: auto; }
-.activity-table th { color: var(--stream-quiet); font-size: .68rem; text-transform: uppercase; letter-spacing: .07em; background: #11151a; }
+.activity-table th { color: var(--stream-quiet); font-size: 0.75rem; text-transform: uppercase; letter-spacing: .07em; background: #11151a; }
 .activity-table td { font-size: .81rem; line-height: 1.6; padding: 1rem; vertical-align: top; }
 .activity-table td:first-child { min-width: 9rem; font-variant-numeric: tabular-nums; }
 .activity-table td:last-child { max-width: 29rem; color: var(--stream-muted); }
@@ -7097,10 +7154,10 @@ body.product-body {
 .viewer-activity-list .event-dot { margin-top: .5rem; }
 .tracker-action-list article { gap: .85rem; }
 .tracker-action-list strong { font-size: .83rem; }
-.tracker-action-list small { font-size: .73rem; }
+.tracker-action-list small { font-size: 0.75rem; }
 .review-mode-banner { border-bottom: 1px solid #584328; background: #251e14; color: #f0d5ae; font-size: .76rem; }
 .fixture-tools { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 1rem; padding: .4rem var(--stream-gutter); background: #11151a; }
-.fixture-tools a { min-height: 32px; display: inline-flex; align-items: center; font-size: .72rem; color: #e3cbb0; text-underline-offset: 3px; }
+.fixture-tools a { min-height: 32px; display: inline-flex; align-items: center; font-size: 0.75rem; color: #e3cbb0; text-underline-offset: 3px; }
 .product-notice { overflow-wrap: anywhere; }
 .product-body :is([hidden], .loading-state[hidden]) { display: none !important; }
 @media (max-width: 1150px) {
@@ -7124,19 +7181,19 @@ body.product-body {
   .product-masthead h1 { font-size: 2rem; }
   .page-intro { font-size: .84rem; }
   .queue-overview a { min-height: 80px; padding: .8rem; }
-  .queue-overview span { font-size: .72rem; }
+  .queue-overview span { font-size: 0.75rem; }
   .queue-overview strong { font-size: 1.45rem; }
-  .queue-overview small { font-size: .61rem; }
+  .queue-overview small { font-size: 0.75rem; }
   .viewer-attention-list { grid-template-columns: minmax(0, 1fr); }
   .attention-strip { padding: .8rem; }
   .stream-section-heading h2 { font-size: 1.1rem; }
-  .stream-section-heading > div > span { font-size: .62rem; }
+  .stream-section-heading > div > span { font-size: 0.75rem; }
   .media-rail { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
   .media-card-link { grid-template-columns: 70px minmax(0, 1fr); }
   .media-card .media-art { width: 70px; min-height: 120px; }
   .media-card-body { padding: .75rem; }
   .media-card-body h3 { font-size: .9rem; }
-  .media-card-body > p { font-size: .73rem; }
+  .media-card-body > p { font-size: 0.75rem; }
   .filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filter-bar label:first-of-type { grid-column: 1 / -1; }
   .filter-bar label:nth-of-type(4) { grid-column: 1 / -1; }
@@ -7222,7 +7279,7 @@ body.product-body {
 .discovery-advanced > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-size: .82rem; color: var(--stream-muted); }
 .discovery-advanced[open] > .form-pair { padding-bottom: 1rem; }
 .discovery-sidebar .button-wide { width: 100%; min-height: 48px; justify-content: center; gap: .75rem; }
-.discovery-run-note { margin: -.6rem 0 0; text-align: center; font-size: .73rem; line-height: 1.6; color: var(--stream-muted); }
+.discovery-run-note { margin: -.6rem 0 0; text-align: center; font-size: 0.75rem; line-height: 1.6; color: var(--stream-muted); }
 .discovery-sidebar .product-loading { margin-top: 1rem; padding: 1rem; border: 1px solid #4c5a6e; border-radius: 4px; }
 .discovery-sidebar .product-loading strong { font-size: .83rem; line-height: 1.6; }
 .discovery-sidebar .product-loading small { display: block; margin-top: .4rem; color: var(--stream-muted); }
@@ -7233,7 +7290,7 @@ body.product-body {
 .latest-tasting { min-width: 0; }
 .recommendation-heading { display: flex; justify-content: space-between; align-items: start; gap: 1rem; margin-bottom: 1.2rem; }
 .recommendation-heading h2 { font-size: clamp(1.4rem, 2vw, 1.8rem); letter-spacing: -.03em; margin: .4rem 0 0; }
-.recommendation-heading > time { margin-top: .25rem; color: var(--stream-muted); font-size: .74rem; line-height: 1.6; text-align: right; max-width: 11rem; }
+.recommendation-heading > time { margin-top: .25rem; color: var(--stream-muted); font-size: 0.75rem; line-height: 1.6; text-align: right; max-width: 11rem; }
 .tasting-list.discovery-picks { display: grid; gap: 1rem; border: 0; }
 .tasting-list > article.discovery-pick { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 1.25rem; padding: 1.25rem; background: #121821; border: 1px solid var(--stream-keyline-soft); border-radius: 5px; }
 .discovery-pick .pick-art { position: relative; width: 112px; height: 168px; border-radius: 3px; overflow: hidden; background: #243146; }
@@ -7246,8 +7303,8 @@ body.product-body {
 .pick-title-row h3 a:hover { text-decoration: underline; }
 .pick-fit { display: grid; flex-shrink: 0; gap: .1rem; text-align: right; }
 .pick-fit strong { font-size: 1.55rem; line-height: 1.1; color: #c3b1ff; font-variant-numeric: tabular-nums; font-weight: 600; }
-.pick-fit small { font-size: .65rem; color: var(--stream-muted); }
-.pick-meta { display: flex; gap: .8rem; flex-wrap: wrap; margin-top: .5rem; font-size: .73rem; line-height: 1.5; color: var(--stream-muted); }
+.pick-fit small { font-size: 0.75rem; color: var(--stream-muted); }
+.pick-meta { display: flex; gap: .8rem; flex-wrap: wrap; margin-top: .5rem; font-size: 0.75rem; line-height: 1.5; color: var(--stream-muted); }
 .tasting-list .pick-reason { margin: .85rem 0 .6rem; color: #e0e5ed; font-size: .9rem; line-height: 1.75; }
 .tasting-list .pick-pairing { margin: 0; font-size: .8rem; line-height: 1.65; color: #d3dae5; }
 .pick-pairing > span { color: var(--stream-muted); margin-right: .3rem; }

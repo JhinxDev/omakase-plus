@@ -6,7 +6,9 @@
 {% from "_season_picker.html" import season_picker %}
 {% from "_watch_status.html" import watch_status_field %}
 {% block title %}{{ card.title }} · TV Shows · Omakase{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>
+  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
+{% endblock %}
 {% block masthead %}{% endblock %}
 {% block content %}
 {% set reviews = reviews | default({}) %}

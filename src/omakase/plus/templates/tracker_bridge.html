@@ -1,11 +1,13 @@
 {% extends "base.html" %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/tracker-bridge.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}Personal tracker sync | Omakase Plus{% endblock %}
 {% block masthead %}{% endblock %}
 {% macro tracker_value(name, value) -%}
 {% if value is none %}Not set{% elif name == 'score' %}{{ '%g' | format(value / 10) }}/10{% elif value is boolean %}{{ 'Yes' if value else 'No' }}{% elif value is mapping and value.year %}{{ value.year }}{% if value.month %}-{{ '%02d' | format(value.month) }}{% endif %}{% if value.day %}-{{ '%02d' | format(value.day) }}{% endif %}{% else %}{{ value }}{% endif %}
 {%- endmacro %}
 {% block content %}
-<link rel="stylesheet" href="/plus/static/tracker-bridge.css?v={{ asset_version }}">
 <div class="tracker-workspace">
 <header class="tracker-heading"><p class="eyebrow">Your account</p><h1>Personal tracker sync</h1><p>Connect your own MyAnimeList and AniList accounts. Read a preview first, choose how differences should be handled, then confirm only the changes you want.</p><a href="/plus/settings/tracking">Back to tracking settings</a></header>
 {% if tracker_notice %}<p class="tracker-notice" role="status">{{ tracker_notice }}</p>{% endif %}

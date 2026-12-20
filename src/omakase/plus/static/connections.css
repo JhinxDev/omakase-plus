@@ -135,7 +135,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  font-size: 0.73rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.3;
   border: 1px solid rgba(186, 198, 224, 0.22);
@@ -241,7 +241,7 @@
 }
 
 .settings-content .connection-field label span {
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 500;
   color: #9ba7be;
 }

@@ -243,7 +243,7 @@
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: var(--om-muted, #aeb7c7);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -360,7 +360,7 @@
   padding: 0.16rem 0.55rem;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   color: var(--om-muted, #aeb7c7);
 }
 
@@ -488,7 +488,7 @@
   border-radius: 8px;
   background: rgba(195, 177, 255, 0.16);
   color: #e4dcff;
-  font-size: 0.62rem;
+  font-size: 0.75rem;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.03em;
@@ -604,7 +604,7 @@
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--om-muted, #aeb7c7);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -658,7 +658,7 @@
 .onboarding-pairing-eyebrow {
   display: block;
   margin-bottom: 0.2rem;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -839,7 +839,7 @@
   .onboarding-steps a {
     flex-direction: column;
     gap: 0.2rem;
-    font-size: 0.74rem;
+    font-size: 0.75rem;
     padding: 0.45rem 0.3rem;
   }
   .onboarding-panel {

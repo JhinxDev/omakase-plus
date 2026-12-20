@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% from "_catalog_card.html" import catalog_card_copy, catalog_progress %}
 {% from "_collection_search.html" import collection_search, collection_tabs %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}TV Shows · Omakase{% endblock %}
 {% block eyebrow %}One more episode{% endblock %}
 {% block page_title %}Your TV shows{% endblock %}

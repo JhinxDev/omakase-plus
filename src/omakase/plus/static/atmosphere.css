@@ -4,7 +4,7 @@ body.product-body, body.auth-body {
 }
 body.product-body::before { display: none; }
 .product-body { --p-muted: var(--stream-muted); }
-.title-status-board dt { font-size: .72rem; line-height: 1.5; }
+.title-status-board dt { font-size: 0.75rem; line-height: 1.5; }
 .title-status-board p, .quiet-state :is(span, p) { font-size: .8rem; line-height: 1.6; }
 .stream-header {
   background: rgba(9, 11, 16, .92);
@@ -54,7 +54,7 @@ body.product-body::before { display: none; }
 .title-view-progress progress::-webkit-progress-value { background: #c3b1ff; }
 .coverage-track::-moz-progress-bar,
 .title-view-progress progress::-moz-progress-bar { background: #c3b1ff; }
-.release-quality { display: flex; flex-wrap: wrap; gap: .35rem; margin: .6rem 0; font-size: .74rem; color: #d2dbeb; }
+.release-quality { display: flex; flex-wrap: wrap; gap: .35rem; margin: .6rem 0; font-size: 0.75rem; color: #d2dbeb; }
 .release-quality span { display: inline-flex; align-items: center; min-height: 24px; padding: .1rem .45rem; border: 1px solid rgba(255, 255, 255, .16); border-radius: 4px; background: #181c28; }
 .release-quality .quality-fallback { color: #f1d0a0; background: #2c231a; border-color: #86694a; }
 .navigation-loading { position: fixed; inset: 0 0 auto; z-index: 100; height: 3px; pointer-events: none; }

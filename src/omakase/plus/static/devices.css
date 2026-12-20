@@ -61,7 +61,7 @@
 .device-identity .device-household { color: var(--stream-accent); }
 .device-activity { display: flex; flex-wrap: wrap; gap: .45rem 1rem; margin: .38rem 0 0; }
 .device-activity div { min-width: 0; }
-.device-activity dt { color: var(--stream-muted); font-size: .72rem; }
+.device-activity dt { color: var(--stream-muted); font-size: 0.75rem; }
 .device-activity dd { margin: .12rem 0 0; font-size: .78rem; }
 .device-empty {
   margin-top: 1rem;

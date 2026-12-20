@@ -12,11 +12,7 @@
 
   var MISSING = 'is-artwork-missing';
   var dimArtworkKey = 'omakase.dim-artwork';
-  var dimArtwork = false;
-  try {
-    dimArtwork = window.localStorage.getItem(dimArtworkKey) === '1';
-  } catch (_) { /* A private browser may block local storage. */ }
-  document.documentElement.toggleAttribute('data-dim-artwork', dimArtwork);
+  var dimArtwork = document.documentElement.hasAttribute('data-dim-artwork');
 
   function wireArtworkPreference() {
     var option = document.querySelector('[data-dim-artwork-option]');

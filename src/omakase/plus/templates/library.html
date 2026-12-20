@@ -2,6 +2,9 @@
 {% from "_catalog_card.html" import catalog_card_copy %}
 {% from "_collection_search.html" import collection_search, collection_tabs %}
 {% from "_media_components.html" import progress_bar %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}Anime · Omakase{% endblock %}
 {% block masthead %}<div class="product-masthead collection-masthead" role="region" aria-label="Page overview"><div><h1>Your anime</h1></div><div class="masthead-actions"><a class="button button-primary" href="/plus/discover">Explore anime</a></div></div>{% endblock %}
 {% block content %}

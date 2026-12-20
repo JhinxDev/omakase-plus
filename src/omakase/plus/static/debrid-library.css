@@ -14,6 +14,6 @@
 }
 .cloud-rows strong { display: block; overflow-wrap: anywhere; }
 .cloud-rows span { display: block; opacity: .8; margin-top: .3rem; }
-.cloud-rows .button { white-space: nowrap; }
+.cloud-rows .button { white-space: normal; }
 .cloud-pagination { display: flex; gap: 1rem; }
 .cloud-rows .cloud-resume { color: #b7a4f6; opacity: 1; font-weight: 600; }

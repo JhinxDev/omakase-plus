@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/removal.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}Review {{ review.kind_label }} · {{ review.title }} · Omakase{% endblock %}
 {% block eyebrow %}{{ 'Completed ' ~ review.kind_label if review.is_completed | default(true) else 'Manage ' ~ review.kind_label }}{% endblock %}
 {% block page_title %}{{ 'Rate & manage copy' if review.is_completed | default(true) else 'Delete media copy' }}{% endblock %}

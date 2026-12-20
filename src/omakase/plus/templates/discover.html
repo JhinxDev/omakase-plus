@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 {% from "_watched_feedback.html" import watched_feedback %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/feedback.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}AI recommendations · Omakase{% endblock %}
 {% block eyebrow %}{% endblock %}
 {% block page_title %}AI recommendations{% endblock %}

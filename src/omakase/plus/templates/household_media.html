@@ -1,12 +1,13 @@
 {% extends 'base.html' %}
+{% block extra_head %}
+  <script src="/plus/static/household.js?v={{ asset_version }}" defer></script>
+{% endblock %}
 {% block title %}{{ item.title if item else library_name }} · Omakase{% endblock %}
 {% block eyebrow %}{{ 'Shared library' if scope.kind == 'household' else 'Personal library' }}{% endblock %}
 {% block page_title %}{{ item.title if item else library_name }}{% endblock %}
 {% block page_intro %}<p class="page-intro">{{ 'Media availability is shared. Your list, watching and ratings stay personal.' if scope.kind == 'household' else 'Your media library and personal tracking.' }}</p>{% endblock %}
 {% block content %}
 <span id="overview" class="detail-anchor" tabindex="-1"></span>
-<link rel="stylesheet" href="/plus/static/household.css?v={{ asset_version }}">
-<script src="/plus/static/household.js?v={{ asset_version }}" defer></script>
 <div class="household-content">
 {% if item %}
 <a class="button button-secondary" href="/plus/libraries/{{ scope.library_id }}" data-nav-back>Back to library</a>

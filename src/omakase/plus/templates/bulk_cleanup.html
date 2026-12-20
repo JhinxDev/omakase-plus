@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/removal.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}Cleanup · Omakase{% endblock %}
 {% block eyebrow %}Proof-ordered cleanup{% endblock %}
 {% block page_title %}Review completed media{% endblock %}

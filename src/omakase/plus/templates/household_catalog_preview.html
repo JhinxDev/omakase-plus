@@ -1,10 +1,12 @@
 {% extends 'base.html' %}
+{% block extra_head %}
+  <script src="/plus/static/household.js?v={{ asset_version }}" defer></script>
+{% endblock %}
 {% block title %}{{ metadata.title }} · Omakase{% endblock %}
 {% block eyebrow %}{{ 'Movie' if domain == 'movie' else 'TV' }} catalog · {{ library_name }}{% endblock %}
 {% block page_title %}{{ metadata.title }}{% endblock %}
 {% block page_intro %}<p class="page-intro">A public catalog title. Add it to this shared library without importing anyone’s watching or rating.</p>{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="/plus/static/household.css?v={{ asset_version }}"><script src="/plus/static/household.js?v={{ asset_version }}" defer></script>
 <section class="editorial-panel household-panel household-media-detail">
   <span class="household-poster-frame">
     <span class="household-art-fallback" aria-hidden="true">Image unavailable</span>

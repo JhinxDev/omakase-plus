@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/feedback.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}{{ pick.title }} · Omakase{% endblock %}
 {% block eyebrow %}From your tasting menu{% endblock %}
 {% block page_title %}{{ pick.title }}{% endblock %}

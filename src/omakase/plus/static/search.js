@@ -39,18 +39,22 @@
     const category = () => ['all', 'anime', 'movies', 'tv'].includes(kind.value) ? kind.value : 'all';
     const inside = () => document.activeElement === input || list.contains(document.activeElement);
     let edgeFrame = 0;
+    let fitFrame = 0;
     const resultEdges = () => {
       if (list.hidden) return;
       const bounds = list.getBoundingClientRect(), style = getComputedStyle(list);
       const top = bounds.top + list.clientTop + parseFloat(style.paddingTop);
       const bottom = bounds.top + list.clientTop + list.clientHeight - parseFloat(style.paddingBottom);
-      options.forEach(option => {
+      const updates = options.map(option => {
         const parts = [...option.children].map(child => child.getBoundingClientRect());
         const inkTop = Math.min(...parts.map(part => part.top));
         const inkBottom = Math.max(...parts.map(part => part.bottom));
         const intersects = inkBottom > top && inkTop < bottom;
         const partial = intersects && inkBottom - inkTop <= bottom - top && (inkTop < top - 1 || inkBottom > bottom + 1);
-        if (partial) option.dataset.clippedEdge = inkTop < top ? 'start' : 'end';
+        return { option, edge: partial ? (inkTop < top ? 'start' : 'end') : null };
+      });
+      updates.forEach(({ option, edge }) => {
+        if (edge) option.dataset.clippedEdge = edge;
         else delete option.dataset.clippedEdge;
       });
     };
@@ -72,12 +76,15 @@
       });
       resultEdges();
     };
+    const scheduleFitPopup = () => {
+      if (!fitFrame) fitFrame = requestAnimationFrame(() => { fitFrame = 0; fitPopup(); });
+    };
     list.addEventListener('scroll', () => {
       if (!edgeFrame) edgeFrame = requestAnimationFrame(() => { edgeFrame = 0; resultEdges(); });
     }, { passive: true });
-    window.addEventListener('resize', fitPopup);
-    window.addEventListener('scroll', fitPopup, { passive: true });
-    window.visualViewport?.addEventListener('resize', fitPopup);
+    window.addEventListener('resize', scheduleFitPopup);
+    window.addEventListener('scroll', scheduleFitPopup, { passive: true });
+    window.visualViewport?.addEventListener('resize', scheduleFitPopup);
     const select = next => {
       if (!options.length) return;
       selected = (next + options.length) % options.length;
