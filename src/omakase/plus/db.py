@@ -15,6 +15,8 @@ _MIGRATIONS_DIR = _PACKAGED_MIGRATIONS_DIR
 
 # Per-path connection cache so the same database file reuses one connection.
 _db: dict[str, sqlite3.Connection] = {}
+# Cache verified schema checks keyed by (db_path, st_ino, schema_version, expected_count).
+_VERIFIED_SCHEMAS: dict[tuple[str, int, int, frozenset[str]], bool] = {}
 
 _MIGRATIONS_TABLE = (
     "CREATE TABLE IF NOT EXISTS _migrations ("
@@ -78,10 +80,26 @@ def _expected_names():
     return frozenset(name for _, name, _ in _migrations())
 
 
-def _check_schema(conn):
+def _check_schema(conn, *, cache_path: Path | None = None):
     expected = _expected_names()
-    if not expected or _applied_names(conn) != expected:
+    if not expected:
         raise IncompatibleSchemaError("Omakase Plus database schema is incompatible.")
+    cache_key = None
+    if cache_path is not None:
+        try:
+            inode = cache_path.stat().st_ino
+            schema_ver = int(conn.execute("PRAGMA schema_version").fetchone()[0])
+            cache_key = (str(cache_path), inode, schema_ver, expected)
+            if _VERIFIED_SCHEMAS.get(cache_key):
+                return
+        except (OSError, sqlite3.Error, TypeError, IndexError):
+            cache_key = None
+    if _applied_names(conn) != expected:
+        raise IncompatibleSchemaError("Omakase Plus database schema is incompatible.")
+    if cache_key is not None:
+        if len(_VERIFIED_SCHEMAS) > 64:
+            _VERIFIED_SCHEMAS.clear()
+        _VERIFIED_SCHEMAS[cache_key] = True
 
 
 def _configure_connection(conn: sqlite3.Connection) -> None:
@@ -99,8 +117,9 @@ def _connect_runtime_file(path: Path) -> sqlite3.Connection:
     except sqlite3.OperationalError as error:
         raise IncompatibleSchemaError("Omakase Plus database is unavailable.") from error
     try:
+        resolved = path.resolve()
         _configure_connection(conn)
-        _check_schema(conn)
+        _check_schema(conn, cache_path=resolved)
     except BaseException:
         conn.close()
         raise

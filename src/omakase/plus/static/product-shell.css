@@ -132,7 +132,7 @@ body.product-body {
   border-radius: 999px;
   background: rgba(255, 255, 255, .04);
   color: var(--om-muted);
-  font-size: .66rem;
+  font-size: 0.75rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -146,7 +146,7 @@ body.product-body {
 }
 .project-links .project-github { justify-content: center; min-inline-size: 44px; border-radius: var(--om-radius-sm); }
 .project-links .project-github:hover { background: var(--om-surface-2); }
-.project-links .project-credit { flex: 0 0 auto; font-size: .72rem; }
+.project-links .project-credit { flex: 0 0 auto; font-size: 0.75rem; }
 .project-credit > span { white-space: nowrap; }
 .project-credit strong { color: var(--om-ink); font-weight: 600; }
 .mobile-project-links { display: none; }
@@ -280,7 +280,7 @@ html[data-dim-artwork] :is(
 .header-utilities :is(.app-edit-home, .app-library-updates) span { display: none; }
 
 .app-shell .product-workspace {
-  width: min(100%, 1560px);
+  width: 100%;
   margin-inline: auto;
   padding-inline: var(--om-gutter);
   padding-block-end: var(--om-space-6);
@@ -293,7 +293,7 @@ html[data-dim-artwork] :is(
   align-items: center;
   gap: var(--om-space-2);
   min-block-size: 44px;
-  padding: 0 1.05rem;
+  padding: 0.55rem 1.05rem;
   border-radius: var(--om-radius-sm);
   border: 1px solid transparent;
   font: 550 var(--om-text-md)/1.2 inherit;
@@ -1050,7 +1050,7 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
     padding: 4px 2px;
     border-radius: var(--om-radius-sm);
     color: var(--om-muted);
-    font-size: .72rem;
+    font-size: 0.75rem;
     font-weight: 500;
     line-height: 1.2;
     letter-spacing: .01em;
@@ -1231,12 +1231,12 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 .ai-provider-logo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; background: #1a2134; color: #d6c8ff; flex: none; }
 .ai-provider-copy { display: grid; line-height: 1.25; }
 .ai-provider-copy strong { font-size: .85rem; color: #f4f3f8; }
-.ai-provider-copy small { font-size: .74rem; color: #9fa9bd; }
+.ai-provider-copy small { font-size: 0.75rem; color: #9fa9bd; }
 .ai-provider-state {
   margin-inline-start: .25rem;
   padding: .15rem .45rem;
   border-radius: 999px;
-  font-size: .7rem;
+  font-size: 0.75rem;
   font-weight: 600;
   color: #aab3c5;
   background: #1a2030;
@@ -1415,7 +1415,7 @@ body.product-body .collection-card-availability[data-status-tone="blocked"] {
   margin: 0;
 }
 .watchlist-remove-btn {
-  min-height: 36px;
+  min-height: 44px;
   padding-inline: .45rem;
   color: var(--om-muted);
 }

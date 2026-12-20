@@ -334,7 +334,7 @@ progress.om-progress::-moz-progress-bar {
   border: 1px solid rgba(148, 163, 184, .26);
   background: rgba(148, 163, 184, .12);
   color: #cbd5e1;
-  font-size: .74rem;
+  font-size: 0.75rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -684,7 +684,7 @@ progress.om-progress::-moz-progress-bar {
   border: 1px solid rgba(195, 177, 255, .24);
   background: rgba(195, 177, 255, .1);
   color: #d8cbff;
-  font-size: .74rem;
+  font-size: 0.75rem;
   font-weight: 620;
 }
 

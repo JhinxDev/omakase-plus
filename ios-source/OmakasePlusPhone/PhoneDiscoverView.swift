@@ -348,9 +348,11 @@ struct PhoneDiscoverView: View {
                         savingKey == card.key ? "Saving…" : "Watchlist",
                         systemImage: "bookmark"
                     )
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: 28)
+                    .frame(minHeight: 32)
                 }
                 .buttonStyle(.bordered)
                 .tint(Color.appAccent)

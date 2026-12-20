@@ -158,23 +158,12 @@ struct PhoneCatalogDetailView: View {
                             .foregroundStyle(Color.appAccent)
                     }
 
-                    HStack(spacing: 6) {
-                        if card.owned == true {
-                            Text("In your library")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color.appAccent.opacity(0.18), in: Capsule())
-                                .foregroundStyle(Color.appAccent)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            statusBadges
                         }
-                        if isSaved {
-                            Label("In Watchlist", systemImage: "bookmark.fill")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color.appRaised, in: Capsule())
-                                .overlay(Capsule().strokeBorder(Color.appAccent.opacity(0.45), lineWidth: 1))
-                                .foregroundStyle(Color.appAccent)
+                        VStack(alignment: .leading, spacing: 6) {
+                            statusBadges
                         }
                     }
                 }
@@ -187,88 +176,136 @@ struct PhoneCatalogDetailView: View {
     }
 
     @ViewBuilder
+    private var statusBadges: some View {
+        if card.owned == true {
+            Text("In your library")
+                .font(.caption.weight(.semibold))
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.appAccent.opacity(0.18), in: Capsule())
+                .foregroundStyle(Color.appAccent)
+        }
+        if isSaved {
+            Label("In Watchlist", systemImage: "bookmark.fill")
+                .font(.caption.weight(.semibold))
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.appRaised, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.appAccent.opacity(0.45), lineWidth: 1))
+                .foregroundStyle(Color.appAccent)
+        }
+    }
+
+    @ViewBuilder
     private var actionSection: some View {
         let canTrack = card.trackMediaID != nil || card.kind == "movie"
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                if !isSaved && card.owned != true && canTrack {
-                    Button {
-                        Task { await addToWatchlist() }
-                    } label: {
-                        Label(savingWatchlist ? "Saving…" : "Add to Watchlist", systemImage: "bookmark.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.appAccent)
-                    .foregroundStyle(Color.appBackground)
-                    .disabled(savingWatchlist || removingWatchlist || dismissing)
-                    .accessibilityIdentifier("phone.catalog.watchlist")
-                } else if isSaved && card.owned != true {
-                    Button {
-                        Task { await removeFromWatchlist() }
-                    } label: {
-                        Label(
-                            removingWatchlist ? "Removing…" : "Remove from Watchlist",
-                            systemImage: "bookmark.slash"
-                        )
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(Color.appMuted)
-                    .disabled(savingWatchlist || removingWatchlist || dismissing)
-                    .accessibilityIdentifier("phone.catalog.removeWatchlist")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    primaryActionButtons(canTrack: canTrack)
                 }
-
-                if canTrack {
-                    Button {
-                        showTrackSheet = true
-                    } label: {
-                        Label("Track & rate", systemImage: "checklist")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(Color.appAccent)
-                    .disabled(savingWatchlist || removingWatchlist || dismissing)
-                    .accessibilityIdentifier("phone.catalog.track")
+                VStack(spacing: 10) {
+                    primaryActionButtons(canTrack: canTrack)
                 }
             }
 
-            HStack(spacing: 10) {
-                if card.youtubeTrailerURL != nil {
-                    Button {
-                        showTrailer = true
-                    } label: {
-                        Label("Watch Trailer", systemImage: "play.rectangle")
-                            .font(.subheadline.weight(.medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(Color.appText)
-                    .accessibilityIdentifier("phone.catalog.trailer")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    secondaryActionButtons(canTrack: canTrack)
                 }
-
-                if canTrack {
-                    Button(role: .destructive) {
-                        Task { await dismissRecommendation() }
-                    } label: {
-                        Label(dismissing ? "Hiding…" : "Not for me", systemImage: "eye.slash")
-                            .font(.subheadline.weight(.medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(Color.appWarning)
-                    .disabled(savingWatchlist || removingWatchlist || dismissing)
-                    .accessibilityIdentifier("phone.catalog.dismiss")
+                VStack(spacing: 10) {
+                    secondaryActionButtons(canTrack: canTrack)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func primaryActionButtons(canTrack: Bool) -> some View {
+        if !isSaved && card.owned != true && canTrack {
+            Button {
+                Task { await addToWatchlist() }
+            } label: {
+                Label(savingWatchlist ? "Saving…" : "Add to Watchlist", systemImage: "bookmark.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.appAccent)
+            .foregroundStyle(Color.appBackground)
+            .disabled(savingWatchlist || removingWatchlist || dismissing)
+            .accessibilityIdentifier("phone.catalog.watchlist")
+        } else if isSaved && card.owned != true {
+            Button {
+                Task { await removeFromWatchlist() }
+            } label: {
+                Label(
+                    removingWatchlist ? "Removing…" : "Remove from Watchlist",
+                    systemImage: "bookmark.slash"
+                )
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+            .buttonStyle(.bordered)
+            .tint(Color.appMuted)
+            .disabled(savingWatchlist || removingWatchlist || dismissing)
+            .accessibilityIdentifier("phone.catalog.removeWatchlist")
+        }
+
+        if canTrack {
+            Button {
+                showTrackSheet = true
+            } label: {
+                Label("Track & rate", systemImage: "checklist")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.bordered)
+            .tint(Color.appAccent)
+            .disabled(savingWatchlist || removingWatchlist || dismissing)
+            .accessibilityIdentifier("phone.catalog.track")
+        }
+    }
+
+    @ViewBuilder
+    private func secondaryActionButtons(canTrack: Bool) -> some View {
+        if card.youtubeTrailerURL != nil {
+            Button {
+                showTrailer = true
+            } label: {
+                Label("Watch Trailer", systemImage: "play.rectangle")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.bordered)
+            .tint(Color.appText)
+            .accessibilityIdentifier("phone.catalog.trailer")
+        }
+
+        if canTrack {
+            Button(role: .destructive) {
+                Task { await dismissRecommendation() }
+            } label: {
+                Label(dismissing ? "Hiding…" : "Not for me", systemImage: "eye.slash")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.bordered)
+            .tint(Color.appWarning)
+            .disabled(savingWatchlist || removingWatchlist || dismissing)
+            .accessibilityIdentifier("phone.catalog.dismiss")
         }
     }
 

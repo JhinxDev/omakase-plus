@@ -34,6 +34,81 @@ from pathlib import Path
 
 import httpx
 
+from omakase.plus.hls.isobmff import (
+    _boxes as _boxes,
+)
+from omakase.plus.hls.isobmff import (
+    _mvhd_timescale as _mvhd_timescale,
+)
+from omakase.plus.hls.isobmff import (
+    _payload_end as _payload_end,
+)
+from omakase.plus.hls.isobmff import (
+    _trun_lowest_offset as _trun_lowest_offset,
+)
+from omakase.plus.hls.isobmff import (
+    _trun_samples as _trun_samples,
+)
+from omakase.plus.hls.isobmff import (
+    earliest_presentation as earliest_presentation,
+)
+from omakase.plus.hls.isobmff import (
+    edit_entries as edit_entries,
+)
+from omakase.plus.hls.isobmff import (
+    edit_shift as edit_shift,
+)
+from omakase.plus.hls.isobmff import (
+    edits_are_identity as edits_are_identity,
+)
+from omakase.plus.hls.isobmff import (
+    first_composition_offset as first_composition_offset,
+)
+from omakase.plus.hls.isobmff import (
+    fragment_bases as fragment_bases,
+)
+from omakase.plus.hls.isobmff import (
+    fragment_presentation as fragment_presentation,
+)
+from omakase.plus.hls.isobmff import (
+    init_edits as init_edits,
+)
+from omakase.plus.hls.isobmff import (
+    media_timescale as media_timescale,
+)
+from omakase.plus.hls.isobmff import (
+    minimum_composition_offset as minimum_composition_offset,
+)
+from omakase.plus.hls.isobmff import (
+    patch_decode_time as patch_decode_time,
+)
+from omakase.plus.hls.isobmff import (
+    shift_decode_times as shift_decode_times,
+)
+from omakase.plus.hls.isobmff import (
+    split_init as split_init,
+)
+from omakase.plus.hls.subtitles_vtt import (
+    _VTT_TIME as _VTT_TIME,
+)
+from omakase.plus.hls.subtitles_vtt import (
+    _clip_webvtt as _clip_webvtt,
+)
+from omakase.plus.hls.subtitles_vtt import (
+    _normalise_webvtt as _normalise_webvtt,
+)
+from omakase.plus.hls.subtitles_vtt import (
+    _vtt_header as _vtt_header,
+)
+from omakase.plus.hls.subtitles_vtt import (
+    _vtt_seconds as _vtt_seconds,
+)
+from omakase.plus.hls.subtitles_vtt import (
+    _vtt_stamp as _vtt_stamp,
+)
+from omakase.plus.hls.subtitles_vtt import (
+    _write_atomic as _write_atomic,
+)
 from omakase.plus.http_pool import acquire_client, client_scope
 from omakase.plus.playback_diagnostics import diagnostic_id, warn
 
@@ -1183,98 +1258,6 @@ def _first_block_timing(data, video_number):
 # --- ISO-BMFF helpers -------------------------------------------------------
 
 
-def _boxes(data, start, end):
-    position = start
-    while position + 8 <= end:
-        size = struct.unpack(">I", data[position : position + 4])[0]
-        kind = data[position + 4 : position + 8]
-        if size == 1:
-            if position + 16 > end:
-                return
-            size = struct.unpack(">Q", data[position + 8 : position + 16])[0]
-            body = position + 16
-        elif size == 0:
-            size = end - position
-            body = position + 8
-        else:
-            body = position + 8
-        if size < 8 or position + size > end:
-            return
-        yield kind, position, body, size
-        position += size
-
-
-def split_init(data):
-    """Return (initialisation segment, first media segment) from a fragment."""
-    init = bytearray()
-    position = 0
-    for kind, start, _body, size in _boxes(data, 0, len(data)):
-        if kind in {b"ftyp", b"moov", b"styp"}:
-            init.extend(data[start : start + size])
-            position = start + size
-            continue
-        break
-    return bytes(init), data[position:]
-
-
-def media_timescale(init):
-    """The track timescale of an initialisation segment, or None."""
-    for kind, _start, body, size in _boxes(init, 0, len(init)):
-        if kind != b"moov":
-            continue
-        for kind2, _start2, body2, size2 in _boxes(init, body, _payload_end(init, body, size)):
-            if kind2 != b"trak":
-                continue
-            for kind3, _start3, body3, size3 in _boxes(
-                init, body2, _payload_end(init, body2, size2)
-            ):
-                if kind3 != b"mdia":
-                    continue
-                for kind4, _start4, body4, _size4 in _boxes(
-                    init, body3, _payload_end(init, body3, size3)
-                ):
-                    if kind4 != b"mdhd":
-                        continue
-                    version = init[body4]
-                    offset = body4 + 4 + (16 if version == 1 else 8)
-                    try:
-                        return struct.unpack(">I", init[offset : offset + 4])[0]
-                    except struct.error:
-                        return None
-    return None
-
-
-def patch_decode_time(data, base):
-    """Set every ``tfdt`` decode time in a fragmented segment to ``base``.
-
-    The muxer writes zero for every standalone fragment, so without this patch a
-    multi-segment playlist would claim that every window starts at the beginning.
-    """
-    if base < 0:
-        raise ValueError("decode time")
-    out = bytearray(data)
-    patched = 0
-    for kind, _start, body, size in _boxes(data, 0, len(data)):
-        if kind != b"moof":
-            continue
-        for kind2, _start2, body2, size2 in _boxes(data, body, _payload_end(data, body, size)):
-            if kind2 != b"traf":
-                continue
-            for kind3, _start3, body3, _size3 in _boxes(
-                data, body2, _payload_end(data, body2, size2)
-            ):
-                if kind3 != b"tfdt":
-                    continue
-                if data[body3] == 1:
-                    struct.pack_into(">Q", out, body3 + 4, base)
-                else:
-                    struct.pack_into(">I", out, body3 + 4, min(base, 0xFFFFFFFF))
-                patched += 1
-    if not patched:
-        raise ValueError("no tfdt")
-    return bytes(out)
-
-
 # --- continuous remux (option B) --------------------------------------------
 
 
@@ -1300,98 +1283,6 @@ def stable_init_enabled():
     absolute clock, writes its own edit list, and the session applies it.
     """
     return os.environ.get(_STABLE_INIT_FLAG, "1") != "0"
-
-
-def edit_entries(init):
-    """(version, movie timescale, entries) from an initialisation edit list.
-
-    An ISO-BMFF edit list entry is ``segment_duration``, ``media_time`` and a
-    16.16 fixed-point ``media_rate``, so entries advance by ``2 * width + 4``
-    bytes. Reading only the two width fields is the defect that used to corrupt
-    the list this module patched: the next entry started four bytes early, which
-    zeroed the previous entry's rate and left the following entry's media time
-    untouched.
-
-    Truncated or malformed input returns only the entries that were complete, so
-    a caller refuses instead of guessing.
-    """
-    for kind, _start, body, size in _boxes(init, 0, len(init)):
-        if kind != b"moov":
-            continue
-        movie_ts = 1000
-        for kind2, _start2, body2, size2 in _boxes(init, body, _payload_end(init, body, size)):
-            if kind2 == b"mvhd":
-                movie_ts = _mvhd_timescale(init, body2)
-                continue
-            if kind2 != b"trak":
-                continue
-            for kind3, _start3, body3, size3 in _boxes(
-                init, body2, _payload_end(init, body2, size2)
-            ):
-                if kind3 != b"edts":
-                    continue
-                for kind4, _start4, body4, size4 in _boxes(
-                    init, body3, _payload_end(init, body3, size3)
-                ):
-                    if kind4 != b"elst":
-                        continue
-                    version = init[body4]
-                    width = 8 if version == 1 else 4
-                    count = int.from_bytes(init[body4 + 4 : body4 + 8], "big")
-                    stride = width * 2 + 4
-                    end = _payload_end(init, body4, size4)
-                    at = body4 + 8
-                    entries = []
-                    for _ in range(count):
-                        if at + stride > end:
-                            return version, movie_ts, entries
-                        duration = int.from_bytes(init[at : at + width], "big")
-                        media_time = int.from_bytes(
-                            init[at + width : at + width * 2], "big", signed=True
-                        )
-                        rate = int.from_bytes(
-                            init[at + width * 2 : at + width * 2 + 2], "big", signed=True
-                        )
-                        fraction = int.from_bytes(
-                            init[at + width * 2 + 2 : at + width * 2 + 4], "big", signed=True
-                        )
-                        entries.append(
-                            {
-                                "duration": duration,
-                                "media_time": media_time,
-                                "media_rate": (rate, fraction),
-                            }
-                        )
-                        at += stride
-                    return version, movie_ts, entries
-    return 0, 1000, []
-
-
-def init_edits(init):
-    """The edit list an initialisation segment declares, as a plain report."""
-    version, movie_ts, entries = edit_entries(init)
-    return {"version": version, "movie_timescale": movie_ts, "entries": entries}
-
-
-def edits_are_identity(init):
-    """True when the init maps media time to presentation time unchanged.
-
-    No edit list, one entry with media time 0 and rate 1.0, and leading empty
-    edits of zero duration all mean the same thing. Anything else states that
-    presentation is deliberately offset from media time, which the one init a
-    playlist can name cannot express for a session that started elsewhere.
-    """
-    _version, _movie_ts, entries = edit_entries(init)
-    for entry in entries:
-        if entry["media_time"] == -1:
-            if entry["duration"]:
-                return False
-            continue
-        if entry["media_time"] != 0:
-            return False
-        if entry["media_rate"] != (1, 0):
-            return False
-    return True
 
 
 async def _read_exact_stream(stream, count):
@@ -1426,284 +1317,6 @@ async def _read_box(stream):
     if len(body) < size - offset:
         return None
     return kind, prefix + body
-
-
-def fragment_bases(data):
-    """(payload offset, byte width, decode time) for every tfdt in a fragment."""
-    found = []
-    for kind, _start, body, size in _boxes(data, 0, len(data)):
-        if kind != b"moof":
-            continue
-        for kind2, _start2, body2, size2 in _boxes(data, body, _payload_end(data, body, size)):
-            if kind2 != b"traf":
-                continue
-            for kind3, _start3, body3, _size3 in _boxes(
-                data, body2, _payload_end(data, body2, size2)
-            ):
-                if kind3 != b"tfdt":
-                    continue
-                width = 8 if data[body3] == 1 else 4
-                at = body3 + 4
-                found.append((at, width, int.from_bytes(data[at : at + width], "big")))
-    return found
-
-
-def _mvhd_timescale(init, body):
-    version = init[body]
-    at = body + 20 if version == 1 else body + 12
-    try:
-        return struct.unpack(">I", init[at : at + 4])[0] or 1000
-    except struct.error:
-        return 1000
-
-
-def edit_shift(init):
-    """Seconds between media time and presentation time, from the edit list.
-
-    The muxer answers a stream whose first packets are reordered with an edit
-    list: an empty edit hides the delay the decoder needs and the real edit names
-    the media time of the first shown picture. This is the rollback reading, used
-    when ``OMAKASE_CONTINUOUS_STABLE_INIT=0`` asks the muxer for an absolute
-    clock and the session applies its list.
-    """
-    if not init:
-        return 0.0
-    media_ts = media_timescale(init) or 1000
-    _version, movie_ts, entries = edit_entries(init)
-    empty = 0
-    for entry in entries:
-        if entry["media_time"] == -1:
-            empty += entry["duration"]
-            continue
-        return empty / movie_ts - entry["media_time"] / media_ts
-    return empty / movie_ts
-
-
-def _payload_end(data, body, size):
-    """Where a box's payload really ends.
-
-    ``_boxes`` yields the box's total size, header included, so a payload spans
-    ``[body, body + size - 8)``. Using ``body + size`` reads eight bytes past the
-    box and, for the last box in a buffer, raises instead of parsing.
-    """
-    return min(len(data), body + max(0, size - 8))
-
-
-def _trun_lowest_offset(data, body, size):
-    version = data[body]
-    flags = int.from_bytes(data[body + 1 : body + 4], "big")
-    count = int.from_bytes(data[body + 4 : body + 8], "big")
-    at = body + 8
-    if flags & 0x000001:
-        at += 4
-    if flags & 0x000004:
-        at += 4
-    if not flags & 0x000800:
-        return 0
-    fixed = 0
-    for bit in (0x000100, 0x000200, 0x000400):
-        if flags & bit:
-            fixed += 4
-    limit = _payload_end(data, body, size)
-    stride = fixed + 4
-    lowest = None
-    for index in range(count):
-        offset = at + stride * index + fixed
-        if offset + 4 > limit:
-            break
-        value = int.from_bytes(data[offset : offset + 4], "big", signed=version == 1)
-        lowest = value if lowest is None else min(lowest, value)
-    return lowest if lowest is not None else 0
-
-
-def minimum_composition_offset(data):
-    """Smallest composition offset among a fragment's samples, in its timescale.
-
-    The picture a fragment presents first is not necessarily its first sample:
-    open-GOP fragments begin with leading pictures that are shown before the
-    keyframe they follow. The smallest offset is where the fragment really
-    starts on the presentation timeline, so that is what decides its window.
-    """
-    for kind, _start, body, size in _boxes(data, 0, len(data)):
-        if kind != b"moof":
-            continue
-        for kind2, _start2, body2, size2 in _boxes(data, body, _payload_end(data, body, size)):
-            if kind2 != b"traf":
-                continue
-            lowest = None
-            for kind3, _start3, body3, size3 in _boxes(
-                data, body2, _payload_end(data, body2, size2)
-            ):
-                if kind3 != b"trun":
-                    continue
-                value = _trun_lowest_offset(data, body3, size3)
-                lowest = value if lowest is None else min(lowest, value)
-            if lowest is not None:
-                return lowest
-    return 0
-
-
-def first_composition_offset(data):
-    """Composition offset of the first sample in a fragment, in its timescale.
-
-    Kept as a measurement tool for the qualification: it says how far the first
-    decoded sample runs before the picture the player shows. The session itself
-    does not need it, because the muxer writes an edit list for the same offset
-    and the measured first presentation time is already the cue plus the source's
-    own container start delay.
-    """
-    for kind, _start, body, size in _boxes(data, 0, len(data)):
-        if kind != b"moof":
-            continue
-        for kind2, _start2, body2, size2 in _boxes(data, body, _payload_end(data, body, size)):
-            if kind2 != b"traf":
-                continue
-            for kind3, _start3, body3, size3 in _boxes(
-                data, body2, _payload_end(data, body2, size2)
-            ):
-                if kind3 != b"trun":
-                    continue
-                version = data[body3]
-                flags = int.from_bytes(data[body3 + 1 : body3 + 4], "big")
-                position = body3 + 4
-                if flags & 0x000001:
-                    position += 4
-                if flags & 0x000004:
-                    position += 4
-                if flags & 0x000100:
-                    position += 4
-                if flags & 0x000200:
-                    position += 4
-                if flags & 0x000400:
-                    position += 4
-                if not flags & 0x000800:
-                    return 0
-                if position + 4 > _payload_end(data, body3, size3):
-                    return 0
-                return int.from_bytes(data[position : position + 4], "big", signed=version == 1)
-    return 0
-
-
-def _trun_samples(data, body, size):
-    """Per-sample (duration or None, composition offset) for one ``trun``."""
-    version = data[body]
-    flags = int.from_bytes(data[body + 1 : body + 4], "big")
-    count = int.from_bytes(data[body + 4 : body + 8], "big")
-    at = body + 8
-    if flags & 0x000001:
-        at += 4
-    if flags & 0x000004:
-        at += 4
-    fixed = 0
-    for bit in (0x000100, 0x000200, 0x000400):
-        if flags & bit:
-            fixed += 4
-    has_offset = bool(flags & 0x000800)
-    stride = fixed + (4 if has_offset else 0)
-    end = _payload_end(data, body, size)
-    samples = []
-    for index in range(count):
-        position = at + stride * index
-        if position + stride > end:
-            return None
-        duration = None
-        if flags & 0x000100:
-            duration = int.from_bytes(data[position : position + 4], "big")
-            position += 4
-        if flags & 0x000200:
-            position += 4
-        if flags & 0x000400:
-            position += 4
-        offset = 0
-        if has_offset:
-            offset = int.from_bytes(data[position : position + 4], "big", signed=version == 1)
-        samples.append((duration, offset))
-    return samples
-
-
-def fragment_presentation(data):
-    """(decode time, composition offset) for every sample of a fragment.
-
-    Decode times advance by each sample's own duration, falling back to the track
-    fragment header's default duration, so a pair is the sample's real decode time
-    rather than an assumption that every sample lasts one frame. Truncated input
-    yields the samples that were complete.
-    """
-    for kind, _start, body, size in _boxes(data, 0, len(data)):
-        if kind != b"moof":
-            continue
-        samples = []
-        for kind2, _start2, body2, size2 in _boxes(data, body, _payload_end(data, body, size)):
-            if kind2 != b"traf":
-                continue
-            default = None
-            decode_time = None
-            truns = []
-            for kind3, _start3, body3, size3 in _boxes(
-                data, body2, _payload_end(data, body2, size2)
-            ):
-                if kind3 == b"tfhd":
-                    flags = int.from_bytes(data[body3 + 1 : body3 + 4], "big")
-                    position = body3 + 8
-                    if flags & 0x000001:
-                        position += 8
-                    if flags & 0x000002:
-                        position += 4
-                    if flags & 0x000008 and position + 4 <= _payload_end(data, body3, size3):
-                        default = int.from_bytes(data[position : position + 4], "big")
-                elif kind3 == b"tfdt":
-                    width = 8 if data[body3] == 1 else 4
-                    decode_time = int.from_bytes(data[body3 + 4 : body3 + 4 + width], "big")
-                elif kind3 == b"trun":
-                    truns.append(_trun_samples(data, body3, size3))
-            if decode_time is None:
-                continue
-            dts = decode_time
-            for trun in truns:
-                if trun is None:
-                    return samples
-                for duration, offset in trun:
-                    step = duration if duration is not None else default
-                    if step is None:
-                        return samples
-                    samples.append((dts, offset))
-                    dts += step
-        return samples
-    return []
-
-
-def earliest_presentation(data):
-    """min(DTS_i + CTS_i) over a fragment, in its timescale units.
-
-    This is the definition of earliest presentation. The smallest composition
-    offset added to the fragment's base is a different number: with reordered
-    pictures the earliest presented sample is often not the first sample, and on
-    this material it is two frames later than the base, so the old approximation
-    put every window 0.084 s off its own clock.
-    """
-    pairs = fragment_presentation(data)
-    if not pairs:
-        return 0
-    return min(decode + offset for decode, offset in pairs)
-
-
-def shift_decode_times(data, extra):
-    """Add ``extra`` to every ``tfdt`` of a fragment, keeping its own spacing.
-
-    One continuous session numbers its output from the cue it started on. Adding
-    the playlist time of that cue puts every fragment on the pass timeline, so a
-    restart elsewhere does not move any sample.
-    """
-    bases = fragment_bases(data)
-    if not bases:
-        raise ValueError("no_tfdt")
-    out = bytearray(data)
-    for at, width, value in bases:
-        moved = value + extra
-        if moved < 0 or moved >= 1 << (width * 8):
-            raise ValueError("decode_time")
-        out[at : at + width] = moved.to_bytes(width, "big")
-    return bytes(out)
 
 
 class _Collector:
@@ -2474,6 +2087,8 @@ def _probe_enabled():
 
 async def _probe_rates(client, url, total):
     """Measure complete ranges in Mbit/s. Reused offsets can warm provider caches."""
+    if not url or str(url).startswith("local://") or _resolve_local_source(url) is not None:
+        return
     size = min(4 * 1024 * 1024, max(256 * 1024, total // 8), total)
     quarter = size // 4
 
@@ -3364,7 +2979,13 @@ class NativeStreams:
             raise NativeError("invalid_output") from error
         commit_ms = round((time.monotonic() - commit_started) * 1000)
         start, end = plan.timeline.segments[number]
-        if number == 0 and _probe_enabled() and not plan.probed:
+        if (
+            number == 0
+            and _probe_enabled()
+            and not plan.probed
+            and not str(plan.timeline.url).startswith("local://")
+            and _resolve_local_source(plan.timeline.url) is None
+        ):
             plan.probed = True
             asyncio.create_task(
                 _probe_rates(await self.shared_client(), plan.timeline.url, plan.timeline.total)
@@ -3915,7 +3536,6 @@ class _RangeReader:
             )
         client = await self._client()
         stop = start + want - 1
-        time.monotonic()
         try:
             async with client.stream(
                 "GET", self.url, headers={"Range": f"bytes={start}-{stop}"}
@@ -4050,83 +3670,6 @@ class _RangeReader:
         if self.owns_client and self.client is not None:
             await self.client.aclose()
         self.client = None
-
-
-_VTT_TIME = re.compile(r"(\d+(?::\d+)?:\d{2}\.\d{3})\s*-->\s*(\d+(?::\d+)?:\d{2}\.\d{3})")
-
-
-def _vtt_seconds(text):
-    parts = text.strip().split(":")
-    try:
-        seconds = float(parts[-1])
-        minutes = int(parts[-2]) if len(parts) > 1 else 0
-        hours = int(parts[-3]) if len(parts) > 2 else 0
-    except (ValueError, IndexError):
-        return None
-    return hours * 3600 + minutes * 60 + seconds
-
-
-def _vtt_stamp(seconds):
-    millis = int(round(max(0.0, seconds) * 1000))
-    return (
-        f"{millis // 3_600_000:02d}:{millis // 60_000 % 60:02d}:"
-        f"{millis // 1000 % 60:02d}.{millis % 1000:03d}"
-    )
-
-
-def _vtt_header(media_start):
-    # LOCAL zero is the rebased VTT clock. MPEGTS is the corresponding media
-    # PTS in 90 kHz ticks, represented as a 33-bit timestamp.
-    mpegts = round(media_start * 90_000) % (1 << 33)
-    return ["WEBVTT", f"X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{mpegts}", ""]
-
-
-def _clip_webvtt(path, start, end, *, media_start):
-    """Clip source-clock cues to this window and map them to its media clock."""
-    text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-    cues = _vtt_header(media_start)
-    for block in text.split("\n\n"):
-        lines = [line for line in block.split("\n") if line.strip()]
-        if not lines or lines[0].startswith(("WEBVTT", "NOTE", "STYLE", "REGION")):
-            continue
-        for index, line in enumerate(lines):
-            match = _VTT_TIME.search(line)
-            if match is None:
-                continue
-            low = _vtt_seconds(match[1])
-            high = _vtt_seconds(match[2])
-            if low is None or high is None or high <= low:
-                break
-            low, high = max(low, start), min(high, end)
-            if high - low <= 0.001:
-                break
-            cues.append(f"{_vtt_stamp(low - start)} --> {_vtt_stamp(high - start)}")
-            payload = "\n".join(lines[index + 1 :])
-            if payload:
-                cues.append(payload)
-            cues.append("")
-            break
-    text = "\n".join(cues) + "\n"
-    path.write_text(text, encoding="utf-8")
-
-
-def _write_atomic(path, data):
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_bytes(data)
-    temporary.replace(path)
-
-
-def _normalise_webvtt(path, media_start):
-    """Add the media clock to FFmpeg's already local WebVTT timestamps."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="ignore").strip()
-    except OSError:
-        text = ""
-    if text.startswith("WEBVTT"):
-        _, _, text = text.partition("\n")
-    header = "\n".join(_vtt_header(media_start)) + "\n"
-    body = text.strip()
-    path.write_text(header + (body + "\n" if body else ""), encoding="utf-8")
 
 
 class _Tail:

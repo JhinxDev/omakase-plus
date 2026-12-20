@@ -4,9 +4,14 @@
 {% from "_request_timeline.html" import request_timeline %}
 {% from "_device_components.html" import apple_tv_link %}
 {% from "_watch_status.html" import watch_status_field %}
+{% block page_css %}
+  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}{{ card.title }} · Omakase{% endblock %}
 {% block masthead %}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="/plus/static/discover-hub.css?v={{ asset_version }}"><link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}">{% if not cloud_playback %}<script src="/plus/static/movie-plex-review.js?v={{ asset_version }}" defer></script>{% endif %}<script src="/plus/static/request-timeline.js?v={{ asset_version }}" defer></script><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="/plus/static/discover-hub.css?v={{ asset_version }}"><link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}">{% if not cloud_playback %}<script src="/plus/static/movie-plex-review.js?v={{ asset_version }}" defer></script>{% endif %}<script src="/plus/static/request-timeline.js?v={{ asset_version }}" defer></script><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>
+{% endblock %}
 {% block content %}
 {% set history = card.history or {} %}
 {% set status_known = history.status_source and history.status_source != 'none' %}

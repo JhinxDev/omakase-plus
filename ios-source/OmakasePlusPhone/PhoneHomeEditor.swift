@@ -41,7 +41,7 @@ struct PhoneHomeEditor: View {
             List {
                 Section("Default spotlight") {
                     Picker("Spotlight focus", selection: $spotlightDomain) {
-                        Text("Auto (most recent)").tag("auto")
+                        Text("Auto").tag("auto")
                         Text("Anime").tag("anime")
                         Text("Movies").tag("movie")
                         Text("TV Shows").tag("tv")

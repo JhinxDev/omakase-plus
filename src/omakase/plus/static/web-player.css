@@ -121,7 +121,7 @@ body.product-body .web-player input.shaka-range-element[type="range"] { box-sizi
 .web-player .omakase-next-icon { font-size: 22px; line-height: 1; }
 .web-player [data-next-label] { display: none; }
 .web-player [data-next-compact] { display: inline; }
-.web-player .omakase-caption-icon { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 20px; border: 1px solid currentColor; border-radius: 3px; font-size: 11px; font-weight: 650; }
+.web-player .omakase-caption-icon { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 20px; border: 1px solid currentColor; border-radius: 3px; font-size: 12px; font-weight: 650; }
 .web-player .omakase-subtitles-menu { width: min(360px, calc(100% - 16px)); padding: 8px; overflow-y: auto; }
 .web-player .omakase-subtitles-menu .web-player-ass-options { margin: 8px 4px 4px; }
 .web-player .omakase-subtitles-menu p { white-space: normal; overflow-wrap: anywhere; font-size: .8125rem; line-height: 1.5; }
@@ -152,7 +152,7 @@ body.product-body .web-player input[data-player-timeline] { --played: 0%; --buff
 .web-player .web-player-genres { color: #9ca8bd; }
 @media (max-width: 640px) {
   .web-player .shaka-controls-button-panel { gap: 0; }
-  .web-player .shaka-controls-button-panel .shaka-current-time { flex: 1 1 55px; min-width: 0; width: auto; font-size: .7rem; margin: 0; padding-inline: 0; }
+  .web-player .shaka-controls-button-panel .shaka-current-time { flex: 1 1 55px; min-width: 0; width: auto; font-size: 0.75rem; margin: 0; padding-inline: 0; }
   .web-player .shaka-controls-button-panel .shaka-spacer { display: none; }
   .web-player .omakase-next-control [data-next-compact] { display: none; }
   .web-player .omakase-next-icon { display: inline; }
@@ -181,7 +181,7 @@ body.product-body .web-player input[data-player-timeline] { --played: 0%; --buff
 @media (max-width: 640px) {
   .web-player .shaka-controls-button-panel { display: grid; grid-template-columns: 44px 44px minmax(0, 1fr) 44px 44px 44px; align-items: center; gap: 0; min-width: 0; min-height: var(--player-row-height); width: 100%; box-sizing: border-box; }
   .web-player .shaka-controls-button-panel .omakase-next-control { box-sizing: border-box; width: 44px; min-width: 44px; max-width: 44px; padding: 6px; }
-  .web-player .shaka-controls-button-panel .shaka-current-time { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; min-height: 44px; height: auto; max-height: none; padding: 2px; margin: 0; white-space: normal; overflow-wrap: anywhere; font-size: .65rem; line-height: 1.2; }
+  .web-player .shaka-controls-button-panel .shaka-current-time { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; min-height: 44px; height: auto; max-height: none; padding: 2px; margin: 0; white-space: normal; overflow-wrap: anywhere; font-size: 0.75rem; line-height: 1.2; }
   .web-player .shaka-controls-button-panel .shaka-volume-bar-container, .web-player .shaka-controls-button-panel .shaka-spacer { display: none; }
 }
 

@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block page_css %}
+  <link rel="stylesheet" href="/plus/static/removal.css?v={{ asset_version }}">
+{% endblock %}
 {% block title %}Remove title · Omakase{% endblock %}
 {% block eyebrow %}Library actions{% endblock %}
 {% block page_title %}{{ 'Removal status' if removal.progress else 'Delete media copy' if (removal.asset_count > 0 and not (completion_review and completion_review.is_completed)) else 'Review removal' }}{% endblock %}

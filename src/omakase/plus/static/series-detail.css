@@ -142,7 +142,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   border-radius: 10px;
 }
 .series-hero-facts .series-management > :is(.title-watch-controls, .series-device-options) > summary {
-  min-height: 36px;
+  min-height: 44px;
   padding: .35rem 0;
   font-size: .82rem;
 }
@@ -151,7 +151,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   padding: 0 1rem 1rem;
 }
 .series-hero-facts .series-management .title-library-actions .button {
-  min-height: 36px;
+  min-height: 44px;
   padding: .35rem .85rem;
   font-size: .82rem;
   border-radius: 10px;
@@ -210,7 +210,7 @@ body.product-body .movie-detail-hero.series-hero::after {
 .series-hero .series-facts dt, .series-hero .series-fact-label {
   margin: 0 0 .25rem;
   color: var(--om-quiet, #8790a3);
-  font-size: .72rem;
+  font-size: 0.75rem;
   line-height: 1.35;
   font-weight: 600;
   letter-spacing: .06em;
@@ -291,7 +291,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   color: #c9bddc;
   background: linear-gradient(130deg, #29243a, #181a27);
 }
-.series-episode-placeholder small { font-size: .74rem; }
+.series-episode-placeholder small { font-size: 0.75rem; }
 .series-episode-brand { display: inline-flex; align-items: center; gap: .4rem; font-size: .75rem; font-weight: 650; }
 .series-episode-brand::before { content: ""; flex: none; width: 1rem; height: 1rem; background: url('/plus/static/omakase-seal.svg') center / contain no-repeat; }
 .has-episode-artwork .series-episode-placeholder[aria-hidden="true"] {
@@ -337,7 +337,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   color: #f4efff;
   border-radius: 4px;
   background: #100d19;
-  font-size: .73rem;
+  font-size: 0.75rem;
   line-height: 1.3;
   overflow-wrap: anywhere;
   pointer-events: none;
@@ -369,7 +369,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.series-episode-number { color: #c2b6d5; font-size: .73rem; font-weight: 550; }
+.series-episode-number { color: #c2b6d5; font-size: 0.75rem; font-weight: 550; }
 .series-episode-copy [data-episode-title] {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -518,7 +518,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   flex-wrap: wrap;
   gap: .25rem .35rem;
   margin: 0;
-  font-size: .74rem;
+  font-size: 0.75rem;
   color: var(--om-muted, #aeb6c7);
   font-variant-numeric: tabular-nums;
 }
@@ -543,7 +543,7 @@ body.product-body .movie-detail-hero.series-hero::after {
   display: inline-flex;
   align-items: center;
   gap: .42rem;
-  min-height: 36px;
+  min-height: 44px;
   padding: .35rem .85rem;
   border-radius: 999px;
   font-size: .8rem;

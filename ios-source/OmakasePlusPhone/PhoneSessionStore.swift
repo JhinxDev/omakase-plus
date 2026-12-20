@@ -22,6 +22,11 @@ final class PhoneSessionStore {
     var activePass: LiveTestPass?
     var resumeWriter: LiveResumeWriter?
     var playbackRefreshToken = UUID()
+    private var dirtyTabsAfterPlayback: Set<String> = []
+
+    func consumePlaybackRefresh(for tab: String) -> Bool {
+        dirtyTabsAfterPlayback.remove(tab) != nil
+    }
     var openingPlayback = false
     var connecting = false
     var errorMessage: String?
@@ -328,6 +333,7 @@ final class PhoneSessionStore {
         if let closing {
             await client?.release(closing)
         }
+        dirtyTabsAfterPlayback = ["home", "library", "detail"]
         playbackRefreshToken = UUID()
     }
 

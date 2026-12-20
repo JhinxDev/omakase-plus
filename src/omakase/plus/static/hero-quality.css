@@ -33,7 +33,7 @@ linear-gradient(115deg,#0b0e17 25%,#111521 100%)}
 }
 @media(prefers-reduced-motion:reduce){.page-home .cinema-hero *{animation:none;transition:none}}
 
-@media(max-width:360px){.page-home .cinema-hero-copy{padding-top:15rem}.page-home .cinema-hero h1{font-size:1.85rem}.page-home .cinema-actions{flex-wrap:nowrap}.page-home .cinema-actions>.button{flex:1 1 0;min-width:0;padding-inline:.6rem;font-size:.73rem;white-space:normal;justify-content:center}}
+@media(max-width:360px){.page-home .cinema-hero-copy{padding-top:15rem}.page-home .cinema-hero h1{font-size:1.85rem}.page-home .cinema-actions{flex-wrap:wrap}.page-home .cinema-actions>.button{flex:1 1 0;min-width:0;padding-inline:.6rem;font-size:0.75rem;white-space:normal;justify-content:center}}
 
 /* Missing artwork has its own compact composition, not an empty cinema stage. */
 .page-home .cinema-hero:has([data-hero-state="unavailable"]){min-height:320px}

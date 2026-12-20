@@ -1323,25 +1323,3 @@ struct LiveTestScreen: View {
         }
     }
 }
-
-private struct TVPairingQR: View {
-    let url: URL
-
-    var body: some View {
-        if let image = makeImage() {
-            Image(uiImage: image).resizable().interpolation(.none)
-                .frame(width: 310, height: 310)
-                .padding(24)
-                .background(.white, in: RoundedRectangle(cornerRadius: 14))
-                .accessibilityLabel("QR code for Omakase Plus Apple TV setup")
-        }
-    }
-
-    private func makeImage() -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(url.absoluteString.utf8)
-        guard let code = filter.outputImage,
-              let cgImage = CIContext().createCGImage(code, from: code.extent) else { return nil }
-        return UIImage(cgImage: cgImage)
-    }
-}

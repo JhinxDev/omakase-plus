@@ -209,8 +209,17 @@
       busy = false;
     }
   }
-  setInterval(refresh, 10_000);
-  document.addEventListener('visibilitychange', refresh);
+  let statusTimer = 0;
+  const syncStatusTimer = () => {
+    if (document.hidden) {
+      if (statusTimer) { clearInterval(statusTimer); statusTimer = 0; }
+    } else if (!statusTimer) {
+      statusTimer = setInterval(refresh, 10_000);
+      refresh();
+    }
+  };
+  syncStatusTimer();
+  document.addEventListener('visibilitychange', syncStatusTimer);
 
   const transfersRoot = screen.querySelector('[data-live-transfers]');
   const transfersUrl = transfersRoot?.dataset.transfersUrl;
@@ -435,8 +444,16 @@
         txBusy = false;
       }
     }
-    refreshTransfers();
-    setInterval(refreshTransfers, 5000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshTransfers(); });
+    let txTimer = 0;
+    const syncTxTimer = () => {
+      if (document.hidden) {
+        if (txTimer) { clearInterval(txTimer); txTimer = 0; }
+      } else if (!txTimer) {
+        refreshTransfers();
+        txTimer = setInterval(refreshTransfers, 5000);
+      }
+    };
+    syncTxTimer();
+    document.addEventListener('visibilitychange', syncTxTimer);
   }
 })();

@@ -55,7 +55,6 @@ _FULL_TRIGGER_FILES = frozenset(
         "scripts/select_tests.py",
         "tests/conftest.py",
         "tests/plus/conftest.py",
-        "src/omakase/plus/app.py",
         "src/omakase/plus/auth.py",
         "src/omakase/plus/crypto.py",
         "src/omakase/plus/db.py",

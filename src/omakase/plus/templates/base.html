@@ -12,18 +12,16 @@
   <title>{% block title %}Omakase{% endblock %}</title>
   <link rel="preload" href="/plus/static/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="/plus/static/omakase-icon.svg?v={{ asset_version }}">
-  <script src="/plus/static/product-shell.js?v={{ asset_version }}"></script>
-<script src="/plus/static/listbox.js?v={{ asset_version }}" defer></script>
+  <script src="/plus/static/theme-boot.js?v={{ asset_version }}"></script>
+  <script src="/plus/static/product-shell.js?v={{ asset_version }}" defer></script>
+  <script src="/plus/static/listbox.js?v={{ asset_version }}" defer></script>
   <link rel="stylesheet" href="/plus/static/dashboard.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/plus/static/streaming.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/plus/static/atmosphere.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/plus/static/cinema.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/plus/static/refinement.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/plus/static/status-clarity.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/hero-quality.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/removal.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/feedback.css?v={{ asset_version }}">
+  {% block page_css %}{% endblock %}
   <link rel="stylesheet" href="/plus/static/episode-states.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/plus/static/semantic-states.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/plus/static/notifications.css?v={{ asset_version }}">
@@ -34,7 +32,6 @@
   <link rel="stylesheet" href="/plus/static/product-shell.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/plus/static/overview.css?v={{ asset_version }}">
   <script src="/plus/static/history-artwork.js?v={{ asset_version }}" defer></script>
-  <script src="/plus/static/hero-quality.js?v={{ asset_version }}" defer></script>
   <script src="/plus/static/shelves.js?v={{ asset_version }}" defer></script>
   <script src="/plus/static/navigation-restore.js?v={{ asset_version }}" defer></script>
   <script src="/plus/static/search.js?v={{ asset_version }}" defer></script>

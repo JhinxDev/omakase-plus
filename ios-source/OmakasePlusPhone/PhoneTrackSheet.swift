@@ -81,7 +81,7 @@ struct PhoneTrackSheet: View {
                     }
 
                     if kind == "anime" || kind == "tv" {
-                        HStack {
+                        VStack(alignment: .leading, spacing: 8) {
                             Stepper(value: $progress, in: 0...(episodeTotal ?? 9999)) {
                                 if let episodeTotal {
                                     Text("Episodes watched: \(progress) / \(episodeTotal)")
@@ -94,7 +94,7 @@ struct PhoneTrackSheet: View {
                                 }
                             }
                             if let episodeTotal, progress != episodeTotal {
-                                Button("All") { progress = episodeTotal }
+                                Button("Mark all \(episodeTotal) watched") { progress = episodeTotal }
                                     .font(.caption.weight(.semibold))
                                     .buttonStyle(.bordered)
                                     .tint(Color.appAccent)

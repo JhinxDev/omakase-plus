@@ -1,13 +1,15 @@
 {% extends "base.html" %}
 {% from "_settings_nav.html" import settings_nav, settings_subtabs %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/avatar.css?v={{ asset_version }}">
+  <script src="/plus/static/profile.js?v={{ asset_version }}" defer></script>
+{% endblock %}
 {% block title %}Profile · Omakase{% endblock %}
 {% block eyebrow %}Settings{% endblock %}
 {% block page_title %}Your profile{% endblock %}
 {% block page_intro %}<p class="page-intro">A name and picture for your private account menu.</p>{% endblock %}
 {% block page_actions %}<a href="/plus/settings" class="button button-secondary">All settings</a>{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="/plus/static/avatar.css?v={{ asset_version }}">
-<script src="/plus/static/profile.js?v={{ asset_version }}" defer></script>
 <div class="settings-workspace">{{ settings_nav('profile', households_enabled | default(false)) }}<div class="settings-content">
 {{ settings_subtabs('profile', households_enabled | default(false)) }}
 {% if profile_notice %}<div class="product-notice" role="status">{{ profile_notice }}</div>{% endif %}

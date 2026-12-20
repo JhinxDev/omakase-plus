@@ -52,7 +52,7 @@
   min-width: 0;
 }
 .status-clarity-health .health-eyebrow {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -68,7 +68,7 @@
   padding: 0;
   margin: 0;
   list-style: none;
-  font-size: .74rem;
+  font-size: 0.75rem;
 }
 .status-clarity-health .health-legend li {
   display: inline-flex;

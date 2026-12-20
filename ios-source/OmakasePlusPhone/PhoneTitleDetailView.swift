@@ -61,8 +61,14 @@ struct PhoneTitleDetailView: View {
                 await loadEpisodes(season: nil)
             }
         }
+        .onAppear {
+            if kind != .movie, store.consumePlaybackRefresh(for: "detail") {
+                Task { await loadEpisodes(season: selectedSeason) }
+            }
+        }
         .onChange(of: store.playbackRefreshToken) { _, _ in
             if kind != .movie {
+                _ = store.consumePlaybackRefresh(for: "detail")
                 Task { await loadEpisodes(season: selectedSeason) }
             }
         }
@@ -76,7 +82,7 @@ struct PhoneTitleDetailView: View {
                 source: .entry(client, entry, true),
                 maxPixelSize: 1200
             )
-            .frame(height: 256)
+            .frame(minHeight: 256)
             .frame(maxWidth: .infinity)
             .overlay(
                 LinearGradient(
@@ -99,45 +105,12 @@ struct PhoneTitleDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(Color.appMuted)
                 }
-                HStack(spacing: 10) {
-                    if let primaryTarget = playableHeroTarget {
-                        Button {
-                            playHapticCount += 1
-                            Task { await store.play(primaryTarget.entry, featured: primaryTarget.featured) }
-                        } label: {
-                            Label(
-                                entry.progress ?? 0 > 0 ? "Resume" : "Play",
-                                systemImage: "play.fill"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color.appAccent)
-                        .foregroundStyle(Color.appBackground)
-                        .disabled(store.openingPlayback)
-                    } else if let unavailable = entry.unavailableLabel {
-                        Text(unavailable)
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Color.appSurface, in: Capsule())
-                            .foregroundStyle(Color.appMuted)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        headerActionButtons
                     }
-
-                    if kind != .cloud && store.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
-                        Button {
-                            showTrackSheet = true
-                        } label: {
-                            Label("Track & rate", systemImage: "checklist")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(Color.appAccent)
-                        .accessibilityIdentifier("phone.title.track")
+                    VStack(alignment: .leading, spacing: 10) {
+                        headerActionButtons
                     }
                 }
             }
@@ -145,6 +118,51 @@ struct PhoneTitleDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .bottomLeading)
         .clipped()
+    }
+
+    @ViewBuilder
+    private var headerActionButtons: some View {
+        if let primaryTarget = playableHeroTarget {
+            Button {
+                playHapticCount += 1
+                Task { await store.play(primaryTarget.entry, featured: primaryTarget.featured) }
+            } label: {
+                Label(
+                    entry.progress ?? 0 > 0 ? "Resume" : "Play",
+                    systemImage: "play.fill"
+                )
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.appAccent)
+            .foregroundStyle(Color.appBackground)
+            .disabled(store.openingPlayback)
+        } else if let unavailable = entry.unavailableLabel {
+            Text(unavailable)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.appSurface, in: Capsule())
+                .foregroundStyle(Color.appMuted)
+        }
+
+        if kind != .cloud && store.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
+            Button {
+                showTrackSheet = true
+            } label: {
+                Label("Track & rate", systemImage: "checklist")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.bordered)
+            .tint(Color.appAccent)
+            .accessibilityIdentifier("phone.title.track")
+        }
     }
 
     private var playableHeroTarget: (entry: LiveLibraryEntry, featured: Bool)? {
@@ -306,7 +324,7 @@ struct PhoneTitleDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(episode.episodeDisplayTitle)
                         .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .foregroundStyle(Color.appText)
                     HStack(spacing: 8) {
                         if !episode.note.isEmpty {

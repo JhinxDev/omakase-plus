@@ -348,6 +348,76 @@ def test_browser_native_master_and_segments_serve_text_subtitles_without_subtitl
     assert b"Hi" in segment.body
 
 
+def test_apple_tv_native_master_uses_text_subtitles_and_slices_cached_vtt(tmp_path, monkeypatch):
+    from omakase.plus.debrid_subs import SubtitleJob, SubtitleTrack
+
+    streams = DebridStreams(native_root=tmp_path)
+    plan = native_hls.NativePlan(
+        "tv-subs",
+        TIMELINE_ARGS["url"],
+        24.0,
+        tmp_path / "tv-subs",
+    )
+    plan.root.mkdir(parents=True)
+    plan.continuous = True
+    plan.opening_prepared = True
+    plan.timeline = NativeTimeline(
+        **TIMELINE_ARGS,
+        text_subtitles=(native_hls.TextSubtitle(0, "eng", "English"),),
+    )
+    plan.ready.set()
+
+    async def fail_wait(_job):
+        raise AssertionError("Apple TV text_subtitles must not wait on SubtitleCache")
+
+    async def fail_ffmpeg(_plan, _number, _tracks, _request):
+        raise AssertionError("Cached full WebVTT must slice in memory without spawning ffmpeg")
+
+    monkeypatch.setattr(streams, "_wait_for_subtitles", fail_wait)
+    monkeypatch.setattr(streams, "_native_subtitles", fail_ffmpeg)
+    full_vtt = (
+        b"WEBVTT\n\n"
+        b"00:00:01.000 --> 00:00:03.000\nFirst cue\n\n"
+        b"00:00:07.500 --> 00:00:10.000\nSecond cue\n"
+    )
+    job = SubtitleJob("sub-key")
+    job.tracks = [SubtitleTrack(2, "eng", "English", data=full_vtt)]
+    job.tracks_ready.set()
+    job.done.set()
+    streams.subtitles.jobs["sub-key"] = job
+
+    entry = SimpleNamespace(subtitle_key="sub-key")
+    request = Request({"type": "http", "method": "GET", "headers": [], "query_string": b""})
+
+    master = asyncio.run(streams._native_response(entry, plan, "index.m3u8", request))
+    assert master.status_code == 200
+    assert b'#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs"' in master.body
+
+    seg0 = asyncio.run(streams._native_response(entry, plan, "s0-00000.vtt", request))
+    assert seg0.status_code == 200
+    assert b"X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0" in seg0.body
+    assert b"First cue" in seg0.body
+    assert b"Second cue" not in seg0.body
+
+    seg1 = asyncio.run(streams._native_response(entry, plan, "s0-00001.vtt", request))
+    assert seg1.status_code == 200
+    assert b"Second cue" in seg1.body
+    assert b"First cue" not in seg1.body
+
+
+def test_probe_rates_skips_local_sources(monkeypatch):
+    called = False
+
+    def fail_range(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("Must not probe local source via HTTP")
+
+    monkeypatch.setattr(native_hls, "_range", fail_range)
+    asyncio.run(native_hls._probe_rates(object(), "local://v1/" + "a" * 64, 1024 * 1024))
+    assert not called
+
+
 def test_direct_pass_preserves_subtitle_key(tmp_path):
     from omakase.plus.debrid_library import CloudSource
 

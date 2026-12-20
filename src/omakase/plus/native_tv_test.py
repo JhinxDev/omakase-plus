@@ -83,6 +83,60 @@ from omakase.plus.history_artwork import (
 )
 from omakase.plus.language_policy import LANGUAGES, normalize_language
 from omakase.plus.middleware import get_current_user, require_user
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_ENGINES as _PLAYBACK_DIAGNOSTIC_ENGINES,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_ITEM_STATUSES as _PLAYBACK_DIAGNOSTIC_ITEM_STATUSES,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_MAX_EVENTS as _PLAYBACK_DIAGNOSTIC_MAX_EVENTS,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_MAX_RANGES as _PLAYBACK_DIAGNOSTIC_MAX_RANGES,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_MAX_RATE as _PLAYBACK_DIAGNOSTIC_MAX_RATE,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_MAX_SECONDS as _PLAYBACK_DIAGNOSTIC_MAX_SECONDS,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_MAX_TEXT as _PLAYBACK_DIAGNOSTIC_MAX_TEXT,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_MEDIA_ID as _PLAYBACK_DIAGNOSTIC_MEDIA_ID,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_SCHEMA as _PLAYBACK_DIAGNOSTIC_SCHEMA,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_TRANSPORTS as _PLAYBACK_DIAGNOSTIC_TRANSPORTS,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_TRIGGERS as _PLAYBACK_DIAGNOSTIC_TRIGGERS,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _PLAYBACK_DIAGNOSTIC_URL as _PLAYBACK_DIAGNOSTIC_URL,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _diagnostic_event as _diagnostic_event,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _diagnostic_number as _diagnostic_number,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _diagnostic_range as _diagnostic_range,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _diagnostic_text as _diagnostic_text,
+)
+from omakase.plus.native_tv.diagnostics import (
+    _format_playback_diagnostic as _format_playback_diagnostic,
+)
+from omakase.plus.native_tv.diagnostics import (
+    playback_diagnostic_fields as playback_diagnostic_fields,
+)
 from omakase.plus.native_tv_compatible import NativeCompatibleStream
 from omakase.plus.native_tv_compatible import eligible as native_compatible_eligible
 from omakase.plus.native_tv_hls import NativeHLS
@@ -393,15 +447,38 @@ async def _replay_credit(db, grant, *, intent=None):
             await _deliver_tracker_outbox(db, credited)
 
 
-async def _replay_account_credits(db, actor, *, current=None):
+def _schedule_account_credits_replay(db, credited_list):
+    """Deliver outbound tracker outbox entries in the background after playback opens."""
+    if not credited_list or os.getenv("OMAKASE_PLUS_REVIEW_MODE", "").lower() == "true":
+        return None
+
+    async def _runner():
+        for credited in credited_list:
+            await _deliver_tracker_outbox(db, credited)
+
+    try:
+        return asyncio.create_task(_runner())
+    except RuntimeError:
+        return None
+
+
+async def _replay_account_credits(db, actor, *, current=None, background=False):
     """Drain a bounded batch for the authenticated account at playback boundaries."""
+    pending = []
     try:
         for intent in native_watch_credit.outstanding(db, actor, now=int(time.time())):
             if current and intent.id == current.id:
                 continue
-            await _deliver_tracker_outbox(db, _credit_recorded(db, intent))
+            credited = _credit_recorded(db, intent)
+            if background:
+                if credited is not None:
+                    pending.append(credited)
+            else:
+                await _deliver_tracker_outbox(db, credited)
     except (sqlite3.Error, ValueError):
         _LOG.warning("native credit stage=account_replay code=failed")
+    if background and pending:
+        _schedule_account_credits_replay(db, pending)
 
 
 async def _deliver_tracker_outbox(db, credited):
@@ -510,181 +587,6 @@ def _media_information(source, *, direct=None, timeline=None):
 # redaction only recognized the direct-stream request path, so a provider URL
 # with a credential in its path could survive. Validate the shape here and log
 # only values rebuilt from the allowlist, never the submitted dictionary.
-
-_PLAYBACK_DIAGNOSTIC_SCHEMA = "playback_diagnostic_v1"
-_PLAYBACK_DIAGNOSTIC_MAX_TEXT = 64
-_PLAYBACK_DIAGNOSTIC_MAX_RANGES = 8
-_PLAYBACK_DIAGNOSTIC_MAX_EVENTS = 4
-_PLAYBACK_DIAGNOSTIC_MAX_SECONDS = 360_000.0
-_PLAYBACK_DIAGNOSTIC_MAX_RATE = 512.0
-_PLAYBACK_DIAGNOSTIC_ENGINES = frozenset({"avplayer", "vlc", "none"})
-_PLAYBACK_DIAGNOSTIC_TRIGGERS = frozenset({"error", "state", "heartbeat"})
-_PLAYBACK_DIAGNOSTIC_ITEM_STATUSES = frozenset({"unknown", "ready", "failed", "other"})
-_PLAYBACK_DIAGNOSTIC_TRANSPORTS = frozenset(
-    {
-        "idle",
-        "opening",
-        "ready",
-        "buffering",
-        "waiting",
-        "playing",
-        "paused",
-        "ended",
-        "failed",
-        "other",
-    }
-)
-_PLAYBACK_DIAGNOSTIC_MEDIA_ID = re.compile(r"[0-9a-f]{32}")
-# Any URL-ish run in a text field: a scheme, user-info, or a dotted host with a
-# two-letter-plus TLD. The text fields are only short symbolic values.
-_PLAYBACK_DIAGNOSTIC_URL = re.compile(
-    r"(?i)(?:[a-z][a-z0-9+.-]*://)|(?:@)|(?:(?:[a-z0-9-]+\.)+[a-z]{2,})"
-)
-
-
-def _diagnostic_text(value):
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if not text or len(text) > _PLAYBACK_DIAGNOSTIC_MAX_TEXT:
-        return None
-    if _PLAYBACK_DIAGNOSTIC_URL.search(text):
-        return None
-    if any(ord(character) < 32 for character in text):
-        return None
-    return text
-
-
-def _diagnostic_number(value, *, low, high):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    if not math.isfinite(number) or not low <= number <= high:
-        return None
-    return number
-
-
-def _diagnostic_range(value):
-    if not isinstance(value, dict):
-        return None
-    start = _diagnostic_number(value.get("start"), low=0, high=_PLAYBACK_DIAGNOSTIC_MAX_SECONDS)
-    duration = _diagnostic_number(
-        value.get("duration"), low=0, high=_PLAYBACK_DIAGNOSTIC_MAX_SECONDS
-    )
-    if start is None or duration is None or duration <= 0:
-        return None
-    return {"start": start, "duration": duration}
-
-
-def _diagnostic_event(value):
-    if not isinstance(value, dict):
-        return None
-    event = {}
-    for key, low, high in (
-        ("status_code", -100_000, 100_000),
-        ("bytes_transferred", 0, 10**15),
-        ("media_requests", 0, 10_000),
-    ):
-        raw = value.get(key)
-        if raw is None:
-            continue
-        number = _diagnostic_number(raw, low=low, high=high)
-        if number is None or not number.is_integer():
-            continue
-        event[key] = int(number)
-    return event or None
-
-
-def playback_diagnostic_fields(payload):
-    """Return the allowlisted diagnostic fields, or None when the shape is wrong.
-
-    Unknown keys, malformed values and any text carrying a URL are dropped, so a
-    client cannot smuggle a provider path or token into the log line.
-    """
-    if not isinstance(payload, dict):
-        return None
-    if payload.get("schema") != _PLAYBACK_DIAGNOSTIC_SCHEMA:
-        return None
-    engine = payload.get("engine")
-    trigger = payload.get("trigger")
-    if not isinstance(engine, str) or engine not in _PLAYBACK_DIAGNOSTIC_ENGINES:
-        return None
-    if not isinstance(trigger, str) or trigger not in _PLAYBACK_DIAGNOSTIC_TRIGGERS:
-        return None
-    fields = {"schema": _PLAYBACK_DIAGNOSTIC_SCHEMA, "engine": engine, "trigger": trigger}
-    media_id = payload.get("media_id")
-    if isinstance(media_id, str) and _PLAYBACK_DIAGNOSTIC_MEDIA_ID.fullmatch(media_id):
-        fields["media_id"] = media_id
-    item_status = payload.get("item_status")
-    if isinstance(item_status, str) and item_status in _PLAYBACK_DIAGNOSTIC_ITEM_STATUSES:
-        fields["item_status"] = item_status
-    item_error = payload.get("item_error")
-    if isinstance(item_error, dict):
-        domain = _diagnostic_text(item_error.get("domain"))
-        code = _diagnostic_number(item_error.get("code"), low=-100_000, high=100_000)
-        if domain is not None and code is not None and code.is_integer():
-            fields["item_error"] = {"domain": domain, "code": int(code)}
-    transport = payload.get("time_control")
-    if isinstance(transport, str) and transport in _PLAYBACK_DIAGNOSTIC_TRANSPORTS:
-        fields["time_control"] = transport
-    waiting_reason = _diagnostic_text(payload.get("waiting_reason"))
-    if waiting_reason is not None:
-        fields["waiting_reason"] = waiting_reason
-    current_time = _diagnostic_number(
-        payload.get("current_time"), low=0, high=_PLAYBACK_DIAGNOSTIC_MAX_SECONDS
-    )
-    if current_time is not None:
-        fields["current_time"] = current_time
-    rate = _diagnostic_number(
-        payload.get("rate"), low=-_PLAYBACK_DIAGNOSTIC_MAX_RATE, high=_PLAYBACK_DIAGNOSTIC_MAX_RATE
-    )
-    if rate is not None:
-        fields["rate"] = rate
-    for key in ("loaded_ranges", "seekable_ranges"):
-        values = payload.get(key)
-        if not isinstance(values, list):
-            continue
-        ranges = [item for value in values if (item := _diagnostic_range(value)) is not None]
-        if ranges:
-            fields[key] = ranges[:_PLAYBACK_DIAGNOSTIC_MAX_RANGES]
-    values = payload.get("events")
-    if isinstance(values, list):
-        events = [item for value in values if (item := _diagnostic_event(value)) is not None]
-        if events:
-            fields["events"] = events[:_PLAYBACK_DIAGNOSTIC_MAX_EVENTS]
-    return fields
-
-
-def _format_playback_diagnostic(fields):
-    parts = [
-        f"schema={fields['schema']}",
-        f"engine={fields['engine']}",
-        f"trigger={fields['trigger']}",
-    ]
-    for key in ("media_id", "item_status", "time_control", "waiting_reason"):
-        if key in fields:
-            parts.append(f"{key}={fields[key]}")
-    error = fields.get("item_error")
-    if error is not None:
-        parts.append(f"item_error={error['domain']}/{error['code']}")
-    for key in ("current_time", "rate"):
-        if key in fields:
-            parts.append(f"{key}={fields[key]:.3f}")
-    for key in ("loaded_ranges", "seekable_ranges"):
-        if key in fields:
-            spans = ",".join(f"{item['start']:.2f}+{item['duration']:.2f}" for item in fields[key])
-            parts.append(f"{key}={spans}")
-    if "events" in fields:
-        facts = ",".join(
-            "/".join(
-                str(event[event_key])
-                for event_key in ("status_code", "bytes_transferred", "media_requests")
-                if event_key in event
-            )
-            for event in fields["events"]
-        )
-        parts.append(f"events={facts}")
-    return " ".join(parts)
 
 
 class ResumeCheckpoint(BaseModel):
@@ -3162,7 +3064,7 @@ def create_native_tv_test_router(
             # Inside the try: taking a hold also kills running children, and a
             # refused signal must not strand the hold or the admission permit.
             cloud_streams.subtitles.begin_start(attempt)
-            await _replay_account_credits(db, library.actor)
+            await _replay_account_credits(db, library.actor, background=True)
             if path.startswith(CLOUD):
                 return await open_pass(
                     open_cloud_pass,

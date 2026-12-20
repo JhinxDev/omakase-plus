@@ -25,7 +25,7 @@
 .viewer-episodes .episode-copy { min-width:0; }
 .viewer-episodes .episode-readiness { display:inline-flex; align-items:center; min-height:20px; line-height:1.5; }
 .viewer-episodes .episode-verification-icon { display:inline-flex; align-items:center; justify-content:center; width:19px; height:19px; box-sizing:border-box; border:1px solid #4e9874; border-radius:50%; color:#a2e6bd; background:#183428; }
-.viewer-episodes .episode-watch-state { font-size:.7rem; line-height:1.5; }
+.viewer-episodes .episode-watch-state { font-size:0.75rem; line-height:1.5; }
 .viewer-episodes .episode-release-date time { white-space:nowrap; }
 .viewer-episodes .episode-quality-row { grid-column:2/-1; display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; min-width:0; }
 .viewer-episodes .episode-quality { display:inline-flex; align-items:center; min-height:24px; padding:2px 8px; border:1px solid #465266; border-radius:6px; color:#cad4e3; font-size:.75rem; line-height:1.5; }

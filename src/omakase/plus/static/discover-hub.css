@@ -41,7 +41,7 @@
   overflow-wrap: anywhere;
 }
 .hub-meta { line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hub-badge { position: absolute; inset: auto auto .45rem .45rem; border-radius: .4rem; padding: .24rem .48rem; background: rgba(9, 11, 16, .88); color: #eff3ff; font-size: .7rem; font-weight: 620; border: 1px solid rgba(255, 255, 255, .14); }
+.hub-badge { position: absolute; inset: auto auto .45rem .45rem; border-radius: .4rem; padding: .24rem .48rem; background: rgba(9, 11, 16, .88); color: #eff3ff; font-size: 0.75rem; font-weight: 620; border: 1px solid rgba(255, 255, 255, .14); }
 .hub-airing-pill {
   position: absolute;
   inset: .45rem auto auto .45rem;
@@ -53,7 +53,7 @@
   background: rgba(9, 11, 16, .88);
   border: 1px solid rgba(124, 224, 179, .28);
   color: #7ce0b3;
-  font-size: .68rem;
+  font-size: 0.75rem;
   font-weight: 620;
 }
 .hub-airing-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }

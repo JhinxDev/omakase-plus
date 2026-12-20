@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,7 +50,8 @@ def parse_anime_episode(filename: str) -> int | None:
 
 
 _SCAN_TTL = 30.0
-_PROBE_CACHE: dict[tuple[str, int, int], float] = {}
+_PROBE_CACHE_MAX = 2048
+_PROBE_CACHE: OrderedDict[tuple[str, int, int], float] = OrderedDict()
 _INDEX_CACHE: dict[str, object] = {"root": "", "expires": 0.0, "entries": (), "by_uri": {}}
 
 
@@ -253,6 +256,7 @@ def probe_local_duration(path: Path, *, default: float = 1440.0) -> float:
         return default
     cache_key = (str(path), stat.st_size, stat.st_mtime_ns)
     if cache_key in _PROBE_CACHE:
+        _PROBE_CACHE.move_to_end(cache_key)
         return _PROBE_CACHE[cache_key]
     duration = default
     try:
@@ -277,10 +281,19 @@ def probe_local_duration(path: Path, *, default: float = 1440.0) -> float:
             duration = parsed
     except (OSError, ValueError, subprocess.TimeoutExpired):
         pass
-    if len(_PROBE_CACHE) > 2048:
-        _PROBE_CACHE.clear()
     _PROBE_CACHE[cache_key] = duration
+    _PROBE_CACHE.move_to_end(cache_key)
+    while len(_PROBE_CACHE) > _PROBE_CACHE_MAX:
+        _PROBE_CACHE.popitem(last=False)
     return duration
+
+
+async def probe_local_duration_async(path: Path, *, default: float = 1440.0) -> float:
+    return await asyncio.to_thread(probe_local_duration, path, default=default)
+
+
+async def resolve_local_title_async(db, scope, domain: str, key: str, season: int, episode: int):
+    return await asyncio.to_thread(resolve_local_title, db, scope, domain, key, season, episode)
 
 
 def _match_movie_entries(

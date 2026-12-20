@@ -245,6 +245,28 @@ def test_webvtt_serialization_stays_within_budget():
     )
 
 
+def test_webvtt_window_slice_stays_within_budget():
+    from omakase.plus.debrid_stream import _parse_vtt_cues, _slice_webvtt
+
+    data = SubtitleCache._vtt_from_segments(webvtt_rows(700))
+    cues = _parse_vtt_cues(data)
+    assert len(cues) == 700
+    sample = _slice_webvtt(cues, 12.0, 18.0, media_start=12.0)
+    assert b"WEBVTT" in sample and b"X-TIMESTAMP-MAP=" in sample
+
+    elapsed = best_of(
+        lambda: [
+            _slice_webvtt(cues, i * 6.0, (i + 1) * 6.0, media_start=i * 6.0) for i in range(436)
+        ]
+    )
+    assert_within(
+        "slicing 436 WebVTT windows from 700 cached cues",
+        elapsed,
+        0.080,
+        0.008,
+    )
+
+
 def test_subtitle_readiness_decision_stays_within_budget():
     streams = DebridStreams()
     ready = SubtitleJob("ready")

@@ -189,7 +189,7 @@
   border: 1px solid rgba(195, 177, 255, .24);
   background: rgba(195, 177, 255, .1);
   color: #d7cbff;
-  font-size: .74rem;
+  font-size: 0.75rem;
   font-weight: 620;
 }
 
@@ -423,7 +423,7 @@
 .receipt-btih {
   display: block;
   margin-block-start: .25rem;
-  font-size: .74rem;
+  font-size: 0.75rem;
   color: #a6b4cb;
   overflow-wrap: anywhere;
 }

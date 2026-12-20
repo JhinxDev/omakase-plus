@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 {% from "_settings_nav.html" import settings_nav, settings_subtabs %}
+{% block extra_head %}
+  <link rel="stylesheet" href="/plus/static/credentials.css?v={{ asset_version }}">
+  <script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>
+{% endblock %}
 {% set section = settings_section | default('preferences') %}
 {% set titles = {'overview':'Settings','preferences':'Recommendations','tracking':'Watch history','downloads':'Video quality & downloads','sources':'Source filters','ai':'AI provider','storage':'Storage & downloads','security':'Password & sessions'} %}
 {% block title %}{{ titles[section] }} · Omakase{% endblock %}
@@ -7,7 +11,7 @@
 {% block page_title %}{{ titles[section] }}{% endblock %}
 {% block page_intro %}<p class="page-intro">{{ {'overview':'Manage your account, viewing preferences and connected services.','preferences':'Choose how personalized suggestions are made.','tracking':'Manage how Omakase saves and syncs what you watch.','downloads':'Choose the picture quality Omakase looks for when adding anime, movies, and TV shows.','sources':'Choose where Omakase searches for releases.','ai':'Manage the key used for your recommendation requests.','storage':'Choose where media lives and how it reaches your library.','security':'Change your password and control signed-in sessions.'}[section] }}</p>{% endblock %}
 {% block content %}
-{% if section == 'ai' %}<link rel="stylesheet" href="/plus/static/credentials.css?v={{ asset_version }}"><script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>{% endif %}
+{% if section == 'ai' %}{% endif %}
 {% set backend_labels = {'openai':'OpenAI','anthropic':'Anthropic','gemini':'Google Gemini','deepseek':'DeepSeek','openrouter':'OpenRouter','groq':'Groq','together':'Together AI','ollama':'Ollama','codex':'Codex subscription'} %}
 <div class="settings-workspace">{{ settings_nav(section, households_enabled | default(false), native_tv_library_enabled | default(false)) }}<div class="settings-content">
 {{ settings_subtabs(section, households_enabled | default(false), native_tv_library_enabled | default(false)) }}

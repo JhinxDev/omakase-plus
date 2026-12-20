@@ -229,6 +229,113 @@ def _master_playlist(entry, job=None):
 
 
 _VTT_TIME = re.compile(r"^(\d{2}):(\d{2}):(\d{2})\.(\d{3})$")
+_VTT_CUE_LINE = re.compile(
+    r"((?:\d{2}:)?\d{2}:\d{2}\.\d{3})\s*-->\s*((?:\d{2}:)?\d{2}:\d{2}\.\d{3})"
+)
+
+
+def _vtt_seconds(stamp: str) -> float | None:
+    parts = stamp.split(":")
+    try:
+        if len(parts) == 3:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+        if len(parts) == 2:
+            return int(parts[0]) * 60 + float(parts[1])
+    except ValueError:
+        return None
+    return None
+
+
+def _vtt_stamp(seconds: float) -> str:
+    total_ms = int(round(max(0.0, seconds) * 1000))
+    hours, rest = divmod(total_ms, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    whole, millis = divmod(rest, 1000)
+    return f"{hours:02d}:{minutes:02d}:{whole:02d}.{millis:03d}"
+
+
+def _parse_vtt_cues(data: bytes) -> tuple[tuple[float, float, str], ...]:
+    """Parse a complete WebVTT file into sorted ``(start, end, text)`` cues."""
+    if not data:
+        return ()
+    text = data.decode("utf-8", "replace").replace("\r\n", "\n")
+    cues: list[tuple[float, float, str]] = []
+    for block in text.split("\n\n"):
+        lines = [line for line in block.split("\n") if line.strip()]
+        if not lines or lines[0].startswith(("WEBVTT", "NOTE", "STYLE", "REGION")):
+            continue
+        for idx, line in enumerate(lines):
+            match = _VTT_CUE_LINE.search(line)
+            if match is None:
+                continue
+            low = _vtt_seconds(match[1])
+            high = _vtt_seconds(match[2])
+            if low is None or high is None or high <= low:
+                break
+            payload = "\n".join(lines[idx + 1 :])
+            cues.append((low, high, payload))
+            break
+    cues.sort(key=lambda item: (item[0], item[1]))
+    return tuple(cues)
+
+
+def _slice_webvtt(
+    cues: tuple[tuple[float, float, str], ...],
+    start: float,
+    end: float,
+    *,
+    media_start: float,
+) -> bytes:
+    """Slice pre-parsed source-clock cues into one HLS WebVTT segment."""
+    mpegts = round(media_start * 90_000) % (1 << 33)
+    out = ["WEBVTT", f"X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:{mpegts}", ""]
+    for low, high, payload in cues:
+        if low >= end:
+            break
+        if high <= start:
+            continue
+        clipped_low = max(low, start)
+        clipped_high = min(high, end)
+        if clipped_high - clipped_low <= 0.001:
+            continue
+        out.append(f"{_vtt_stamp(clipped_low - start)} --> {_vtt_stamp(clipped_high - start)}")
+        if payload:
+            out.append(payload)
+        out.append("")
+    return ("\n".join(out) + "\n").encode("utf-8")
+
+
+def _matching_cached_subtitle(timeline_tracks, job_tracks, track_index: int):
+    """Return a ready cached SubtitleTrack matching ``track_index`` if unambiguous."""
+    if not job_tracks or track_index < 0:
+        return None
+    if timeline_tracks and track_index < len(timeline_tracks):
+        target = timeline_tracks[track_index]
+        target_lang = (getattr(target, "language", "") or "").lower().split("-", 1)[0]
+        target_name = (getattr(target, "name", "") or "").strip().lower()
+        exact = [
+            item
+            for item in job_tracks
+            if (getattr(item, "language", "") or "").lower().split("-", 1)[0] == target_lang
+            and (getattr(item, "name", "") or "").strip().lower() == target_name
+            and getattr(item, "data", b"")
+        ]
+        if len(exact) == 1:
+            return exact[0]
+        if track_index < len(job_tracks):
+            candidate = job_tracks[track_index]
+            cand_lang = (getattr(candidate, "language", "") or "").lower().split("-", 1)[0]
+            cand_name = (getattr(candidate, "name", "") or "").strip().lower()
+            if (
+                getattr(candidate, "data", b"")
+                and cand_lang == target_lang
+                and cand_name == target_name
+            ):
+                return candidate
+        return None
+    if track_index < len(job_tracks) and getattr(job_tracks[track_index], "data", b""):
+        return job_tracks[track_index]
+    return None
 
 
 def _shift_webvtt(data, offset):
@@ -815,7 +922,7 @@ class DebridStreams:
         ]
         tracks = (
             timeline_subs
-            if plan.web_codecs and timeline_subs
+            if timeline_subs
             else tuple(getattr(job, "tracks", ()) or ())[:_NATIVE_SUBTITLE_LIMIT]
         )
         if plan.web_codecs and (sidecar := re.fullmatch(r"subtitles([0-9]{1,2})\.vtt", asset)):
@@ -826,10 +933,11 @@ class DebridStreams:
 
             async def caption_tracks():
                 started = time.monotonic()
-                if plan.web_codecs:
-                    result = tuple(getattr(timeline, "text_subtitles", ()) or ())[
-                        :_NATIVE_SUBTITLE_LIMIT
-                    ]
+                known_subs = tuple(getattr(timeline, "text_subtitles", ()) or ())[
+                    :_NATIVE_SUBTITLE_LIMIT
+                ]
+                if known_subs:
+                    result = known_subs
                 else:
                     await self._wait_for_subtitles(job)
                     result = tuple(getattr(job, "tracks", ()) or ())[:_NATIVE_SUBTITLE_LIMIT]
@@ -852,14 +960,17 @@ class DebridStreams:
                 warn(_LOG, "native_open", "unsupported_media", "native", plan.diagnostic_id)
                 device = "web" if plan.web_codecs else "Apple TV"
                 raise DebridLibraryError(f"This copy cannot use the {device} player yet.", 415)
+            known_subs = tuple(getattr(timeline, "text_subtitles", ()) or ())[
+                :_NATIVE_SUBTITLE_LIMIT
+            ]
             if (
-                plan.continuous
+                not known_subs
                 and not plan.web_codecs
                 and job is not None
                 and request.method != "HEAD"
             ):
-                # Continuous media windows and caption discovery have independent
-                # output. Keep caption tracks in the first master playlist.
+                # Run caption discovery and opening segment generation concurrently
+                # so subtitle probing never stalls the first video window.
                 async with asyncio.TaskGroup() as tasks:
                     captions = tasks.create_task(caption_tracks())
                     opening = tasks.create_task(prepare_opening(1))
@@ -891,7 +1002,7 @@ class DebridStreams:
                 await self._native_window(plan, number, len(tracks))
             if not path.is_file():
                 raise DebridLibraryError("This stream is unavailable.", 404)
-            return _binary_reply(path.read_bytes(), "video/mp4", request)
+            return _binary_reply(await asyncio.to_thread(path.read_bytes), "video/mp4", request)
         if match := _VIDEO_SEGMENT.fullmatch(asset):
             number = int(match[1])
             timeline = plan.timeline
@@ -901,7 +1012,7 @@ class DebridStreams:
             path = plan.video_segment_path(number)
             if not path.is_file():
                 raise DebridLibraryError("This stream is unavailable.", 404)
-            return _binary_reply(path.read_bytes(), "video/mp4", request)
+            return _binary_reply(await asyncio.to_thread(path.read_bytes), "video/mp4", request)
         if match := _AUDIO_SEGMENT.fullmatch(asset):
             ordinal, number = int(match[1]), int(match[2])
             timeline = plan.timeline
@@ -918,7 +1029,7 @@ class DebridStreams:
             path = plan.audio_segment_path(audio, number)
             if not path.is_file():
                 raise DebridLibraryError("This stream is unavailable.", 404)
-            return _binary_reply(path.read_bytes(), "video/mp4", request)
+            return _binary_reply(await asyncio.to_thread(path.read_bytes), "video/mp4", request)
         if match := _SUBTITLE_SEGMENT.fullmatch(asset):
             track, number = int(match[1]), int(match[2])
             if not tracks or track >= len(tracks):
@@ -926,11 +1037,37 @@ class DebridStreams:
             timeline = plan.timeline
             if timeline is None or not 0 <= number < len(timeline.segments):
                 raise DebridLibraryError("This subtitle is unavailable.", 404)
+            # Fast path: slice pre-extracted full WebVTT from SubtitleCache in
+            # memory instead of spawning a fresh ffmpeg process per segment.
+            job_tracks = tuple(getattr(job, "tracks", ()) or ()) if job is not None else ()
+            cached = _matching_cached_subtitle(timeline_subs, job_tracks, track)
+            if cached is not None:
+                cache = getattr(plan, "_parsed_vtt_cache", None)
+                if cache is None:
+                    cache = {}
+                    try:
+                        plan._parsed_vtt_cache = cache
+                    except AttributeError:
+                        cache = {}
+                key = (cached.index, len(cached.data))
+                cues = cache.get(key)
+                if cues is None:
+                    cues = _parse_vtt_cues(cached.data)
+                    cache[key] = cues
+                seg_start, seg_end = timeline.segments[number]
+                origin = timeline.origin or 0.0
+                body = _slice_webvtt(
+                    cues,
+                    origin + seg_start,
+                    origin + seg_end,
+                    media_start=seg_start,
+                )
+                return _binary_reply(body, "text/vtt", request)
             await self._native_subtitles(plan, number, len(tracks), request)
             path = plan.subtitle_segment_path(track, number)
             if not path.is_file():
                 raise DebridLibraryError("This subtitle is unavailable.", 404)
-            return _binary_reply(path.read_bytes(), "text/vtt", request)
+            return _binary_reply(await asyncio.to_thread(path.read_bytes), "text/vtt", request)
         raise DebridLibraryError("This stream is unavailable.", 404)
 
     async def _prepare_native_opening(self, plan, timeline, request, tracks):

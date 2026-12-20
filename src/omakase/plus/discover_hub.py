@@ -1470,7 +1470,7 @@ async def similar_titles(
         discovery = MovieDiscoveryService(svc)
         semaphore = asyncio.Semaphore(4)
 
-        async def resolve_movie(tid: int, row: dict) -> dict | None:
+        async def resolve_movie(tid: int, row: dict) -> tuple[dict, dict] | None:
             async with semaphore:
                 try:
                     meta, _ = await discovery._cache("detail", tid, lambda: svc._metadata(tid))
@@ -1478,8 +1478,17 @@ async def similar_titles(
                     return None
             if not meta.get("imdb_id"):
                 return None
+            return (meta, row)
+
+        resolved = await asyncio.gather(*(resolve_movie(tid, row) for tid, row in candidates))
+        cards: list[dict] = []
+        now = _iso(svc._clock())
+        for pair in resolved:
+            if pair is None:
+                continue
+            meta, row = pair
             try:
-                movies_store.upsert_movie(db, user_id, meta, now=_iso(svc._clock()))
+                movies_store.upsert_movie(db, user_id, meta, now=now)
             except ValueError:
                 pass
             card = svc._card(user_id, meta)
@@ -1489,23 +1498,25 @@ async def similar_titles(
                 if type(vote_avg) in {int, float} and vote_avg > 0
                 else None
             )
-            return {
-                "id": card["imdb_id"],
-                "kind": "movie",
-                "title": card["title"],
-                "href": f"/plus/movies/{card['imdb_id']}?from=detail",
-                "poster": f"/plus/movies/{card['imdb_id']}/artwork"
-                if card.get("poster_url")
-                else None,
-                "year": card.get("year"),
-                "format": "Movie",
-                "episodes": None,
-                "airing": False,
-                "score": score,
-                "score_label": "TMDB",
-            }
-
-        resolved = await asyncio.gather(*(resolve_movie(tid, row) for tid, row in candidates))
-        return [card for card in resolved if card is not None][:limit]
+            cards.append(
+                {
+                    "id": card["imdb_id"],
+                    "kind": "movie",
+                    "title": card["title"],
+                    "href": f"/plus/movies/{card['imdb_id']}?from=detail",
+                    "poster": f"/plus/movies/{card['imdb_id']}/artwork"
+                    if card.get("poster_url")
+                    else None,
+                    "year": card.get("year"),
+                    "format": "Movie",
+                    "episodes": None,
+                    "airing": False,
+                    "score": score,
+                    "score_label": "TMDB",
+                }
+            )
+            if len(cards) >= limit:
+                break
+        return cards
 
     return []

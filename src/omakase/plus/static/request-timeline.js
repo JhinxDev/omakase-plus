@@ -218,8 +218,21 @@
   for (const detail of document.querySelectorAll('[data-request-refresh][data-request-identity]')) {
     detail.dataset.requestNext = String(Date.now() + interval);
   }
-  setInterval(refresh, 10_000);
-  document.addEventListener('visibilitychange', refresh);
+  let refreshTimer = 0;
+  const hasPendingRefresh = () => Boolean(document.querySelector('[data-request-refresh][data-request-identity]'));
+  const syncRefreshTimer = () => {
+    if (document.hidden || !hasPendingRefresh()) {
+      if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = 0; }
+    } else if (!refreshTimer) {
+      refreshTimer = setInterval(() => {
+        if (!hasPendingRefresh()) { clearInterval(refreshTimer); refreshTimer = 0; return; }
+        refresh();
+      }, 10_000);
+      refresh();
+    }
+  };
+  syncRefreshTimer();
+  document.addEventListener('visibilitychange', syncRefreshTimer);
   document.addEventListener('toggle', event => {
     if (event.target.matches('.request-progress[open]')) refresh();
   }, true);
@@ -311,7 +324,16 @@
         // Keep last live transfer readout until next poll.
       }
     };
-    void pollTransfers();
-    setInterval(pollTransfers, 5_000);
+    let pollTimer = 0;
+    const syncPollTimer = () => {
+      if (document.hidden || !liveTransfersBox.isConnected) {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; }
+      } else if (!pollTimer) {
+        void pollTransfers();
+        pollTimer = setInterval(pollTransfers, 5_000);
+      }
+    };
+    syncPollTimer();
+    document.addEventListener('visibilitychange', syncPollTimer);
   }
 })();
