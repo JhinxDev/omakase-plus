@@ -5,6 +5,7 @@ Mounted at ``/plus`` via an ``APIRouter``.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
@@ -630,7 +631,12 @@ async def plex_library_snapshot(request: Request, db=Depends(get_db)):
             "SELECT receipt_json FROM media_curator_receipt_latest WHERE id = 1"
         ).fetchone()
         if receipt is not None:
-            confirm_plex_removals(db, json.loads(receipt["receipt_json"]))
+            try:
+                parsed_receipt = json.loads(receipt["receipt_json"])
+            except (ValueError, TypeError):
+                parsed_receipt = None
+            if isinstance(parsed_receipt, dict):
+                confirm_plex_removals(db, parsed_receipt)
     return _machine_response(result, 200)
 
 
@@ -645,6 +651,7 @@ async def plex_library_snapshot(request: Request, db=Depends(get_db)):
 # closing a browser tab cannot discard a completed tasting menu.
 _jobs: dict[str, dict] = {}
 _jobs_lock = threading.Lock()
+_MAX_JOBS_RETAINED = 64
 
 
 def _set_job(job_id: str, **fields: object) -> None:
@@ -668,7 +675,10 @@ def _run_job(job_id: str, cfg: OmakaseConfig, profile_path: str) -> None:
                 recs = run_pipeline(cfg)
         else:
             recs = run_pipeline(cfg)
+        from omakase.plus.db import _configure_connection
+
         with sqlite3.connect(Path(context["data_dir"]) / "omakase-plus.db") as result_db:
+            _configure_connection(result_db)
             cursor = result_db.execute(
                 "INSERT INTO run_history (user_id, source, model, picks, lane) VALUES (?, ?, ?, ?, ?)",
                 (
@@ -812,7 +822,7 @@ async def login_post(
         (email,),
     ).fetchone()
 
-    if row is None or not verify_password(password, row["password_hash"]):
+    if row is None or not await asyncio.to_thread(verify_password, password, row["password_hash"]):
         return templates.TemplateResponse(
             request,
             "login.html",
@@ -876,7 +886,7 @@ async def signup_post(
             {"error": "Email already registered."},
         )
 
-    password_hash = hash_password(password)
+    password_hash = await asyncio.to_thread(hash_password, password)
     cursor = db.execute(
         "INSERT INTO users (email, password_hash) VALUES (?, ?)",
         (email, password_hash),
@@ -3176,8 +3186,13 @@ async def api_run(
         mood=options.mood,
     )
 
-    save_preferences(db, user.id, options)
-    db.commit()
+    try:
+        save_preferences(db, user.id, options)
+        db.commit()
+    except BaseException:
+        if profile_path:
+            Path(profile_path).unlink(missing_ok=True)
+        raise
 
     job_id = uuid.uuid4().hex
     with _jobs_lock:
@@ -3193,6 +3208,16 @@ async def api_run(
             "started_at": time.monotonic(),
             "data_dir": str(Path(db.execute("PRAGMA database_list").fetchone()["file"]).parent),
         }
+        if len(_jobs) > _MAX_JOBS_RETAINED:
+            finished = [
+                jid
+                for jid, item in _jobs.items()
+                if jid != job_id and item.get("status") != "running"
+            ]
+            for jid in sorted(finished, key=lambda key: _jobs[key].get("started_at", 0.0))[
+                : max(0, len(_jobs) - _MAX_JOBS_RETAINED)
+            ]:
+                _jobs.pop(jid, None)
     threading.Thread(target=_run_job, args=(job_id, cfg, profile_path), daemon=True).start()
 
     return {"status": "running", "job_id": job_id}

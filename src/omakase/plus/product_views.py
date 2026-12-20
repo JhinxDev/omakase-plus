@@ -18,6 +18,15 @@ from omakase.plus.health import reason_label
 from omakase.plus.manifest import validate_curator_receipt
 from omakase.plus.media_store import covered_episodes, verified_asset_coverage
 from omakase.plus.viewing_history import anime_viewing_recency
+from omakase.plus.views.watchlist_views import (
+    remove_media_watchlist as remove_media_watchlist,
+)
+from omakase.plus.views.watchlist_views import (
+    saved_media_watchlist as saved_media_watchlist,
+)
+from omakase.plus.views.watchlist_views import (
+    unified_watchlist as unified_watchlist,
+)
 
 _ANILIST_ID_RE = re.compile(r"https://anilist\.co/anime/(\d+)/")
 _LANES = frozenset({"best_match", "new_seasons", "hidden_gems", "plan_list"})
@@ -658,17 +667,30 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
            ORDER BY asset.id DESC""",
         (monitor_id,),
     ).fetchall()
-    assets: list[dict[str, Any]] = []
-    for asset in asset_rows:
-        probe = db.execute(
-            """SELECT * FROM media_file_probes
-               WHERE asset_id = ?
-               ORDER BY verified_at DESC, id DESC LIMIT 1""",
-            (asset["id"],),
-        ).fetchone()
-        tracks = []
-        if probe is not None:
-            tracks = [
+    latest_probes: dict[int, sqlite3.Row] = {}
+    tracks_by_probe: dict[int, list[dict[str, Any]]] = {}
+    asset_ids = [int(asset["id"]) for asset in asset_rows]
+    for start in range(0, len(asset_ids), 200):
+        chunk = asset_ids[start : start + 200]
+        marks = ",".join("?" for _ in chunk)
+        for row in db.execute(
+            f"""SELECT * FROM media_file_probes
+                WHERE asset_id IN ({marks})
+                ORDER BY verified_at DESC, id DESC""",
+            chunk,
+        ).fetchall():
+            latest_probes.setdefault(int(row["asset_id"]), row)
+    probe_ids = [int(row["id"]) for row in latest_probes.values()]
+    for start in range(0, len(probe_ids), 200):
+        chunk = probe_ids[start : start + 200]
+        marks = ",".join("?" for _ in chunk)
+        for row in db.execute(
+            f"""SELECT * FROM media_subtitle_tracks
+                WHERE probe_id IN ({marks})
+                ORDER BY probe_id, language, stream_index""",
+            chunk,
+        ).fetchall():
+            tracks_by_probe.setdefault(int(row["probe_id"]), []).append(
                 {
                     "language": row["language"],
                     "codec": row["codec"],
@@ -678,13 +700,11 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
                     "source": row["source_kind"],
                     "sync_policy": row["sync_policy"],
                 }
-                for row in db.execute(
-                    """SELECT * FROM media_subtitle_tracks
-                       WHERE probe_id = ?
-                       ORDER BY language, stream_index""",
-                    (probe["id"],),
-                ).fetchall()
-            ]
+            )
+    assets: list[dict[str, Any]] = []
+    for asset in asset_rows:
+        probe = latest_probes.get(int(asset["id"]))
+        tracks = tracks_by_probe.get(int(probe["id"]), []) if probe is not None else []
         source_title = str(asset["source_title"] or "")
         english_switchable = any(
             track["language"] in {"eng", "en", "en-us", "en-gb"} and track["switchable"]
@@ -913,173 +933,6 @@ def saved_watchlist(db, *, user_id: int, query: str = "") -> list[dict[str, Any]
     ).fetchall()
     text = query.strip().casefold()
     return [dict(row) for row in rows if not text or text in str(row["title"]).casefold()]
-
-
-def saved_media_watchlist(
-    db,
-    *,
-    user_id: int,
-    kind: str | None = None,
-    query: str = "",
-) -> list[dict[str, Any]]:
-    """Locally saved movie and TV watchlist picks awaiting later viewing or request."""
-    if kind is not None and kind not in {"movie", "tv"}:
-        raise ValueError("Unsupported media watchlist kind.")
-    where = "w.user_id = ?"
-    params: list[Any] = [user_id]
-    if kind is not None:
-        where += " AND w.kind = ?"
-        params.append(kind)
-    try:
-        rows = db.execute(
-            f"""SELECT w.kind,
-                       w.canonical_id,
-                       w.media_id,
-                       w.title,
-                       COALESCE(
-                           w.poster_url,
-                           mc.poster_url,
-                           json_extract(tc.metadata_json, '$.poster_url')
-                       ) AS poster_url,
-                       COALESCE(
-                           w.year,
-                           mc.year,
-                           json_extract(tc.metadata_json, '$.year')
-                       ) AS year,
-                       w.added_at
-                  FROM media_watchlist AS w
-                  LEFT JOIN movie_catalog AS mc
-                    ON w.kind = 'movie' AND mc.user_id = w.user_id AND mc.imdb_id = w.canonical_id
-                  LEFT JOIN movie_history AS mh
-                    ON w.kind = 'movie' AND mh.user_id = w.user_id AND mh.imdb_id = w.canonical_id
-                  LEFT JOIN tv_catalog AS tc
-                    ON w.kind = 'tv' AND tc.user_id = w.user_id AND tc.tmdb_id = w.media_id
-                  LEFT JOIN tv_history AS th
-                    ON w.kind = 'tv' AND th.user_id = w.user_id AND th.tmdb_id = w.media_id
-                 WHERE {where}
-                   AND (w.kind != 'movie' OR COALESCE(mh.status, 'unwatched') NOT IN ('watching', 'completed', 'dropped'))
-                   AND (w.kind != 'tv' OR COALESCE(th.status, 'unwatched') NOT IN ('watching', 'completed', 'dropped'))
-                   AND NOT EXISTS (
-                       SELECT 1 FROM recommendation_feedback AS rf
-                        WHERE rf.user_id = w.user_id
-                          AND rf.source = w.kind
-                          AND w.media_id IS NOT NULL
-                          AND rf.media_id = w.media_id
-                          AND rf.feedback_type IN ('not_for_me', 'already_watched')
-                   )
-                 ORDER BY w.added_at DESC, w.id DESC
-                 LIMIT 100""",
-            tuple(params),
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return []
-    text = query.strip().casefold()
-    items = []
-    for row in rows:
-        item = dict(row)
-        if text and text not in str(item["title"]).casefold():
-            continue
-        items.append(item)
-    return items
-
-
-def remove_media_watchlist(db, *, user_id: int, kind: str, canonical_id: str) -> bool:
-    """Remove a saved movie or TV title from the local watchlist."""
-    if kind not in {"movie", "tv"} or not canonical_id:
-        return False
-    try:
-        cursor = db.execute(
-            "DELETE FROM media_watchlist WHERE user_id = ? AND kind = ? AND canonical_id = ?",
-            (user_id, kind, canonical_id),
-        )
-        db.commit()
-        return cursor.rowcount > 0
-    except sqlite3.OperationalError:
-        return False
-
-
-def unified_watchlist(
-    db,
-    *,
-    user_id: int,
-    kind: str = "all",
-    query: str = "",
-) -> list[dict[str, Any]]:
-    """Merged Anime, Movie, and TV Watchlist items sorted newest first."""
-    from omakase.plus import for_you
-
-    clean_kind = str(kind or "all").strip().lower()
-    if clean_kind == "movies":
-        clean_kind = "movie"
-    if clean_kind not in {"all", "anime", "movie", "tv"}:
-        clean_kind = "all"
-
-    items: list[dict[str, Any]] = []
-    if clean_kind in {"all", "anime"}:
-        for row in saved_watchlist(db, user_id=user_id, query=query):
-            anilist_id = int(row["anilist_id"])
-            syn = cached_synopsis(db, anilist_id)
-            req = None
-            try:
-                req = for_you.request_status(db, user_id, "anime", anilist_id)
-            except Exception:
-                req = None
-            items.append(
-                {
-                    "kind": "anime",
-                    "kind_label": "Anime",
-                    "canonical_id": str(anilist_id),
-                    "media_id": anilist_id,
-                    "title": str(row["title"]),
-                    "year": None,
-                    "summary": syn.get("description_preview") or "",
-                    "poster_url": f"/plus/media/{anilist_id}/poster",
-                    "detail_url": f"/plus/catalog/anime/{anilist_id}",
-                    "remove_url": f"/plus/watchlist/{anilist_id}/remove",
-                    "request": req,
-                    "can_request": req is None,
-                    "added_at": str(row.get("added_at") or ""),
-                }
-            )
-    if clean_kind in {"all", "movie", "tv"}:
-        media_kind = None if clean_kind == "all" else clean_kind
-        for row in saved_media_watchlist(db, user_id=user_id, kind=media_kind, query=query):
-            item_kind = str(row["kind"])
-            canonical_id = str(row["canonical_id"])
-            req = None
-            try:
-                req = for_you.request_status(db, user_id, item_kind, canonical_id)
-            except Exception:
-                req = None
-            detail_url = (
-                f"/plus/movies/{canonical_id}"
-                if item_kind == "movie"
-                else f"/plus/tv/{canonical_id}"
-            )
-            fallback_poster = (
-                f"/plus/movies/{canonical_id}/artwork"
-                if item_kind == "movie"
-                else f"/plus/tv/{canonical_id}/artwork"
-            )
-            items.append(
-                {
-                    "kind": item_kind,
-                    "kind_label": "Movie" if item_kind == "movie" else "TV Show",
-                    "canonical_id": canonical_id,
-                    "media_id": row.get("media_id"),
-                    "title": str(row["title"]),
-                    "year": row.get("year") if isinstance(row.get("year"), int) else None,
-                    "summary": "",
-                    "poster_url": row.get("poster_url") or fallback_poster,
-                    "detail_url": detail_url,
-                    "remove_url": f"/plus/watchlist/media/{item_kind}/{canonical_id}/remove",
-                    "request": req,
-                    "can_request": req is None,
-                    "added_at": str(row.get("added_at") or ""),
-                }
-            )
-    items.sort(key=lambda item: (item["added_at"], item["canonical_id"]), reverse=True)
-    return items
 
 
 def discover_view(db, *, user_id: int, run_id: int | None = None) -> dict[str, Any]:

@@ -114,7 +114,19 @@ class DebridLibrary:
         self.downloads_cache = OrderedDict()
         self.last_good = OrderedDict()
         self.lock = asyncio.Lock()
+        self._account_locks: dict[str, asyncio.Lock] = {}
         self.paused = {}
+
+    def _account_lock(self, binding: str) -> asyncio.Lock:
+        lock = self._account_locks.get(binding)
+        if lock is None:
+            if len(self._account_locks) > _MAX_CACHED_ACCOUNTS * 2:
+                self._account_locks = {
+                    key: val for key, val in self._account_locks.items() if val.locked()
+                }
+            lock = asyncio.Lock()
+            self._account_locks[binding] = lock
+        return lock
 
     async def _api(self, token, path, *, params=None, data=None):
         if not token:
@@ -229,7 +241,7 @@ class DebridLibrary:
 
     async def inventory(self, token):
         binding = account_binding(token)
-        async with self.lock:
+        async with self._account_lock(binding):
             cached = self._cached_inventory(binding)
             if cached is not None:
                 return cached
