@@ -17,6 +17,7 @@ struct PhoneLibraryView: View {
     @State private var nextOffset: Int?
     @State private var loading = false
     @State private var errorMessage: String?
+    @State private var isTabVisible = false
     @State private var playHapticCount = 0
 
     private let columns = [GridItem(.adaptive(minimum: 148), spacing: 14, alignment: .top)]
@@ -188,7 +189,16 @@ struct PhoneLibraryView: View {
                 activeQuery = query
                 await loadPage(offset: 0, append: false)
             }
+            .onAppear {
+                isTabVisible = true
+                if store.consumePlaybackRefresh(for: "library") {
+                    Task { await loadPage(offset: 0, append: false) }
+                }
+            }
+            .onDisappear { isTabVisible = false }
             .onChange(of: store.playbackRefreshToken) { _, _ in
+                guard isTabVisible else { return }
+                _ = store.consumePlaybackRefresh(for: "library")
                 Task { await loadPage(offset: 0, append: false) }
             }
             .sensoryFeedback(.selection, trigger: selectedKind)
@@ -363,6 +373,8 @@ struct PhoneLibraryView: View {
                 if let rating = entry.rating {
                     Label(String(format: "%.1f", rating), systemImage: "star.fill")
                         .foregroundStyle(Color.appAccent)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
                 }
             }
             .font(.caption)

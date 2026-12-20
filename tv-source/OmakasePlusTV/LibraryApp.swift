@@ -534,6 +534,11 @@ struct TitleScreen: View {
                 launch?.cancel()
                 launch = nil
                 session.stop()
+                if resumeImmediately && !passClosed {
+                    passClosed = true
+                    back()
+                    return
+                }
                 focus = .play
                 return
             }
@@ -607,28 +612,62 @@ struct TitleScreen: View {
                 .font(.callout).foregroundStyle(Color.tvMuted)
                 .lineLimit(1)
             }
-            HStack(spacing: 18) {
-                Button {
-                    start(resume: !needsReload && (resumeImmediately || saved != nil))
-                } label: {
-                    Label(primaryLabel, systemImage: needsReload ? "arrow.clockwise" : "play.fill")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 18) {
+                    Button {
+                        start(resume: !needsReload && (resumeImmediately || saved != nil))
+                    } label: {
+                        Label(primaryLabel, systemImage: needsReload ? "arrow.clockwise" : "play.fill")
+                    }
+                    .buttonStyle(TVActionStyle(focused: focus == .play, tint: .tvFocus, compact: true))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .focusEffectDisabled()
+                    .focused($focus, equals: .play)
+                    .accessibilityIdentifier("fixture.play")
+                    if saved != nil && !needsReload && !resumeImmediately {
+                        Button("Play from start") { start(resume: false) }
+                            .buttonStyle(TVActionStyle(focused: focus == .restart, compact: true))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .focusEffectDisabled()
+                            .focused($focus, equals: .restart)
+                            .accessibilityIdentifier("fixture.restart")
+                    }
+                    if episodeHeading != nil && !summary.isEmpty {
+                        Button("Episode details") { showingSynopsis = true }
+                            .buttonStyle(TVActionStyle(focused: focus == .synopsis, compact: true))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .focusEffectDisabled()
+                            .focused($focus, equals: .synopsis)
+                    }
                 }
-                .buttonStyle(TVActionStyle(focused: focus == .play, tint: .tvFocus, compact: true))
-                .focusEffectDisabled()
-                .focused($focus, equals: .play)
-                .accessibilityIdentifier("fixture.play")
-                if saved != nil && !needsReload && !resumeImmediately {
-                    Button("Play from start") { start(resume: false) }
-                        .buttonStyle(TVActionStyle(focused: focus == .restart, compact: true))
-                        .focusEffectDisabled()
-                        .focused($focus, equals: .restart)
-                        .accessibilityIdentifier("fixture.restart")
-                }
-                if episodeHeading != nil && !summary.isEmpty {
-                    Button("Episode details") { showingSynopsis = true }
-                        .buttonStyle(TVActionStyle(focused: focus == .synopsis, compact: true))
-                        .focusEffectDisabled()
-                        .focused($focus, equals: .synopsis)
+                VStack(alignment: .leading, spacing: 12) {
+                    Button {
+                        start(resume: !needsReload && (resumeImmediately || saved != nil))
+                    } label: {
+                        Label(primaryLabel, systemImage: needsReload ? "arrow.clockwise" : "play.fill")
+                    }
+                    .buttonStyle(TVActionStyle(focused: focus == .play, tint: .tvFocus, compact: true))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .focusEffectDisabled()
+                    .focused($focus, equals: .play)
+                    .accessibilityIdentifier("fixture.play")
+                    HStack(spacing: 18) {
+                        if saved != nil && !needsReload && !resumeImmediately {
+                            Button("Play from start") { start(resume: false) }
+                                .buttonStyle(TVActionStyle(focused: focus == .restart, compact: true))
+                                .fixedSize(horizontal: true, vertical: false)
+                                .focusEffectDisabled()
+                                .focused($focus, equals: .restart)
+                                .accessibilityIdentifier("fixture.restart")
+                        }
+                        if episodeHeading != nil && !summary.isEmpty {
+                            Button("Episode details") { showingSynopsis = true }
+                                .buttonStyle(TVActionStyle(focused: focus == .synopsis, compact: true))
+                                .fixedSize(horizontal: true, vertical: false)
+                                .focusEffectDisabled()
+                                .focused($focus, equals: .synopsis)
+                        }
+                    }
                 }
             }
             .disabled(launch != nil || isSaving)
@@ -639,16 +678,34 @@ struct TitleScreen: View {
                     .lineLimit(4)
             }
             if let selectEpisode, previous != nil || next != nil {
-                HStack(spacing: 26) {
-                    if let previous {
-                        Button("Previous episode") { selectEpisode(previous) }
-                            .buttonStyle(TVActionStyle())
-                            .accessibilityIdentifier("fixture.previous")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 26) {
+                        if let previous {
+                            Button("Previous episode") { selectEpisode(previous) }
+                                .buttonStyle(TVActionStyle())
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityIdentifier("fixture.previous")
+                        }
+                        if let next {
+                            Button("Next episode") { selectEpisode(next) }
+                                .buttonStyle(TVActionStyle())
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityIdentifier("fixture.next")
+                        }
                     }
-                    if let next {
-                        Button("Next episode") { selectEpisode(next) }
-                            .buttonStyle(TVActionStyle())
-                            .accessibilityIdentifier("fixture.next")
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let previous {
+                            Button("Previous episode") { selectEpisode(previous) }
+                                .buttonStyle(TVActionStyle())
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityIdentifier("fixture.previous")
+                        }
+                        if let next {
+                            Button("Next episode") { selectEpisode(next) }
+                                .buttonStyle(TVActionStyle())
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityIdentifier("fixture.next")
+                        }
                     }
                 }
             }
@@ -700,7 +757,6 @@ struct TitleScreen: View {
         launch = Task { @MainActor in
             let started = await startPlayback(resume)
             if started && !Task.isCancelled && scenePhase != .background {
-                TVArtworkCache.shared.clear()
                 showingPlayer = true
             } else {
                 if started { session.stop() }

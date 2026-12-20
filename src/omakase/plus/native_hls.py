@@ -2474,6 +2474,8 @@ def _probe_enabled():
 
 async def _probe_rates(client, url, total):
     """Measure complete ranges in Mbit/s. Reused offsets can warm provider caches."""
+    if not url or str(url).startswith("local://") or _resolve_local_source(url) is not None:
+        return
     size = min(4 * 1024 * 1024, max(256 * 1024, total // 8), total)
     quarter = size // 4
 
@@ -3364,7 +3366,13 @@ class NativeStreams:
             raise NativeError("invalid_output") from error
         commit_ms = round((time.monotonic() - commit_started) * 1000)
         start, end = plan.timeline.segments[number]
-        if number == 0 and _probe_enabled() and not plan.probed:
+        if (
+            number == 0
+            and _probe_enabled()
+            and not plan.probed
+            and not str(plan.timeline.url).startswith("local://")
+            and _resolve_local_source(plan.timeline.url) is None
+        ):
             plan.probed = True
             asyncio.create_task(
                 _probe_rates(await self.shared_client(), plan.timeline.url, plan.timeline.total)
@@ -3915,7 +3923,6 @@ class _RangeReader:
             )
         client = await self._client()
         stop = start + want - 1
-        time.monotonic()
         try:
             async with client.stream(
                 "GET", self.url, headers={"Range": f"bytes={start}-{stop}"}

@@ -76,6 +76,7 @@ struct LiveLibraryScreen: View {
     @State private var busy = false
     @State private var spin = false
     @State private var openingVideo = false
+    @State private var openTask: Task<Void, Never>?
     @State private var expired = false
     @State private var accountToolsOpen = false
     @State private var accountPage: AccountPage?
@@ -199,6 +200,15 @@ struct LiveLibraryScreen: View {
         .onExitCommand {
             if detailsEntry != nil {
                 closeEpisodeDetails()
+                return
+            }
+            if busy && openingVideo, let activeOpen = openTask {
+                activeOpen.cancel()
+                openTask = nil
+                busy = false
+                openingVideo = false
+                error = nil
+                if let origin = returnFocus { focus = origin }
                 return
             }
             guard isPresented, !accountToolsOpen, !searchOpen, !synopsisOpen,
@@ -564,30 +574,67 @@ struct LiveLibraryScreen: View {
                 .clipped()
                 .accessibilityHidden(true)
             }
-            HStack(spacing: 20) {
-                Button("Search catalog") { searchCatalog() }
-                    .buttonStyle(TVActionStyle(tint: .tvAccent))
-                    .focusEffectDisabled()
-                    .disabled(searchTerm.count < 2)
-                Button("Search library") { applySearch(searchTerm) }
-                    .buttonStyle(TVActionStyle())
-                    .focusEffectDisabled()
-                    .disabled(searchTerm.isEmpty)
-                if !query.isEmpty {
-                    Button("Clear filter") { applySearch("") }
-                        .buttonStyle(TVActionStyle())
-                        .focusEffectDisabled()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 20) {
+                    searchActionButtons
                 }
-                Button("Cancel") { searchOpen = false }
-                    .buttonStyle(TVActionStyle())
-                    .focusEffectDisabled()
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 20) {
+                        Button("Search catalog") { searchCatalog() }
+                            .buttonStyle(TVActionStyle(tint: .tvAccent))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .focusEffectDisabled()
+                            .disabled(searchTerm.count < 2)
+                        Button("Search library") { applySearch(searchTerm) }
+                            .buttonStyle(TVActionStyle())
+                            .fixedSize(horizontal: true, vertical: false)
+                            .focusEffectDisabled()
+                            .disabled(searchTerm.isEmpty)
+                    }
+                    HStack(spacing: 20) {
+                        if !query.isEmpty {
+                            Button("Clear filter") { applySearch("") }
+                                .buttonStyle(TVActionStyle())
+                                .fixedSize(horizontal: true, vertical: false)
+                                .focusEffectDisabled()
+                        }
+                        Button("Cancel") { searchOpen = false }
+                            .buttonStyle(TVActionStyle())
+                            .fixedSize(horizontal: true, vertical: false)
+                            .focusEffectDisabled()
+                    }
+                }
             }
         }
         .padding(70)
-        .frame(width: 880, alignment: .leading)
+        .frame(width: 1080, alignment: .leading)
         .background(Color.tvBackground.ignoresSafeArea())
         .foregroundStyle(Color.tvText)
         .defaultFocus($searchFieldFocused, true)
+    }
+
+    @ViewBuilder
+    private var searchActionButtons: some View {
+        Button("Search catalog") { searchCatalog() }
+            .buttonStyle(TVActionStyle(tint: .tvAccent))
+            .fixedSize(horizontal: true, vertical: false)
+            .focusEffectDisabled()
+            .disabled(searchTerm.count < 2)
+        Button("Search library") { applySearch(searchTerm) }
+            .buttonStyle(TVActionStyle())
+            .fixedSize(horizontal: true, vertical: false)
+            .focusEffectDisabled()
+            .disabled(searchTerm.isEmpty)
+        if !query.isEmpty {
+            Button("Clear filter") { applySearch("") }
+                .buttonStyle(TVActionStyle())
+                .fixedSize(horizontal: true, vertical: false)
+                .focusEffectDisabled()
+        }
+        Button("Cancel") { searchOpen = false }
+            .buttonStyle(TVActionStyle())
+            .fixedSize(horizontal: true, vertical: false)
+            .focusEffectDisabled()
     }
 
     private var libraryPicker: some View {
@@ -799,7 +846,7 @@ struct LiveLibraryScreen: View {
                     HStack(spacing: 18) {
                         if featured.featuredPath != nil || featured.watchPath != nil {
                             control(featuredAction(featured), key: "feature-play", icon: "play.fill", accent: true) {
-                                Task { await open(featured, origin: "feature-play", featured: true, resumeImmediately: true) }
+                                launchOpen(featured, origin: "feature-play", featured: true, resumeImmediately: true)
                             }
                             .disabled(busy)
                         }
@@ -924,7 +971,7 @@ struct LiveLibraryScreen: View {
             if entry.isFolder == true {
                 show(entry, origin: key)
             } else {
-                Task { await open(entry, origin: key, resumeImmediately: true) }
+                launchOpen(entry, origin: key, resumeImmediately: true)
             }
         } label: {
             HStack(spacing: 18) {
@@ -971,45 +1018,71 @@ struct LiveLibraryScreen: View {
                             .font(.callout)
                             .foregroundStyle(Color.tvAccent)
                     }
-                    HStack(spacing: 18) {
-                        if entry.featuredPath != nil || entry.watchPath != nil {
-                            control(featuredAction(entry), key: "detail-play", icon: "play.fill", accent: true) {
-                                Task {
-                                    await open(entry, origin: "detail-play",
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 18) {
+                            if entry.featuredPath != nil || entry.watchPath != nil {
+                                control(featuredAction(entry), key: "detail-play", icon: "play.fill", accent: true) {
+                                    launchOpen(entry, origin: "detail-play",
                                                featured: entry.featuredPath != nil,
                                                resumeImmediately: true)
                                 }
+                                .disabled(busy || detailSaving)
                             }
-                            .disabled(busy || detailSaving)
-                        }
-                        if synopsis(for: entry) != nil {
-                            control(kind == .movie ? "Movie details" : "About this series", key: "details-secondary", icon: "text.alignleft") {
-                                synopsisOpen = true
-                            }
-                            .disabled(busy)
-                        } else {
-                            control("Back to \(kind.label)", key: "details-secondary", icon: "arrow.left", action: back)
+                            if synopsis(for: entry) != nil {
+                                control(kind == .movie ? "Movie details" : "About this series", key: "details-secondary", icon: "text.alignleft") {
+                                    synopsisOpen = true
+                                }
                                 .disabled(busy)
+                            } else {
+                                control("Back to \(kind.label)", key: "details-secondary", icon: "arrow.left", action: back)
+                                    .disabled(busy)
+                            }
                         }
                         if kind != .cloud && client.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
-                            control(detailSaving ? "Saving…" : "Mark Watched", key: "detail-watched", icon: "checkmark.circle") {
-                                Task { await trackLibraryEntry(entry, status: "completed", score: nil) }
+                            HStack(spacing: 18) {
+                                control(detailSaving ? "Saving…" : "Mark Watched", key: "detail-watched", icon: "checkmark.circle") {
+                                    Task { await trackLibraryEntry(entry, status: "completed", score: nil) }
+                                }
+                                .disabled(busy || detailSaving)
+                                control("Rate", key: "detail-rate", icon: "star", selected: detailRatingPicker) {
+                                    detailRatingPicker.toggle()
+                                }
+                                .disabled(busy || detailSaving)
                             }
-                            .disabled(busy || detailSaving)
-                            control("Rate", key: "detail-rate", icon: "star", selected: detailRatingPicker) {
-                                detailRatingPicker.toggle()
-                            }
-                            .disabled(busy || detailSaving)
                         }
                     }
                     if detailRatingPicker {
-                        HStack(spacing: 12) {
-                            ForEach([6.0, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0], id: \.self) { ratingValue in
-                                let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
-                                control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
-                                    Task { await trackLibraryEntry(entry, status: "completed", score: ratingValue) }
+                        let firstHalf: [Double] = [6.0, 7.0, 7.5, 8.0]
+                        let secondHalf: [Double] = [8.5, 9.0, 9.5, 10.0]
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) {
+                                ForEach(firstHalf + secondHalf, id: \.self) { ratingValue in
+                                    let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
+                                    control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
+                                        Task { await trackLibraryEntry(entry, status: "completed", score: ratingValue) }
+                                    }
+                                    .disabled(detailSaving)
                                 }
-                                .disabled(detailSaving)
+                            }
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 12) {
+                                    ForEach(firstHalf, id: \.self) { ratingValue in
+                                        let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
+                                        control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
+                                            Task { await trackLibraryEntry(entry, status: "completed", score: ratingValue) }
+                                        }
+                                        .disabled(detailSaving)
+                                    }
+                                }
+                                HStack(spacing: 12) {
+                                    ForEach(secondHalf, id: \.self) { ratingValue in
+                                        let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
+                                        control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
+                                            Task { await trackLibraryEntry(entry, status: "completed", score: ratingValue) }
+                                        }
+                                        .disabled(detailSaving)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1152,7 +1225,7 @@ struct LiveLibraryScreen: View {
         }
         .buttonStyle(TVActionStyle(focused: focus == key, tint: accent ? .tvAccent : .tvText,
                                    compact: compact, selected: selected))
-        .fixedSize(horizontal: compact, vertical: false)
+        .fixedSize(horizontal: true, vertical: false)
         .focusEffectDisabled()
         .focused($focus, equals: key)
         .accessibilityLabel(label)
@@ -1176,7 +1249,7 @@ struct LiveLibraryScreen: View {
                 return
             }
             if opensVideo {
-                Task { await open(entry, origin: key, featured: true, resumeImmediately: true) }
+                launchOpen(entry, origin: key, featured: true, resumeImmediately: true)
             } else if libraryView == .watchlist && entry.watchPath == nil && kind != .cloud {
                 lastCatalogFocusKey = key
                 catalogPresentation = CatalogPresentation(
@@ -1232,7 +1305,7 @@ struct LiveLibraryScreen: View {
                 suppressEpisodePlay = nil
                 return
             }
-            Task { await open(entry, origin: key, resumeImmediately: true) }
+            launchOpen(entry, origin: key, resumeImmediately: true)
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 TVArtworkPlaceholder(compact: true)
@@ -1395,7 +1468,7 @@ struct LiveLibraryScreen: View {
         returnFocus = key
         if card.entry.watchPath != nil {
             kind = card.domain
-            Task { await open(card.entry, origin: key, resumeImmediately: true) }
+            launchOpen(card.entry, origin: key, resumeImmediately: true)
         } else if card.id.hasPrefix("watchlist-") {
             catalogSearchQuery = card.title
             lastCatalogFocusKey = key
@@ -1630,7 +1703,8 @@ struct LiveLibraryScreen: View {
             catalog = nil
             episodes = nil
         }
-        await load(0)
+        let targetOffset = preservingContents ? (title == nil ? catalogOffset : episodeOffset) : 0
+        await load(targetOffset)
         if !expired {
             lastRefresh = Date()
             libraryOptions = (try? await client.libraries()) ?? libraryOptions
@@ -1676,6 +1750,16 @@ struct LiveLibraryScreen: View {
         }
     }
 
+    private func launchOpen(_ entry: LiveLibraryEntry, origin: String, featured: Bool = false,
+                            resumeImmediately: Bool = false) {
+        guard !busy else { return }
+        openTask?.cancel()
+        let task = Task {
+            await open(entry, origin: origin, featured: featured, resumeImmediately: resumeImmediately)
+        }
+        openTask = task
+    }
+
     private func open(_ entry: LiveLibraryEntry, origin: String, featured: Bool = false,
                       resumeImmediately: Bool = false) async {
         guard !busy else { return }
@@ -1686,15 +1770,19 @@ struct LiveLibraryScreen: View {
         defer {
             busy = false
             openingVideo = false
+            openTask = nil
         }
         do {
             // One player. A copy the Apple TV system player cannot open is
             // reported, never secretly handed to a second player with its own
             // controls: the owner rejected that interface explicitly.
             let pass = try await client.play(entry, featured: featured, engine: .native)
+            guard !Task.isCancelled else { return }
             returnFocus = origin
             let episode = featured ? episodes?.items.first(where: { $0.watchPath == entry.featuredPath }) : entry
             select(pass, title ?? entry, pass.card.episodeTitle == nil ? nil : episode, playsDirectly)
+        } catch is CancellationError {
+            return
         } catch FixtureConnectionError.unauthorized {
             linkExpired()
         } catch LiveLibraryError.unsupportedCopy {
@@ -1848,19 +1936,23 @@ private struct TVCinemaFeature<Actions: View>: View {
                     .padding(.trailing, 44)
             }
             VStack(alignment: .leading, spacing: hasArtworkReference ? 16 : 12) {
-                Text(label.isEmpty ? "FROM YOUR LIBRARY" : label.uppercased())
-                    .font(.headline.weight(.semibold)).tracking(4).foregroundStyle(Color.tvFocus)
-                Text(entry.title).font(.system(size: hasArtworkReference ? artworkTitleSize : compactTitleSize, weight: .bold)).lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                if !entry.note.isEmpty {
-                    Text(entry.note).font(.callout).foregroundStyle(Color.tvMuted)
+                VStack(alignment: .leading, spacing: hasArtworkReference ? 16 : 12) {
+                    Text(label.isEmpty ? "FROM YOUR LIBRARY" : label.uppercased())
+                        .font(.headline.weight(.semibold)).tracking(4).foregroundStyle(Color.tvFocus)
+                    Text(entry.title).font(.system(size: hasArtworkReference ? artworkTitleSize : compactTitleSize, weight: .bold)).lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                    if !entry.note.isEmpty {
+                        Text(entry.note).font(.callout).foregroundStyle(Color.tvMuted)
+                    }
+                    if let summary = entry.summary, !summary.isEmpty {
+                        Text(summary).font(.callout).foregroundStyle(Color.tvMuted).lineLimit(3)
+                    }
                 }
-                if let summary = entry.summary, !summary.isEmpty {
-                    Text(summary).font(.callout).foregroundStyle(Color.tvMuted).lineLimit(3)
-                }
-                actions().padding(.top, 4)
+                .frame(maxWidth: 780, alignment: .leading)
+                actions()
+                    .padding(.top, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: 720, alignment: .leading)
             .padding(hasArtworkReference ? 44 : 28)
         }
         .frame(minHeight: hasArtworkReference ? 390 : 280)
@@ -1879,6 +1971,15 @@ struct TVLibraryArtwork: View {
     var showsPlaceholder = true
     @State private var image: UIImage?
     @State private var portraitFallback = false
+
+    init(entry: LiveLibraryEntry, client: LiveLibraryClient, banner: Bool = false, showsPlaceholder: Bool = true) {
+        self.entry = entry
+        self.client = client
+        self.banner = banner
+        self.showsPlaceholder = showsPlaceholder
+        let key = "lib:\(entry.id):\(entry.episodeArtwork ?? ""):\(entry.artworkID ?? ""):\(banner ? "banner" : "poster")"
+        self._image = State(initialValue: TVArtworkCache.shared.cached(for: key))
+    }
 
     var body: some View {
         (showsPlaceholder || image != nil ? Color.tvSurface : Color.clear)
@@ -1905,13 +2006,14 @@ struct TVLibraryArtwork: View {
             .accessibilityHidden(true)
             .task(id: [entry.id, entry.episodeArtwork, entry.artworkID, entry.posterURL?.absoluteString,
                        entry.backdropURL?.absoluteString, banner ? "banner" : "poster"]) {
-                image = nil
-                portraitFallback = false
                 let primaryKey = "lib:\(entry.id):\(entry.episodeArtwork ?? ""):\(entry.artworkID ?? ""):\(banner ? "banner" : "poster")"
                 if let cached = TVArtworkCache.shared.cached(for: primaryKey) {
-                    image = cached
+                    portraitFallback = false
+                    if image !== cached { image = cached }
                     return
                 }
+                image = nil
+                portraitFallback = false
                 if let data = try? await client.artwork(entry, banner: banner),
                    !Task.isCancelled,
                    let decoded = await TVArtworkCache.shared.decodeAndStore(
@@ -2075,7 +2177,7 @@ private struct EpisodeDetailsOverlay: View {
                 }
                 .padding(26)
             }
-            .frame(width: 760, alignment: .leading)
+            .frame(width: 920, alignment: .leading)
             .background(Color.tvSurface)
             .clipShape(.rect(cornerRadius: 22))
             .overlay {
@@ -2371,44 +2473,72 @@ private struct TVForYouScreen: View {
                     Text(trackNotice).font(.callout.weight(.semibold)).foregroundStyle(Color.tvAccent)
                 }
                 if let error { Text(error).font(.callout).foregroundStyle(Color.tvWarning) }
-                HStack(spacing: 16) {
-                    action("Back", key: "title-back", icon: "chevron.left", perform: closeDetails)
-                    action(savedToWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
-                           key: "watchlist",
-                           icon: savedToWatchlist ? "bookmark.slash" : "bookmark",
-                           selected: savedToWatchlist) {
-                        Task {
-                            if savedToWatchlist {
-                                await removeFromWatchlist(card)
-                            } else {
-                                await track(card, status: "planned", score: nil)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 16) {
+                        action("Back", key: "title-back", icon: "chevron.left", perform: closeDetails)
+                        action(savedToWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
+                               key: "watchlist",
+                               icon: savedToWatchlist ? "bookmark.slash" : "bookmark",
+                               selected: savedToWatchlist) {
+                            Task {
+                                if savedToWatchlist {
+                                    await removeFromWatchlist(card)
+                                } else {
+                                    await track(card, status: "planned", score: nil)
+                                }
                             }
                         }
+                        .disabled(tracking)
                     }
-                    .disabled(tracking)
                     if card.trackMediaID != nil || card.kind == "movie" {
-                        action(tracking ? "Saving…" : "Mark Watched", key: "mark-watched", icon: "checkmark.circle") {
-                            Task { await track(card, status: "completed", score: nil) }
+                        HStack(spacing: 16) {
+                            action(tracking ? "Saving…" : "Mark Watched", key: "mark-watched", icon: "checkmark.circle") {
+                                Task { await track(card, status: "completed", score: nil) }
+                            }
+                            .disabled(tracking)
+                            action("Rate", key: "rate-toggle", icon: "star", selected: showRatePicker) {
+                                showRatePicker.toggle()
+                            }
+                            .disabled(tracking)
+                            action("Not for me", key: "dismiss", icon: "eye.slash") {
+                                Task { await track(card, status: "not_for_me", score: nil) }
+                            }
+                            .disabled(tracking)
                         }
-                        .disabled(tracking)
-                        action("Rate", key: "rate-toggle", icon: "star", selected: showRatePicker) {
-                            showRatePicker.toggle()
-                        }
-                        .disabled(tracking)
-                        action("Not for me", key: "dismiss", icon: "eye.slash") {
-                            Task { await track(card, status: "not_for_me", score: nil) }
-                        }
-                        .disabled(tracking)
                     }
                 }
                 if showRatePicker {
-                    HStack(spacing: 12) {
-                        ForEach([6.0, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0], id: \.self) { value in
-                            let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
-                            action("\(text)/10", key: "rate-\(text)") {
-                                Task { await track(card, status: "completed", score: value) }
+                    let firstHalf: [Double] = [6.0, 7.0, 7.5, 8.0]
+                    let secondHalf: [Double] = [8.5, 9.0, 9.5, 10.0]
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            ForEach(firstHalf + secondHalf, id: \.self) { value in
+                                let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
+                                action("\(text)/10", key: "rate-\(text)") {
+                                    Task { await track(card, status: "completed", score: value) }
+                                }
+                                .disabled(tracking)
                             }
-                            .disabled(tracking)
+                        }
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 12) {
+                                ForEach(firstHalf, id: \.self) { value in
+                                    let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
+                                    action("\(text)/10", key: "rate-\(text)") {
+                                        Task { await track(card, status: "completed", score: value) }
+                                    }
+                                    .disabled(tracking)
+                                }
+                            }
+                            HStack(spacing: 12) {
+                                ForEach(secondHalf, id: \.self) { value in
+                                    let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
+                                    action("\(text)/10", key: "rate-\(text)") {
+                                        Task { await track(card, status: "completed", score: value) }
+                                    }
+                                    .disabled(tracking)
+                                }
+                            }
                         }
                     }
                 }

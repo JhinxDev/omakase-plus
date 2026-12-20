@@ -144,9 +144,11 @@ private struct TVProfileAvatar: View {
         .overlay { Circle().strokeBorder(Color.tvKeyline, lineWidth: 2) }
         .accessibilityHidden(true)
         .task(id: entry.expiresAt) {
-            guard entry.profile.hasAvatar, let client = try? LiveLibraryClient.restore(entry.credential),
-                  let data = try? await client.profileAvatar(), !Task.isCancelled else { return }
-            image = UIImage(data: data)
+            guard entry.profile.hasAvatar, let client = try? LiveLibraryClient.restore(entry.credential) else { return }
+            let cacheKey = "profile-avatar:\(entry.profile.id):\(entry.expiresAt)"
+            image = await TVArtworkCache.shared.load(key: cacheKey, maxPixelSize: 256) {
+                try await client.profileAvatar()
+            }
         }
     }
 }

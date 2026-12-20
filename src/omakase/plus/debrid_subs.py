@@ -147,6 +147,8 @@ class SubtitleJob:
     diagnostic_id: str = field(default_factory=diagnostic_id)
     tracks: list[SubtitleTrack] = field(default_factory=list)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    decision_ready: asyncio.Event = field(default_factory=asyncio.Event)
+    tracks_ready: asyncio.Event = field(default_factory=asyncio.Event)
     done: asyncio.Event = field(default_factory=asyncio.Event)
     error: str | None = None
     task: asyncio.Task | None = None
@@ -257,14 +259,21 @@ class SubtitleCache:
         """Wait until every discovered subtitle track carries WebVTT data."""
         if job is None or timeout <= 0:
             return
-        deadline = asyncio.get_running_loop().time() + timeout
-        while not (job.tracks and all(track.data for track in job.tracks)):
-            if job.done.is_set():
-                return
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                return
-            await asyncio.sleep(min(0.05, remaining))
+        if job.tracks and all(track.data for track in job.tracks):
+            return
+        if job.done.is_set():
+            return
+        waiters = [asyncio.create_task(job.done.wait())]
+        tracks_event = getattr(job, "tracks_ready", None)
+        if tracks_event is not None:
+            waiters.append(asyncio.create_task(tracks_event.wait()))
+        done, pending = await asyncio.wait(
+            waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in pending:
+            task.cancel()
+        for task in done:
+            task.result()
 
     async def wait_decision(self, job, timeout):
         """Wait until the source's subtitle kinds are known.
@@ -276,15 +285,22 @@ class SubtitleCache:
         """
         if job is None or timeout <= 0:
             return False
-        deadline = asyncio.get_running_loop().time() + timeout
-        while job.text_only is None:
-            if job.done.is_set():
-                return False
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                return False
-            await asyncio.sleep(min(0.05, remaining))
-        return True
+        if job.text_only is not None:
+            return True
+        if job.done.is_set():
+            return False
+        waiters = [asyncio.create_task(job.done.wait())]
+        decision_event = getattr(job, "decision_ready", None)
+        if decision_event is not None:
+            waiters.append(asyncio.create_task(decision_event.wait()))
+        done, pending = await asyncio.wait(
+            waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in pending:
+            task.cancel()
+        for task in done:
+            task.result()
+        return job.text_only is not None
 
     def start(self, key, direct, duration):
         if not self.root or not direct or not key or duration > 14400:
@@ -354,6 +370,7 @@ class SubtitleCache:
             # text copy finishes in seconds, while OCR and ASR can run for
             # minutes and must never hold the opening request open.
             job.text_only = bool(job.tracks)
+            job.decision_ready.set()
             if job.tracks:
                 # Only an embedded text copy is cheap enough to run during a
                 # pass. A first anime play used to deadlock on the idle wait
@@ -364,11 +381,14 @@ class SubtitleCache:
                 # at all: reading them costs no CPU, so it is safe while a pass is
                 # open.
                 if self._load_cached(job, workdir):
+                    job.tracks_ready.set()
                     job.ready.set()
                     return
                 async with self.gate:
                     job.ready.set()
                     await self._convert(job, direct, workdir)
+                    if job.tracks and all(track.data for track in job.tracks):
+                        job.tracks_ready.set()
                 return
             if self.embedded_only:
                 job.ready.set()
@@ -730,6 +750,7 @@ class SubtitleCache:
             job.ready.set()
             return
         args = [
+            *(["nice", "-n", "10"] if shutil.which("nice") else []),
             "ffmpeg",
             "-hide_banner",
             "-loglevel",

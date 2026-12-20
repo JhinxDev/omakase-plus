@@ -144,6 +144,7 @@ struct PhoneHomeView: View {
     @State private var loadError: String?
     @State private var selectedEntry: PhoneDetailSelection?
     @State private var showEditor = false
+    @State private var isTabVisible = false
     @State private var playHapticCount = 0
 
     var body: some View {
@@ -217,7 +218,16 @@ struct PhoneHomeView: View {
             .task(id: "\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)") {
                 await loadHome()
             }
+            .onAppear {
+                isTabVisible = true
+                if store.consumePlaybackRefresh(for: "home") {
+                    Task { await loadHome() }
+                }
+            }
+            .onDisappear { isTabVisible = false }
             .onChange(of: store.playbackRefreshToken) { _, _ in
+                guard isTabVisible else { return }
+                _ = store.consumePlaybackRefresh(for: "home")
                 Task { await loadHome() }
             }
             .navigationDestination(item: $selectedEntry) { item in
@@ -263,7 +273,7 @@ struct PhoneHomeView: View {
                 source: artPath.map { .home(client, $0) },
                 maxPixelSize: 1200
             )
-            .frame(height: 340)
+            .frame(minHeight: 340)
             .frame(maxWidth: .infinity)
             .overlay(
                 LinearGradient(
@@ -323,33 +333,13 @@ struct PhoneHomeView: View {
                         .accessibilityIdentifier("phone.home.heroSubtitle")
                 }
                 if let featured {
-                    HStack(spacing: 10) {
-                        if featured.entry.watchPath != nil {
-                            Button {
-                                playHapticCount += 1
-                                Task { await store.play(featured.entry) }
-                            } label: {
-                                Label(featured.playLabel, systemImage: "play.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color.appAccent)
-                            .foregroundStyle(Color.appBackground)
-                            .disabled(store.openingPlayback)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            heroActionButtons(featured)
                         }
-                        Button {
-                            selectedEntry = PhoneDetailSelection(kind: featured.domain, entry: featured.entry)
-                        } label: {
-                            Label("More info", systemImage: "info.circle")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                        VStack(alignment: .leading, spacing: 10) {
+                            heroActionButtons(featured)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(Color.appAccent)
-                        .accessibilityIdentifier("phone.home.heroInfo")
                     }
                 }
             }
@@ -357,6 +347,38 @@ struct PhoneHomeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .bottomLeading)
         .clipped()
+    }
+
+    @ViewBuilder
+    private func heroActionButtons(_ featured: PhoneHomeCard) -> some View {
+        if featured.entry.watchPath != nil {
+            Button {
+                playHapticCount += 1
+                Task { await store.play(featured.entry) }
+            } label: {
+                Label(featured.playLabel, systemImage: "play.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.appAccent)
+            .foregroundStyle(Color.appBackground)
+            .disabled(store.openingPlayback)
+        }
+        Button {
+            selectedEntry = PhoneDetailSelection(kind: featured.domain, entry: featured.entry)
+        } label: {
+            Label("More info", systemImage: "info.circle")
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.bordered)
+        .tint(Color.appAccent)
+        .accessibilityIdentifier("phone.home.heroInfo")
     }
 
     private var emptyHomeCard: some View {

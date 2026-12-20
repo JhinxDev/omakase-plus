@@ -393,15 +393,38 @@ async def _replay_credit(db, grant, *, intent=None):
             await _deliver_tracker_outbox(db, credited)
 
 
-async def _replay_account_credits(db, actor, *, current=None):
+def _schedule_account_credits_replay(db, credited_list):
+    """Deliver outbound tracker outbox entries in the background after playback opens."""
+    if not credited_list or os.getenv("OMAKASE_PLUS_REVIEW_MODE", "").lower() == "true":
+        return None
+
+    async def _runner():
+        for credited in credited_list:
+            await _deliver_tracker_outbox(db, credited)
+
+    try:
+        return asyncio.create_task(_runner())
+    except RuntimeError:
+        return None
+
+
+async def _replay_account_credits(db, actor, *, current=None, background=False):
     """Drain a bounded batch for the authenticated account at playback boundaries."""
+    pending = []
     try:
         for intent in native_watch_credit.outstanding(db, actor, now=int(time.time())):
             if current and intent.id == current.id:
                 continue
-            await _deliver_tracker_outbox(db, _credit_recorded(db, intent))
+            credited = _credit_recorded(db, intent)
+            if background:
+                if credited is not None:
+                    pending.append(credited)
+            else:
+                await _deliver_tracker_outbox(db, credited)
     except (sqlite3.Error, ValueError):
         _LOG.warning("native credit stage=account_replay code=failed")
+    if background and pending:
+        _schedule_account_credits_replay(db, pending)
 
 
 async def _deliver_tracker_outbox(db, credited):
@@ -3162,7 +3185,7 @@ def create_native_tv_test_router(
             # Inside the try: taking a hold also kills running children, and a
             # refused signal must not strand the hold or the admission permit.
             cloud_streams.subtitles.begin_start(attempt)
-            await _replay_account_credits(db, library.actor)
+            await _replay_account_credits(db, library.actor, background=True)
             if path.startswith(CLOUD):
                 return await open_pass(
                     open_cloud_pass,

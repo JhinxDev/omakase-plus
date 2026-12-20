@@ -227,11 +227,13 @@ final class PlaybackSession: ObservableObject {
         itemCarriedSelections = []
         if let resumePosition, resumePosition.isFinite, resumePosition > 0,
            url.pathExtension.lowercased() == "m3u8" {
-            // Seed native HLS before attaching the item so AVFoundation can
-            // request media near the saved position. Readiness still checks
-            // where the seek landed before allowing playback or checkpoints.
+            // Seed native HLS with keyframe tolerance before attaching so
+            // AVFoundation jumps straight to the nearest IDR frame without
+            // decoding intervening frames. Readiness still checks where it
+            // landed before allowing playback or checkpoints.
+            let tolerance = CMTime(seconds: 1.0, preferredTimescale: 600)
             item.seek(to: CMTime(seconds: resumePosition, preferredTimescale: 600),
-                      toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+                      toleranceBefore: tolerance, toleranceAfter: tolerance, completionHandler: nil)
         }
         if player.currentItem !== item { player.replaceCurrentItem(with: item) }
         return true
@@ -629,8 +631,17 @@ final class PlaybackSession: ObservableObject {
     private func startReadyItem(token: SessionToken) {
         guard let engine, isCurrent(token) else { return }
         if expectedDuration != nil, let av = engine as? AVPlayerEngine {
-            let requested = resumeTarget ?? 0
             let item = av.item
+            let requested = resumeTarget ?? 0
+            if resumeTarget == nil {
+                let firstStart = item.seekableTimeRanges.first?.timeRangeValue.start.seconds ?? 0
+                if !firstStart.isFinite || firstStart <= 0.5 {
+                    // VOD HLS (or playlist already anchored at 0): start immediately
+                    // instead of polling for up to 30s and issuing a redundant seek.
+                    beginPlaying(engine, token: token)
+                    return
+                }
+            }
             // A growing EVENT playlist otherwise starts near its live edge.
             status = resumeTarget == nil ? "Preparing playback" : "Preparing saved position"
             seekReadiness = Task { @MainActor [weak self] in

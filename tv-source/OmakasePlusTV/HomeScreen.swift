@@ -299,37 +299,78 @@ struct HomeScreen: View {
                         .foregroundStyle(Color.tvMuted)
                         .lineLimit(1)
                 }
-                HStack(spacing: 18) {
-                    if let selected, selected.entry.watchPath != nil {
-                        Button {
-                            onSelect(selected, "home-hero-play")
-                        } label: {
-                            Label(selected.playLabel, systemImage: "play.fill")
-                        }
-                        .buttonStyle(TVActionStyle(focused: focus.wrappedValue == "home-hero-play", tint: .tvFocus, compact: true))
-                        .focusEffectDisabled()
-                        .focused(focus, equals: "home-hero-play")
-                        .accessibilityIdentifier("home-hero-play")
-                    }
-                    if let selected, let onDetails {
-                        action("More info", key: "home-hero-info") {
-                            onDetails(selected, focus.wrappedValue ?? "home-hero-info")
-                        }
-                    }
-                    if let selected, let row = continueRow(for: selected, in: projection) {
-                        if selected.trackMediaID != nil || selected.domain == .movie {
-                            action("Mark Watched", key: "home-hero-watched") {
-                                Task { await markWatched(selected, row: row) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) {
+                        if let selected, selected.entry.watchPath != nil {
+                            Button {
+                                onSelect(selected, "home-hero-play")
+                            } label: {
+                                Label(selected.playLabel, systemImage: "play.fill")
                             }
-                            .disabled(actionSaving)
+                            .buttonStyle(TVActionStyle(focused: focus.wrappedValue == "home-hero-play", tint: .tvFocus, compact: true))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .focusEffectDisabled()
+                            .focused(focus, equals: "home-hero-play")
+                            .accessibilityIdentifier("home-hero-play")
                         }
-                        action("Remove", key: "home-hero-remove") {
-                            hideContinue(selected, row: row)
+                        if let selected, let onDetails {
+                            action("More info", key: "home-hero-info") {
+                                onDetails(selected, focus.wrappedValue ?? "home-hero-info")
+                            }
+                        }
+                        if let selected, let row = continueRow(for: selected, in: projection) {
+                            if selected.trackMediaID != nil || selected.domain == .movie {
+                                action("Mark Watched", key: "home-hero-watched") {
+                                    Task { await markWatched(selected, row: row) }
+                                }
+                                .disabled(actionSaving)
+                            }
+                            action("Remove", key: "home-hero-remove") {
+                                hideContinue(selected, row: row)
+                            }
+                        }
+                        action("Edit Home", key: "home-edit") {
+                            editError = false
+                            editing = true
                         }
                     }
-                    action("Edit Home", key: "home-edit") {
-                        editError = false
-                        editing = true
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 18) {
+                            if let selected, selected.entry.watchPath != nil {
+                                Button {
+                                    onSelect(selected, "home-hero-play")
+                                } label: {
+                                    Label(selected.playLabel, systemImage: "play.fill")
+                                }
+                                .buttonStyle(TVActionStyle(focused: focus.wrappedValue == "home-hero-play", tint: .tvFocus, compact: true))
+                                .fixedSize(horizontal: true, vertical: false)
+                                .focusEffectDisabled()
+                                .focused(focus, equals: "home-hero-play")
+                                .accessibilityIdentifier("home-hero-play")
+                            }
+                            if let selected, let onDetails {
+                                action("More info", key: "home-hero-info") {
+                                    onDetails(selected, focus.wrappedValue ?? "home-hero-info")
+                                }
+                            }
+                        }
+                        HStack(spacing: 18) {
+                            if let selected, let row = continueRow(for: selected, in: projection) {
+                                if selected.trackMediaID != nil || selected.domain == .movie {
+                                    action("Mark Watched", key: "home-hero-watched") {
+                                        Task { await markWatched(selected, row: row) }
+                                    }
+                                    .disabled(actionSaving)
+                                }
+                                action("Remove", key: "home-hero-remove") {
+                                    hideContinue(selected, row: row)
+                                }
+                            }
+                            action("Edit Home", key: "home-edit") {
+                                editError = false
+                                editing = true
+                            }
+                        }
                     }
                 }
             }
@@ -861,7 +902,7 @@ private struct HomeCardActionsOverlay: View {
                 .padding(.top, 6)
             }
             .padding(34)
-            .frame(width: 640, alignment: .leading)
+            .frame(width: 760, alignment: .leading)
             .background(Color.tvSurface)
             .clipShape(.rect(cornerRadius: 22))
             .overlay {

@@ -32,7 +32,7 @@ struct PhoneWatchlistView: View {
     @State private var errorMessage: String?
     @State private var removeHapticCount = 0
 
-    private let columns = [GridItem(.adaptive(minimum: 112, maximum: 156), spacing: 14, alignment: .top)]
+    private let columns = [GridItem(.adaptive(minimum: 148, maximum: 220), spacing: 14, alignment: .top)]
 
     private var visibleCards: [LiveRecommendation] {
         let allCards = page?.rows.flatMap(\.cards) ?? []
@@ -46,14 +46,36 @@ struct PhoneWatchlistView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Watchlist category", selection: $filter) {
-                ForEach(PhoneWatchlistFilter.allCases) { item in
-                    Text(item.label).tag(item)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(PhoneWatchlistFilter.allCases) { item in
+                        let isSelected = filter == item
+                        Button {
+                            filter = item
+                        } label: {
+                            Text(item.label)
+                                .font(.subheadline.weight(.semibold))
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(isSelected ? Color.appBackground : Color.appText)
+                                .background(
+                                    isSelected ? Color.appAccent : Color.appSurface,
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        isSelected ? Color.appAccent : Color.appKeyline,
+                                        lineWidth: 1
+                                    )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
             .accessibilityIdentifier("phone.watchlist.filter")
 
             ScrollView {
