@@ -145,7 +145,7 @@ private struct TVProfileAvatar: View {
         .accessibilityHidden(true)
         .task(id: entry.expiresAt) {
             guard entry.profile.hasAvatar, let client = try? LiveLibraryClient.restore(entry.credential) else { return }
-            let cacheKey = "profile-avatar:\(entry.profile.id):\(entry.expiresAt)"
+            let cacheKey = "profile-avatar:\(entry.profile.accountID):\(entry.expiresAt)"
             image = await TVArtworkCache.shared.load(key: cacheKey, maxPixelSize: 256) {
                 try await client.profileAvatar()
             }

@@ -5,9 +5,12 @@
 {% from "_device_components.html" import apple_tv_link %}
 {% from "_season_picker.html" import season_picker %}
 {% from "_watch_status.html" import watch_status_field %}
-{% block title %}{{ card.title }} · TV Shows · Omakase{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>
+{% block page_css %}
   <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
+{% endblock %}
+{% block title %}{{ card.title }} · TV Shows · Omakase{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>
 {% endblock %}
 {% block masthead %}{% endblock %}
 {% block content %}

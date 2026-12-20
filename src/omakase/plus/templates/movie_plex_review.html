@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block extra_head %}
+{% block page_css %}
   <link rel="stylesheet" href="/plus/static/removal.css?v={{ asset_version }}">
 {% endblock %}
 {% block title %}{{ 'Review removal' if reviewing_removal else 'Review Plex copy' }} · {{ movie.title }} · Omakase{% endblock %}

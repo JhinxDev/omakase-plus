@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% from "_home_components.html" import home_banner, home_row, edit_home_dialog with context %}
 {% from "_media_components.html" import history_card, confirmation_card %}
-{% block extra_head %}
+{% block page_css %}
   <link rel="stylesheet" href="/plus/static/hero-quality.css?v={{ asset_version }}">
+{% endblock %}
+{% block extra_head %}
   <script src="/plus/static/hero-quality.js?v={{ asset_version }}" defer></script>
 {% endblock %}
 {% block title %}Omakase{% endblock %}
