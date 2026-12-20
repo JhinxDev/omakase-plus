@@ -8,6 +8,27 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.9 - 2026-12-20
+
+### Performance
+
+- Eliminated the 8.5s to 16s Apple TV HLS master playlist caption stall for MKV files with many embedded `subrip` tracks by using already parsed `timeline.text_subtitles` immediately and slicing cached WebVTT cues in memory instead of spawning per-segment `ffmpeg` processes.
+- Replaced subtitle wait sleep polling with `asyncio.Event` signaling, lowered embedded subtitle extraction priority with `nice -n 10`, skipped `_probe_rates` for `local://` URIs, bounded `_PROBE_CACHE` as an LRU cache, and offloaded outbound tracker HTTP delivery off the play route.
+- Added SQLite schema check caching and migration `076-performance-indexes.sql` with 5 composite query indexes, batched N+1 detail probes, offloaded Argon2 verification/hashing off the event loop, capped `_jobs`, and added per-account `DebridLibrary` concurrency locks.
+- Unblocked web player startup by running subtitle preparation in parallel instead of waiting 2.5s before `playReady()`, gated background request polling when tabs are hidden or terminal, deduplicated `data-mobile-browse` listeners, cleaned up shelf `ResizeObserver`s, batched search edge layout reads/writes, and rAF-throttled popup/stage/menu resize handlers.
+- Improved Apple TV and iOS responsiveness with cancelable open tasks, synchronous memory-cache artwork init, cached QR `CIContext`, keyframe seed seeks without double-seek polls from 0s, and scoped per-tab playback refresh on iOS.
+
+### Fixed
+
+- Fixed Apple TV detail-screen button truncation (including `Play`, `About`, `Mark Watched`, and `Rate`) with a wider hero action container and clean 2-row layouts across tvOS and iOS, and fixed Back exit behavior on `TitleScreen` to return directly without stranding on the pre-play screen.
+- Removed UI monospace declarations in `dashboard.css` in favor of clean sans-serif with `tabular-nums`, removed narrow 1560px desktop workspace caps, lifted sub-12px font sizes to at least `0.75rem`, and raised 36px touch targets to 44px.
+
+### Refactored
+
+- Modularized backend monoliths behind monkeypatch-safe facades (`hls/isobmff.py`, `hls/subtitles_vtt.py`, `home_layout.py`, `movies_helpers.py`, `request_display.py`, `native_tv/diagnostics.py`, `views/watchlist_views.py`, `_common.py`).
+- Extracted `_auth_base.html`, `theme-boot.js`, `web-player-protocol.js`, `web-player-timeline.js`, and `web-player-menus.js`, scoped page-specific CSS/JS out of `base.html`, and moved body-injected template assets into `extra_head`.
+- Modularized `QualificationCore` (`LiveLibraryModels.swift`, `DemoCatalogSession.swift`), `OmakasePlusTV` (`TVLibraryComponents.swift`, `TVForYouScreen.swift`, `HomeModels.swift`, `HomeScreenOverlays.swift`, `TVPairingQR.swift`), and `OmakasePlusPhone` (`PhoneHomeModels.swift`, `PhoneAVPlayerController.swift`).
+
 ## 1.0.8 - 2026-12-16
 
 ### Added
