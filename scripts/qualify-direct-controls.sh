@@ -50,7 +50,7 @@ command = [
     "-parallel-testing-enabled", "NO", "-derivedDataPath", str(Path(work) / "DerivedData"),
     "-resultBundlePath", str(Path(output) / "direct-controls.xcresult"),
     "-only-testing:OmakasePlusTVUITests/DirectControlsLayoutTests",
-    "EXCLUDED_SOURCE_FILE_NAMES=NetworkLibrary.swift LiveLibraryScreen.swift TVProfiles.swift AVPlayerEngine.swift",
+    "EXCLUDED_SOURCE_FILE_NAMES=NetworkLibrary.swift LiveLibraryScreen.swift TVLibraryComponents.swift TVForYouScreen.swift TVPairingQR.swift TVProfiles.swift AVPlayerEngine.swift",
     "OMAKASE_SERVER_ORIGIN=", "CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_REQUIRED=NO",
 ]
 try:

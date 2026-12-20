@@ -24,6 +24,8 @@
 		110000000000000000000111 /* PhoneTrackSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000211; };
 		110000000000000000000113 /* PhoneCatalogDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000213; };
 		110000000000000000000115 /* PhoneWatchlistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000215; };
+		110000000000000000000116 /* PhoneHomeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000216; };
+		110000000000000000000117 /* PhoneAVPlayerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000217; };
 		11000000000000000000010D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 11000000000000000000020D; };
 		110000000000000000000114 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000214; };
 		110000000000000000000027 /* PrototypeJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000017; };
@@ -49,6 +51,8 @@
 		110000000000000000000211 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTrackSheet.swift; sourceTree = "<group>"; };
 		110000000000000000000213 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCatalogDetailView.swift; sourceTree = "<group>"; };
 		110000000000000000000215 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneWatchlistView.swift; sourceTree = "<group>"; };
+		110000000000000000000216 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHomeModels.swift; sourceTree = "<group>"; };
+		110000000000000000000217 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneAVPlayerController.swift; sourceTree = "<group>"; };
 		11000000000000000000020D = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		11000000000000000000020E = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		110000000000000000000214 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -84,6 +88,8 @@
 				110000000000000000000211,
 				110000000000000000000213,
 				110000000000000000000215,
+				110000000000000000000216,
+				110000000000000000000217,
 				110000000000000000000010,
 				11000000000000000000020D,
 				11000000000000000000020E,
@@ -161,6 +167,8 @@
 			110000000000000000000111,
 			110000000000000000000113,
 			110000000000000000000115,
+			110000000000000000000116,
+			110000000000000000000117,
 			110000000000000000000020,
 		); runOnlyForDeploymentPostprocessing = 0; };
 		110000000000000000000061 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (110000000000000000000028,); runOnlyForDeploymentPostprocessing = 0; };
