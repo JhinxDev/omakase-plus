@@ -205,6 +205,13 @@
         if (!panel.contains(event.target)) panel.open = false;
       });
     });
+    window.addEventListener('pagehide', function () {
+      Array.prototype.forEach.call(panels, function (panel) { panel.open = false; });
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) return;
+      Array.prototype.forEach.call(panels, function (panel) { panel.open = false; });
+    });
   }
 
   function wireHomeFeature() {
@@ -342,6 +349,9 @@
     });
     modal.addEventListener('click', function (event) {
       if (event.target === modal) closeModal();
+    });
+    window.addEventListener('pagehide', function () {
+      if (modal.open || modal.hasAttribute('open')) closeModal();
     });
   }
 

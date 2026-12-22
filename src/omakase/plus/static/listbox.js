@@ -229,6 +229,8 @@
       if (event.detail === 0 && active) commit(root, active.dataset.value);
     }
   });
+  window.addEventListener('pagehide', () => closeAllExcept(null));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) closeAllExcept(null); });
 
   let listboxSeq = 0;
 

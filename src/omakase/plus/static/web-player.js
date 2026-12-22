@@ -1252,7 +1252,11 @@
     ready = false;
     session = null;
     saved.textContent = 'Saving progress…';
-    void post(closePath, { final_event }, true, 10000, null, 204).then(() => terminalCheckpoint.clear(checkpoint)).catch(() => {});
+    void post(closePath, { final_event }, true, 10000, null, 204)
+      .then(() => terminalCheckpoint.clear(checkpoint))
+      .catch(error => {
+        if ([404, 409, 410].includes(error?.status)) terminalCheckpoint.clear(checkpoint);
+      });
   }
   function returnToOverviewSilently() {
     if (leaving) return;
@@ -1271,7 +1275,10 @@
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      if (ready && session && hiddenAt === null) hiddenAt = Date.now();
+      if (ready && session) {
+        if (hiddenAt === null) hiddenAt = Date.now();
+        if (!video.paused && !video.ended) capture('progress', true);
+      }
       return;
     }
     const awayMs = hiddenAt !== null ? Date.now() - hiddenAt : 0;
@@ -1279,9 +1286,12 @@
     if (ready && session && awayMs >= STALE_BACKGROUND_MS) {
       returnedFromStaleBackgroundAt = Date.now();
       if (video.paused || video.readyState < 2) {
-        returnToOverviewSilently();
+        // Reopen transparently at the saved position instead of abruptly leaving the player.
+        void begin();
+        return;
       }
     }
+    if (ready && session && !video.paused && !video.ended) capture('progress');
   });
   window.addEventListener('pagehide', () => {
     if (leaving) return;

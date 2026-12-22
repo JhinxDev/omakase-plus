@@ -217,7 +217,7 @@
     return pending;
   }
   function refreshIfStale() {
-    if (!pending && feed && !failure && Date.now() - lastLoadedAt >= STALE_MS) load(true);
+    if (!pending && feed && failure !== 'session' && Date.now() - lastLoadedAt >= STALE_MS) load(true);
   }
   function close(returnFocus = true) {
     if (!opened) return;
@@ -239,6 +239,7 @@
     else refreshIfStale();
   });
   closeButton.addEventListener('click', () => close());
+  window.addEventListener('pageshow', event => { if (event.persisted) refreshIfStale(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshIfStale(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && opened) { event.preventDefault(); close(); } });
   document.addEventListener('pointerdown', event => { if (opened && !root.contains(event.target)) close(false); });

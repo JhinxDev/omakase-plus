@@ -20,7 +20,7 @@
             aria-haspopup="listbox" aria-expanded="false"
             aria-labelledby="tv-season-label tv-season-trigger"
             aria-controls="tv-season-list">
-      <span data-listbox-text>{% for season in card.seasons if chosen == season.season_number %}{{ season.name or 'Season ' ~ season.season_number }}{% if season.episode_count %} · {{ season.episode_count }} episodes{% endif %}{% endfor %}</span>
+      <span data-listbox-text>{% for season in card.seasons if chosen == season.season_number %}{{ season.name or 'Season ' ~ season.season_number }}{% if season.episode_count %} · {{ season.episode_count }} episodes{% endif %}{% if season.episodes %}{% set w = season.episodes | selectattr('watched') | list | length %}{% if w %} · {{ w }} watched{% endif %}{% endif %}{% endfor %}</span>
       <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
     </button>
     <ul class="app-listbox-list" id="tv-season-list" role="listbox"
@@ -28,7 +28,7 @@
       {% for season in card.seasons %}
       <li role="option" id="tv-season-option-{{ loop.index }}" data-value="{{ season.season_number }}"
           aria-selected="{{ 'true' if chosen == season.season_number else 'false' }}"
-          tabindex="-1">{{ season.name or 'Season ' ~ season.season_number }}{% if season.episode_count %} · {{ season.episode_count }} episodes{% endif %}</li>
+          tabindex="-1">{{ season.name or 'Season ' ~ season.season_number }}{% if season.episode_count %} · {{ season.episode_count }} episodes{% endif %}{% if season.episodes %}{% set w = season.episodes | selectattr('watched') | list | length %}{% if w %} · {{ w }} watched{% endif %}{% endif %}</li>
       {% endfor %}
     </ul>
   </div>

@@ -209,7 +209,9 @@
       if ([401, 403, 404].includes(response.status)) delete container.dataset.requestRefresh;
       if (response.ok && container.isConnected) render(container, await response.json());
     } catch {
-      // Keep the last confirmed state until the next check.
+      // Short retry backoff after transient wake/network errors instead of 60s lockout.
+      container.dataset.requestNext = String(Date.now() + 5_000);
+      nextRead = Math.min(nextRead, Date.now() + 5_000);
     } finally {
       busy = false;
     }
@@ -233,6 +235,13 @@
   };
   syncRefreshTimer();
   document.addEventListener('visibilitychange', syncRefreshTimer);
+  window.addEventListener('pagehide', () => { if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = 0; } });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    nextRead = 0;
+    document.querySelectorAll(selector).forEach(item => { item.dataset.requestNext = '0'; });
+    syncRefreshTimer();
+  });
   document.addEventListener('toggle', event => {
     if (event.target.matches('.request-progress[open]')) refresh();
   }, true);
@@ -335,5 +344,7 @@
     };
     syncPollTimer();
     document.addEventListener('visibilitychange', syncPollTimer);
+    window.addEventListener('pagehide', () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; } });
+    window.addEventListener('pageshow', event => { if (event.persisted) syncPollTimer(); });
   }
 })();

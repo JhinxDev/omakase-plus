@@ -71,7 +71,10 @@
       episodeMetadata ||= fetch(episodeList.dataset.seriesEpisodes, {
         mode: 'same-origin',
         signal: AbortSignal.timeout(9000),
-      }).then((response) => response.ok ? response.json() : {}).catch(() => ({}));
+      }).then((response) => {
+        if (!response.ok) { episodeMetadata = null; return {}; }
+        return response.json();
+      }).catch(() => { episodeMetadata = null; return {}; });
       const episodes = await episodeMetadata;
       const row = image.closest('[data-episode]');
       const episode = episodes[row?.dataset.episode];

@@ -634,3 +634,12 @@ test('eventPlaybackRate preserves valid playback speeds and falls back when vide
   assert.equal(eventPlaybackRate(2, 1), 2);
   assert.equal(eventPlaybackRate(3, 1.25), 1.25);
 });
+
+test('nextEpisodeUrl accepts same-season increment and cross-season TV rollover only for the same show', () => {
+  const cfg = { episode_number: 8, catalog_target: { domain: 'tv', tmdb_id: 236235, season_number: 1, episode_number: 8 } };
+  assert.equal(nextEpisodeUrl('/plus/watch/title/tv/236235/1/9?play=1', cfg, 'https://example.test'), 'https://example.test/plus/watch/title/tv/236235/1/9?play=1');
+  assert.equal(nextEpisodeUrl('/plus/watch/title/tv/236235/2/1?play=1', cfg, 'https://example.test'), 'https://example.test/plus/watch/title/tv/236235/2/1?play=1');
+  assert.equal(nextEpisodeUrl('/plus/watch/title/tv/999999/2/1?play=1', cfg, 'https://example.test'), null);
+  assert.equal(nextEpisodeUrl('/plus/watch/title/tv/236235/1/7?play=1', cfg, 'https://example.test'), null);
+  assert.equal(nextEpisodeUrl('/plus/watch/title/tv/236235/0/1?play=1', cfg, 'https://example.test'), null);
+});

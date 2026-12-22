@@ -144,8 +144,13 @@
     if (typeof value !== 'string' || !Number.isSafeInteger(config.episode_number) || config.episode_number <= 0) return null;
     const tv = config.catalog_target;
     if (tv?.domain === 'tv') {
-      const path = `/plus/watch/title/tv/${tv.tmdb_id}/${tv.season_number}/${config.episode_number + 1}?play=1`;
-      return value === path ? new URL(path, origin).href : null;
+      const sameSeason = `/plus/watch/title/tv/${tv.tmdb_id}/${tv.season_number}/${config.episode_number + 1}?play=1`;
+      if (value === sameSeason) return new URL(sameSeason, origin).href;
+      const match = /^\/plus\/watch\/title\/tv\/([1-9][0-9]{0,9})\/([1-9][0-9]{0,2})\/([1-9][0-9]{0,3})\?play=1$/.exec(value);
+      if (!match) return null;
+      const [, id, nextSeason, nextEpisode] = match;
+      if (id !== String(tv.tmdb_id) || Number(nextSeason) <= tv.season_number || Number(nextEpisode) < 1) return null;
+      return new URL(value, origin).href;
     }
     if (!Number.isSafeInteger(config.monitor_id) || config.monitor_id <= 0 || typeof config.library_id !== 'string') return null;
     const path = `/plus/watch/${config.monitor_id}/${config.episode_number + 1}`;

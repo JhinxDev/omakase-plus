@@ -151,11 +151,14 @@
 
   function pollRun(job) {
     const deadline = Date.now() + 10 * 60 * 1000;
+    let finalCheckDone = false;
     const poll = async () => {
-      if (Date.now() > deadline) {
+      const timedOut = Date.now() > deadline;
+      if (timedOut && finalCheckDone) {
         showRunError("Run is taking unusually long. Refresh the page to check for results.");
         return;
       }
+      if (timedOut) finalCheckDone = true;
 
       let data;
       try {
@@ -353,8 +356,7 @@
       }
       showNavigationLoading(label);
     });
-    window.addEventListener("pagehide", clearNavigationLoading);
-    window.addEventListener("pageshow", () => {
+    const resetNavigationState = () => {
       clearNavigationLoading();
       document.querySelectorAll("form[data-pending-submit]").forEach(form => { delete form.dataset.pendingSubmit; });
       for (const button of Array.from(busyButtons.keys())) {
@@ -362,6 +364,11 @@
         button.disabled = false;
         clearButtonBusy(button, true);
       }
+    };
+    window.addEventListener("pagehide", clearNavigationLoading);
+    window.addEventListener("pageshow", resetNavigationState);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) resetNavigationState();
     });
   }
 
@@ -417,6 +424,7 @@
     });
   }
 
+  let busyFormsPageshowBound = false;
   function setupBusyForms(root = document) {
     root.querySelectorAll("[data-busy-form]").forEach((form) => {
       form.addEventListener("submit", (event) => {
@@ -432,14 +440,17 @@
         if (busyLabel) setButtonBusy(button, busyLabel);
       });
     });
-    window.addEventListener("pageshow", (event) => {
-      if (!event.persisted) return;
-      document.querySelectorAll('form[data-single-flight][data-submitting="true"]').forEach((form) => {
-        delete form.dataset.submitting;
-        const button = form.querySelector("button[type='submit']");
-        if (button) { button.disabled = false; clearButtonBusy(button, true); }
+    if (!busyFormsPageshowBound) {
+      busyFormsPageshowBound = true;
+      window.addEventListener("pageshow", (event) => {
+        if (!event.persisted) return;
+        document.querySelectorAll('form[data-single-flight][data-submitting="true"]').forEach((form) => {
+          delete form.dataset.submitting;
+          const button = form.querySelector("button[type='submit']");
+          if (button) { button.disabled = false; clearButtonBusy(button, true); }
+        });
       });
-    });
+    }
   }
 
   function setupPosterFallbacks(root = document) {
@@ -476,6 +487,8 @@
       menu.addEventListener("focusout", (event) => {
         if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
       });
+      window.addEventListener("pagehide", () => { menu.open = false; });
+      document.addEventListener("visibilitychange", () => { if (document.hidden) menu.open = false; });
     });
   }
 
