@@ -154,9 +154,25 @@ final class FixtureClientTests: XCTestCase {
         }
         let current = LibraryTarget.tv(tmdbID: 42, season: 1, episode: 2)
         XCTAssertTrue(current.isImmediatelyBefore(.tv(tmdbID: 42, season: 1, episode: 3)))
+        XCTAssertTrue(current.isImmediatelyBefore(.tv(tmdbID: 42, season: 2, episode: 1)))
         XCTAssertFalse(current.isImmediatelyBefore(.tv(tmdbID: 43, season: 1, episode: 3)))
         XCTAssertFalse(current.isImmediatelyBefore(.tv(tmdbID: 42, season: 2, episode: 3)))
         XCTAssertFalse(current.isImmediatelyBefore(.tv(tmdbID: 42, season: 1, episode: 4)))
+
+        let rolloverData = try JSONSerialization.data(withJSONObject: [
+            "identity": ["library_id": LibraryFixture.libraryID, "domain": "tv",
+                         "canonical_id": "42", "season_number": 1, "episode_number": 8,
+                         "media_version": LibraryFixture.mediaVersion],
+            "title": "Fixture", "media_id": String(repeating: "a", count: 32),
+            "media_token": String(repeating: "s", count: 43),
+            "next_watch_path": "/plus/watch/title/tv/42/2/1",
+            "duration_seconds": 1800, "position_seconds": 0, "expires_in": 1200,
+        ])
+        let rolloverReply = try JSONDecoder().decode(LiveTestReply.self, from: rolloverData)
+        XCTAssertEqual(
+            try LiveTestPass(reply: rolloverReply, origin: origin).nextWatchPath,
+            "/plus/watch/title/tv/42/2/1"
+        )
     }
 
     @MainActor

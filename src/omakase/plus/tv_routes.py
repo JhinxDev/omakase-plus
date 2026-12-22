@@ -111,14 +111,14 @@ def _episode_navigation(db, user_id, card, *, cloud_episodes=None):
             featured = featured or link(key, resume=True)
     if featured or card.get("status") == "completed":
         return featured
-    for key, episode in sorted(episodes.items(), reverse=True):
-        season, number = key
-        previous = episodes.get((season, number - 1))
+    regular_keys = sorted(key for key in episodes if key[0] > 0)
+    for idx in range(len(regular_keys) - 1, 0, -1):
+        key = regular_keys[idx]
+        episode = episodes[key]
+        previous = episodes[regular_keys[idx - 1]]
         if (
-            season > 0
-            and episode["in_plex"]
+            episode["in_plex"]
             and not episode["watched"]
-            and previous
             and previous["watched"]
             and bound_source(key)
         ):
@@ -452,13 +452,19 @@ def create_tv_router(
 
         watch_in_app = web_player_enabled()
         if cloud_playback and watch_in_app and season is not None:
+            check_seasons = [season]
+            season_nums = sorted(
+                row["season_number"] for row in seasons if row["season_number"] > season
+            )
+            if season_nums:
+                check_seasons.append(season_nums[0])
             try:
                 availability = await tv_episode_ids(
                     db,
                     personal_scope(db, user.id),
                     str(tmdb_id),
                     cloud_library,
-                    seasons=[season],
+                    seasons=check_seasons,
                     timeout=8,
                 )
                 cloud_episodes = availability.episodes

@@ -25,8 +25,12 @@ public enum LibraryTarget: Hashable, Sendable {
         switch self {
         case let .anime(id, season, episode) where (1..<5000).contains(episode):
             return next == .anime(anilistID: id, season: season, episode: episode + 1)
-        case let .tv(id, season, episode) where (1..<1000).contains(episode):
-            return next == .tv(tmdbID: id, season: season, episode: episode + 1)
+        case let .tv(id, season, episode) where (1...999).contains(episode):
+            if next == .tv(tmdbID: id, season: season, episode: episode + 1) { return true }
+            if case let .tv(nextID, nextSeason, nextEpisode) = next {
+                return nextID == id && season >= 1 && nextSeason > season && nextEpisode == 1
+            }
+            return false
         default:
             return false
         }

@@ -569,6 +569,63 @@ def create_debrid_router(
             )
             if exists:
                 navigation[name] = f"/plus/watch/title/tv/{key}/{season}/{number}?play=1"
+        if "next_url" not in navigation and season >= 1:
+            if local_tv_episodes is not None:
+                has_later = any(s == season and e > episode for s, e in local_tv_episodes)
+                next_pair = (
+                    min(
+                        ((s, e) for s, e in local_tv_episodes if s > season and e >= 1),
+                        default=None,
+                    )
+                    if not has_later
+                    else None
+                )
+                if next_pair:
+                    navigation["next_url"] = (
+                        f"/plus/watch/title/tv/{key}/{next_pair[0]}/{next_pair[1]}?play=1"
+                    )
+            elif str(key).isdigit():
+                has_later = bool(
+                    db.execute(
+                        """SELECT 1 FROM tv_episodes
+                           WHERE user_id=? AND tmdb_id=? AND season_number=? AND episode_number > ?
+                           LIMIT 1""",
+                        (scope.viewer_id, int(key), season, episode),
+                    ).fetchone()
+                )
+                if not has_later:
+                    for row in db.execute(
+                        """SELECT season_number, episode_number FROM tv_episodes
+                           WHERE user_id=? AND tmdb_id=? AND season_number > ? AND episode_number >= 1
+                           ORDER BY season_number, episode_number LIMIT 5""",
+                        (scope.viewer_id, int(key), season),
+                    ).fetchall():
+                        ns, ne = int(row["season_number"]), int(row["episode_number"])
+                        if catalog_title(db, scope, domain, key, ns, ne):
+                            navigation["next_url"] = f"/plus/watch/title/tv/{key}/{ns}/{ne}?play=1"
+                            break
+        if "previous_url" not in navigation and episode == 1 and season > 1:
+            if local_tv_episodes is not None:
+                prev_pair = max(
+                    ((s, e) for s, e in local_tv_episodes if 1 <= s < season and e >= 1),
+                    default=None,
+                )
+                if prev_pair:
+                    navigation["previous_url"] = (
+                        f"/plus/watch/title/tv/{key}/{prev_pair[0]}/{prev_pair[1]}?play=1"
+                    )
+            elif str(key).isdigit():
+                for row in db.execute(
+                    """SELECT season_number, episode_number FROM tv_episodes
+                       WHERE user_id=? AND tmdb_id=? AND season_number >= 1 AND season_number < ?
+                           AND episode_number >= 1
+                       ORDER BY season_number DESC, episode_number DESC LIMIT 5""",
+                    (scope.viewer_id, int(key), season),
+                ).fetchall():
+                    ps, pe = int(row["season_number"]), int(row["episode_number"])
+                    if catalog_title(db, scope, domain, key, ps, pe):
+                        navigation["previous_url"] = f"/plus/watch/title/tv/{key}/{ps}/{pe}?play=1"
+                        break
         return {
             "season_number": season,
             "catalog_target": {

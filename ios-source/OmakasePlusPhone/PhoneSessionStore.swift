@@ -52,6 +52,7 @@ final class PhoneSessionStore {
     private var confirmingUnauthorized = false
     private var renewing = false
     private var lastRenewal = Date.distantPast
+    private var closingPlayer = false
 
     private static let audioKey = "omakase.ios.audio-language"
     private static let subtitlesAlwaysKey = "omakase.ios.subtitles-always"
@@ -324,8 +325,12 @@ final class PhoneSessionStore {
     }
 
     func closePlayer() async {
+        guard !closingPlayer else { return }
         let closing = activePass ?? trackedPass
         let writer = resumeWriter
+        guard closing != nil || writer != nil else { return }
+        closingPlayer = true
+        defer { closingPlayer = false }
         activePass = nil
         trackedPass = nil
         resumeWriter = nil
@@ -455,8 +460,14 @@ final class PhoneSessionStore {
                 switch loss {
                 case .profile:
                     self.handleUnauthorized()
-                case .media, .planExpired:
+                case .media:
                     Task { await self.closePlayer() }
+                case .planExpired:
+                    Task {
+                        if await !self.refreshActivePass() {
+                            await self.closePlayer()
+                        }
+                    }
                 }
             }
         )

@@ -14,6 +14,7 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
     @Binding var duration: Double
     @Binding var seekRequest: Double?
     @Binding var playbackError: String?
+    let onEnded: () -> Void
     let onDismiss: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -21,6 +22,7 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
             position: $position,
             duration: $duration,
             playbackError: $playbackError,
+            onEnded: onEnded,
             onDismiss: onDismiss
         )
     }
@@ -84,6 +86,7 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
         private var position: Binding<Double>
         private var duration: Binding<Double>
         private var playbackError: Binding<String?>
+        private let onEnded: () -> Void
         private let onDismiss: () -> Void
         private(set) var installedMediaID: String?
         private(set) var installedReloadToken = 0
@@ -92,17 +95,19 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
         private var endObserver: NSObjectProtocol?
         private var secondaryAudioObserver: NSObjectProtocol?
         private var lastCheckpointAt: Date = .distantPast
-        private var didDismiss = false
+        private var didFinish = false
 
         init(
             position: Binding<Double>,
             duration: Binding<Double>,
             playbackError: Binding<String?>,
+            onEnded: @escaping () -> Void,
             onDismiss: @escaping () -> Void
         ) {
             self.position = position
             self.duration = duration
             self.playbackError = playbackError
+            self.onEnded = onEnded
             self.onDismiss = onDismiss
         }
 
@@ -118,7 +123,7 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
             teardown(player: player)
             installedMediaID = pass.mediaID
             installedReloadToken = reloadToken
-            didDismiss = false
+            didFinish = false
             for cookie in pass.mediaCookies {
                 HTTPCookieStorage.shared.setCookie(cookie)
             }
@@ -182,11 +187,11 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, !self.didDismiss else { return }
+                    guard let self, !self.didFinish else { return }
                     let finishPos = max(pass.duration, self.duration.wrappedValue)
                     resumeWriter?.offer(finishPos)
-                    self.didDismiss = true
-                    self.onDismiss()
+                    self.didFinish = true
+                    self.onEnded()
                 }
             }
 

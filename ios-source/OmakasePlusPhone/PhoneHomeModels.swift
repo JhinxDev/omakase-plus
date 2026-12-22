@@ -58,6 +58,37 @@ struct PhoneHomeCard: Decodable, Identifiable {
         case episodeTotal = "episode_total"
     }
 
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        domain = try c.decode(LiveLibraryKind.self, forKey: .domain)
+        title = try c.decode(String.self, forKey: .title)
+        titleID = try c.decode(String.self, forKey: .titleID)
+        subtitle = try c.decode(String.self, forKey: .subtitle)
+        detailLabel = try c.decode(String.self, forKey: .detailLabel)
+        progress = try c.decode(Progress.self, forKey: .progress)
+        playURL = try c.decodeIfPresent(String.self, forKey: .playURL)
+        playLabel = try c.decode(String.self, forKey: .playLabel)
+        artwork = try c.decode(PhoneHomeArtwork.self, forKey: .artwork)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        if let intYear = try? c.decodeIfPresent(Int.self, forKey: .year) {
+            year = intYear
+        } else if let strYear = try? c.decodeIfPresent(String.self, forKey: .year) {
+            year = Int(strYear.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            year = nil
+        }
+        genres = try c.decodeIfPresent([String].self, forKey: .genres)
+        watchStatus = try c.decodeIfPresent(String.self, forKey: .watchStatus)
+        rating = try c.decodeIfPresent(Double.self, forKey: .rating)
+        anilistID = try c.decodeIfPresent(Int.self, forKey: .anilistID)
+        tmdbID = try c.decodeIfPresent(Int.self, forKey: .tmdbID)
+        episode = try c.decodeIfPresent(Episode.self, forKey: .episode)
+        episodeArtwork = try c.decodeIfPresent(String.self, forKey: .episodeArtwork)
+        progressEpisodes = try c.decodeIfPresent(Int.self, forKey: .progressEpisodes)
+        episodeTotal = try c.decodeIfPresent(Int.self, forKey: .episodeTotal)
+    }
+
     var entry: LiveLibraryEntry {
         let components = playURL.flatMap { URLComponents(string: $0) }
         let path = components.flatMap { target -> String? in

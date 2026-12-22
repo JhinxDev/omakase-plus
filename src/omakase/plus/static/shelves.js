@@ -14,9 +14,23 @@
       });
     });
   }
+  const observedRails = [];
   const railObservers = [];
+  const observeRails = () => {
+    if (railObservers.length) return;
+    observedRails.forEach(({ rail, update }) => {
+      if (!rail.isConnected) return;
+      const ro = new ResizeObserver(update);
+      ro.observe(rail);
+      railObservers.push(ro);
+      update();
+    });
+  };
   window.addEventListener('pagehide', () => {
     while (railObservers.length) railObservers.pop().disconnect();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) observeRails();
   });
   document.querySelectorAll('.settings-navigation').forEach(nav => {
     nav.addEventListener('focusin', event => {
@@ -75,6 +89,7 @@
     const ro = new ResizeObserver(update);
     ro.observe(rail);
     railObservers.push(ro);
+    observedRails.push({ rail, update });
     rail.classList.add('shelf-enhanced');
     update();
   }

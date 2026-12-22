@@ -545,7 +545,6 @@ struct TitleScreen: View {
             back()
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
-            session.scenePhaseChanged(AppScenePhase(phase))
             if phase == .background { launch?.cancel() }
         }
         .onChange(of: isSaving) { _, saving in
@@ -761,7 +760,7 @@ struct TitleScreen: View {
             } else {
                 if started { session.stop() }
                 launch = nil
-                if resumeImmediately && !Task.isCancelled && !passClosed {
+                if resumeImmediately && !passClosed {
                     passClosed = true
                     back()
                     return

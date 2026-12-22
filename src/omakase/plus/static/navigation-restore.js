@@ -227,9 +227,13 @@
     return false;
   }
 
-  function restoreIfReturning() {
+  function restoreIfReturning(fromBfcache = false) {
     const record = originRecord();
     if (!record || record.path !== here()) return false;
+    if (fromBfcache === true) {
+      restore(record);
+      return true;
+    }
     if (!returningTo(record)) return false;
     restore(record);
     return true;
@@ -280,7 +284,7 @@
   document.addEventListener('click', handleBack);
 
   window.addEventListener('pageshow', event => {
-    if (event.persisted) restoreIfReturning();
+    if (event.persisted) restoreIfReturning(true);
   });
 
   if (document.readyState === 'loading') {

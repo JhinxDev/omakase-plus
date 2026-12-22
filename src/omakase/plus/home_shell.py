@@ -734,8 +734,12 @@ def tv_signals(
             not resume or not resume_stamp or (history_stamp and history_stamp >= resume_stamp)
         ):
             continue
-        completed = not resume and bool(watched.get((season, episode)))
+        is_watched = bool(watched.get((season, episode)))
+        completed = is_watched
         next_episode = _next_episode(lineup, season, episode, moment=moment) if completed else None
+        # Once an episode crosses the completion threshold and a successor exists,
+        # advance Continue Watching instead of pinning the trailing credits resume.
+        show_resume = resume and not (completed and next_episode is not None)
         play_season, play_episode = next_episode or (season, episode)
         signals.append(
             ContinueSignal(
@@ -748,10 +752,10 @@ def tv_signals(
                 episode=episode,
                 next_episode=next_episode[1] if next_episode else None,
                 next_playable=next_episode is not None,
-                caught_up=completed and next_episode is None,
-                completed=completed and not resume,
-                position_seconds=row["position_seconds"] if resume else None,
-                duration_seconds=row["duration_seconds"] if resume else None,
+                caught_up=completed and next_episode is None and not resume,
+                completed=completed and not show_resume,
+                position_seconds=row["position_seconds"] if show_resume else None,
+                duration_seconds=row["duration_seconds"] if show_resume else None,
                 play_url=f"/plus/watch/title/tv/{tmdb_id}/{play_season}/{play_episode}?play=1"
                 if not completed or next_episode
                 else None,

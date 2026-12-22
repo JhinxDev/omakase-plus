@@ -204,7 +204,7 @@
         nextRead = Date.now() + interval;
       }
     } catch {
-      nextRead = Date.now() + interval;
+      nextRead = Date.now() + 5_000;
     } finally {
       busy = false;
     }
@@ -220,6 +220,8 @@
   };
   syncStatusTimer();
   document.addEventListener('visibilitychange', syncStatusTimer);
+  window.addEventListener('pagehide', () => { if (statusTimer) { clearInterval(statusTimer); statusTimer = 0; } });
+  window.addEventListener('pageshow', event => { if (event.persisted) { nextRead = 0; syncStatusTimer(); } });
 
   const transfersRoot = screen.querySelector('[data-live-transfers]');
   const transfersUrl = transfersRoot?.dataset.transfersUrl;
@@ -455,5 +457,7 @@
     };
     syncTxTimer();
     document.addEventListener('visibilitychange', syncTxTimer);
+    window.addEventListener('pagehide', () => { if (txTimer) { clearInterval(txTimer); txTimer = 0; } });
+    window.addEventListener('pageshow', event => { if (event.persisted) syncTxTimer(); });
   }
 })();

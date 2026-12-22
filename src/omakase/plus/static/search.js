@@ -223,5 +223,8 @@
     });
     document.addEventListener('pointerdown', event => { if (event.target !== input && !list.contains(event.target)) dismiss(); });
     form.addEventListener('focusout', () => requestAnimationFrame(() => { if (!inside()) dismiss(); }));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) dismiss(); });
+    window.addEventListener('pagehide', dismiss);
+    window.addEventListener('pageshow', event => { if (event.persisted) dismiss(); });
   });
 })();

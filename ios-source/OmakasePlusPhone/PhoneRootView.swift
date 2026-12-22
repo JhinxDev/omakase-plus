@@ -35,11 +35,11 @@ struct PhoneRootView: View {
             await store.renewIfNeeded()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background || phase == .inactive {
+            if phase == .background {
                 if store.activePass != nil, backgroundedAt == nil {
                     backgroundedAt = Date()
                 }
-                if phase == .background, store.activePass != nil {
+                if store.activePass != nil {
                     Task { await store.flushResumeForBackground() }
                 }
             } else if phase == .active {

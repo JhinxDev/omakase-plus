@@ -58,6 +58,38 @@ struct HomeCard: Decodable, Identifiable {
         case lastWatchAt = "last_watch_at"
     }
 
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        domain = try c.decode(LiveLibraryKind.self, forKey: .domain)
+        title = try c.decode(String.self, forKey: .title)
+        titleID = try c.decode(String.self, forKey: .titleID)
+        subtitle = try c.decode(String.self, forKey: .subtitle)
+        detailLabel = try c.decode(String.self, forKey: .detailLabel)
+        progress = try c.decode(Progress.self, forKey: .progress)
+        playURL = try c.decodeIfPresent(String.self, forKey: .playURL)
+        playLabel = try c.decode(String.self, forKey: .playLabel)
+        artwork = try c.decode(HomeArtwork.self, forKey: .artwork)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        if let intYear = try? c.decodeIfPresent(Int.self, forKey: .year) {
+            year = intYear
+        } else if let strYear = try? c.decodeIfPresent(String.self, forKey: .year) {
+            year = Int(strYear.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            year = nil
+        }
+        genres = try c.decodeIfPresent([String].self, forKey: .genres)
+        watchStatus = try c.decodeIfPresent(String.self, forKey: .watchStatus)
+        rating = try c.decodeIfPresent(Double.self, forKey: .rating)
+        anilistID = try c.decodeIfPresent(Int.self, forKey: .anilistID)
+        tmdbID = try c.decodeIfPresent(Int.self, forKey: .tmdbID)
+        progressEpisodes = try c.decodeIfPresent(Int.self, forKey: .progressEpisodes)
+        episodeTotal = try c.decodeIfPresent(Int.self, forKey: .episodeTotal)
+        episodeArtwork = try c.decodeIfPresent(String.self, forKey: .episodeArtwork)
+        lastWatchAt = try c.decodeIfPresent(String.self, forKey: .lastWatchAt)
+        episode = try c.decodeIfPresent(Episode.self, forKey: .episode)
+    }
+
     var trackMediaID: Int? { anilistID ?? tmdbID ?? entry.mediaIdentifier }
 
     private var validatedWatchPath: String? {
