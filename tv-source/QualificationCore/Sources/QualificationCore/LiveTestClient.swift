@@ -395,7 +395,7 @@ public struct LiveTestPass: Sendable {
             let parts = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
             guard parts.count == 2,
                   let nextSeason = Int(parts[0]), let nextEpisode = Int(parts[1]),
-                  nextSeason > season, (1...1000).contains(nextEpisode),
+                  nextSeason > season, nextEpisode == 1,
                   String(nextSeason) == parts[0], String(nextEpisode) == parts[1]
             else { return nil }
             return path

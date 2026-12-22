@@ -28,7 +28,7 @@ public enum LibraryTarget: Hashable, Sendable {
         case let .tv(id, season, episode) where (1...999).contains(episode):
             if next == .tv(tmdbID: id, season: season, episode: episode + 1) { return true }
             if case let .tv(nextID, nextSeason, nextEpisode) = next {
-                return nextID == id && season >= 1 && nextSeason > season && (1...1000).contains(nextEpisode)
+                return nextID == id && season >= 1 && nextSeason > season && nextEpisode == 1
             }
             return false
         default:
