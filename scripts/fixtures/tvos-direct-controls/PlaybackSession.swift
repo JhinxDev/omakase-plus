@@ -18,6 +18,7 @@ final class PlaybackSession: ObservableObject {
     var duration: Double { clock.duration }
     @Published var isDirectPlaybackRequested = true
     @Published var directTracks: [EngineTrack] = VLCPlayerEngine.tracks
+    @Published var reachedEnd = false
 
     let canPlayNext = true
     let directEngine: VLCPlayerEngine? = VLCPlayerEngine()

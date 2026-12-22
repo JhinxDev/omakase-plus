@@ -14,10 +14,19 @@ struct PlayerScreen: View {
     let dismiss: () -> Void
     @State private var nextTask: Task<Void, Never>?
     @State private var nextError = false
+    @State private var upNextCancelled = false
+    @State private var upNextSeconds = 8
+    @FocusState private var upNextFocus: UpNextControl?
+
+    private enum UpNextControl: Hashable { case playNext, close }
 
     private var nextAction: (() -> Void)? {
         guard session.canPlayNext, playNext != nil else { return nil }
         return openNext
+    }
+
+    private var showingUpNext: Bool {
+        session.reachedEnd && nextAction != nil && !upNextCancelled && nextTask == nil
     }
 
     var body: some View {
@@ -26,10 +35,12 @@ struct PlayerScreen: View {
                 DirectPlayerControls(session: session, engine: direct, next: nextAction,
                                      openingNext: nextTask != nil, mediaInformation: mediaInformation,
                                      dismiss: dismiss)
+                    .disabled(showingUpNext)
             } else {
                 NativePlayer(session: session, nextAction: nextAction,
                              openingNext: nextTask != nil, mediaInformation: mediaInformation,
                              dismiss: dismiss).ignoresSafeArea()
+                    .disabled(showingUpNext)
             }
             if showsDiagnostics {
                 PlayerDiagnosticsOverlay(
@@ -37,6 +48,82 @@ struct PlayerScreen: View {
                     status: session.status,
                     clock: session.clock
                 )
+            }
+            if showingUpNext {
+                ZStack {
+                    Color.black.opacity(0.68).ignoresSafeArea()
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text("UP NEXT")
+                            .font(.headline.weight(.semibold))
+                            .tracking(3)
+                            .foregroundStyle(Color(red: 0.765, green: 0.694, blue: 1))
+                        Text("Starting next episode in \(upNextSeconds)s")
+                            .font(.largeTitle.bold())
+                            .foregroundStyle(.white)
+                            .monospacedDigit()
+                        HStack(spacing: 20) {
+                            Button {
+                                upNextCancelled = true
+                                openNext()
+                            } label: {
+                                Label("Play Next Episode", systemImage: "play.fill")
+                                    .font(.headline.weight(.semibold))
+                                    .padding(.horizontal, 28)
+                                    .padding(.vertical, 16)
+                            }
+                            .buttonStyle(PlayerControlStyle(focused: upNextFocus == .playNext))
+                            .focusEffectDisabled()
+                            .focused($upNextFocus, equals: .playNext)
+                            .accessibilityIdentifier("player.upNext.play")
+
+                            Button {
+                                upNextCancelled = true
+                                dismiss()
+                            } label: {
+                                Text("Back to Show")
+                                    .font(.headline.weight(.semibold))
+                                    .padding(.horizontal, 24)
+                                    .padding(.vertical, 16)
+                            }
+                            .buttonStyle(PlayerControlStyle(focused: upNextFocus == .close))
+                            .focusEffectDisabled()
+                            .focused($upNextFocus, equals: .close)
+                            .accessibilityIdentifier("player.upNext.close")
+                        }
+                        .focusSection()
+                    }
+                    .padding(44)
+                    .background(Color(red: 0.08, green: 0.09, blue: 0.13), in: RoundedRectangle(cornerRadius: 24))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24)
+                            .strokeBorder(.white.opacity(0.18), lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.55), radius: 32, y: 18)
+                }
+                .defaultFocus($upNextFocus, .playNext)
+                .task(id: showingUpNext) {
+                    upNextSeconds = 8
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    upNextFocus = .playNext
+                    while upNextSeconds > 0 {
+                        do {
+                            try await Task.sleep(for: .seconds(1))
+                        } catch {
+                            return
+                        }
+                        guard !Task.isCancelled, showingUpNext else { return }
+                        upNextSeconds -= 1
+                    }
+                    guard !Task.isCancelled, showingUpNext else { return }
+                    upNextCancelled = true
+                    openNext()
+                }
+                .onExitCommand {
+                    upNextCancelled = true
+                    dismiss()
+                }
+                .accessibilityIdentifier("player.upNext.overlay")
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -49,6 +136,12 @@ struct PlayerScreen: View {
                     .background(Color.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 12))
                     .padding(44)
                     .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: session.reachedEnd) { _, ended in
+            if !ended {
+                upNextCancelled = false
+                upNextSeconds = 8
             }
         }
         .task(id: nextError) {

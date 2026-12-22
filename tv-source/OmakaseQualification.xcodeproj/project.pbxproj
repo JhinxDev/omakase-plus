@@ -38,7 +38,7 @@
 		000000000000000000000091 /* TVTopShelfShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000096; };
 		000000000000000000000092 /* TVTopShelfShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000096; };
 		000000000000000000000093 /* ContentProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000097; };
-		000000000000000000000094 /* OmakaseTopShelf.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000098; settings = {ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
+		000000000000000000000094 /* OmakaseTopShelf.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000098; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); }; };
 		0000000000000000000000AC /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AB; };
 		0000000000000000000000AE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000AD; };
 		0000000000000000000000B0 /* TVLibraryComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000000000000000000B1; };

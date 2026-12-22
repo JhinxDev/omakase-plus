@@ -190,6 +190,41 @@ public struct LiveLibraryEntry: Decodable, Identifiable, Sendable {
         return availabilityPending ? "Not checked yet" : "Unavailable"
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        note = try c.decode(String.self, forKey: .note)
+        watchPath = try c.decodeIfPresent(String.self, forKey: .watchPath)
+        artworkID = try c.decodeIfPresent(String.self, forKey: .artworkID)
+        posterURL = try c.decodeIfPresent(URL.self, forKey: .posterURL)
+        backdropURL = try c.decodeIfPresent(URL.self, forKey: .backdropURL)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        progress = try c.decodeIfPresent(Double.self, forKey: .progress)
+        featuredPath = try c.decodeIfPresent(String.self, forKey: .featuredPath)
+        featuredEpisode = try c.decodeIfPresent(Int.self, forKey: .featuredEpisode)
+        isFolder = try c.decodeIfPresent(Bool.self, forKey: .isFolder)
+        watchlistArtwork = try c.decodeIfPresent(Bool.self, forKey: .watchlistArtwork)
+        watched = try c.decodeIfPresent(Bool.self, forKey: .watched)
+        availability = try c.decodeIfPresent(String.self, forKey: .availability)
+        episodeArtwork = try c.decodeIfPresent(String.self, forKey: .episodeArtwork)
+        durationSeconds = try c.decodeIfPresent(Int.self, forKey: .durationSeconds)
+        watchStatus = try c.decodeIfPresent(String.self, forKey: .watchStatus)
+        rating = try c.decodeIfPresent(Double.self, forKey: .rating)
+        if let intYear = try? c.decodeIfPresent(Int.self, forKey: .year) {
+            year = intYear
+        } else if let strYear = try? c.decodeIfPresent(String.self, forKey: .year) {
+            year = Int(strYear.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            year = nil
+        }
+        genres = try c.decodeIfPresent([String].self, forKey: .genres)
+        anilistID = try c.decodeIfPresent(Int.self, forKey: .anilistID)
+        tmdbID = try c.decodeIfPresent(Int.self, forKey: .tmdbID)
+        progressEpisodes = try c.decodeIfPresent(Int.self, forKey: .progressEpisodes)
+        episodeTotal = try c.decodeIfPresent(Int.self, forKey: .episodeTotal)
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, title, note, watchPath = "watch_path"
         case artworkID = "artwork_id", posterURL = "poster_url", backdropURL = "backdrop_url"
@@ -232,6 +267,44 @@ public struct LiveLibraryDetails: Decodable, Sendable {
     }
 }
 
+public struct LiveSeasonSummary: Decodable, Identifiable, Hashable, Sendable {
+    public let seasonNumber: Int
+    public let name: String
+    public let episodeCount: Int
+    public let watchedCount: Int
+    public let playableCount: Int
+
+    public var id: Int { seasonNumber }
+
+    public init(
+        seasonNumber: Int,
+        name: String,
+        episodeCount: Int,
+        watchedCount: Int = 0,
+        playableCount: Int = 0
+    ) {
+        self.seasonNumber = seasonNumber
+        self.name = name
+        self.episodeCount = episodeCount
+        self.watchedCount = watchedCount
+        self.playableCount = playableCount
+    }
+
+    public var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return seasonNumber == 0 ? "Specials" : "Season \(seasonNumber)"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case seasonNumber = "season_number"
+        case name
+        case episodeCount = "episode_count"
+        case watchedCount = "watched_count"
+        case playableCount = "playable_count"
+    }
+}
+
 public struct LiveLibraryPage: Decodable, Sendable {
     public let items: [LiveLibraryEntry]
     public let nextOffset: Int?
@@ -240,6 +313,9 @@ public struct LiveLibraryPage: Decodable, Sendable {
     public let continueWatching: [LiveLibraryEntry]?
     public let titleSummary: String?
     public let availability: LiveLibraryAvailability?
+    public let seasons: [LiveSeasonSummary]?
+    public let seasonCount: Int?
+    public let activeSeason: Int?
 
     public init(
         items: [LiveLibraryEntry],
@@ -248,7 +324,10 @@ public struct LiveLibraryPage: Decodable, Sendable {
         featuredRecent: Bool? = nil,
         continueWatching: [LiveLibraryEntry]? = nil,
         titleSummary: String? = nil,
-        availability: LiveLibraryAvailability? = nil
+        availability: LiveLibraryAvailability? = nil,
+        seasons: [LiveSeasonSummary]? = nil,
+        seasonCount: Int? = nil,
+        activeSeason: Int? = nil
     ) {
         self.items = items
         self.nextOffset = nextOffset
@@ -257,6 +336,9 @@ public struct LiveLibraryPage: Decodable, Sendable {
         self.continueWatching = continueWatching
         self.titleSummary = titleSummary
         self.availability = availability
+        self.seasons = seasons
+        self.seasonCount = seasonCount
+        self.activeSeason = activeSeason
     }
 
     public var hasUncheckedEpisodes: Bool {
@@ -266,6 +348,7 @@ public struct LiveLibraryPage: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case items, nextOffset = "next_offset", featured, continueWatching = "continue_watching"
         case titleSummary = "title_summary", featuredRecent = "featured_recent", availability
+        case seasons, seasonCount = "season_count", activeSeason = "active_season"
     }
 }
 

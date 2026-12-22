@@ -202,6 +202,9 @@ struct LiveTestScreen: View {
     @State private var topShelfRequest: TVTopShelfLibrary.Request?
     @State private var topShelfDestination: TVTopShelfDestination?
     @State private var topShelfUnavailable = false
+    @State private var topShelfNonce = 0
+    @State private var playbackRefreshRevision = 0
+    @State private var lastDeviceRenewal = Date.distantPast
     @State private var backgroundShelfToken: UUID?
     @State private var backgroundShelfTask: Task<Void, Never>?
     @State private var resumeImmediately = false
@@ -263,8 +266,10 @@ struct LiveTestScreen: View {
             && library != nil && library?.selectedLibrary == nil
     }
 
-    private var topShelfRefreshID: UUID? {
-        topShelfReady && topShelfRequest == nil && topShelfDestination == nil ? libraryVersion : nil
+    private var topShelfRefreshID: String? {
+        topShelfReady && topShelfRequest == nil && topShelfDestination == nil
+            ? "\(libraryVersion.uuidString)-\(topShelfNonce)"
+            : nil
     }
 
     private var activePlaybackMediaID: String? {
@@ -297,6 +302,7 @@ struct LiveTestScreen: View {
                    forceReturnDetail: $pendingReturnForceDetail,
                    topShelfDestination: $topShelfDestination,
                    kind: $libraryKind,
+                   playbackRefreshRevision: playbackRefreshRevision,
                    onShelfMutated: { refreshTopShelfNow() })
                     .id(libraryVersion)
                     .opacity(libraryVisible ? 1 : 0)
@@ -494,17 +500,16 @@ struct LiveTestScreen: View {
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             player.scenePhaseChanged(AppScenePhase(phase))
-            if phase == .background || phase == .inactive {
+            if phase == .background {
                 if pass != nil && backgroundedAt == nil {
                     backgroundedAt = Date()
                 }
-                if phase == .background {
-                    updateBackgroundShelf()
-                }
+                updateBackgroundShelf()
             } else if phase == .active {
                 if let token = backgroundShelfToken {
                     finishBackgroundShelf(token, cancel: true)
                 }
+                Task { await renewDeviceIfNeeded() }
                 if let awaySince = backgroundedAt {
                     backgroundedAt = nil
                     foregroundReturnedAt = Date()
@@ -515,22 +520,29 @@ struct LiveTestScreen: View {
                        ) {
                         closePass(current, returnToMediaDetail: true)
                     }
-                } else if pass == nil {
-                    refreshTopShelfNow()
                 }
             }
         }
     }
 
+    private func renewDeviceIfNeeded() async {
+        guard !isDemoMode, Date().timeIntervalSince(lastDeviceRenewal) >= 6 * 3600,
+              let current = library, let selected = roster.selected else { return }
+        let expectedCredential = current.credential
+        guard let renewed = try? await current.renewed() else { return }
+        guard library?.credential == expectedCredential, roster.selected?.id == selected.id else { return }
+        lastDeviceRenewal = Date()
+        let entry = LiveSavedProfile(profile: selected.profile, credential: renewed.credential)
+        var updated = roster
+        guard (try? updated.select(entry)) != nil else { return }
+        try? TVLibraryKeychain.save(updated)
+        roster = updated
+        library = renewed.selecting(current.selectedLibrary)
+    }
+
     private func refreshTopShelfNow() {
-        guard scenePhase == .active, let library, library.selectedLibrary == nil,
-              let profile = activeShelfProfile else { return }
-        let version = libraryVersion
-        Task {
-            await TVTopShelfLibrary.refresh(client: library, profile: profile, fetchArtwork: true) {
-                scenePhase == .active && libraryVersion == version && self.pass == nil
-            }
-        }
+        guard scenePhase == .active, library?.selectedLibrary == nil else { return }
+        topShelfNonce += 1
     }
 
     private func updateBackgroundShelf() {
@@ -1188,7 +1200,6 @@ struct LiveTestScreen: View {
         player.onMidPlaybackPassLoss = nil
         let writer = resumeWriter
         let client = library
-        let profile = activeShelfProfile
         let version = libraryVersion
         // Leave the pre-play page first. The resume flush is a network call and
         // used to hold the player page open for its whole duration.
@@ -1203,13 +1214,13 @@ struct LiveTestScreen: View {
         player.clearFailure()
         error = nil
         Task {
-            defer { closingPass = false }
             await writer?.flush(retryUnsaved: true)
             await client?.release(closing)
-            if scenePhase == .active, libraryVersion == version, let client, let profile,
-               client.selectedLibrary == nil, !openingProfile, !showingProfiles {
-                await TVTopShelfLibrary.refresh(client: client, profile: profile, fetchArtwork: true) {
-                    scenePhase == .active && libraryVersion == version && self.pass == nil
+            closingPass = false
+            if libraryVersion == version {
+                playbackRefreshRevision += 1
+                if scenePhase == .active, client?.selectedLibrary == nil, !openingProfile, !showingProfiles {
+                    topShelfNonce += 1
                 }
             }
         }

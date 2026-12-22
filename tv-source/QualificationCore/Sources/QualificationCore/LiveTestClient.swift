@@ -385,8 +385,20 @@ public struct LiveTestPass: Sendable {
             let pattern = "^/plus/watch/[1-9][0-9]{0,17}/\(episode + 1)$"
             return path.range(of: pattern, options: .regularExpression) == path.startIndex..<path.endIndex
                 ? path : nil
-        case let .tv(id, season, episode) where episode < 1000:
-            return path == "/plus/watch/title/tv/\(id)/\(season)/\(episode + 1)" ? path : nil
+        case let .tv(id, season, episode) where episode <= 1000:
+            if episode < 1000 && path == "/plus/watch/title/tv/\(id)/\(season)/\(episode + 1)" {
+                return path
+            }
+            guard season >= 1 else { return nil }
+            let prefix = "/plus/watch/title/tv/\(id)/"
+            guard path.hasPrefix(prefix) else { return nil }
+            let parts = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  let nextSeason = Int(parts[0]), let nextEpisode = Int(parts[1]),
+                  nextSeason > season, (1...1000).contains(nextEpisode),
+                  String(nextSeason) == parts[0], String(nextEpisode) == parts[1]
+            else { return nil }
+            return path
         default:
             return nil
         }

@@ -82,7 +82,7 @@ final class PlaybackSession: ObservableObject {
     private var started = false
     private var readyHandled = false
     private var canCheckpoint = false
-    private var reachedEnd = false
+    @Published private(set) var reachedEnd = false
     private var lastSave: TimeInterval = 0
     private var expectedDuration: Double?
     private var resumeTarget: Double?
@@ -979,6 +979,7 @@ final class PlaybackSession: ObservableObject {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             if !preserveStatus { status = reachedEnd ? "End reached. Human review pending." : "Stopped; partial progress saved when duration was known" }
         }
+        reachedEnd = false
     }
 
     func stopForLostAccess() {

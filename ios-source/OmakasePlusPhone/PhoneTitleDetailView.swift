@@ -18,6 +18,7 @@ struct PhoneTitleDetailView: View {
     @State private var trackedProgress: Int?
     @State private var trackFeedback: String?
     @State private var showFullSynopsis = false
+    @State private var showSeasonPicker = false
     @State private var playHapticCount = 0
 
     var body: some View {
@@ -56,6 +57,50 @@ struct PhoneTitleDetailView: View {
                 trackFeedback = result.detail
             }
         }
+        .sheet(isPresented: $showSeasonPicker) {
+            NavigationStack {
+                List {
+                    ForEach(availableSeasons) { season in
+                        let isCurrent = season.seasonNumber == activeSeasonNumber
+                        Button {
+                            showSeasonPicker = false
+                            guard selectedSeason != season.seasonNumber else { return }
+                            selectedSeason = season.seasonNumber
+                            Task { await loadEpisodes(season: season.seasonNumber) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(season.displayName)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Color.appText)
+                                    Text(seasonSummaryText(season))
+                                        .font(.caption)
+                                        .foregroundStyle(Color.appMuted)
+                                }
+                                Spacer()
+                                if isCurrent {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Color.appAccent)
+                                }
+                            }
+                        }
+                        .listRowBackground(Color.appSurface)
+                    }
+                }
+                .scrollContentBackground(.hidden)
+                .background(Color.appBackground.ignoresSafeArea())
+                .navigationTitle("Seasons")
+                .toolbarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showSeasonPicker = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .task {
             if kind != .movie {
                 await loadEpisodes(season: nil)
@@ -63,13 +108,13 @@ struct PhoneTitleDetailView: View {
         }
         .onAppear {
             if kind != .movie, store.consumePlaybackRefresh(for: "detail") {
-                Task { await loadEpisodes(season: selectedSeason) }
+                Task { await loadEpisodes(season: selectedSeason, checkRollover: true) }
             }
         }
         .onChange(of: store.playbackRefreshToken) { _, _ in
             if kind != .movie {
                 _ = store.consumePlaybackRefresh(for: "detail")
-                Task { await loadEpisodes(season: selectedSeason) }
+                Task { await loadEpisodes(season: selectedSeason, checkRollover: true) }
             }
         }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
@@ -128,7 +173,7 @@ struct PhoneTitleDetailView: View {
                 Task { await store.play(primaryTarget.entry, featured: primaryTarget.featured) }
             } label: {
                 Label(
-                    entry.progress ?? 0 > 0 ? "Resume" : "Play",
+                    heroPlayLabel(for: primaryTarget),
                     systemImage: "play.fill"
                 )
                 .font(.subheadline.weight(.semibold))
@@ -166,6 +211,20 @@ struct PhoneTitleDetailView: View {
     }
 
     private var playableHeroTarget: (entry: LiveLibraryEntry, featured: Bool)? {
+        if kind != .movie, !episodes.isEmpty {
+            if let inProgress = episodes.first(where: { $0.watchPath != nil && $0.watched != true && ($0.progress ?? 0) > 0 }) {
+                return (inProgress, false)
+            }
+            if let unwatched = episodes.first(where: { $0.watchPath != nil && $0.watched != true }) {
+                return (unwatched, false)
+            }
+            if let featured = episodePage?.featured, featured.watchPath != nil {
+                return (featured, false)
+            }
+            if let first = episodes.first(where: { $0.watchPath != nil }) {
+                return (first, false)
+            }
+        }
         if entry.featuredPath != nil {
             return (entry, true)
         }
@@ -179,6 +238,69 @@ struct PhoneTitleDetailView: View {
             return (first, false)
         }
         return nil
+    }
+
+    private func heroPlayLabel(for target: (entry: LiveLibraryEntry, featured: Bool)) -> String {
+        if kind != .movie, target.entry.id != entry.id {
+            let resume = (target.entry.progress ?? 0) > 0 && target.entry.watched != true
+            let note = target.entry.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !note.isEmpty {
+                return "\(resume ? "Resume" : "Play") \(note)"
+            }
+            return resume ? "Resume" : "Play"
+        }
+        return (entry.progress ?? 0) > 0 ? "Resume" : "Play"
+    }
+
+    private var availableSeasons: [LiveSeasonSummary] {
+        guard kind == .tv else { return [] }
+        if let summaries = episodePage?.seasons, !summaries.isEmpty {
+            return summaries
+        }
+        if let partial = episodePage?.availability?.seasons, !partial.isEmpty {
+            return partial.map { num in
+                LiveSeasonSummary(seasonNumber: num, name: num == 0 ? "Specials" : "Season \(num)", episodeCount: 0)
+            }
+        }
+        if !episodes.isEmpty {
+            let num = selectedSeason ?? 1
+            return [LiveSeasonSummary(
+                seasonNumber: num,
+                name: num == 0 ? "Specials" : "Season \(num)",
+                episodeCount: episodes.count,
+                watchedCount: episodes.filter { $0.watched == true }.count,
+                playableCount: episodes.filter { $0.watchPath != nil }.count
+            )]
+        }
+        return []
+    }
+
+    private var activeSeasonNumber: Int {
+        selectedSeason ?? episodePage?.activeSeason ?? availableSeasons.first?.seasonNumber ?? 1
+    }
+
+    private var seasonButtonLabel: String {
+        if let match = availableSeasons.first(where: { $0.seasonNumber == activeSeasonNumber }) {
+            return match.displayName
+        }
+        return activeSeasonNumber == 0 ? "Specials" : "Season \(activeSeasonNumber)"
+    }
+
+    private func seasonSummaryText(_ season: LiveSeasonSummary) -> String {
+        var parts: [String] = []
+        if season.episodeCount > 0 {
+            if season.watchedCount > 0 {
+                parts.append("\(season.watchedCount) / \(season.episodeCount) watched")
+            } else {
+                parts.append("\(season.episodeCount) episode\(season.episodeCount == 1 ? "" : "s")")
+            }
+        }
+        if season.playableCount == 0 && season.episodeCount > 0 {
+            parts.append("Unavailable")
+        } else if season.playableCount > 0 && season.playableCount < season.episodeCount {
+            parts.append("\(season.playableCount) ready")
+        }
+        return parts.isEmpty ? "No episodes" : parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -238,6 +360,12 @@ struct PhoneTitleDetailView: View {
         if let year = entry.year {
             items.append(String(year))
         }
+        if kind == .tv {
+            let count = episodePage?.seasonCount ?? availableSeasons.filter { $0.seasonNumber > 0 }.count
+            if count > 0 {
+                items.append("\(count) Season\(count == 1 ? "" : "s")")
+            }
+        }
         let status = trackedStatus ?? entry.watchStatus
         if let status, !status.isEmpty, status != "unwatched", status != "unknown" {
             items.append(status.capitalized)
@@ -258,19 +386,15 @@ struct PhoneTitleDetailView: View {
                 Text("Episodes")
                     .font(.headline)
                 Spacer()
-                if let seasons = episodePage?.availability?.seasons, seasons.count > 1 {
-                    Menu {
-                        ForEach(seasons, id: \.self) { season in
-                            Button("Season \(season)") {
-                                selectedSeason = season
-                                Task { await loadEpisodes(season: season) }
-                            }
-                        }
+                if kind == .tv && !availableSeasons.isEmpty {
+                    Button {
+                        showSeasonPicker = true
                     } label: {
-                        Label("Season \(selectedSeason ?? seasons.first ?? 1)", systemImage: "chevron.down")
+                        Label(seasonButtonLabel, systemImage: "chevron.down")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.appAccent)
                     }
+                    .accessibilityIdentifier("phone.title.seasonPicker")
                 }
             }
             .padding(.horizontal, 16)
@@ -365,22 +489,46 @@ struct PhoneTitleDetailView: View {
         .disabled(episode.watchPath == nil || store.openingPlayback)
     }
 
-    private func loadEpisodes(season: Int?) async {
+    private func loadEpisodes(season: Int?, checkRollover: Bool = false) async {
         loading = true
         errorMessage = nil
         defer { loading = false }
         do {
-            let loaded = try await client.page(
+            var loaded = try await client.page(
                 kind: kind,
                 title: entry,
                 offset: 0,
                 season: season
             )
+            if kind == .tv, season == nil {
+                if let active = loaded.activeSeason ?? loaded.seasons?.first?.seasonNumber ?? loaded.availability?.seasons?.first {
+                    selectedSeason = active
+                    if (loaded.seasons?.count ?? 0) > 1 {
+                        loaded = try await client.page(
+                            kind: kind,
+                            title: entry,
+                            offset: 0,
+                            season: active
+                        )
+                    }
+                }
+            } else if kind == .tv, checkRollover,
+                      let curSeason = season,
+                      let summary = loaded.seasons?.first(where: { $0.seasonNumber == curSeason }),
+                      summary.episodeCount > 0,
+                      summary.watchedCount >= summary.episodeCount,
+                      let nextSeason = loaded.activeSeason,
+                      nextSeason != curSeason {
+                selectedSeason = nextSeason
+                loaded = try await client.page(
+                    kind: kind,
+                    title: entry,
+                    offset: 0,
+                    season: nextSeason
+                )
+            }
             episodePage = loaded
             episodes = loaded.items
-            if selectedSeason == nil, let firstSeason = loaded.availability?.seasons?.first {
-                selectedSeason = firstSeason
-            }
             let epPrefetch = loaded.items.prefix(12).map { episode in
                 (
                     key: "ep:\(episode.id):\(episode.episodeArtwork ?? "")",

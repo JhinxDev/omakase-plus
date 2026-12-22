@@ -16,6 +16,10 @@ struct PhonePlayerView: View {
     @State private var showMediaInfo = false
     @State private var skipHapticCount = 0
     @State private var foregroundReturnedAt: Date?
+    @State private var ended = false
+    @State private var upNextSeconds = 8
+    @State private var upNextCancelled = false
+    @State private var autoRetriedForeground = false
     @Environment(\.scenePhase) private var scenePhase
 
     private var activeIntro: LiveIntro? {
@@ -42,11 +46,70 @@ struct PhonePlayerView: View {
                 duration: $duration,
                 seekRequest: $seekRequest,
                 playbackError: $playbackError,
+                onEnded: {
+                    if pass.nextWatchPath != nil {
+                        upNextCancelled = false
+                        upNextSeconds = 8
+                        ended = true
+                    } else {
+                        Task { await store.closePlayer() }
+                    }
+                },
                 onDismiss: {
                     Task { await store.closePlayer() }
                 }
             )
             .ignoresSafeArea()
+
+            if ended && !upNextCancelled && pass.nextWatchPath != nil {
+                VStack(spacing: 14) {
+                    Text("UP NEXT")
+                        .font(.caption.weight(.semibold))
+                        .tracking(2)
+                        .foregroundStyle(Color.appAccent)
+                    Text("Starting next episode in \(upNextSeconds)s")
+                        .font(.headline)
+                        .monospacedDigit()
+                    HStack(spacing: 12) {
+                        Button(openingNext ? "Opening…" : "Play Next Episode") {
+                            upNextCancelled = true
+                            ended = false
+                            startNextEpisode()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.appAccent)
+                        .foregroundStyle(Color.appBackground)
+                        .disabled(openingNext)
+
+                        Button("Close", role: .cancel) {
+                            upNextCancelled = true
+                            Task { await store.closePlayer() }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(Color.appText)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: 360)
+                .phoneGlassControl(in: RoundedRectangle(cornerRadius: 20), interactive: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.appBackground.opacity(0.72).ignoresSafeArea())
+                .task(id: ended && !upNextCancelled) {
+                    while upNextSeconds > 0 {
+                        do {
+                            try await Task.sleep(for: .seconds(1))
+                        } catch {
+                            return
+                        }
+                        guard !Task.isCancelled, ended, !upNextCancelled else { return }
+                        upNextSeconds -= 1
+                    }
+                    guard !Task.isCancelled, ended, !upNextCancelled else { return }
+                    upNextCancelled = true
+                    ended = false
+                    startNextEpisode()
+                }
+            }
 
             if let playbackError {
                 VStack(spacing: 14) {
@@ -106,14 +169,10 @@ struct PhonePlayerView: View {
                         .buttonStyle(PhonePressButtonStyle())
                         .accessibilityIdentifier("phone.player.skipIntro")
                     }
-                    if showNextEpisode {
+                    if showNextEpisode && !ended {
                         Button {
                             skipHapticCount += 1
-                            openingNext = true
-                            Task {
-                                defer { openingNext = false }
-                                try? await store.playNext()
-                            }
+                            startNextEpisode()
                         } label: {
                             Label(openingNext ? "Opening Next…" : "Next Episode", systemImage: "forward.end.fill")
                                 .font(.subheadline.weight(.semibold))
@@ -154,8 +213,19 @@ struct PhonePlayerView: View {
             }
         }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: skipHapticCount)
+        .onChange(of: pass.mediaID) { _, _ in
+            ended = false
+            upNextCancelled = false
+            upNextSeconds = 8
+            autoRetriedForeground = false
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
+            if phase == .background {
+                if position > 0 {
+                    store.resumeWriter?.offer(position)
+                }
+                Task { await store.flushResumeForBackground() }
+            } else if phase == .active {
                 foregroundReturnedAt = Date()
             }
         }
@@ -163,9 +233,16 @@ struct PhonePlayerView: View {
             guard newValue != nil else { return }
             let recentForeground = foregroundReturnedAt.map { Date().timeIntervalSince($0) < 15 } ?? false
             let passExpiring = pass.expiresAt.timeIntervalSinceNow <= BackgroundReturnPolicy.passExpiryBuffer
-            guard recentForeground || passExpiring else { return }
+            guard (recentForeground || passExpiring), !autoRetriedForeground else { return }
+            autoRetriedForeground = true
             playbackError = nil
-            Task { await store.closePlayer() }
+            Task {
+                if await store.refreshActivePass() {
+                    reloadToken += 1
+                } else {
+                    await store.closePlayer()
+                }
+            }
         }
         .sheet(isPresented: $showMediaInfo) {
             if let info = pass.mediaInformation {
@@ -198,6 +275,15 @@ struct PhonePlayerView: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
             }
+        }
+    }
+
+    private func startNextEpisode() {
+        guard !openingNext else { return }
+        openingNext = true
+        Task {
+            defer { openingNext = false }
+            try? await store.playNext()
         }
     }
 }

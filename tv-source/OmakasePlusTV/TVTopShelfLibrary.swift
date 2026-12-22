@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import ImageIO
+import os
 import QualificationCore
 import TVServices
 import UIKit
@@ -39,6 +40,7 @@ enum TVTopShelfLibrary {
     }
 
     private static var refreshGeneration = 0
+    private static let logger = Logger(subsystem: "dev.omakase.plus.tv", category: "TopShelf")
     private static let maximumAge: TimeInterval = 6 * 60 * 60
     private static let resumePerSectionLimit = 5
     private static let totalResumeLimit = 14
@@ -81,6 +83,14 @@ enum TVTopShelfLibrary {
               client.selectedLibrary == nil, profile.expiresAt > Date() else { return }
         refreshGeneration += 1
         let generation = refreshGeneration
+        let bgTaskID: UIBackgroundTaskIdentifier = fetchArtwork
+            ? UIApplication.shared.beginBackgroundTask(withName: "OmakaseTopShelfRefresh")
+            : .invalid
+        defer {
+            if bgTaskID != .invalid {
+                UIApplication.shared.endBackgroundTask(bgTaskID)
+            }
+        }
         do {
             async let resumes = resumeCandidates(client: client)
             async let saved = savedCandidates(client: client)
@@ -121,7 +131,7 @@ enum TVTopShelfLibrary {
             guard fetchArtwork else { return }
 
             var images: [UUID: Data] = [:]
-            // Keep at most four artwork requests in flight. The local shelf is already usable.
+            // Keep at most four artwork requests in flight. Real artwork always replaces placeholders.
             for start in stride(from: 0, to: tiles.count, by: 4) {
                 try Task.checkCancellation()
                 let end = min(start + 4, tiles.count)
@@ -168,8 +178,10 @@ enum TVTopShelfLibrary {
             TVTopShelfContentProvider.topShelfContentDidChange()
         } catch FixtureConnectionError.unauthorized {
             if !Task.isCancelled && refreshGeneration == generation && stillSelected() { invalidate() }
+        } catch is CancellationError {
+            return
         } catch {
-            // An unavailable cache or catalog should never block the library UI.
+            logger.warning("Top Shelf refresh failed: \(String(describing: error), privacy: .public)")
         }
     }
 
@@ -179,6 +191,10 @@ enum TVTopShelfLibrary {
             "continue-anime": "Continue Watching Anime",
             "continue-movies": "Continue Watching Movies",
             "continue-tv": "Continue Watching TV Shows",
+        ]
+        let fallbackTitles: [String: String] = [
+            "ready-to-watch": "Ready to Watch",
+            "recently-watched": "Recently Watched",
         ]
         var collected: [Candidate] = []
         for row in home.rows {
@@ -205,6 +221,31 @@ enum TVTopShelfLibrary {
                 if count >= resumePerSectionLimit { break }
             }
         }
+        if collected.count < 4 {
+            for row in home.rows {
+                guard let sectionTitle = fallbackTitles[row.id] else { continue }
+                for card in row.cards {
+                    let entry = card.entry
+                    guard entry.watchPath != nil, card.domain != .cloud else { continue }
+                    let subtitle = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let stillPath = card.episodeArtwork ?? card.animeEpisodeArtworkPath
+                    collected.append(
+                        Candidate(
+                            entry: entry,
+                            kind: card.domain,
+                            action: .resume,
+                            sectionTitle: sectionTitle,
+                            subtitle: subtitle.isEmpty ? nil : subtitle,
+                            homeEpisodeArtwork: stillPath,
+                            homeLandscapePath: card.artwork.landscape,
+                            homePosterPath: card.artwork.poster
+                        )
+                    )
+                    if collected.count >= totalResumeLimit { break }
+                }
+                if collected.count >= totalResumeLimit { break }
+            }
+        }
         return collected
     }
 
@@ -225,6 +266,7 @@ enum TVTopShelfLibrary {
         } catch FixtureConnectionError.unauthorized {
             throw FixtureConnectionError.unauthorized
         } catch {
+            logger.warning("Top Shelf watchlist refresh failed: \(String(describing: error), privacy: .public)")
             return []
         }
     }

@@ -411,3 +411,120 @@ struct DetailsArtwork: View {
         }
     }
 }
+
+@MainActor
+struct TVSeasonPickerOverlay: View {
+    let showTitle: String
+    let seasons: [LiveSeasonSummary]
+    let selectedSeason: Int
+    let select: (Int) -> Void
+    let close: () -> Void
+
+    @FocusState private var focus: Target?
+    @Namespace private var pickerScope
+    @Environment(\.resetFocus) private var resetFocus
+
+    private enum Target: Hashable {
+        case season(Int)
+        case close
+    }
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.62))
+                .ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("SEASONS")
+                            .font(.caption.weight(.semibold)).tracking(2)
+                            .foregroundStyle(Color.tvAccent)
+                        Text(showTitle)
+                            .font(.title2.bold())
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button("Close", action: close)
+                        .buttonStyle(TVActionStyle(focused: focus == .close, compact: true))
+                        .focusEffectDisabled()
+                        .focused($focus, equals: .close)
+                        .accessibilityIdentifier("season-picker.close")
+                }
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ForEach(seasons) { season in
+                            let isCurrent = season.seasonNumber == selectedSeason
+                            let isFocused = focus == .season(season.seasonNumber)
+                            Button {
+                                select(season.seasonNumber)
+                            } label: {
+                                HStack(spacing: 16) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(Color.tvAccent)
+                                        .opacity(isCurrent ? 1 : 0)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(season.displayName)
+                                            .font(.callout.weight(.semibold))
+                                            .foregroundStyle(isFocused ? Color.tvFocus : Color.tvText)
+                                        Text(seasonSummaryText(season))
+                                            .font(.caption)
+                                            .foregroundStyle(season.playableCount == 0 ? Color.tvMuted : Color.tvMuted)
+                                    }
+                                    Spacer(minLength: 12)
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(TVLibraryTileStyle(focused: isFocused))
+                            .focusEffectDisabled()
+                            .focused($focus, equals: .season(season.seasonNumber))
+                            .accessibilityIdentifier("season-picker.season-\(season.seasonNumber)")
+                            .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                        }
+                    }
+                    .padding(4)
+                }
+                .frame(maxHeight: 540)
+            }
+            .padding(34)
+            .frame(width: 720, alignment: .leading)
+            .background(Color.tvSurface, in: .rect(cornerRadius: 22))
+            .overlay {
+                RoundedRectangle(cornerRadius: 22).strokeBorder(Color.tvKeyline, lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
+        }
+        .focusScope(pickerScope)
+        .defaultFocus($focus, .season(selectedSeason))
+        .task {
+            await Task.yield()
+            resetFocus(in: pickerScope)
+            focus = .season(selectedSeason)
+        }
+        .onExitCommand(perform: close)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityIdentifier("library.season-picker.overlay")
+    }
+
+    private func seasonSummaryText(_ season: LiveSeasonSummary) -> String {
+        var parts: [String] = []
+        if season.episodeCount > 0 {
+            if season.watchedCount > 0 {
+                parts.append("\(season.watchedCount) / \(season.episodeCount) watched")
+            } else {
+                parts.append("\(season.episodeCount) episode\(season.episodeCount == 1 ? "" : "s")")
+            }
+        }
+        if season.playableCount == 0 && season.episodeCount > 0 {
+            parts.append("Unavailable")
+        } else if season.playableCount > 0 && season.playableCount < season.episodeCount {
+            parts.append("\(season.playableCount) ready")
+        }
+        return parts.isEmpty ? "No episodes" : parts.joined(separator: " · ")
+    }
+}

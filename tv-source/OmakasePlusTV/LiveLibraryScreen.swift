@@ -35,7 +35,11 @@ struct LiveLibraryScreen: View {
     private var showingHome: Bool { homeOpen && homeSupported && client.selectedLibrary == nil }
 
     @Binding var kind: LiveLibraryKind
+    var playbackRefreshRevision: Int = 0
     var onShelfMutated: (() -> Void)? = nil
+    @State private var openedFromHome = false
+    @State private var homeReturnFocus: String?
+    @State private var showSeasonPicker = false
     @State private var libraryView: LiveLibraryViewFilter = .collection
     @State private var title: LiveLibraryEntry?
     @State private var detailTrackFeedback: String?
@@ -114,7 +118,7 @@ struct LiveLibraryScreen: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            navigation.disabled(detailsEntry != nil)
+            navigation.disabled(detailsEntry != nil || showSeasonPicker)
             if let error {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.callout).foregroundStyle(Color.tvWarning)
@@ -132,10 +136,10 @@ struct LiveLibraryScreen: View {
                            }, onOpenShow: { card, key in
                                openShowFromHome(card, key: key)
                            }, onShelfMutated: onShelfMutated)
-                    .disabled(busy || detailsEntry != nil)
+                    .disabled(busy || detailsEntry != nil || showSeasonPicker)
             } else if !expired {
                 libraryScrollContent
-                    .disabled(detailsEntry != nil)
+                    .disabled(detailsEntry != nil || showSeasonPicker)
             }
         }
         .background(Color.tvBackground.ignoresSafeArea())
@@ -147,6 +151,26 @@ struct LiveLibraryScreen: View {
         .overlay {
             if let entry = detailsEntry {
                 episodeDetailsOverlay(for: entry)
+            } else if showSeasonPicker, let title, !availableSeasons.isEmpty {
+                TVSeasonPickerOverlay(
+                    showTitle: title.title,
+                    seasons: availableSeasons,
+                    selectedSeason: activeSeasonNumber,
+                    select: { season in
+                        showSeasonPicker = false
+                        guard selectedSeason != season, !busy else {
+                            focus = "season-picker"
+                            return
+                        }
+                        selectedSeason = season
+                        episodeOffset = 0
+                        Task { await load(0) }
+                    },
+                    close: {
+                        showSeasonPicker = false
+                        focus = "season-picker"
+                    }
+                )
             }
         }
         .foregroundStyle(Color.tvText)
@@ -196,10 +220,16 @@ struct LiveLibraryScreen: View {
             if !loading && topShelfDestination != nil { Task { await followTopShelf() } }
         }
         .onChange(of: returnSeries?.id) { _, _ in adoptReturnSeries() }
+        .onChange(of: playbackRefreshRevision) { _, _ in handlePlaybackRefresh() }
         .task { adoptReturnSeries() }
         .onExitCommand {
             if detailsEntry != nil {
                 closeEpisodeDetails()
+                return
+            }
+            if showSeasonPicker {
+                showSeasonPicker = false
+                focus = "season-picker"
                 return
             }
             if busy && openingVideo, let activeOpen = openTask {
@@ -333,11 +363,15 @@ struct LiveLibraryScreen: View {
     @ViewBuilder
     private func episodeDetailsOverlay(for entry: LiveLibraryEntry) -> some View {
         let isContinue = detailsNamespace == "continue"
-        let canOpenSeries = isContinue && kind != .cloud
+        let canOpenSeries = (isContinue || detailsNamespace == "home" || detailsNamespace == "top-shelf") && kind != .cloud
         let showSeriesLabel = canOpenSeries ? (kind == .movie ? "Movie details" : "Show episodes") : nil
         let showSeriesAction: (() -> Void)? = canOpenSeries ? {
             let key = detailsReturnKey ?? "catalog-start"
+            let fromHome = detailsNamespace == "home"
             closeEpisodeDetails()
+            homeOpen = false
+            openedFromHome = fromHome
+            homeReturnFocus = fromHome ? key : nil
             show(entry, origin: key, initialSeason: Self.seasonNumber(from: entry.note))
         } : nil
         let canMutate = isContinue && kind != .cloud && client.selectedLibrary == nil
@@ -1020,10 +1054,11 @@ struct LiveLibraryScreen: View {
                     }
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 18) {
-                            if entry.featuredPath != nil || entry.watchPath != nil {
-                                control(featuredAction(entry), key: "detail-play", icon: "play.fill", accent: true) {
-                                    launchOpen(entry, origin: "detail-play",
-                                               featured: entry.featuredPath != nil,
+                            if let primaryTarget = resolvedHeroPlayTarget(for: entry) {
+                                control(heroPlayLabel(for: primaryTarget, fallbackEntry: entry),
+                                        key: "detail-play", icon: "play.fill", accent: true) {
+                                    launchOpen(primaryTarget.entry, origin: "detail-play",
+                                               featured: primaryTarget.featured,
                                                resumeImmediately: true)
                                 }
                                 .disabled(busy || detailSaving)
@@ -1093,9 +1128,49 @@ struct LiveLibraryScreen: View {
         .padding(.horizontal, 88)
     }
 
+    private var availableSeasons: [LiveSeasonSummary] {
+        guard kind == .tv else { return [] }
+        if let summaries = episodes?.seasons, !summaries.isEmpty {
+            return summaries
+        }
+        if let partial = episodes?.availability?.seasons, !partial.isEmpty {
+            return partial.map { num in
+                LiveSeasonSummary(seasonNumber: num, name: num == 0 ? "Specials" : "Season \(num)", episodeCount: 0)
+            }
+        }
+        if let episodes, !episodes.items.isEmpty {
+            let num = selectedSeason ?? 1
+            return [LiveSeasonSummary(
+                seasonNumber: num,
+                name: num == 0 ? "Specials" : "Season \(num)",
+                episodeCount: episodes.items.count,
+                watchedCount: episodes.items.filter { $0.watched == true }.count,
+                playableCount: episodes.items.filter { $0.watchPath != nil }.count
+            )]
+        }
+        return []
+    }
+
+    private var activeSeasonNumber: Int {
+        selectedSeason ?? episodes?.activeSeason ?? availableSeasons.first?.seasonNumber ?? 1
+    }
+
+    private var seasonButtonLabel: String {
+        if let match = availableSeasons.first(where: { $0.seasonNumber == activeSeasonNumber }) {
+            return match.displayName
+        }
+        return activeSeasonNumber == 0 ? "Specials" : "Season \(activeSeasonNumber)"
+    }
+
     private func detailMetadataLine(_ entry: LiveLibraryEntry) -> [String] {
         var parts: [String] = []
         if let year = entry.year { parts.append(String(year)) }
+        if kind == .tv {
+            let count = episodes?.seasonCount ?? availableSeasons.filter { $0.seasonNumber > 0 }.count
+            if count > 0 {
+                parts.append("\(count) Season\(count == 1 ? "" : "s")")
+            }
+        }
         if let status = entry.watchStatus, !status.isEmpty, status != "unwatched", status != "unknown" {
             parts.append(status.capitalized)
         }
@@ -1137,30 +1212,16 @@ struct LiveLibraryScreen: View {
 
     private var episodeGrid: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Episodes").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            if kind == .tv, let seasons = episodes?.availability?.seasons, seasons.count > 1 {
-                let activeSeason = selectedSeason ?? seasons.first
-                ScrollView(.horizontal) {
-                    HStack(spacing: 14) {
-                        ForEach(seasons, id: \.self) { season in
-                            control(
-                                season == 0 ? "Specials" : "Season \(season)",
-                                key: "season-\(season)",
-                                compact: true,
-                                selected: activeSeason == season
-                            ) {
-                                guard selectedSeason != season, !busy else { return }
-                                selectedSeason = season
-                                episodeOffset = 0
-                                Task { await load(0) }
-                            }
-                            .accessibilityIdentifier("library.season-\(season)")
-                        }
+            HStack(spacing: 20) {
+                Text("Episodes").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if kind == .tv && !availableSeasons.isEmpty {
+                    control(seasonButtonLabel, key: "season-picker", icon: "chevron.down", compact: true) {
+                        showSeasonPicker = true
                     }
-                    .padding(.vertical, 4)
+                    .accessibilityIdentifier("library.season-picker")
+                    .disabled(busy)
                 }
-                .scrollIndicators(.hidden)
-                .focusSection()
             }
             if episodes?.hasUncheckedEpisodes == true {
                 VStack(alignment: .leading, spacing: 14) {
@@ -1242,7 +1303,7 @@ struct LiveLibraryScreen: View {
     private func poster(_ entry: LiveLibraryEntry, namespace: String, wide: Bool) -> some View {
         let key = "\(namespace)-\(entry.id)"
         let focused = focus == key
-        let opensVideo = namespace == "continue" && (entry.featuredPath != nil || entry.watchPath != nil)
+        let opensVideo = kind == .movie && namespace == "continue" && (entry.featuredPath != nil || entry.watchPath != nil)
         return Button {
             if suppressEpisodePlay == key {
                 suppressEpisodePlay = nil
@@ -1257,7 +1318,7 @@ struct LiveLibraryScreen: View {
                     initialSelected: catalogCard(from: entry)
                 )
             } else {
-                show(entry, origin: key)
+                show(entry, origin: key, initialSeason: namespace == "continue" ? Self.seasonNumber(from: entry.note) : nil)
             }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
@@ -1391,6 +1452,36 @@ struct LiveLibraryScreen: View {
         .disabled(busy)
     }
 
+    private func resolvedHeroPlayTarget(for entry: LiveLibraryEntry) -> (entry: LiveLibraryEntry, featured: Bool)? {
+        if kind != .movie, let items = episodes?.items, !items.isEmpty {
+            if let inProgress = items.first(where: { $0.watchPath != nil && $0.watched != true && ($0.progress ?? 0) > 0 }) {
+                return (inProgress, false)
+            }
+            if let unwatched = items.first(where: { $0.watchPath != nil && $0.watched != true }) {
+                return (unwatched, false)
+            }
+            if let firstPlayable = items.first(where: { $0.watchPath != nil }) {
+                return (firstPlayable, false)
+            }
+        }
+        if entry.featuredPath != nil { return (entry, true) }
+        if entry.watchPath != nil { return (entry, false) }
+        return nil
+    }
+
+    private func heroPlayLabel(for target: (entry: LiveLibraryEntry, featured: Bool), fallbackEntry: LiveLibraryEntry) -> String {
+        let targetEntry = target.entry
+        if kind != .movie, targetEntry.id != fallbackEntry.id {
+            let resume = (targetEntry.progress ?? 0) > 0 && targetEntry.watched != true
+            let note = targetEntry.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !note.isEmpty {
+                return "\(resume ? "Resume" : "Play") \(note)"
+            }
+            return resume ? "Resume" : "Play"
+        }
+        return featuredAction(fallbackEntry)
+    }
+
     private func featuredAction(_ entry: LiveLibraryEntry) -> String {
         let resume = entry.progress.map { $0 > 0 } ?? false
         if let number = entry.featuredEpisode, number > 0 {
@@ -1408,6 +1499,10 @@ struct LiveLibraryScreen: View {
     private func applySearch(_ term: String) {
         guard !busy else { return }
         searchOpen = false
+        openedFromHome = false
+        homeReturnFocus = nil
+        showSeasonPicker = false
+        selectedSeason = nil
         returnFocus = nil
         catalogReturnFocus = nil
         homeOpen = false
@@ -1423,6 +1518,10 @@ struct LiveLibraryScreen: View {
 
     private func goHome() {
         guard !showingHome else { return }
+        openedFromHome = false
+        homeReturnFocus = nil
+        showSeasonPicker = false
+        selectedSeason = nil
         returnFocus = nil
         catalogReturnFocus = nil
         title = nil
@@ -1434,9 +1533,11 @@ struct LiveLibraryScreen: View {
 
     private func openShowFromHome(_ card: HomeCard, key: String) {
         guard !busy else { return }
+        openedFromHome = true
+        homeReturnFocus = key
         homeOpen = false
         kind = card.domain
-        let season = Self.seasonNumber(from: card.subtitle)
+        let season = card.episode?.season ?? Self.seasonNumber(from: card.subtitle)
         show(card.entry, origin: key, initialSeason: season)
     }
 
@@ -1466,7 +1567,9 @@ struct LiveLibraryScreen: View {
     private func openHomeCard(_ card: HomeCard, key: String) {
         guard !busy else { return }
         returnFocus = key
-        if card.entry.watchPath != nil {
+        if (card.domain == .tv || card.domain == .anime) && !card.id.hasPrefix("watchlist-") {
+            openShowFromHome(card, key: key)
+        } else if card.entry.watchPath != nil {
             kind = card.domain
             launchOpen(card.entry, origin: key, resumeImmediately: true)
         } else if card.id.hasPrefix("watchlist-") {
@@ -1480,6 +1583,10 @@ struct LiveLibraryScreen: View {
 
     private func changeCategory(_ tab: LiveLibraryKind) {
         guard !busy else { return }
+        openedFromHome = false
+        homeReturnFocus = nil
+        showSeasonPicker = false
+        selectedSeason = nil
         homeOpen = false
         returnFocus = nil
         catalogReturnFocus = nil
@@ -1631,13 +1738,85 @@ struct LiveLibraryScreen: View {
     }
 
     private func back() {
+        showSeasonPicker = false
+        selectedSeason = nil
+        if openedFromHome {
+            let homeKey = homeReturnFocus
+            openedFromHome = false
+            homeReturnFocus = nil
+            title = nil
+            episodes = nil
+            error = nil
+            returnFocus = homeKey
+            homeOpen = true
+            homeRefresh = UUID()
+            focus = homeKey ?? "home-entry"
+            return
+        }
         returnFocus = catalogReturnFocus
         title = nil
         episodes = nil
         error = nil
         focus = catalogReturnFocus ?? kind.id
-        if Date().timeIntervalSince(lastRefresh) > 45, !expired, !busy {
+        if (catalog == nil || Date().timeIntervalSince(lastRefresh) > 45), !expired, !busy {
             Task { await load(0) }
+        }
+    }
+
+    private func handlePlaybackRefresh() {
+        lastRefresh = .distantPast
+        if showingHome {
+            homeRefresh = UUID()
+            return
+        }
+        guard let currentTitle = title, kind != .movie, !expired else { return }
+        let currentKind = kind
+        let currentSeason = selectedSeason
+        let currentOffset = episodeOffset
+        Task {
+            guard !busy, !expired, title?.id == currentTitle.id, kind == currentKind else { return }
+            busy = true
+            defer { busy = false }
+            do {
+                let page = try await client.page(
+                    kind: currentKind,
+                    title: currentTitle,
+                    offset: currentOffset,
+                    query: query,
+                    season: currentSeason,
+                    view: nil
+                )
+                guard title?.id == currentTitle.id, kind == currentKind else { return }
+                if currentKind == .tv,
+                   let curSeason = currentSeason,
+                   let summary = page.seasons?.first(where: { $0.seasonNumber == curSeason }),
+                   summary.episodeCount > 0,
+                   summary.watchedCount >= summary.episodeCount,
+                   let nextSeason = page.activeSeason,
+                   nextSeason != curSeason {
+                    selectedSeason = nextSeason
+                    episodeOffset = 0
+                    let rolledPage = try await client.page(
+                        kind: currentKind,
+                        title: currentTitle,
+                        offset: 0,
+                        query: query,
+                        season: nextSeason,
+                        view: nil
+                    )
+                    guard title?.id == currentTitle.id, kind == currentKind else { return }
+                    episodes = rolledPage
+                } else {
+                    episodes = page
+                }
+                lastRefresh = Date()
+            } catch FixtureConnectionError.unauthorized {
+                linkExpired()
+            } catch is CancellationError {
+                return
+            } catch {
+                // Keep existing page visible if background refresh fails.
+            }
         }
     }
 
@@ -1733,7 +1912,21 @@ struct LiveLibraryScreen: View {
                 catalog = page
                 catalogOffset = offset
             } else {
-                episodes = page
+                var resolvedPage = page
+                if kind == .tv, selectedSeason == nil, let active = page.activeSeason {
+                    selectedSeason = active
+                    if (page.seasons?.count ?? 0) > 1 {
+                        resolvedPage = try await client.page(
+                            kind: kind,
+                            title: title,
+                            offset: offset,
+                            query: query,
+                            season: active,
+                            view: nil
+                        )
+                    }
+                }
+                episodes = resolvedPage
                 episodeOffset = offset
             }
             lastRefresh = Date()
