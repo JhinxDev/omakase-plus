@@ -8,6 +8,17 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.10 - 2026-12-21
+
+### Fixed
+
+- Unified TV show and anime navigation on Apple TV so selecting a show from Home, Continue Watching, or catalog tabs always opens the same Show Detail page (with Play focused), and pressing Back returns cleanly to the origin while keeping one-click resume for Movies.
+- Added cross-season continuation across Backend, Web, Apple TV, and iOS so finishing the finale of one season (including episodes parked near 90% in trailing credits) advances smoothly to the next season's Episode 1 instead of getting stuck, with finale guards that prevent skipping over missing same-season episodes.
+- Added an 8-second Up Next countdown prompt with a focused Play Next Episode action at the end of episodes on Apple TV and iOS, and automatically switched open Show Detail pages to the next active season after returning from a completed season finale.
+- Always returned full TV season summaries (`seasons`, `season_count`, and `active_season`) from the native TV episodes API independent of active filter or offset, displayed total season counts in Show Detail headers, and added an always-visible Season Picker popup on Apple TV (`TVSeasonPickerOverlay`) and iOS (`Seasons` sheet) plus watched episode counts in the Web season picker.
+- Restored Apple TV Top Shelf reliability by decoding numeric string years resiliently across `HomeCard`, `PhoneHomeCard`, and `LiveLibraryEntry`, fixing nested anime Season 2+ episode still artwork resolution, adding `CodeSignOnCopy` to the Top Shelf app extension embed phase, removing overlapping foreground refresh races via a single coordinator nonce, wrapping foreground artwork fetches in a background task, falling back to `ready-to-watch` and `recently-watched` shelves when `continue-*` has fewer than 4 items, and logging failures instead of swallowing errors silently.
+- Improved backgrounding and return-to-foreground stability across Web, Apple TV, and iOS: tracked `backgroundedAt` strictly on `.background` rather than `.inactive`, added silent 6-hour device link renewal on Apple TV, eliminated duplicate `scenePhaseChanged` and `closePlayer()` calls, recovered reclaimed `.planExpired` passes on iOS instead of abruptly dismissing, offered live `AVPlayer` position before background resume flushes, attempted one automatic pass refresh on foreground playback errors before showing Retry, fixed cancelled direct-play launch stranding on `TitleScreen`, flushed and re-bound web player/shelves/notifications/requests/menus cleanly across `visibilitychange`, `pagehide`, and `pageshow` (bfcache) transitions, and surfaced retryable status handling after brief poll errors.
+
 ## 1.0.9 - 2026-12-20
 
 ### Performance
