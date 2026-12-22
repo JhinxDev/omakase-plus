@@ -230,7 +230,11 @@
   function restoreIfReturning(fromBfcache = false) {
     const record = originRecord();
     if (!record || record.path !== here()) return false;
-    if (!fromBfcache && !returningTo(record)) return false;
+    if (fromBfcache === true) {
+      restore(record);
+      return true;
+    }
+    if (!returningTo(record)) return false;
     restore(record);
     return true;
   }
