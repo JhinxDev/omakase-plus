@@ -203,13 +203,53 @@ def _catalog_neighbor(db, scope, target, offset):
     if not isinstance(target, TVTarget):
         return None
     number = target.episode_number + offset
-    if not 1 <= number <= 1000:
-        return None
-    try:
-        catalog_target(db, scope, "tv", str(target.tmdb_id), target.season_number, number)
-    except PlaybackSourceError:
-        return None
-    return _tv_watch_url(target.tmdb_id, target.season_number, number)
+    if 1 <= number <= 1000:
+        try:
+            catalog_target(db, scope, "tv", str(target.tmdb_id), target.season_number, number)
+            return _tv_watch_url(target.tmdb_id, target.season_number, number)
+        except PlaybackSourceError:
+            pass
+    owner = scope.viewer_id if scope.kind == "personal" else scope.operational_owner_id
+    if offset == 1 and target.season_number >= 1:
+        has_later = bool(
+            db.execute(
+                """SELECT 1 FROM tv_episodes
+                   WHERE user_id=? AND tmdb_id=? AND season_number=? AND episode_number > ?
+                   LIMIT 1""",
+                (owner, target.tmdb_id, target.season_number, target.episode_number),
+            ).fetchone()
+        )
+        if not has_later:
+            rows = db.execute(
+                """SELECT season_number, episode_number FROM tv_episodes
+                   WHERE user_id=? AND tmdb_id=? AND season_number > ? AND episode_number >= 1
+                       AND plex_present=1
+                   ORDER BY season_number, episode_number LIMIT 5""",
+                (owner, target.tmdb_id, target.season_number),
+            ).fetchall()
+            for row in rows:
+                ns, ne = int(row["season_number"]), int(row["episode_number"])
+                try:
+                    catalog_target(db, scope, "tv", str(target.tmdb_id), ns, ne)
+                    return _tv_watch_url(target.tmdb_id, ns, ne)
+                except PlaybackSourceError:
+                    continue
+    elif offset == -1 and target.episode_number == 1 and target.season_number > 1:
+        rows = db.execute(
+            """SELECT season_number, episode_number FROM tv_episodes
+               WHERE user_id=? AND tmdb_id=? AND season_number >= 1 AND season_number < ?
+                   AND episode_number >= 1 AND plex_present=1
+               ORDER BY season_number DESC, episode_number DESC LIMIT 5""",
+            (owner, target.tmdb_id, target.season_number),
+        ).fetchall()
+        for row in rows:
+            ps, pe = int(row["season_number"]), int(row["episode_number"])
+            try:
+                catalog_target(db, scope, "tv", str(target.tmdb_id), ps, pe)
+                return _tv_watch_url(target.tmdb_id, ps, pe)
+            except PlaybackSourceError:
+                continue
+    return None
 
 
 class Prepare(BaseModel):

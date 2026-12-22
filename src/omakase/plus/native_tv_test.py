@@ -733,6 +733,28 @@ def native_request_status(status):
     return payload
 
 
+def _anime_episode_artwork_target(card):
+    """Map a Home anime episode card's web artwork URL to its native target path."""
+    if not isinstance(card, dict) or card.get("episode_artwork"):
+        return None
+    artwork = card.get("artwork")
+    raw_landscape = artwork.get("landscape") if isinstance(artwork, dict) else None
+    if not isinstance(raw_landscape, str):
+        return None
+    anime_ep = re.fullmatch(
+        r"/plus/series/artwork/anime/([1-9][0-9]{0,9})/([1-9][0-9]{0,4})",
+        urlsplit(raw_landscape).path,
+    )
+    if not anime_ep:
+        return None
+    ep_info = card.get("episode") if isinstance(card.get("episode"), dict) else {}
+    ep_season = ep_info.get("season")
+    if not isinstance(ep_season, int) or isinstance(ep_season, bool):
+        ep_season = card.get("season")
+    season_num = ep_season if isinstance(ep_season, int) and not isinstance(ep_season, bool) else 1
+    return f"episode-artwork/anime/{anime_ep.group(1)}/{max(1, season_num)}/{anime_ep.group(2)}"
+
+
 def create_native_tv_test_router(
     templates,
     context_factory,
@@ -2324,9 +2346,15 @@ def create_native_tv_test_router(
                 if not isinstance(data, dict):
                     data = {}
                 h = hist_by_tv.get(tid, {})
+                raw_year = data.get("year")
+                year_val = None
+                if isinstance(raw_year, int) and not isinstance(raw_year, bool):
+                    year_val = raw_year
+                elif isinstance(raw_year, str) and raw_year.strip().isdigit():
+                    year_val = int(raw_year.strip())
                 tv_meta[tid] = {
                     "tmdb_id": tid,
-                    "year": data.get("year"),
+                    "year": year_val,
                     "summary": str(data.get("overview") or "")[:650] or None,
                     "genres": _clean_genres(data.get("genres")),
                     "watch_status": h.get("status"),
@@ -2400,15 +2428,9 @@ def create_native_tv_test_router(
             key = str(card.get("title_id") or "")
             raw_landscape = artwork.get("landscape")
             if isinstance(raw_landscape, str):
-                anime_ep = re.fullmatch(
-                    r"/plus/series/artwork/anime/([1-9][0-9]{0,9})/([1-9][0-9]{0,4})",
-                    urlsplit(raw_landscape).path,
-                )
-                if anime_ep and not card.get("episode_artwork"):
-                    season_num = card.get("season") if isinstance(card.get("season"), int) else 1
-                    card["episode_artwork"] = (
-                        f"episode-artwork/anime/{anime_ep.group(1)}/{max(1, season_num)}/{anime_ep.group(2)}"
-                    )
+                anime_target = _anime_episode_artwork_target(card)
+                if anime_target:
+                    card["episode_artwork"] = anime_target
                 tv_ep = re.fullmatch(
                     r"/plus/series/artwork/tv/([1-9][0-9]{0,9})/([0-9]{1,3})/([1-9][0-9]{0,4})",
                     urlsplit(raw_landscape).path,

@@ -891,8 +891,10 @@ def episodes(
     else:
         rows = _tv_episode_rows(db, scope, key, offset, requested_season)
         entries = []
+        seen_pairs = set()
         for row in rows:
             season, episode = row["season_number"], row["episode_number"]
+            seen_pairs.add((season, episode))
             metadata = json.loads(row["metadata_json"])
             try:
                 summary = plain(metadata.get("overview"))[:650]
@@ -923,11 +925,38 @@ def episodes(
                     episode_artwork=f"episode-artwork/tv/{key}/{season}/{episode}",
                 )
             )
+        # Synthesize local/debrid episodes present on disk even when tv_episodes lacks rows.
+        extra_pairs = sorted(
+            (s, e)
+            for s, e in (debrid_episodes or ())
+            if (requested_season is None or s == requested_season) and (s, e) not in seen_pairs
+        )
+        if extra_pairs and offset == 0 and len(entries) < PAGE_SIZE:
+            for season, episode in extra_pairs:
+                entries.append(
+                    _entry(
+                        f"{season}-{episode}",
+                        f"Episode {episode}",
+                        note=f"S{season} E{episode}",
+                        watch_path=f"/plus/watch/title/tv/{key}/{season}/{episode}",
+                        watched=False,
+                        summary="",
+                        duration_seconds=None,
+                        episode_artwork=f"episode-artwork/tv/{key}/{season}/{episode}",
+                    )
+                )
     if kind == "tv":
+        seasons_summary, season_count, active_season = _tv_seasons_summary(
+            db, scope, key, debrid_episodes=debrid_episodes, debrid_only=debrid_only
+        )
         response = {
             "items": entries[:PAGE_SIZE],
             "next_offset": offset + PAGE_SIZE if len(entries) > PAGE_SIZE else None,
+            "seasons": seasons_summary,
+            "season_count": season_count,
         }
+        if active_season is not None:
+            response["active_season"] = active_season
         if debrid_partial_seasons:
             response["availability"] = {
                 "state": "partial",
@@ -969,6 +998,112 @@ def _tv_episode_rows(db, scope, key, offset, season):
             offset,
         ),
     ).fetchall()
+
+
+def _tv_seasons_summary(db, scope, key, *, debrid_episodes=(), debrid_only=False):
+    """Return full season summaries independent of active filter, offset, or partial scans."""
+    owner = _tv_catalog_owner(db, scope, key)
+    if owner is None:
+        return [], 0, None
+    playable_set = set(debrid_episodes or ())
+    catalog_row = db.execute(
+        "SELECT metadata_json FROM tv_catalog WHERE user_id=? AND tmdb_id=?",
+        (owner, key),
+    ).fetchone()
+    catalog_seasons = {}
+    if catalog_row and catalog_row["metadata_json"]:
+        try:
+            meta = json.loads(catalog_row["metadata_json"])
+        except (TypeError, ValueError):
+            meta = {}
+        for item in meta.get("seasons") or ():
+            if not isinstance(item, dict):
+                continue
+            s_num = item.get("season_number")
+            if not isinstance(s_num, int) or isinstance(s_num, bool) or s_num < 0:
+                continue
+            ep_count = item.get("episode_count")
+            catalog_seasons[s_num] = {
+                "name": str(item.get("name") or ("Specials" if s_num == 0 else f"Season {s_num}")),
+                "episode_count": ep_count if isinstance(ep_count, int) and ep_count >= 0 else 0,
+            }
+
+    stats: dict[int, dict[str, int]] = {}
+    seen_eps: set[tuple[int, int]] = set()
+    rows = db.execute(
+        """SELECT e.season_number, e.episode_number, e.plex_present, v.watched, v.watch_source
+           FROM tv_episodes e
+           LEFT JOIN tv_episodes v ON v.user_id=? AND v.tmdb_id=e.tmdb_id
+               AND v.season_number=e.season_number AND v.episode_number=e.episode_number
+           WHERE e.user_id=? AND e.tmdb_id=?
+           ORDER BY e.season_number, e.episode_number""",
+        (scope.viewer_id, owner, key),
+    ).fetchall()
+    for row in rows:
+        s_num, e_num = int(row["season_number"]), int(row["episode_number"])
+        seen_eps.add((s_num, e_num))
+        bucket = stats.setdefault(s_num, {"total": 0, "watched": 0, "playable": 0})
+        bucket["total"] += 1
+        is_watched = bool(
+            row["watched"] and row["watch_source"] in {"manual", "plex", "web_player", "apple_tv"}
+        )
+        if is_watched:
+            bucket["watched"] += 1
+        is_playable = (s_num, e_num) in playable_set or (
+            bool(row["plex_present"]) and not debrid_only
+        )
+        if is_playable:
+            bucket["playable"] += 1
+
+    for s_num, e_num in playable_set:
+        if (s_num, e_num) in seen_eps:
+            continue
+        bucket = stats.setdefault(s_num, {"total": 0, "watched": 0, "playable": 0})
+        bucket["total"] += 1
+        bucket["playable"] += 1
+
+    all_nums = sorted(
+        (s for s in set(stats) | set(catalog_seasons) if s > 0),
+    )
+    if (0 in stats and stats[0]["total"] > 0) or (
+        0 in catalog_seasons and catalog_seasons[0]["episode_count"] > 0
+    ):
+        all_nums.append(0)
+
+    summaries = []
+    for s_num in all_nums:
+        bucket = stats.get(s_num, {"total": 0, "watched": 0, "playable": 0})
+        cat = catalog_seasons.get(s_num)
+        ep_total = max(bucket["total"], cat["episode_count"] if cat else 0)
+        # Skip announced future seasons with zero known/playable episodes unless present in DB.
+        if ep_total == 0 and bucket["playable"] == 0 and s_num not in stats:
+            continue
+        summaries.append(
+            {
+                "season_number": s_num,
+                "name": cat["name"] if cat else ("Specials" if s_num == 0 else f"Season {s_num}"),
+                "episode_count": ep_total,
+                "watched_count": bucket["watched"],
+                "playable_count": bucket["playable"],
+            }
+        )
+
+    regular = [s for s in summaries if s["season_number"] > 0]
+    active_season = None
+    for s in regular:
+        if s["playable_count"] > 0 and s["watched_count"] < s["playable_count"]:
+            active_season = s["season_number"]
+            break
+    if active_season is None and regular:
+        playable_regular = [s for s in regular if s["playable_count"] > 0]
+        active_season = (
+            playable_regular[-1]["season_number"]
+            if playable_regular
+            else regular[0]["season_number"]
+        )
+    elif active_season is None and summaries:
+        active_season = summaries[0]["season_number"]
+    return summaries, len(regular), active_season
 
 
 def tv_episode_page_seasons(db, scope, key, offset, season):
@@ -1016,7 +1151,7 @@ def episode_image_identity(db, scope, kind, key, season, episode):
 
 
 def next_watch_path(db, source, *, anime_monitor_id):
-    """Return the same-season successor only when its exact catalog evidence exists."""
+    """Return the next episode (including Season 1 finale -> Season 2 Ep 1) when available."""
     episode = source.episode_number + 1
     if anime_monitor_id is not None:
         if not 2 <= episode <= 5000:
@@ -1031,30 +1166,90 @@ def next_watch_path(db, source, *, anime_monitor_id):
             return f"/plus/watch/{anime_monitor_id}/{episode}" if episode in available else None
         url = exact_next_url(db, source=source, monitor_id=anime_monitor_id)
         return urlsplit(url).path if url else None
-    if source.domain != "tv" or not 2 <= episode <= 1000:
+    if source.domain != "tv" or not 1 <= source.episode_number <= 999:
         return None
     scope = source._scope
+    season = source.season_number
     if isinstance(source, DebridTitleSource):
-        path = f"/plus/watch/title/tv/{source.canonical_id}/{source.season_number}/{episode}"
         if getattr(source.cloud, "account", None) == local_library.LOCAL_ACCOUNT:
             if not str(source.canonical_id).isdigit():
                 return None
             tv_episodes = local_library.local_tv_episode_ids(
                 db, scope.viewer_id, int(source.canonical_id)
             )
-            return path if (source.season_number, episode) in tv_episodes else None
-        return (
-            path
-            if debrid_catalog_title(
-                db, scope, "tv", source.canonical_id, source.season_number, episode
+            if (season, episode) in tv_episodes:
+                return f"/plus/watch/title/tv/{source.canonical_id}/{season}/{episode}"
+            # Only roll into the next season from the final episode of the current season.
+            has_later_same_season = any(
+                s == season and e > source.episode_number for s, e in tv_episodes
             )
-            else None
-        )
-    try:
-        catalog_target(db, scope, "tv", source.canonical_id, source.season_number, episode)
-    except PlaybackSourceError:
+            if season >= 1 and not has_later_same_season:
+                next_pair = min(
+                    ((s, e) for s, e in tv_episodes if s > season and e >= 1),
+                    default=None,
+                )
+                if next_pair:
+                    return (
+                        f"/plus/watch/title/tv/{source.canonical_id}/{next_pair[0]}/{next_pair[1]}"
+                    )
+            return None
+        if episode <= 1000 and debrid_catalog_title(
+            db, scope, "tv", source.canonical_id, season, episode
+        ):
+            return f"/plus/watch/title/tv/{source.canonical_id}/{season}/{episode}"
+        if season >= 1 and str(source.canonical_id).isdigit():
+            has_later_same_season = bool(
+                db.execute(
+                    """SELECT 1 FROM tv_episodes
+                       WHERE user_id=? AND tmdb_id=? AND season_number=? AND episode_number > ?
+                       LIMIT 1""",
+                    (scope.viewer_id, int(source.canonical_id), season, source.episode_number),
+                ).fetchone()
+            )
+            if not has_later_same_season:
+                future_rows = db.execute(
+                    """SELECT season_number, episode_number FROM tv_episodes
+                       WHERE user_id=? AND tmdb_id=? AND season_number > ? AND episode_number >= 1
+                       ORDER BY season_number, episode_number LIMIT 5""",
+                    (scope.viewer_id, int(source.canonical_id), season),
+                ).fetchall()
+                for row in future_rows:
+                    ns, ne = int(row["season_number"]), int(row["episode_number"])
+                    if debrid_catalog_title(db, scope, "tv", source.canonical_id, ns, ne):
+                        return f"/plus/watch/title/tv/{source.canonical_id}/{ns}/{ne}"
         return None
-    return f"/plus/watch/title/tv/{source.canonical_id}/{source.season_number}/{episode}"
+    if episode <= 1000:
+        try:
+            catalog_target(db, scope, "tv", source.canonical_id, season, episode)
+            return f"/plus/watch/title/tv/{source.canonical_id}/{season}/{episode}"
+        except PlaybackSourceError:
+            pass
+    if season >= 1 and str(source.canonical_id).isdigit():
+        owner = scope.viewer_id if scope.kind == "personal" else scope.operational_owner_id
+        has_later_same_season = bool(
+            db.execute(
+                """SELECT 1 FROM tv_episodes
+                   WHERE user_id=? AND tmdb_id=? AND season_number=? AND episode_number > ?
+                   LIMIT 1""",
+                (owner, int(source.canonical_id), season, source.episode_number),
+            ).fetchone()
+        )
+        if not has_later_same_season:
+            future_rows = db.execute(
+                """SELECT season_number, episode_number FROM tv_episodes
+                   WHERE user_id=? AND tmdb_id=? AND season_number > ? AND episode_number >= 1
+                       AND plex_present=1
+                   ORDER BY season_number, episode_number LIMIT 5""",
+                (owner, int(source.canonical_id), season),
+            ).fetchall()
+            for row in future_rows:
+                ns, ne = int(row["season_number"]), int(row["episode_number"])
+                try:
+                    catalog_target(db, scope, "tv", source.canonical_id, ns, ne)
+                    return f"/plus/watch/title/tv/{source.canonical_id}/{ns}/{ne}"
+                except PlaybackSourceError:
+                    continue
+    return None
 
 
 def _page(entries, offset):

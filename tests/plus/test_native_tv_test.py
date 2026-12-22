@@ -1674,7 +1674,77 @@ def test_native_tv_next_requires_a_visible_exact_same_season_episode(system):
         == "/plus/watch/title/tv/42/1/2"
     )
     source.episode_number = 3
-    assert native_tv_test.next_watch_path(db, source, anime_monitor_id=None) is None
+    assert (
+        native_tv_test.next_watch_path(db, source, anime_monitor_id=None)
+        == "/plus/watch/title/tv/42/2/1"
+    )
+
+
+def test_tv_seasons_summary_always_returns_all_seasons_and_active_season(system):
+    _, db, _, _ = system
+    db.execute(
+        "INSERT INTO tv_catalog VALUES (1,236235,?,'fixture')",
+        (
+            json.dumps(
+                {
+                    "in_collection": True,
+                    "title": "The Gentlemen",
+                    "year": "2024",
+                    "seasons": [
+                        {"season_number": 1, "name": "Season 1", "episode_count": 2},
+                        {"season_number": 2, "name": "Season 2", "episode_count": 2},
+                        {"season_number": 3, "name": "Season 3", "episode_count": 0},
+                    ],
+                }
+            ),
+        ),
+    )
+    db.executemany(
+        """INSERT INTO tv_episodes(user_id,tmdb_id,season_number,episode_number,
+                   metadata_json,plex_present,watched,watch_source,updated_at)
+           VALUES (1,236235,?,?,'{}',1,?,'manual','fixture')""",
+        [(1, 1, 1), (1, 2, 1), (2, 1, 0), (2, 2, 0)],
+    )
+    from omakase.plus.native_tv_library import _tv_seasons_summary
+
+    summaries, count, active = _tv_seasons_summary(
+        db, personal_scope(db, 1), "236235", debrid_episodes={(1, 1), (1, 2), (2, 1), (2, 2)}
+    )
+    assert count == 2
+    assert active == 2
+    assert [s["season_number"] for s in summaries] == [1, 2]
+    assert summaries[0]["watched_count"] == 2
+    assert summaries[1]["watched_count"] == 0
+
+
+def test_project_home_artwork_uses_nested_anime_episode_season():
+    card = {
+        "domain": "anime",
+        "title_id": "99",
+        "episode": {"season": 2, "episode": 4},
+        "artwork": {"landscape": "/plus/series/artwork/anime/77/4", "poster": None},
+    }
+    assert native_tv_test._anime_episode_artwork_target(card) == "episode-artwork/anime/77/2/4"
+
+    missing_episode = {
+        "domain": "anime",
+        "title_id": "99",
+        "artwork": {"landscape": "/plus/series/artwork/anime/77/4", "poster": None},
+    }
+    assert (
+        native_tv_test._anime_episode_artwork_target(missing_episode)
+        == "episode-artwork/anime/77/1/4"
+    )
+
+    bool_season = {
+        "domain": "anime",
+        "title_id": "99",
+        "episode": {"season": True, "episode": 4},
+        "artwork": {"landscape": "/plus/series/artwork/anime/77/4", "poster": None},
+    }
+    assert (
+        native_tv_test._anime_episode_artwork_target(bool_season) == "episode-artwork/anime/77/1/4"
+    )
 
 
 def test_tv_code_approval_is_single_use_and_browser_logout_revokes_device(system, monkeypatch):
