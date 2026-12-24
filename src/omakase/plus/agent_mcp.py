@@ -35,6 +35,11 @@ def create_server(service: AgentService):
         return call(service.capabilities)
 
     @server.tool(annotations=read, structured_output=True)
+    def omakase_setup_status() -> dict[str, Any]:
+        """Read secret-free setup readiness, host flags, AniList verification, and saved connection health."""
+        return call(service.setup_status)
+
+    @server.tool(annotations=read, structured_output=True)
     def omakase_inventory(
         kind: Literal["anime", "movies", "tv"],
         limit: Annotated[int, Field(ge=1, le=100)] = 25,

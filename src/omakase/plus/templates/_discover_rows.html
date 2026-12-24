@@ -49,18 +49,29 @@
 </section>
 {%- endmacro %}
 {% macro request_form(card, button_class) -%}
-<form method="post" action="/plus/discover/requests/submit" data-busy-form data-single-flight>
+<form
+  method="post"
+  action="/plus/discover/requests/submit"
+  data-busy-form
+  data-single-flight
+  data-download-confirm
+  data-confirm-title="{{ card.title }}"
+  data-confirm-kind="{{ 'Movie' if card.kind == 'movie' else ('TV Show' if card.kind == 'tv' else 'Anime') }}"
+  data-confirm-meta="{{ (card.year ~ ' · ' if card.year else '') ~ ((card.episodes ~ ' episodes') if card.episodes and card.episodes > 1 else (card.format or '')) }}"
+  data-confirm-poster="{{ card.poster or '' }}"
+  data-confirm-action="{{ 'Download movie' if card.kind == 'movie' else ('Download show' if card.kind == 'tv' else 'Download anime') }}"
+>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="kind" value="{{ card.kind }}">
   <input type="hidden" name="title_id" value="{{ card.id }}">
-  <button class="{{ button_class }}" type="submit" aria-label="Request {{ card.title }}" data-busy-label="Requesting…">Request title</button>
+  <button class="{{ button_class }}" type="submit" aria-label="Download {{ card.title }}" data-busy-label="Starting download…">Download</button>
 </form>
 {%- endmacro %}
 {% for row in rows %}{{ shelf(row, kind, loop.first) }}{% else %}
 <section class="hub-shelf hub-unavailable">
   {% if history_unavailable %}
   <h2>Your AniList history is temporarily unavailable</h2>
-  <p><a href="/plus/discover">Try again</a> to load picks that exclude titles you’ve watched.</p>
+  <p>{% if anilist_status is defined and anilist_status.detail %}{{ anilist_status.detail }} {% endif %}<a href="/plus/settings/preferences">Check your AniList connection</a> or <a href="/plus/discover">try again</a>.</p>
   {% elif kind == "movies" %}
   <h2>Movies for You</h2><p><a href="/plus/discover?kind=movies">Browse movie discovery</a>.</p>
   {% elif kind == "tv" %}

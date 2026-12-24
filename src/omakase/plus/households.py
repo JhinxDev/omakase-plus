@@ -1150,7 +1150,17 @@ def connection_generation_changed(db, *, owner_user_id: int, integration: str) -
     """
     _require(
         integration
-        in {"plex", "realdebrid", "prowlarr", "riven", "seerr", "qbittorrent", "radarr", "sonarr"},
+        in {
+            "plex",
+            "realdebrid",
+            "prowlarr",
+            "riven",
+            "seerr",
+            "qbittorrent",
+            "radarr",
+            "sonarr",
+            "tmdb",
+        },
         "Choose a valid connection.",
         422,
     )
@@ -1181,7 +1191,17 @@ def owner_connection_scopes(db, *, owner_user_id: int, integration: str) -> list
     """Owner-only settings copy helper; never expose it in a member projection."""
     _require(
         integration
-        in {"plex", "realdebrid", "prowlarr", "riven", "seerr", "qbittorrent", "radarr", "sonarr"},
+        in {
+            "plex",
+            "realdebrid",
+            "prowlarr",
+            "riven",
+            "seerr",
+            "qbittorrent",
+            "radarr",
+            "sonarr",
+            "tmdb",
+        },
         "Choose a valid connection.",
         422,
     )

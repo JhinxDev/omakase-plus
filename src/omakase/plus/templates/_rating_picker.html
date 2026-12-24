@@ -1,0 +1,68 @@
+{% macro rating_picker(name, value='', id_prefix='rating', allow_half=true, is_track_score=false, is_feedback_score=false, placeholder='Rate 1 to 10') -%}
+{% set raw = '' if value is none or value == '' else (value | string) %}
+{% set display = (raw.rstrip('0').rstrip('.') if '.' in raw else raw) ~ ' / 10' if raw else placeholder %}
+<div class="rating-picker" data-rating-picker data-rating-placeholder="{{ placeholder }}" data-rating-allow-half="{{ '1' if allow_half else '0' }}">
+  <input
+    type="hidden"
+    {% if name %}name="{{ name }}"{% endif %}
+    value="{{ raw }}"
+    data-rating-value
+    {% if is_track_score %}data-track-score{% endif %}
+    {% if is_feedback_score %}data-feedback-score{% endif %}
+  >
+  <button
+    type="button"
+    class="rating-picker-trigger"
+    id="{{ id_prefix }}-trigger"
+    aria-haspopup="dialog"
+    aria-expanded="false"
+    aria-controls="{{ id_prefix }}-panel"
+    data-rating-trigger
+  >
+    <span data-rating-display>{{ display }}</span>
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  </button>
+  <div
+    class="rating-picker-panel"
+    id="{{ id_prefix }}-panel"
+    role="group"
+    aria-label="Choose rating from 1 to 10"
+    data-rating-panel
+    hidden
+  >
+    <div class="rating-picker-row">
+      {% for score in range(1, 11) %}
+      <button
+        type="button"
+        class="rating-pill{% if raw and (raw | float) | int == score and (not allow_half or (raw | float) == score) %} is-selected{% endif %}"
+        data-rating-option="{{ score }}"
+        aria-pressed="{{ 'true' if raw and (raw | float) == score else 'false' }}"
+      >{{ score }}</button>
+      {% endfor %}
+    </div>
+    <div class="rating-picker-footer">
+      {% if allow_half %}
+      <button type="button" class="rating-half-toggle" data-rating-half aria-pressed="{{ 'true' if raw and '.5' in raw else 'false' }}">+0.5</button>
+      {% endif %}
+      <button type="button" class="rating-clear-btn" data-rating-clear>Clear</button>
+    </div>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro episode_stepper(name, value=0, id_prefix='episodes', max_val=none, is_track_progress=false) -%}
+<div class="episode-stepper" data-episode-stepper>
+  <button type="button" class="episode-stepper-btn" data-step-delta="-1" aria-label="Decrease watched episodes">−</button>
+  <input
+    type="number"
+    id="{{ id_prefix }}-input"
+    name="{{ name }}"
+    min="0"
+    {% if max_val %}max="{{ max_val }}"{% endif %}
+    value="{{ value }}"
+    inputmode="numeric"
+    {% if is_track_progress %}data-track-progress{% endif %}
+  >
+  <button type="button" class="episode-stepper-btn" data-step-delta="1" aria-label="Increase watched episodes">+</button>
+</div>
+{%- endmacro %}

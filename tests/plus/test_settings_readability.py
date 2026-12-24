@@ -79,7 +79,8 @@ def test_app_only_setup_links_to_public_quickstart_and_names_catalog_dependency(
     )
     assert 'href="https://omakase-plus.jhinx.dev/docs/quickstart"' in html
     assert "public anime catalog" in html
-    assert "Movie and TV catalog search needs a configured Seerr connection" in html
+    assert "TMDB API key" in html
+    assert "Seerr" in html
     assert "docs/getting-started.md" not in html
     assert "compose.standalone.yaml" in html
 

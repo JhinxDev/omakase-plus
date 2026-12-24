@@ -1618,6 +1618,19 @@ def test_patch_decode_time_moves_the_clock():
     assert bases == [12345]
 
 
+def test_patch_decode_time_keeps_fragment_spacing_in_multi_keyframe_segments():
+    # Issue #130: one segment, four keyframe groups (0, 1.502, 3.045, 12.930 s).
+    timescale = 1000
+    media = b"".join(_synthetic_fragment(offset, timescale) for offset in (0, 1502, 3045, 12930))
+    patched = patch_decode_time(_synthetic_init(timescale) + media, 32032)
+    assert _tfdt_bases(patched) == [32032, 33534, 35077, 44962]
+
+
+def test_patch_decode_time_moves_a_nonzero_muxer_start_back_onto_the_window():
+    media = b"".join(_synthetic_fragment(offset, 1000) for offset in (40, 1540))
+    assert _tfdt_bases(patch_decode_time(media, 5000)) == [5000, 6500]
+
+
 def test_audio_track_descriptor_names_stay_inside_the_playlist():
     audio = NativeAudio(
         ordinal=2, codec="dts", language="eng", name='A "quoted" name\nwith newline'

@@ -72,30 +72,20 @@ def media_timescale(init: bytes) -> int | None:
 
 
 def patch_decode_time(data: bytes, base: int) -> bytes:
-    """Set every ``tfdt`` decode time in a fragmented segment to ``base``."""
+    """Move a fragmented segment so its first ``tfdt`` lands on ``base``.
+
+    A segment holds one fragment per keyframe group, so it can carry several
+    ``tfdt`` boxes. Every fragment moves by the same amount, which keeps the
+    spacing the muxer wrote. Writing ``base`` into every box instead would stack
+    all fragments at the segment start and leave a hole the browser stalls on
+    (issue #130).
+    """
     if base < 0:
         raise ValueError("decode time")
-    out = bytearray(data)
-    patched = 0
-    for kind, _start, body, size in _boxes(data, 0, len(data)):
-        if kind != b"moof":
-            continue
-        for kind2, _start2, body2, size2 in _boxes(data, body, _payload_end(data, body, size)):
-            if kind2 != b"traf":
-                continue
-            for kind3, _start3, body3, _size3 in _boxes(
-                data, body2, _payload_end(data, body2, size2)
-            ):
-                if kind3 != b"tfdt":
-                    continue
-                if data[body3] == 1:
-                    struct.pack_into(">Q", out, body3 + 4, base)
-                else:
-                    struct.pack_into(">I", out, body3 + 4, min(base, 0xFFFFFFFF))
-                patched += 1
-    if not patched:
+    bases = fragment_bases(data)
+    if not bases:
         raise ValueError("no tfdt")
-    return bytes(out)
+    return shift_decode_times(data, base - bases[0][2])
 
 
 def _mvhd_timescale(init: bytes, body: int) -> int:

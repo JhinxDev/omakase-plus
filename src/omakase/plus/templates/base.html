@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 {% from "_icons.html" import icon %}
+{% from "_rating_picker.html" import rating_picker, episode_stepper %}
 {% set library_choices = household_navigation.libraries if household_navigation and household_navigation.available else [] %}
 {% set current_library = library_choices | selectattr('id', 'equalto', household_navigation.selected_id) | first | default(none) if library_choices else none %}
 <html lang="en">
@@ -147,6 +148,12 @@
         <span>Your real library data is connected; external actions are disconnected.</span>
       </aside>
       {% endif %}
+      {% if update_available and active_page != 'settings' %}
+      <aside class="review-mode-banner update-available-banner" role="status" aria-label="Update available">
+        <strong>Update available · {{ update_available.version }}</strong>
+        <span><a href="/plus/settings/updates">View update details</a></span>
+      </aside>
+      {% endif %}
 
       <div class="product-workspace">
         {% if households_enabled %}
@@ -217,12 +224,12 @@
       </label>
       <label data-track-progress-field>
         <span>Episodes watched <small data-track-episode-cap></small></span>
-        <input type="number" name="progress" min="0" value="0" data-track-progress>
+        {{ episode_stepper('progress', 0, 'track-modal-progress', is_track_progress=true) }}
       </label>
-      <label>
-        <span>Your rating / 10</span>
-        <input type="number" name="score" min="1" max="10" step="0.5" placeholder="Optional" data-track-score>
-      </label>
+      <div class="rating-field-group">
+        <span class="rating-field-label" id="track-modal-rating-label">Your rating / 10</span>
+        {{ rating_picker('score', '', 'track-modal-score', allow_half=true, is_track_score=true, placeholder='Optional · 1 to 10') }}
+      </div>
       <p class="track-modal-status" role="status" data-track-status-message hidden></p>
       <footer class="track-modal-actions">
         <button type="submit" class="button button-primary" data-track-save>Save</button>
@@ -230,6 +237,23 @@
         <button type="button" class="button button-secondary" data-track-cancel>Cancel</button>
       </footer>
     </form>
+  </dialog>
+  <dialog class="download-confirm-modal" id="download-confirm-modal" aria-labelledby="download-confirm-heading" data-download-confirm-modal>
+    <div class="download-confirm-shell">
+      <header class="download-confirm-head">
+        <img class="download-confirm-poster" src="" alt="" width="72" height="108" data-confirm-poster hidden>
+        <div class="download-confirm-copy">
+          <span class="page-kicker" data-confirm-kind>Download</span>
+          <h2 id="download-confirm-heading" data-confirm-heading>Confirm download</h2>
+          <p class="download-confirm-meta" data-confirm-meta></p>
+        </div>
+      </header>
+      <p class="download-confirm-note" data-confirm-note>Omakase will add this title and start looking for media using your connected services.</p>
+      <footer class="download-confirm-actions">
+        <button type="button" class="button button-primary" data-confirm-submit>Download</button>
+        <button type="button" class="button button-secondary" data-confirm-cancel>Cancel</button>
+      </footer>
+    </div>
   </dialog>
   {% block end_scripts %}{% endblock %}
 </body>

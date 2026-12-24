@@ -141,7 +141,7 @@ def test_local_publisher_hardlinks_and_writes_receipt(tmp_path, monkeypatch):
         assert published.stat().st_ino == ep1.stat().st_ino
     finally:
         conn.close()
-    assert len(connections._INTEGRATIONS) == 8
+    assert len(connections._INTEGRATIONS) == 9
 
 
 def test_local_connections_save_and_test_with_households_enabled(tmp_path, monkeypatch):

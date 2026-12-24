@@ -58,12 +58,23 @@
       </div>
       <div class="watchlist-card-actions">
         {% if personal_requests and item.can_request %}
-        <form method="post" action="/plus/discover/requests/submit" data-busy-form data-single-flight>
+        <form
+          method="post"
+          action="/plus/discover/requests/submit"
+          data-busy-form
+          data-single-flight
+          data-download-confirm
+          data-confirm-title="{{ item.title }}"
+          data-confirm-kind="{{ item.kind_label }}"
+          data-confirm-meta="{{ (item.year ~ ' · ' if item.year else '') ~ item.kind_label }}"
+          data-confirm-poster="{{ item.poster_url or '' }}"
+          data-confirm-action="Download"
+        >
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="kind" value="{{ item.kind }}">
           <input type="hidden" name="title_id" value="{{ item.canonical_id }}">
           <input type="hidden" name="next" value="/plus/watchlist">
-          <button class="button button-primary button-sm" type="submit" data-busy-label="Requesting…">Request</button>
+          <button class="button button-primary button-sm" type="submit" data-busy-label="Starting download…">Download</button>
         </form>
         {% else %}
         <a class="button button-secondary button-sm" href="{{ item.detail_url }}">{{ 'View status' if item.request else 'Open' }}</a>

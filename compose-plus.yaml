@@ -15,6 +15,7 @@ services:
     environment:
       OMAKASE_ENV: production
       OMAKASE_PLUS_PRIVATE: "true"
+      OMAKASE_PLUS_WEB_PLAYER_ENABLED: ${OMAKASE_PLUS_WEB_PLAYER_ENABLED:-true}
       OMAKASE_PLUS_URL: ${OMAKASE_PLUS_URL:-http://localhost:8766}
       OMAKASE_ALLOWED_HOSTS: ${OMAKASE_ALLOWED_HOSTS:-localhost,127.0.0.1}
       # Empty means derive Secure from OMAKASE_PLUS_URL (HTTPS => Secure).

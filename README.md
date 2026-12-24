@@ -7,7 +7,7 @@
 **Your anime, movies, and TV, organized in one private media hub.**
 
 [![MIT License](https://img.shields.io/badge/license-MIT-FF3B5C?style=flat-square)](LICENSE)
-![Release: v1.0.2](https://img.shields.io/badge/release-v1.0.2-7C5CFF?style=flat-square)
+[![Latest Release](https://img.shields.io/github/v/release/JhinxDev/omakase-plus?label=release&color=7C5CFF&style=flat-square)](https://github.com/JhinxDev/omakase-plus/releases/latest)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square)](https://www.python.org/)
 ![Apple TV & iOS](https://img.shields.io/badge/Apple%20TV%20%26%20iOS-SwiftUI-7C5CFF?style=flat-square)
 [![CI](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml)
@@ -17,7 +17,7 @@
 
 </div>
 
-**Omakase Plus (`v1.0.2`, Early Public Release)** is self-hosted personal media management, discovery, watch tracking, and playback software for the browser, Apple TV, and iPhone. Like Plex, it follows a strict **Bring Your Own Media (BYOM)** model: it ships zero bundled or pre-downloaded media and connects only to folders, libraries, and accounts you own. Built by a solo developer; report edge cases or bugs on [GitHub Issues](https://github.com/JhinxDev/omakase-plus/issues).
+**Omakase Plus (Early Public Release)** is self-hosted personal media management, discovery, watch tracking, and playback software for the browser, Apple TV, and iPhone. Like Plex, it follows a strict **Bring Your Own Media (BYOM)** model: it ships zero bundled or pre-downloaded media and connects only to folders, libraries, and accounts you own. Built by a solo developer; report edge cases or bugs on [GitHub Issues](https://github.com/JhinxDev/omakase-plus/issues).
 
 ![Omakase Plus Home showing sidebar navigation, featured banner, and Continue Watching row](docs/images/omakase-plus-home-v6.webp)
 

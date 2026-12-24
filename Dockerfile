@@ -18,7 +18,10 @@ FROM python:3.12-slim@sha256:12316debbfb86890f6b2d825820612741ba527ad5a44e390275
 RUN apt-get update && \
     apt-get install --no-install-recommends -y ca-certificates ffmpeg tesseract-ocr mkvtoolnix && \
     rm -rf /var/lib/apt/lists/* && \
-    useradd --create-home --uid 1000 omakase
+    useradd --create-home --uid 1000 omakase && \
+    chmod 755 /home/omakase && \
+    mkdir -p /home/omakase/data && \
+    chown omakase:omakase /home/omakase/data
 WORKDIR /home/omakase
 
 ARG OMAKASE_AGENT_TOOLS=true

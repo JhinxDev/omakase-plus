@@ -40,7 +40,7 @@
   <div><strong>Private to your account</strong><p>Keys are encrypted. Saved keys and addresses are never returned to this page. Choose Change key when you want to replace a key. A different server requires a replacement key.</p></div>
   <div><strong>Connect the services you use</strong><p>{% if playback_selection and playback_selection.local_route %}Your library is playing from Local storage. Connect qBittorrent, Radarr, Sonarr, Prowlarr, and Seerr for discovery and downloads; Real-Debrid and Plex remain optional.{% else %}Seerr supplies movie and TV discovery, and local NAS automation runs through qBittorrent, Radarr, and Sonarr. Playback uses your selected source above; Plex and Real-Debrid remain optional when using Local storage.{% endif %} Save and test each service you need.</p></div>
 </aside>
-{% for group in [('Local storage & download automation', 'qBittorrent, Radarr, and Sonarr download directly into your local NAS library.', ['qbittorrent','radarr','sonarr']), ('Discovery & release search', 'Seerr powers movie and TV discovery; Prowlarr indexes torrent releases.', ['seerr','prowlarr']), ('Optional cloud & legacy services', 'Only needed if you still use cloud caching, Riven, or a Plex media server.', ['realdebrid','plex','riven'])] %}
+{% for group in [('Local storage & download automation', 'qBittorrent, Radarr, and Sonarr download directly into your local NAS library.', ['qbittorrent','radarr','sonarr']), ('Discovery & release search', 'TMDB enables movie and TV search with no media server. Seerr is optional and requires Plex, Jellyfin, or Emby; Prowlarr indexes torrent releases.', ['tmdb','seerr','prowlarr']), ('Optional cloud & legacy services', 'Only needed if you still use cloud caching, Riven, or a Plex media server.', ['realdebrid','plex','riven'])] %}
 <header class="connection-group-heading"><div><h2>{{ group[0] }}</h2><p>{{ group[1] }}</p></div></header>
 <div class="connection-grid">
   {% for connection in connections %}
@@ -50,7 +50,7 @@
     <header class="connection-heading">
       <div class="connection-heading-top">
         <div class="connection-identity">
-          <img class="service-logo" src="/plus/static/services/{{ connection.id }}.png" alt="" width="40" height="40" data-hide-on-error>
+          <img class="service-logo" src="/plus/static/services/{{ connection.logo | default(connection.id ~ '.png') }}" alt="" width="40" height="40" data-hide-on-error>
           <h2 id="connection-heading-{{ connection.id }}">{{ connection.name }}</h2>
         </div>
         <span class="connection-state connection-state-{{ health.state }}"><span aria-hidden="true"></span>{{ connection.label }}</span>
@@ -81,7 +81,7 @@
       <div class="connection-field"><label for="connection-url-{{ connection.id }}">Server address <span>{{ 'Address saved' if connection.url_saved else 'Required' }}</span></label><input type="url" id="connection-url-{{ connection.id }}" name="url" maxlength="1000" placeholder="{{ 'Leave blank to keep saved address' if connection.url_saved else 'https://your-service.example' }}" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" {% if not connection.url_saved %}required{% endif %}></div>
       {% endif %}
       <div class="connection-field connection-key-field"><label for="connection-key-{{ connection.id }}">{{ 'Plex token' if connection.id == 'plex' else ('Username:password' if connection.id == 'qbittorrent' else 'API key') }}</label>{{ credential_input('connection-key-' ~ connection.id, 'api_key', connection.key_saved, not connection.key_saved) }}</div>
-      {% if connection.id == 'realdebrid' %}<p class="connection-help">Use your personal <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a>. Checks use the official API.</p>{% elif connection.id == 'qbittorrent' %}<p class="connection-help">Enter <code>username:password</code> (or just the password for <code>admin</code>).</p>{% endif %}
+      {% if connection.id == 'realdebrid' %}<p class="connection-help">Use your personal <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a>. Checks use the official API.</p>{% elif connection.id == 'tmdb' %}<p class="connection-help">Accepts a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">TMDB v3 API key or v4 Read Access Token</a>. Enables movie and TV catalog search without Seerr or a media server.</p>{% elif connection.id == 'seerr' %}<p class="connection-help">Optional if TMDB is configured. Note that Seerr&apos;s own setup wizard requires a Plex, Jellyfin, or Emby server. LAN URLs require <code>OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true</code>.</p>{% elif connection.id == 'qbittorrent' %}<p class="connection-help">Enter <code>username:password</code> (or just the password for <code>admin</code>).</p>{% endif %}
       <button type="submit" class="button {{ 'button-secondary' if connection.key_saved else 'button-primary' }}" data-credential-submit data-credential-default="{{ 'Save connection details' if connection.key_saved else 'Connect ' ~ connection.name }}">{{ 'Save connection details' if connection.key_saved else 'Connect ' ~ connection.name }}</button>
     </form>
     </details>
@@ -98,5 +98,6 @@
 {% endfor %}
 <section class="connection-guidance connection-tracking"><div><h2>Your own storage</h2><p>Local disks and NAS shares are another option. Review the server setup separately from cloud services.</p></div><a href="/plus/settings/storage" class="button button-secondary">Storage &amp; downloads</a></section>
 <section class="connection-guidance connection-tracking"><div><h2>Anime tracking</h2><p>AniList and playback tracking use their existing account connections.</p></div><a href="/plus/settings/tracking" class="button button-secondary">Manage tracking</a></section>
+<p class="connection-note">This product uses the TMDB API when configured, but is not endorsed or certified by TMDB.</p>
 </div></div>
 {% endblock %}

@@ -979,6 +979,7 @@ async def service_identity_asset(asset_name: str, request: Request):
         "qbittorrent.png",
         "radarr.png",
         "sonarr.png",
+        "tmdb.svg",
     }:
         raise HTTPException(404)
     path = _STATIC_DIR / "services" / asset_name
@@ -986,7 +987,8 @@ async def service_identity_asset(asset_name: str, request: Request):
         raise HTTPException(404)
     from omakase.plus.static_delivery import static_response
 
-    return await run_in_threadpool(static_response, path, "image/png", request)
+    media_type = "image/svg+xml" if asset_name.endswith(".svg") else "image/png"
+    return await run_in_threadpool(static_response, path, media_type, request)
 
 
 __all_tracking_helpers = (_coerce_optional_int, _coerce_optional_score, save_media_list_entry)
@@ -999,6 +1001,13 @@ async def dashboard(user=Depends(require_user)):
 
 
 def _product_context(request: Request, user, *, active_page: str) -> dict[str, object]:
+    from omakase.plus import update_service
+    from omakase.plus.web_playback_navigation import enabled as web_player_enabled
+
+    cached_release = update_service.checker.status.release
+    update_available = (
+        cached_release if cached_release is not None and cached_release.newer else None
+    )
     return {
         "email": user.email,
         "households_enabled": households.feature_enabled(),
@@ -1011,6 +1020,8 @@ def _product_context(request: Request, user, *, active_page: str) -> dict[str, o
         "csrf_token": _csrf_token(request),
         "native_tv_test_enabled": native_tv_test_enabled(),
         "native_tv_library_enabled": native_tv_library_enabled(),
+        "web_player_enabled": web_player_enabled(),
+        "update_available": update_available,
         "movies_enabled": _private_plus_enabled(),
         "review_mode": os.getenv("OMAKASE_PLUS_REVIEW_MODE", "").strip().casefold()
         in {"1", "true", "yes", "on"},
@@ -2616,7 +2627,7 @@ async def discover_rows(
     user=Depends(require_user),
     db=Depends(get_db),
 ):
-    from omakase.plus import for_you
+    from omakase.plus import for_you, setup_status
 
     payload = await for_you.recommendations(db, user.id, kind)
     personal = _personal_for_you(db, user.id)
@@ -2628,6 +2639,7 @@ async def discover_rows(
             "kind": kind,
             "csrf_token": _csrf_token(request),
             "personal_requests": personal,
+            "anilist_status": setup_status.saved_anilist_status(db, user.id),
         },
         headers={"Cache-Control": "private, no-store", "Vary": "Cookie"},
     )
@@ -2671,6 +2683,8 @@ async def discover_title_request(
         params["message"] = error.detail
     if next == "/plus/watchlist":
         redirect_target = "/plus/watchlist?" + urlencode({"message": params["message"]})
+    elif re.fullmatch(r"/plus/tv/[1-9][0-9]{0,9}", next):
+        redirect_target = f"{next}?" + urlencode({"message": params["message"]})
     else:
         redirect_target = "/plus/discover?" + urlencode(params)
     return RedirectResponse(
@@ -3488,6 +3502,8 @@ async def settings_page(
 
     section = request.url.path.rsplit("/", 1)[-1]
     if section == "settings":
+        from omakase.plus import setup_status as setup_status_mod
+
         storage_summary, storage_flags = _build_storage_summary(db, user.id)
         return templates.TemplateResponse(
             request,
@@ -3497,6 +3513,7 @@ async def settings_page(
                 "settings_section": "overview",
                 **storage_flags,
                 "storage_summary": storage_summary,
+                "setup_status": setup_status_mod.build_setup_status(db, user.id),
                 "saved": saved,
                 "settings_error": error,
             },
@@ -3541,9 +3558,15 @@ async def settings_page(
         "yes",
         "on",
     }
+    from omakase.plus import setup_status as setup_status_mod
     from omakase.plus.movie_cleanup import movie_cleanup_enabled, movie_cleanup_preference
 
     storage_summary, storage_flags = _build_storage_summary(db, user.id)
+    anilist_status = setup_status_mod.saved_anilist_status(db, user.id)
+    ai_status = setup_status_mod.saved_ai_status(db, user.id)
+    overview_setup = (
+        setup_status_mod.build_setup_status(db, user.id) if section in {"", "overview"} else None
+    )
 
     return templates.TemplateResponse(
         request,
@@ -3553,6 +3576,9 @@ async def settings_page(
             "settings_section": section,
             **storage_flags,
             "storage_summary": storage_summary,
+            "setup_status": overview_setup,
+            "anilist_status": anilist_status,
+            "ai_status": ai_status,
             "keys": api_keys,
             "stored": api_stored,
             "saved": saved,
@@ -3695,14 +3721,21 @@ async def settings_post(
                 saved_keys.append("llm_model removed")
 
     # AniList username is a plain (non-masked) preference, not a secret key:
-    # store the submitted value directly, or clear it when blanked.
+    # store the submitted value directly, verify it immediately, or clear it when blanked.
     anilist_username = form.get("anilist_username", "").strip()
+    anilist_note = ""
     if anilist_username:
+        from omakase.plus import setup_status as setup_status_mod
+
         store_secret(db, user_id, "anilist_username", anilist_username)
-        saved_keys.append("anilist_username")
+        discover_hub._history.clear()
+        verified = await setup_status_mod.verify_anilist_username(db, user_id, anilist_username)
+        anilist_note = verified["detail"]
+        saved_keys.append("AniList username")
     elif "anilist_username" in form:
         had_anilist = bool(read_secret(db, user_id, "anilist_username"))
         delete_secret(db, user_id, "anilist_username")
+        discover_hub._history.clear()
         if had_anilist:
             saved_keys.append("anilist_username removed")
 
@@ -3712,11 +3745,76 @@ async def settings_post(
         "llm_model removed": "Model override removed",
     }
     display_saved = [label_map.get(item, item) for item in saved_keys]
-    msg = f"Saved: {', '.join(display_saved)}" if display_saved else "No changes made."
+    if anilist_note and len(display_saved) == 1 and display_saved[0] == "AniList username":
+        msg = anilist_note
+    elif anilist_note:
+        msg = f"Saved: {', '.join(display_saved)}. {anilist_note}"
+    else:
+        msg = f"Saved: {', '.join(display_saved)}" if display_saved else "No changes made."
     return RedirectResponse(
         url=f"{return_path}?saved={quote(msg, safe='')}",
         status_code=302,
     )
+
+
+@router.post("/settings/anilist/test")
+async def settings_test_anilist(
+    request: Request,
+    db=Depends(get_db),
+    user=Depends(require_user),
+):
+    from omakase.plus import setup_status as setup_status_mod
+
+    form = await request.form()
+    _require_csrf(request, str(form.get("csrf_token") or ""))
+    submitted = str(form.get("anilist_username") or "").strip()
+    username = submitted or (read_secret(db, user.id, "anilist_username") or "").strip()
+    if submitted:
+        store_secret(db, user.id, "anilist_username", submitted)
+    discover_hub._history.clear()
+    result = await setup_status_mod.verify_anilist_username(db, user.id, username)
+    param = "saved" if result["state"] == "connected" else "error"
+    return RedirectResponse(
+        url=f"/plus/settings/preferences?{param}={quote(result['detail'], safe='')}",
+        status_code=303,
+    )
+
+
+@router.get("/api/setup/status")
+async def api_setup_status(
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    from omakase.plus import setup_status as setup_status_mod
+
+    return JSONResponse(
+        setup_status_mod.build_setup_status(db, user.id),
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.post("/api/setup/test/{integration}")
+async def api_setup_test(
+    integration: str,
+    request: Request,
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    from omakase.plus import connections as connections_mod
+    from omakase.plus import setup_status as setup_status_mod
+
+    csrf_header = request.headers.get("X-CSRF-Token", "")
+    _require_csrf(request, csrf_header)
+    if integration == "anilist":
+        username = (read_secret(db, user.id, "anilist_username") or "").strip()
+        discover_hub._history.clear()
+        result = await setup_status_mod.verify_anilist_username(db, user.id, username)
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+    try:
+        result = await connections_mod.test_connection(db, user.id, integration)
+    except connections_mod.ConnectionInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/settings/security/password", response_class=HTMLResponse)

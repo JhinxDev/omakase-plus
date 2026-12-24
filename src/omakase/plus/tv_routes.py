@@ -475,6 +475,18 @@ def create_tv_router(
             local_episodes = local_library.local_tv_episode_ids(db, user.id, tmdb_id)
         direct_episodes = local_episodes if local_playback else cloud_episodes
         back_from_discover = request.query_params.get("from") == "discover"
+        personal_requests = not (
+            households_enabled() if callable(households_enabled) else households_enabled
+        )
+        if not personal_requests:
+            from omakase.plus.households import selected_scope as _selected_scope
+
+            personal_requests = _selected_scope(db, viewer_id=user.id).kind == "personal"
+        title_request = None
+        if personal_requests:
+            from omakase.plus import for_you as _for_you
+
+            title_request = _for_you.request_status(db, user.id, "tv", str(tmdb_id))
         return templates.TemplateResponse(
             request,
             "tv_detail.html",
@@ -494,6 +506,9 @@ def create_tv_router(
                 "local_episodes": local_episodes,
                 "cloud_error": cloud_error,
                 "cloud_partial": cloud_partial,
+                "personal_requests": personal_requests,
+                "title_request": title_request,
+                "message": request.query_params.get("message", "")[:240],
                 "featured_episode": _episode_navigation(
                     db, user.id, card, cloud_episodes=direct_episodes
                 )

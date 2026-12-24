@@ -1,13 +1,11 @@
+{% from "_rating_picker.html" import rating_picker %}
 {% macro watched_feedback() -%}
 <details class="watched-control">
   <summary>Already watched</summary>
-  <label>
-    <span>Score (optional)</span>
-    <select data-feedback-score>
-      <option value="">No score</option>
-      {% for score in range(10, 0, -1) %}<option value="{{ score }}">{{ score }}/10</option>{% endfor %}
-    </select>
-  </label>
+  <div class="rating-field-group">
+    <span class="rating-field-label">Score (optional)</span>
+    {{ rating_picker('', '', 'watched-fb-score', allow_half=false, is_feedback_score=true, placeholder='No score') }}
+  </div>
   <button type="button" class="button button-secondary btn-feedback" data-feedback="already_watched">Save watched</button>
 </details>
 {%- endmacro %}

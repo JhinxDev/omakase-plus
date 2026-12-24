@@ -208,6 +208,13 @@ class AgentService:
             ).fetchall()
         return {"items": [dict(r) for r in rows]}
 
+    def setup_status(self) -> dict:
+        """Read secret-free setup readiness, host flags, and saved connection health."""
+        from omakase.plus.setup_status import build_setup_status
+
+        with self._db() as db:
+            return build_setup_status(db, self.user_id)
+
     def _audit(self, db, operation, target, fields):
         db.execute(
             "INSERT INTO agent_audit(user_id,operation,target,changed_fields_json) VALUES(?,?,?,?)",

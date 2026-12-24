@@ -16,6 +16,7 @@ ALLOWED_HOSTS=""
 MEDIA_PATH=""
 IMAGE="$DEFAULT_IMAGE"
 WITH_PLEX="false"
+AUTO_UPDATE=""
 NON_INTERACTIVE="false"
 NO_START="false"
 DRY_RUN="false"
@@ -35,6 +36,8 @@ Options:
   --allowed-hosts HOSTS   Comma-separated Host header allowlist
   --media-path PATH       Optional existing media folder on host (mounted read-only)
   --with-plex             Also include a local Plex Media Server container
+  --auto-update           Enable nightly automatic container updates via Watchtower (default)
+  --no-auto-update        Disable automatic container updates
   --image IMAGE           Container image reference (default: ghcr.io/jhinxdev/omakase-plus:latest)
   --non-interactive       Accept flags/defaults without prompting
   --no-start              Write config files only; do not pull or start containers
@@ -90,6 +93,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --with-plex)
       WITH_PLEX="true"
+      shift
+      ;;
+    --auto-update)
+      AUTO_UPDATE="true"
+      shift
+      ;;
+    --no-auto-update)
+      AUTO_UPDATE="false"
       shift
       ;;
     --image)
@@ -274,13 +285,33 @@ if [[ "$NON_INTERACTIVE" != "true" && "$WITH_PLEX" == "false" ]]; then
   esac
 fi
 
+if [[ -z "$AUTO_UPDATE" ]]; then
+  if [[ "$NON_INTERACTIVE" == "true" ]]; then
+    AUTO_UPDATE="true"
+  else
+    update_reply="$(prompt_input 'Enable automatic nightly updates for Omakase Plus? (Y/n)' 'Y')"
+    case "$update_reply" in
+      n|N|no|NO) AUTO_UPDATE="false" ;;
+      *) AUTO_UPDATE="true" ;;
+    esac
+  fi
+fi
+
 if [[ "$NO_START" != "true" && "$DRY_RUN" != "true" ]]; then
   command -v docker >/dev/null 2>&1 || fail "Docker is required. Install Docker Engine first: https://docs.docker.com/engine/install/"
   docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is required ('docker compose version' failed)."
 fi
 
-PUID="$(id -u 2>/dev/null || printf '1000')"
-PGID="$(id -g 2>/dev/null || printf '1000')"
+HOST_UID="$(id -u 2>/dev/null || printf '1000')"
+HOST_GID="$(id -g 2>/dev/null || printf '1000')"
+if [[ "$HOST_UID" == "0" ]]; then
+  PUID="1000"
+  PGID="1000"
+  info "Running as root; configuring Omakase Plus container as UID/GID 1000:1000 (required with cap_drop: ALL)."
+else
+  PUID="$HOST_UID"
+  PGID="$HOST_GID"
+fi
 
 USE_MEDIA_MOUNTS="false"
 if [[ -n "$MEDIA_PATH" || "$WITH_PLEX" == "true" ]]; then
@@ -296,15 +327,25 @@ if [[ "$DRY_RUN" == "true" ]]; then
   printf '  Allowed hosts     : %s\n' "$ALLOWED_HOSTS"
   printf '  Media folder      : %s\n' "${MEDIA_PATH:-none (app-only)}"
   printf '  Bundled Plex      : %s\n' "$WITH_PLEX"
+  printf '  Auto updates      : %s\n' "$AUTO_UPDATE"
   exit 0
 fi
 
 info "Preparing workspace in $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR/data"
+if [[ "$HOST_UID" == "0" ]]; then
+  chown -R "${PUID}:${PGID}" "$INSTALL_DIR/data"
+fi
 if [[ "$USE_MEDIA_MOUNTS" == "true" ]]; then
   mkdir -p "$INSTALL_DIR/library"
+  if [[ "$HOST_UID" == "0" ]]; then
+    chown -R "${PUID}:${PGID}" "$INSTALL_DIR/library"
+  fi
   if [[ "$WITH_PLEX" == "true" ]]; then
     mkdir -p "$INSTALL_DIR/plex/config" "$INSTALL_DIR/plex/transcode"
+    if [[ "$HOST_UID" == "0" ]]; then
+      chown -R "${PUID}:${PGID}" "$INSTALL_DIR/plex/config" "$INSTALL_DIR/plex/transcode"
+    fi
   fi
 fi
 
@@ -336,6 +377,9 @@ OMAKASE_PORT=$PORT
 OMAKASE_PLUS_URL=$PUBLIC_URL
 OMAKASE_ALLOWED_HOSTS=$ALLOWED_HOSTS
 OMAKASE_SESSION_COOKIE_SECURE=$SECURE_COOKIES
+OMAKASE_PLUS_WEB_PLAYER_ENABLED=true
+# Set to true when connecting Seerr, Prowlarr, Sonarr, or Radarr on a LAN IP.
+OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=false
 OMAKASE_DATA_PATH=./data
 TZ=${TZ:-Etc/UTC}
 EOF
@@ -366,6 +410,7 @@ services:
     environment:
       OMAKASE_ENV: production
       OMAKASE_PLUS_PRIVATE: "true"
+      OMAKASE_PLUS_WEB_PLAYER_ENABLED: ${OMAKASE_PLUS_WEB_PLAYER_ENABLED:-true}
       OMAKASE_PLUS_URL: ${OMAKASE_PLUS_URL:-http://127.0.0.1:8766}
       OMAKASE_ALLOWED_HOSTS: ${OMAKASE_ALLOWED_HOSTS:-localhost,127.0.0.1}
       OMAKASE_SESSION_COOKIE_SECURE: ${OMAKASE_SESSION_COOKIE_SECURE:-false}
@@ -421,6 +466,13 @@ cat >> "$COMPOSE_FILE" <<'EOF'
       retries: 3
 EOF
 
+if [[ "$AUTO_UPDATE" == "true" ]]; then
+  cat >> "$COMPOSE_FILE" <<'EOF'
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+EOF
+fi
+
 if [[ "$WITH_PLEX" == "true" ]]; then
   cat >> "$COMPOSE_FILE" <<'EOF'
 
@@ -445,6 +497,23 @@ if [[ "$WITH_PLEX" == "true" ]]; then
         source: ${OMAKASE_LIBRARY_PATH:-./library}
         target: /data
         read_only: true
+EOF
+fi
+
+if [[ "$AUTO_UPDATE" == "true" ]]; then
+  cat >> "$COMPOSE_FILE" <<'EOF'
+
+  watchtower:
+    container_name: omakase-watchtower
+    image: nickfedor/watchtower:latest
+    restart: unless-stopped
+    environment:
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_SCHEDULE: "0 0 4 * * *"
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 EOF
 fi
 
@@ -478,10 +547,12 @@ done
 if [[ "$healthy" != "true" ]]; then
   warn "Container did not become healthy within 60s (last status: ${status:-unknown})."
   warn "Check logs with: cd $INSTALL_DIR && docker compose --env-file .env.local logs --tail=50"
+  exit 1
 fi
 
 printf '\nOmakase Plus is running!\n\n'
-printf '  Web UI   : %s/plus\n' "${PUBLIC_URL%/}"
-printf '  Directory: %s\n' "$INSTALL_DIR"
-printf '  Secrets  : %s/.env.local.secrets (back up with %s/data)\n' "$INSTALL_DIR" "$INSTALL_DIR"
-printf '  Update   : cd %s && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d\n\n' "$INSTALL_DIR"
+printf '  Web UI      : %s/plus\n' "${PUBLIC_URL%/}"
+printf '  Directory   : %s\n' "$INSTALL_DIR"
+printf '  Secrets     : %s/.env.local.secrets (back up with %s/data)\n' "$INSTALL_DIR" "$INSTALL_DIR"
+printf '  Auto updates: %s\n' "$( [[ "$AUTO_UPDATE" == "true" ]] && printf 'enabled (nightly via Watchtower)' || printf 'disabled' )"
+printf '  Update      : cd %s && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d\n\n' "$INSTALL_DIR"

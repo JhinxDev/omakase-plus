@@ -46,6 +46,13 @@ def status(ctx):
     _run(ctx, ctx.obj.capabilities)
 
 
+@agent_cli.command("setup-status")
+@click.pass_context
+def setup_status(ctx):
+    """Read secret-free integration status, AniList verification, and host flags."""
+    _run(ctx, ctx.obj.setup_status)
+
+
 @agent_cli.command("inventory")
 @click.argument("kind", type=click.Choice(["anime", "movies", "tv"]))
 @click.option("--limit", type=click.IntRange(1, 100), default=25)

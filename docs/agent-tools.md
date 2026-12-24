@@ -19,6 +19,40 @@ omakase plus agent \
 omakase plus agent --data-dir /srv/omakase/data --user-id 1 inventory anime --limit 25
 omakase plus agent --data-dir /srv/omakase/data --user-id 1 inventory movies
 omakase plus agent --data-dir /srv/omakase/data --user-id 1 inventory tv
+omakase plus agent --data-dir /srv/omakase/data --user-id 1 setup-status
+```
+
+Authenticated HTTP callers can read the same secret-free readiness snapshot at
+`GET /plus/api/setup/status` and run CSRF-protected checks via
+`POST /plus/api/setup/test/{integration}` (supporting `realdebrid`, `tmdb`,
+`seerr`, `prowlarr`, `qbittorrent`, `radarr`, `sonarr`, `plex`, `riven`, and
+`anilist`).
+
+Example `setup-status` result:
+
+```json
+{
+  "schema_version": "omakase-setup-status-v1",
+  "playback": {
+    "provider": "realdebrid",
+    "active_label": "Real-Debrid only",
+    "direct_playback": true,
+    "web_player_enabled": true,
+    "private_catalog_urls_allowed": false,
+    "update_checks_enabled": true
+  },
+  "anilist": {
+    "mode": "username",
+    "state": "connected",
+    "label": "Connected",
+    "detail": "Connected as example-user · 142 anime on your list (read-only for For You and watched filtering)."
+  },
+  "ai": {
+    "provider": "openai",
+    "state": "not_connected",
+    "label": "Not connected"
+  }
+}
 ```
 
 The private-runtime variable must remain enabled for every invocation (export it
@@ -104,6 +138,7 @@ open SQLite with `mode=ro` and `query_only`, never migrate or contact a provider
 | Tool | Purpose |
 |---|---|
 | `omakase_status` | Product/schema version, counts, enabled scopes, limitations |
+| `omakase_setup_status` | Secret-free setup readiness, host flags, AniList verification, and saved connection health |
 | `omakase_inventory` | Bounded cached anime, movie or TV progress/inventory |
 | `omakase_preferences` | Saved recommendation defaults; no AI call |
 | `omakase_audit` | Account-scoped agent change metadata |

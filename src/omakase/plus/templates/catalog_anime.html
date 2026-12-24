@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_title_detail.html" import detail_back, detail_hero %}
+{% from "_rating_picker.html" import rating_picker, episode_stepper %}
 {% block title %}{{ card.title if card else 'Title unavailable' }} · Omakase{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block masthead %}{% endblock %}
@@ -31,10 +32,32 @@
       {% if card.library_id %}
       <a class="button button-primary" href="/plus/library/{{ card.library_id }}">{{ "View saved history" if card.library_status == "removed" else "View removal status" if card.library_status == "removing" else "View your episodes" }}</a>
       {% elif not household_navigation or household_navigation.selected_kind != 'household' or household_navigation.can_add or household_navigation.can_suggest %}
-      <form method="post" action="/plus/add/preview" data-busy-form>
+      {% set is_household_suggest = household_navigation and household_navigation.selected_kind == 'household' and not household_navigation.can_add %}
+      {% set dl_kind = 'Movie' if card.format == 'MOVIE' else 'Anime' %}
+      {% set dl_meta_parts = [] %}
+      {% if card.year %}{% set _ = dl_meta_parts.append(card.year | string) %}{% endif %}
+      {% if card.format %}{% set _ = dl_meta_parts.append(card.format | replace('_',' ') | title) %}{% endif %}
+      {% if card.episode_total and card.format != 'MOVIE' %}{% set _ = dl_meta_parts.append(card.episode_total ~ ' episode' ~ ('s' if card.episode_total != 1 else '')) %}{% endif %}
+      <form
+        method="post"
+        action="/plus/add/acquire"
+        data-busy-form
+        data-download-confirm
+        data-confirm-title="{{ card.title }}"
+        data-confirm-kind="{{ 'Request title' if is_household_suggest else dl_kind }}"
+        data-confirm-meta="{{ dl_meta_parts | join(' · ') }}"
+        data-confirm-poster="{{ card.poster_url or '' }}"
+        data-confirm-action="{{ 'Request title' if is_household_suggest else 'Download ' ~ (dl_kind | lower) }}"
+      >
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="query" value="https://anilist.co/anime/{{ card.anilist_id }}/">
-        <button type="submit" class="button button-primary" data-busy-label="Checking title…">{{ 'Review title request' if household_navigation and household_navigation.selected_kind == 'household' and not household_navigation.can_add else 'Review & add to library' }}</button>
+        <input type="hidden" name="anilist_id" value="{{ card.anilist_id }}">
+        <input type="hidden" name="season" value="">
+        {% if household_navigation and household_navigation.selected_kind == 'household' %}
+        <input type="hidden" name="household_request_key" value="{{ household_request_key }}">
+        <input type="hidden" name="household_library_id" value="{{ household_navigation.selected_id }}">
+        <input type="hidden" name="shared_intent" value="{{ 'catalog' if household_navigation.can_add else 'suggest' }}">
+        {% endif %}
+        <button type="submit" class="button button-primary" data-busy-label="{{ 'Sending request…' if is_household_suggest else 'Starting download…' }}">{{ 'Request title' if is_household_suggest else ('Download movie' if card.format == 'MOVIE' else 'Download anime') }}</button>
       </form>
       {% endif %}
       {% if card.trailer %}
@@ -70,14 +93,14 @@
             {% endfor %}
           </select>
         </label>
-        <label>
-          <span>Episodes watched{% if card.episode_total %} <small>/ {{ card.episode_total }}</small>{% endif %}</span>
-          <input type="number" name="progress" min="0"{% if card.episode_total %} max="{{ card.episode_total }}"{% endif %} value="{{ card.progress if card.progress is not none else 0 }}">
-        </label>
-        <label>
-          <span>Your rating / 10</span>
-          <input type="number" name="score" min="1" max="10" step="0.5" value="{{ card.rating if card.rating is not none else '' }}" placeholder="Optional">
-        </label>
+        <div class="rating-field-group">
+          <span class="rating-field-label">Episodes watched{% if card.episode_total %} <small>/ {{ card.episode_total }}</small>{% endif %}</span>
+          {{ episode_stepper('progress', card.progress if card.progress is not none else 0, 'catalog-progress-' ~ card.anilist_id, max_val=card.episode_total) }}
+        </div>
+        <div class="rating-field-group">
+          <span class="rating-field-label">Your rating / 10</span>
+          {{ rating_picker('score', card.rating if card.rating is not none else '', 'catalog-rating-' ~ card.anilist_id, allow_half=true, placeholder='Optional') }}
+        </div>
         <p class="field-help">Updates AniList and Omakase without downloading.</p>
         <button class="button button-primary" type="submit">Save</button>
       </form>

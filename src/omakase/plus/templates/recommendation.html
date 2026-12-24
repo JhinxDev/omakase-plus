@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_rating_picker.html" import rating_picker %}
 {% block page_css %}
   <link rel="stylesheet" href="/plus/static/feedback.css?v={{ asset_version }}">
 {% endblock %}
@@ -18,7 +19,7 @@
     <div class="recommendation-availability availability-{{ pick.availability_state or 'unknown' }}" role="status"><span class="availability-marker" aria-hidden="true"></span><span>{{ pick.availability or 'Availability not checked' }}</span></div>
     {% if pick.release_qualities %}<div class="release-quality" role="group" aria-label="Verified release quality">{% for quality in pick.release_qualities %}<span class="{{ 'quality-fallback' if quality == '720p' else '' }}">{{ quality }}{{ ' fallback' if quality == '720p' else ' release' }}</span>{% endfor %}</div>{% endif %}
     <div class="recommendation-primary-actions">
-      {% if pick.library_id %}<a class="button button-primary" href="/plus/library/{{ pick.library_id }}">Open in your library</a>{% elif (pick.source or run.source) == 'anilist' %}<form method="post" action="/plus/add/preview" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="query" value="https://anilist.co/anime/{{ media_id }}/"><button class="button button-primary" type="submit" data-busy-label="Checking title…">Review &amp; add to library</button></form>{% endif %}
+      {% if pick.library_id %}<a class="button button-primary" href="/plus/library/{{ pick.library_id }}">Open in your library</a>{% elif (pick.source or run.source) == 'anilist' %}<form method="post" action="/plus/add/acquire" data-busy-form data-download-confirm data-confirm-title="{{ pick.title }}" data-confirm-kind="Anime" data-confirm-meta="{{ (pick.episodes ~ ' episodes') if pick.episodes and pick.format != 'MOVIE' else ('Movie' if pick.format == 'MOVIE' else 'Anime') }}" data-confirm-poster="/plus/media/{{ media_id }}/poster" data-confirm-action="Download anime"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="anilist_id" value="{{ media_id }}"><input type="hidden" name="season" value=""><button class="button button-primary" type="submit" data-busy-label="Starting download…">Download anime</button></form>{% endif %}
       {% if pick.url %}<a class="text-action" href="{{ pick.url }}" target="_blank" rel="noopener noreferrer">Open catalog ↗</a>{% endif %}
     </div>
     <p class="recommendation-availability-note">Availability is checked before a title is marked ready.</p>
@@ -31,7 +32,7 @@
         <details class="recommendation-watched">
           <summary>Mark as watched <span aria-hidden="true">+</span></summary>
           <div class="recommendation-watched-fields">
-            <label for="pick-history-score"><span>Your rating <small>(optional)</small></span><select id="pick-history-score" data-feedback-score><option value="">No rating</option>{% for score in range(10, 0, -1) %}<option value="{{ score }}">{{ score }}/10</option>{% endfor %}</select></label>
+            <div class="rating-field-group"><span class="rating-field-label">Your rating <small>(optional)</small></span>{{ rating_picker('', '', 'pick-history-score', allow_half=false, is_feedback_score=true, placeholder='No rating') }}</div>
             <button class="button button-secondary btn-feedback" type="button" data-feedback="already_watched">Save watched</button>
           </div>
         </details>

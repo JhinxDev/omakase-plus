@@ -22,6 +22,7 @@ from omakase.plus.web_security import csrf_token, require_csrf
 _HEADERS = {"Cache-Control": "private, no-store"}
 _SETUP_PATHS = {
     "local_nas": "Local NAS & media stack",
+    "realdebrid_only": "Real-Debrid only (no media server)",
     "existing": "Connect an existing stack",
     "standalone": "Explore with Omakase only",
     "fresh_plex": "Set up optional Plex",
@@ -101,6 +102,18 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
         library_configured = bool(os.getenv("OMAKASE_LIBRARY_ROOT", "").strip())
         anilist_username = read_secret(db, user.id, "anilist_username") or ""
         anilist_oauth = bool(read_secret(db, user.id, "anilist_oauth_token"))
+        from omakase.plus import setup_status as setup_status_mod
+        from omakase.plus.web_playback_navigation import enabled as web_player_enabled
+
+        anilist_status = setup_status_mod.saved_anilist_status(db, user.id)
+        private_catalog_allowed = os.getenv(
+            "OMAKASE_ALLOW_PRIVATE_CATALOG_URLS", ""
+        ).strip().casefold() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
         ready_to_watch = bool(
             (playback_choice == "local" and library_configured)
             or (
@@ -140,6 +153,9 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
                 "onboarding_playback_options": playback_providers.provider_options(),
                 "onboarding_anilist_username": anilist_username,
                 "onboarding_anilist_oauth": anilist_oauth,
+                "onboarding_anilist_status": anilist_status,
+                "onboarding_web_player_enabled": web_player_enabled(),
+                "onboarding_private_catalog_allowed": private_catalog_allowed,
                 "onboarding_ready_to_watch": ready_to_watch,
                 "onboarding_ready_to_track": ready_to_track,
                 "onboarding_notice": _NOTICES.get(notice, ""),
@@ -272,7 +288,12 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
         except ValueError as error:
             return _render_step(request, user, db, step=3, error=str(error), status_code=422)
         if username:
+            from omakase.plus import discover_hub
+            from omakase.plus import setup_status as setup_status_mod
+
             store_secret(db, user.id, "anilist_username", username)
+            discover_hub._history.clear()
+            await setup_status_mod.verify_anilist_username(db, user.id, username)
         else:
             delete_secret(db, user.id, "anilist_username")
         return RedirectResponse(
