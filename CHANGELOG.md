@@ -8,6 +8,12 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.12 - 2026-12-24
+
+### Fixed
+
+- Included `plus/static/services/*.svg` in setuptools package data (`pyproject.toml`) so `tmdb.svg` is bundled in built wheels and container images.
+
 ## 1.0.11 - 2026-12-24
 
 ### Added
