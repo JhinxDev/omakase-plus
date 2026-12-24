@@ -1324,8 +1324,9 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 
 /* Setup checklist & status pills */
 .setup-status-card { display: grid; gap: 1rem; }
-.setup-checklist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.75rem; }
+.setup-checklist-grid { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .setup-checklist-item {
+  flex: 1 1 240px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -1341,13 +1342,29 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 .setup-checklist-item:hover { border-color: rgba(195, 177, 255, 0.36); background: rgba(195, 177, 255, 0.05); }
 .setup-checklist-head { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; flex-wrap: wrap; }
 .setup-checklist-item p { margin: 0; font-size: 0.8125rem; color: var(--om-muted, #b4bccd); line-height: 1.45; }
+.update-card { min-width: 0; }
+.update-card pre.agent-command {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-x: auto;
+  white-space: pre;
+  padding: 0.75rem 0.95rem;
+  border-radius: 8px;
+  background: #0e1521;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.onboarding-path-grid > .onboarding-path-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .update-available-banner { background: rgba(195, 177, 255, 0.12); border-bottom: 1px solid rgba(195, 177, 255, 0.3); }
 .update-available-banner a { color: #d8cbff; text-decoration: underline; text-underline-offset: 3px; }
 .tv-request-status { margin-top: 0.9rem; padding: 0.85rem 1rem; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.03); }
 .meta-id { font-size: 0.75rem; color: var(--om-muted, #a9b3c7); font-variant-numeric: tabular-nums; }
 .status-chip.status-warn { background: rgba(245, 185, 90, 0.16); color: #f6cb82; border: 1px solid rgba(245, 185, 90, 0.35); }
-.anilist-status-box { display: grid; gap: 0.55rem; margin-top: 0.4rem; }
-.anilist-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.anilist-status-box { display: grid; gap: 0.55rem; margin-top: 0.5rem; }
+.anilist-status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; margin-top: 0.45rem; }
+.anilist-status-row .text-action { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.25rem; }
 .anilist-status-detail { margin: 0; font-size: 0.8125rem; color: var(--om-muted, #b4bccd); line-height: 1.45; }
 @media (prefers-reduced-motion: reduce) {
   .rating-picker-trigger, .rating-pill, .episode-stepper-btn { transition: none !important; }

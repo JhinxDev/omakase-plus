@@ -146,7 +146,7 @@
               <strong>Explore with Omakase only</strong>
               <span class="onboarding-badge">No storage</span>
             </span>
-            <small>Browse public anime catalogs, track watchlists, and sync AniList with zero media folders. Add Seerr for movie and TV search.</small>
+            <small>Browse public anime catalogs, track watchlists, and sync AniList with zero media folders. Add a free TMDB key (or optional Seerr) for movie and TV search.</small>
           </span>
         </label>
 
@@ -233,7 +233,7 @@
     {% elif onboarding_setup_path == 'standalone' %}
     <div class="onboarding-note">
       <h3>You can continue now</h3>
-      <p>Search the public anime catalog with the app alone. Movie and TV catalog search needs a configured Seerr connection. To watch, select local NAS storage, Real-Debrid, or Plex.</p>
+      <p>Search the public anime catalog with the app alone. Add a free <strong>TMDB API key</strong> for movie and TV search with no media server, or connect optional Seerr (which requires Plex, Jellyfin, or Emby). To watch, select Real-Debrid, local NAS storage, or Plex.</p>
       <p>For a new app-only server, the repository includes <code>compose.standalone.yaml</code>: one Omakase container and persistent app data, with no required media mounts. Follow the <a href="https://omakase-plus.jhinx.dev/docs/quickstart" target="_blank" rel="noopener noreferrer">Quickstart guide</a> for preparation and startup commands.</p>
     </div>
     {% elif onboarding_setup_path == 'existing' %}

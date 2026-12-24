@@ -958,10 +958,11 @@ async def _submit_movie(db, scope, title_id):
                     (scope.viewer_id, "movie", title_id, (movie.get("title") or title_id)[:300]),
                 )
             return
-        raise ForYouError(
-            "Movie search is working, but no movie download service is connected yet. "
-            "Connect Radarr (local storage) or Riven + Seerr + Plex in Settings > Connections."
-        )
+        if conns.tmdb_enabled:
+            raise ForYouError(
+                "Movie search is working, but no movie download service is connected yet. "
+                "Connect Radarr (local storage) or Riven + Seerr + Plex in Settings > Connections."
+            )
     service = MovieService(db, conns)
     await service.request(
         scope.viewer_id,

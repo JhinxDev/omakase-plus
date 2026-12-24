@@ -8,6 +8,25 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.11 - 2026-12-24
+
+### Added
+
+- Direct TMDB catalog search (`Settings -> Connections -> TMDB`, or `OMAKASE_TMDB_API_KEY`) supporting both v3 API keys and v4 Read Access Tokens for movie and TV search, metadata, seasons, episodes, trailers, genres, and discovery without Seerr or a media server (#127).
+- Optional nightly automatic container updates in `install.sh` via the maintained `nickfedor/watchtower:latest` fork (label-scoped, cleanup enabled, enabled by default with `--no-auto-update` opt-out), plus a passive in-app **Update available** banner and one-line manual update command in **About & updates**.
+- Single inline download confirmation dialog (`#download-confirm-modal`) across Anime, Movies, TV Shows, For You, and Watchlist, eliminating the double-page bounce from `/plus/add/preview` to `add.html`. Added a **Download show** button and request timeline status card on TV show detail pages.
+- Horizontal 1 to 10 rating dropdown picker (with optional `+0.5` toggle, `Clear`, and keyboard arrow/Escape support) and 44px episode stepper controls across Anime, Movie, TV Show (show + season), Track modal, Completion Review, and Watch feedback forms.
+- Single source of truth `setup_status` module with live AniList username verification (reporting canonical username and anime count, or specific not-found, private-list, rate-limit, and network errors), AI provider key status clarity on **Recommendations**, a **Setup checklist** on **Settings**, a **Real-Debrid only (no media server)** onboarding path, and standardized agent surfaces (`GET /plus/api/setup/status`, `POST /plus/api/setup/test/{integration}`, `omakase plus agent setup-status`, and MCP `omakase_setup_status`).
+
+### Fixed
+
+- Preserved per-fragment `tfdt` decode-time spacing inside multi-keyframe native HLS segments so browser playback no longer freezes around 30 seconds on HEVC MKV files (#130).
+- Fixed `install.sh` when run as `root` (common inside Proxmox LXCs) by defaulting container UID/GID to `1000:1000`, setting ownership on created data directories, and exiting non-zero without printing success if the container health check fails (#128).
+- Enabled `OMAKASE_PLUS_WEB_PLAYER_ENABLED=true` by default in `install.sh`, `compose.standalone.yaml`, `compose.local.yaml`, `compose-plus.yaml`, and `.env.local.example`, and added clear inline notices on Anime, Movie, and TV detail pages when the host disables browser playback (#129).
+- Widened `user_connection_health` SQLite constraint (`077-tmdb-and-anilist-health.sql`) to persist `tmdb` and `anilist_username` verification receipts.
+- Replaced hardcoded `v1.0.2` release badge and intro version in `README.md` with GitHub's live latest-release badge.
+- Fixed mobile horizontal overflow on `About & updates`, aligned `Add API key` touch targets on `Recommendations`, balanced odd-count Onboarding and Setup checklist grids, and removed narrow `max-width` caps on `.settings-content` and `.catalog-search-form`.
+
 ## 1.0.10 - 2026-12-21
 
 ### Fixed

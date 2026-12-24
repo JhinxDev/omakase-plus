@@ -34,9 +34,9 @@ def render(**overrides):
 def test_watchlist_history_and_intake_preserve_exact_existing_contracts():
     html = render()
     assert "Your watchlist &amp; history" in html
-    assert 'action="/plus/add/preview"' in html
+    assert 'action="/plus/add/acquire"' in html
     assert 'name="csrf_token" value="fixture-csrf"' in html
-    assert 'name="query" value="https://anilist.co/anime/42/"' in html
+    assert 'name="anilist_id" value="42"' in html
     assert 'class="button button-secondary btn-plan"' in html
     assert 'data-media-id="42"' in html and 'data-run-id="7"' in html
     assert 'data-feedback="already_watched"' in html
@@ -54,9 +54,9 @@ def test_intake_and_existing_library_action_are_mutually_exclusive(library_id):
     html = render(library_id=library_id)
     if library_id:
         assert 'href="/plus/library/9"' in html
-        assert 'action="/plus/add/preview"' not in html
+        assert 'action="/plus/add/acquire"' not in html
     else:
-        assert 'action="/plus/add/preview"' in html
+        assert 'action="/plus/add/acquire"' in html
     assert "Save to watchlist" in html and "Mark as watched" in html
 
 

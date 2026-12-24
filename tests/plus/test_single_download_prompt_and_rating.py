@@ -101,7 +101,15 @@ def test_tv_detail_renders_download_show_and_web_player_disabled_notice():
             "overview": "Plot.",
             "poster_url": "/plus/tv/555/artwork",
             "backdrop_url": "/plus/tv/555/artwork?variant=backdrop",
-            "seasons": [{"season_number": 1, "name": "Season 1", "episodes": [], "episodes_loaded": True, "released": True}],
+            "seasons": [
+                {
+                    "season_number": 1,
+                    "name": "Season 1",
+                    "episodes": [],
+                    "episodes_loaded": True,
+                    "released": True,
+                }
+            ],
             "watched_episodes": 0,
             "in_plex_episodes": 3,
             "plex_snapshot_current": False,
@@ -195,44 +203,61 @@ def test_movie_detail_and_completion_review_use_dialog_and_rating_picker():
 
 
 def test_discover_request_next_tv_allowlist_and_open_redirect_guard(tmp_path, monkeypatch):
+    import sqlite3
+
+    from fastapi import FastAPI
+
+    from omakase.plus.deps import get_db as deps_get_db
+    from omakase.plus.routes import router as plus_router
+
     monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
     monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "e" * 64)
-    monkeypatch.setenv("OMAKASE_DATA_DIR", str(tmp_path))
-    from omakase.web.server import app
 
-    conn = db_mod.get_db(tmp_path)
-    conn.execute(
-        "INSERT INTO users(id, email, password_hash) VALUES(1, 'tv@example.test', 'hash')"
-    )
+    db_path = tmp_path / "omakase-plus.db"
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    db_mod.run_migrations(conn)
+    conn.execute("INSERT INTO users(id, email, password_hash) VALUES(1, 'tv@example.test', 'hash')")
     conn.commit()
     sid = create_session(conn, 1)
-    conn.close()
 
     async def fake_submit(db, user_id, kind, title_id):
         return {"label": "Queued", "title": "Sample Show", "title_id": title_id}
 
     monkeypatch.setattr(for_you, "submit_request", fake_submit)
 
-    client = TestClient(app)
-    client.cookies.set("omakase_session", sid)
-    home = client.get("/plus/settings")
-    assert home.status_code == 200
-    # Extract CSRF token from meta tag.
-    marker = 'name="csrf-token" content="'
-    token = home.text.split(marker, 1)[1].split('"', 1)[0]
+    app = FastAPI()
+    app.include_router(plus_router)
+    app.dependency_overrides[deps_get_db] = lambda: conn
+    try:
+        client = TestClient(app)
+        client.cookies.set("omakase_session", sid)
+        home = client.get("/plus/settings")
+        assert home.status_code == 200
+        # Extract CSRF token from meta tag.
+        marker = 'name="csrf-token" content="'
+        token = home.text.split(marker, 1)[1].split('"', 1)[0]
 
-    ok = client.post(
-        "/plus/discover/requests/submit",
-        data={"kind": "tv", "title_id": "555", "next": "/plus/tv/555", "csrf_token": token},
-        follow_redirects=False,
-    )
-    assert ok.status_code == 303
-    assert ok.headers["location"].startswith("/plus/tv/555?")
+        ok = client.post(
+            "/plus/discover/requests/submit",
+            data={"kind": "tv", "title_id": "555", "next": "/plus/tv/555", "csrf_token": token},
+            follow_redirects=False,
+        )
+        assert ok.status_code == 303
+        assert ok.headers["location"].startswith("/plus/tv/555?")
 
-    evil = client.post(
-        "/plus/discover/requests/submit",
-        data={"kind": "tv", "title_id": "555", "next": "https://evil.example/x", "csrf_token": token},
-        follow_redirects=False,
-    )
-    assert evil.status_code == 303
-    assert evil.headers["location"].startswith("/plus/discover?")
+        evil = client.post(
+            "/plus/discover/requests/submit",
+            data={
+                "kind": "tv",
+                "title_id": "555",
+                "next": "https://evil.example/x",
+                "csrf_token": token,
+            },
+            follow_redirects=False,
+        )
+        assert evil.status_code == 303
+        assert evil.headers["location"].startswith("/plus/discover?")
+    finally:
+        conn.close()

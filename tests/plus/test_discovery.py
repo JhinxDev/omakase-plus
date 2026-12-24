@@ -63,7 +63,8 @@ def test_recommendation_details_are_owned_escaped_and_link_to_exact_intake(clien
     assert response.status_code == 200
     assert "Why it made your menu" in response.text and "Patient storytelling" in response.text
     assert "&lt;script&gt;bad()&lt;/script&gt;" in response.text
-    assert 'value="https://anilist.co/anime/42/"' in response.text
+    assert 'action="/plus/add/acquire"' in response.text
+    assert 'name="anilist_id" value="42"' in response.text
     assert "Not in your library" in response.text
     assert client.get(f"/plus/discover/title/99?run={run}").status_code == 404
     assert client.get("/plus/discover/title/42?run=99999").status_code == 404
@@ -372,8 +373,8 @@ def test_for_you_rows_apply_account_feedback_and_render_one_recommendation_shelf
     assert "Add to library" not in response.text
     assert "Save to watchlist" in response.text
     assert "<summary>Already watched</summary>" in response.text
-    assert "<select data-feedback-score>" in response.text
-    assert '<option value="8">8/10</option>' in response.text
+    assert "data-feedback-score" in response.text
+    assert 'data-rating-option="8"' in response.text
     assert 'data-feedback="already_watched">Save watched</button>' in response.text
 
 

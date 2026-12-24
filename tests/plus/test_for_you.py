@@ -50,7 +50,7 @@ def test_anime_browse_is_read_only_and_explicit_request_queues_exact_target(clie
 
     cards = client.get("/plus/discover/rows?kind=anime")
     assert cards.status_code == 200
-    assert 'aria-label="Request Test anime"' in cards.text
+    assert 'aria-label="Download Test anime"' in cards.text
     assert "Your requests" not in cards.text
     resolved.assert_not_called()
     with _connect_client_db(client) as db:
@@ -83,7 +83,7 @@ def test_anime_browse_is_read_only_and_explicit_request_queues_exact_target(clie
     updated_cards = client.get("/plus/discover/rows?kind=anime")
     assert "Your requests" in updated_cards.text
     assert "Queued for the next scheduled anime media check." in updated_cards.text
-    assert 'aria-label="Request Test anime"' not in updated_cards.text
+    assert 'aria-label="Download Test anime"' not in updated_cards.text
 
 
 def test_tv_request_is_personal_owner_review_and_never_an_acquisition(client, monkeypatch):

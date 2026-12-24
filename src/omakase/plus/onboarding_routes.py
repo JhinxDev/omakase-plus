@@ -106,7 +106,9 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
         from omakase.plus.web_playback_navigation import enabled as web_player_enabled
 
         anilist_status = setup_status_mod.saved_anilist_status(db, user.id)
-        private_catalog_allowed = os.getenv("OMAKASE_ALLOW_PRIVATE_CATALOG_URLS", "").strip().casefold() in {
+        private_catalog_allowed = os.getenv(
+            "OMAKASE_ALLOW_PRIVATE_CATALOG_URLS", ""
+        ).strip().casefold() in {
             "1",
             "true",
             "yes",

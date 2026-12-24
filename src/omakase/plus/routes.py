@@ -3565,9 +3565,7 @@ async def settings_page(
     anilist_status = setup_status_mod.saved_anilist_status(db, user.id)
     ai_status = setup_status_mod.saved_ai_status(db, user.id)
     overview_setup = (
-        setup_status_mod.build_setup_status(db, user.id)
-        if section in {"", "overview"}
-        else None
+        setup_status_mod.build_setup_status(db, user.id) if section in {"", "overview"} else None
     )
 
     return templates.TemplateResponse(
@@ -3739,7 +3737,7 @@ async def settings_post(
         delete_secret(db, user_id, "anilist_username")
         discover_hub._history.clear()
         if had_anilist:
-            saved_keys.append("AniList username removed")
+            saved_keys.append("anilist_username removed")
 
     label_map = {
         "llm_backend": "AI provider",

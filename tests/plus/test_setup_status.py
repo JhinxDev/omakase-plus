@@ -47,7 +47,10 @@ def _anilist_transport(mode: str):
                             "name": "SenpaiTest",
                             "statistics": {"anime": {"count": 142}},
                         },
-                        "MediaListCollection": {"hasNextChunk": False, "lists": [{"name": "Watching"}]},
+                        "MediaListCollection": {
+                            "hasNextChunk": False,
+                            "lists": [{"name": "Watching"}],
+                        },
                     }
                 },
             )
@@ -147,9 +150,7 @@ def test_agent_service_and_cli_setup_status(tmp_path, monkeypatch):
     assert data["playback"]["web_player_enabled"] is True
 
     runner = CliRunner()
-    res = runner.invoke(
-        agent_cli, ["--data-dir", str(tmp_path), "--user-id", "1", "setup-status"]
-    )
+    res = runner.invoke(agent_cli, ["--data-dir", str(tmp_path), "--user-id", "1", "setup-status"])
     assert res.exit_code == 0, res.output
     parsed = json.loads(res.output)
     assert parsed["ok"] is True
@@ -159,48 +160,58 @@ def test_agent_service_and_cli_setup_status(tmp_path, monkeypatch):
 def test_setup_status_api_and_onboarding_realdebrid_only(tmp_path, monkeypatch):
     monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
     monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "d" * 64)
-    monkeypatch.setenv("OMAKASE_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("OMAKASE_PLUS_WEB_PLAYER_ENABLED", "false")
-    from omakase.plus import db as db_mod
-    from omakase.web.server import app
+    from fastapi import FastAPI
 
-    conn = db_mod.get_db(tmp_path)
+    from omakase.plus.deps import get_db as deps_get_db
+    from omakase.plus.routes import router as plus_router
+
+    db_path = tmp_path / "omakase-plus.db"
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    run_migrations(conn)
     conn.execute(
         "INSERT INTO users(id, email, password_hash) VALUES(1, 'owner@example.test', 'hash')"
     )
     conn.commit()
     sid = create_session(conn, 1)
-    conn.close()
 
-    client = TestClient(app)
-    assert client.get("/plus/api/setup/status").status_code in {302, 303, 401}
+    app = FastAPI()
+    app.include_router(plus_router)
+    app.dependency_overrides[deps_get_db] = lambda: conn
+    try:
+        client = TestClient(app)
+        assert client.get("/plus/api/setup/status").status_code in {302, 303, 401}
 
-    client.cookies.set("omakase_session", sid)
-    resp = client.get("/plus/api/setup/status")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["schema_version"] == "omakase-setup-status-v1"
-    assert body["playback"]["web_player_enabled"] is False
-    assert "no-store" in resp.headers.get("cache-control", "")
+        client.cookies.set("omakase_session", sid)
+        resp = client.get("/plus/api/setup/status")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["schema_version"] == "omakase-setup-status-v1"
+        assert body["playback"]["web_player_enabled"] is False
+        assert "no-store" in resp.headers.get("cache-control", "")
 
-    prefs = client.get("/plus/settings/preferences")
-    assert prefs.status_code == 200
-    assert "Test connection" in prefs.text
-    assert "/plus/settings/anilist/test" in prefs.text
-    assert "For You shelves work from your AniList history alone" in prefs.text
+        prefs = client.get("/plus/settings/preferences")
+        assert prefs.status_code == 200
+        assert "Test connection" in prefs.text
+        assert "/plus/settings/anilist/test" in prefs.text
+        assert "For You shelves work from your AniList history alone" in prefs.text
 
-    onboard = client.get("/plus/onboarding?step=1")
-    assert onboard.status_code == 200
-    assert 'value="realdebrid_only"' in onboard.text
-    assert "Real-Debrid only" in onboard.text
+        onboard = client.get("/plus/onboarding?step=1")
+        assert onboard.status_code == 200
+        assert 'value="realdebrid_only"' in onboard.text
+        assert "Real-Debrid only" in onboard.text
 
-    onboard2 = client.get("/plus/onboarding?step=2")
-    assert onboard2.status_code == 200
-    assert "OMAKASE_PLUS_WEB_PLAYER_ENABLED=true" in onboard2.text
-    assert "Plex, Jellyfin, or Emby" in onboard2.text
-    assert "tmdb.svg" in onboard2.text
+        onboard2 = client.get("/plus/onboarding?step=2")
+        assert onboard2.status_code == 200
+        assert "OMAKASE_PLUS_WEB_PLAYER_ENABLED=true" in onboard2.text
+        assert "Plex, Jellyfin, or Emby" in onboard2.text
+        assert "tmdb.svg" in onboard2.text
 
-    overview = client.get("/plus/settings")
-    assert overview.status_code == 200
-    assert "Setup checklist" in overview.text
-    assert "Off on this host" in overview.text
+        overview = client.get("/plus/settings")
+        assert overview.status_code == 200
+        assert "Setup checklist" in overview.text
+        assert "Off on this host" in overview.text
+    finally:
+        conn.close()

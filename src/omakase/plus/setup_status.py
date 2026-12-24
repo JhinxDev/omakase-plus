@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from omakase.plus import connections
+from omakase.plus.anilist import API_URL as _ANILIST_ENDPOINT
 from omakase.plus.outbound import OutboundError, pin_destination
 from omakase.plus.providers import playback as playback_providers
 from omakase.plus.secrets import read_secret
@@ -23,7 +24,6 @@ from omakase.plus.tmdb import host_tmdb_api_key
 from omakase.plus.update_service import checks_enabled as update_checks_enabled
 from omakase.plus.web_playback_navigation import enabled as web_player_enabled
 
-_ANILIST_ENDPOINT = "https://graphql.anilist.co"
 _ANILIST_QUERY = """
 query ($name: String) {
   User(name: $name) {
@@ -146,7 +146,9 @@ async def verify_anilist_username(
             "checked_at": checked_at,
         }
 
-    def _result(state: str, code: str, detail: str, *, canonical: str = "", count: int | None = None):
+    def _result(
+        state: str, code: str, detail: str, *, canonical: str = "", count: int | None = None
+    ):
         payload = {
             "state": state,
             "code": code,
@@ -223,9 +225,7 @@ async def verify_anilist_username(
     error_messages = " ".join(
         str(item.get("message") or "") for item in (errors or []) if isinstance(item, dict)
     ).casefold()
-    error_statuses = {
-        item.get("status") for item in (errors or []) if isinstance(item, dict)
-    }
+    error_statuses = {item.get("status") for item in (errors or []) if isinstance(item, dict)}
 
     if response.status_code == 404 or "not found" in error_messages:
         data = body.get("data") if isinstance(body, dict) else None
@@ -261,13 +261,13 @@ async def verify_anilist_username(
         )
 
     canonical_name = str(user_obj["name"])
-    count_raw = (
-        (user_obj.get("statistics") or {}).get("anime") or {}
-    ).get("count")
+    count_raw = ((user_obj.get("statistics") or {}).get("anime") or {}).get("count")
     anime_count = int(count_raw) if isinstance(count_raw, int) and count_raw >= 0 else None
 
-    if "private" in error_messages or 403 in error_statuses or (
-        data.get("MediaListCollection") is None and errors
+    if (
+        "private" in error_messages
+        or 403 in error_statuses
+        or (data.get("MediaListCollection") is None and errors)
     ):
         return _result(
             "needs_attention",
@@ -278,9 +278,7 @@ async def verify_anilist_username(
             count=anime_count,
         )
 
-    count_text = (
-        f" · {anime_count} anime on your list" if anime_count is not None else ""
-    )
+    count_text = f" · {anime_count} anime on your list" if anime_count is not None else ""
     return _result(
         "connected",
         "connected",

@@ -132,7 +132,7 @@ def test_install_script_no_auto_update_and_root_exit_guards(tmp_path):
     assert 'if [[ "$HOST_UID" == "0" ]]; then' in script_text
     assert 'PUID="1000"' in script_text
     assert 'chown -R "${PUID}:${PGID}" "$INSTALL_DIR/data"' in script_text
-    assert 'exit 1' in script_text
+    assert "exit 1" in script_text
     assert script_text.index("exit 1") < script_text.index("Omakase Plus is running!")
 
 

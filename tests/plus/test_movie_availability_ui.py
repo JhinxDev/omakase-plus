@@ -138,7 +138,8 @@ def test_idle_availability_never_claims_an_active_check_or_changes_history(expir
     assert 'action="/plus/movies/tt3289956/plex-review"' in html
     assert 'src="/plus/static/movie-plex-review.js?' in html
     assert "Check in Plex" in html and "Open in Plex" not in html
-    assert ">Request movie</button>" in html
+    assert "data-download-confirm" in html
+    assert ">Download movie</button>" in html
     assert 'href="/plus/settings/connections"' in html
     assert 'href="/plus/health/overview"' in html
     assert 'href="https://www.justwatch.com/" target="_blank" rel="noopener noreferrer"' in html

@@ -25,9 +25,7 @@ def db(monkeypatch):
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     run_migrations(conn)
-    conn.execute(
-        "INSERT INTO users(id, email, password_hash) VALUES(1, 'u@example.test', 'hash')"
-    )
+    conn.execute("INSERT INTO users(id, email, password_hash) VALUES(1, 'u@example.test', 'hash')")
     conn.commit()
     return conn
 
@@ -105,7 +103,12 @@ def _mock_transport(seen):
                     "genres": [{"id": 878, "name": "Science Fiction"}],
                     "videos": {
                         "results": [
-                            {"site": "YouTube", "key": "n9xhJrPXop4", "type": "Trailer", "name": "Trailer"}
+                            {
+                                "site": "YouTube",
+                                "key": "n9xhJrPXop4",
+                                "type": "Trailer",
+                                "name": "Trailer",
+                            }
                         ]
                     },
                 },
@@ -216,7 +219,9 @@ def test_movie_and_tv_search_via_tmdb_without_seerr(db):
     assert any(r.url.path == "/3/find/tt1160419" for r in seen)
 
     # Genre list returns unwrapped list for MovieDiscoveryService
-    genres_raw = asyncio.run(tmdb.fetch_seerr_compat("v3validkey123456", "/api/v1/genres/movie", transport=transport))
+    genres_raw = asyncio.run(
+        tmdb.fetch_seerr_compat("v3validkey123456", "/api/v1/genres/movie", transport=transport)
+    )
     assert json.loads(genres_raw) == [{"id": 878, "name": "Science Fiction"}]
 
     # TV search, detail, and season listing work seamlessly
