@@ -251,3 +251,22 @@ def test_host_env_tmdb_fallback_unlocks_catalog(db, monkeypatch):
     assert conns.tmdb_enabled is True
     assert conns.has_seerr is False
     assert conns.can_seerr is True
+
+
+def test_setuptools_package_data_includes_all_service_icons():
+    import fnmatch
+    from pathlib import Path
+
+    import tomllib
+
+    root = Path(__file__).resolve().parents[2]
+    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    patterns = data["tool"]["setuptools"]["package-data"]["omakase"]
+    services_dir = root / "src" / "omakase" / "plus" / "static" / "services"
+    files = sorted(p for p in services_dir.iterdir() if p.is_file())
+    assert any(p.name == "tmdb.svg" for p in files)
+    for path in files:
+        rel = path.relative_to(root / "src" / "omakase").as_posix()
+        assert any(fnmatch.fnmatch(rel, pat) for pat in patterns), (
+            f"{rel} does not match any [tool.setuptools.package-data] pattern"
+        )
