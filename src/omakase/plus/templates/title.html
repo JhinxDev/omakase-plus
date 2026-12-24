@@ -3,6 +3,7 @@
 {% from "_series_components.html" import episode_frame %}
 {% from "_title_detail.html" import detail_back, detail_top_bar, detail_hero %}
 {% from "_device_components.html" import apple_tv_link %}
+{% from "_rating_picker.html" import rating_picker %}
 {% block title %}{{ title.title }} · Omakase{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% block masthead %}{% endblock %}
@@ -80,6 +81,9 @@
   {{ detail_back('/plus/library', 'Your anime', back_href | default(none, true), back_label | default(none, true)) }}
   <div class="detail-top-actions title-library-actions" role="group" aria-label="Library actions">{{ watchlist_action() }}</div>
 {% endcall %}
+{% if not web_player_enabled | default(true) and (title.current_assets or direct_playback) %}
+<p class="product-notice" role="status">In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles here.</p>
+{% endif %}
 {% set series_art = '/plus/media/' ~ title.anilist_id ~ '/poster' %}
 {% call(slot) detail_hero(
   'title-view-hero streaming-title-hero series-hero',
@@ -183,12 +187,10 @@
       <input type="hidden" name="completion_policy_present" value="1">
       <label class="completion-keep"><input type="checkbox" name="keep_completed_in_plex" value="1" {% if title.keep_completed_in_plex %}checked{% endif %}> Keep this anime in Plex for rewatching</label>
       {% endif %}
-      <label>Your score (optional)
-        <select name="score_ten">
-          <option value="">{{ 'Keep existing rating' if title.score_ten else 'Skip rating' }}</option>
-          {% for score in range(10, 0, -1) %}<option value="{{ score }}">{{ score }} / 10</option>{% endfor %}
-        </select>
-      </label>
+      <div class="rating-field-group">
+        <span class="rating-field-label">Your score (optional)</span>
+        {{ rating_picker('score_ten', '', 'title-score-' ~ title.id, allow_half=true, placeholder=('Keep existing rating' if title.score_ten else 'Skip rating')) }}
+      </div>
       <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ review_comment | default('') }}</textarea></label>
       <button class="button button-primary" type="submit" data-busy-label="Saving…">{{ 'Save rating' if title.watch_status == 'completed' else 'Mark series complete' }}</button>
       <p class="episode-help">Saved in Omakase. If you have connected AniList, Omakase attempts to sync completion and your optional score. {% if not direct_playback and remove_completed_from_plex and title.watch_status != 'completed' %}This season or movie will be removed from Plex unless you choose to keep it. Your history, rating and source media stay saved.{% else %}This does not delete media.{% endif %}</p>
@@ -242,7 +244,7 @@
       <article class="asset-card">
         <header>
           <div><span class="provider-mark">{{ asset.provider_label }}</span><h3>{{ asset.quality }} · {{ asset.status_label }}</h3></div>
-          <span class="mono-data">{{ asset.progress | round | int }}%</span>
+          <span class="meta-id">{{ asset.progress | round | int }}%</span>
         </header>
         <div class="asset-coverage"><span>Verified episodes in this release</span><strong>{{ asset.usable_coverage | length }}</strong></div>
         <p class="asset-language-summary"><strong>Audio:</strong> {% if asset.probe and asset.probe.audio %}{% for track in asset.probe.audio %}{{ track.language | upper if track.language and track.language != 'und' else 'Unknown' }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Unknown{% endif %} · <strong>Subtitles:</strong> {% if asset.subtitles %}{% for track in asset.subtitles %}{{ track.language | upper if track.language and track.language != 'und' else 'Unknown' }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Unknown{% endif %}</p>

@@ -28,6 +28,7 @@ plain BYOK/Lite deployment into the authenticated Plus product.
 | Variable | Default / requirement | Purpose |
 | --- | --- | --- |
 | `OMAKASE_PLUS_PRIVATE` | `false` | `true` enables the authenticated Plus product, its private surfaces and the shipped Plus compose behavior. |
+| `OMAKASE_PLUS_WEB_PLAYER_ENABLED` | `false` | `true` enables the built-in browser player. Set to `true` by default in `install.sh` and the standalone/local compose files. |
 | `OMAKASE_PLUS_MOVIE_CLEANUP_ENABLED` | `false` | Enables the optional cleanup setting and worker for newly acquired, owner-bound movies. Leave it off until the connected Riven backend supports guarded withdrawal and Plex and Real-Debrid readbacks have been qualified. |
 | `OMAKASE_TV_REQUEST_RIVEN` | `false` | Sends personal requests for aired TV seasons to the connected Riven backend. Requests show Riven progress and exact episode matches from the selected library. |
 | `OMAKASE_REQUEST_SEARCH` | `false` | Searches configured release sources after the primary service reaches a terminal state. TV also checks aired episodes that remain indexed more than two hours after multiple Riven searches. |
@@ -74,6 +75,7 @@ plain BYOK/Lite deployment into the authenticated Plus product.
 | `OMAKASE_LLM_URL` | `http://localhost:11434` | LLM base URL for CLI commands. |
 | `OMAKASE_MODEL` | `qwen2.5:7b` | Model name for CLI commands. |
 | `OMAKASE_ANIMETOSHO_ENABLED` | `false` | Enables the AnimeTosho catalog source. |
+| `OMAKASE_TMDB_API_KEY` | empty | Optional host-level TMDB v3 API key or v4 Read Access Token fallback for direct Movie and TV catalog search without Seerr or a media server. |
 | `OMAKASE_ASR_MODEL` | `tiny` | faster-whisper model used by the ASR subtitle fallback for sources with no text or PGS subtitle tracks. |
 | `OMAKASE_ALLOW_LOOPBACK_MEDIA_URLS` | `false` | Allows loopback media URLs for local testing. |
 | `OMAKASE_ALLOW_PRIVATE_CATALOG_URLS` | `false` | Allows private catalog and Prowlarr URLs. In production this must be an explicit decision. |

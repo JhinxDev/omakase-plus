@@ -27,7 +27,7 @@
   <div class="storage-pipeline-strip">
     {% for svc in storage_summary.services %}
     <a class="pipeline-service-pill pipeline-state-{{ svc.health.state }}" href="/plus/settings/connections#connection-{{ svc.id }}">
-      <img src="/plus/static/services/{{ svc.id }}.png" alt="" width="20" height="20">
+      <img src="/plus/static/services/{{ svc.logo | default(svc.id ~ '.png') }}" alt="" width="20" height="20">
       <span>{{ svc.name }}</span>
       <small>{{ svc.label }}</small>
     </a>
@@ -39,6 +39,28 @@
     <a class="button button-secondary" href="/plus/settings/connections">Connections</a>
     <a class="button button-secondary" href="/plus/receipts">Package Receipts</a>
     <a class="button button-secondary" href="/plus/onboarding">Setup guide</a>
+  </div>
+</section>
+{% endif %}
+{% if setup_status is defined and setup_status and setup_status.checklist %}
+<section class="editorial-panel settings-section setup-status-card" aria-labelledby="setup-checklist-heading">
+  <header class="panel-heading">
+    <div>
+      <h2 id="setup-checklist-heading">Setup checklist</h2>
+      <p class="storage-hero-subtitle">See at a glance what is connected, optional, or turned off on this host.</p>
+    </div>
+    <a class="button button-secondary" href="/plus/onboarding">Open setup guide</a>
+  </header>
+  <div class="setup-checklist-grid">
+    {% for item in setup_status.checklist %}
+    <a class="setup-checklist-item" href="{{ item.href }}">
+      <div class="setup-checklist-head">
+        <strong>{{ item.title }}</strong>
+        <span class="status-chip {{ item.chip_class }}">{{ item.label }}</span>
+      </div>
+      <p>{{ item.detail }}</p>
+    </a>
+    {% endfor %}
   </div>
 </section>
 {% endif %}

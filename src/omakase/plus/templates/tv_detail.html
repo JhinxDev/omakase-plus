@@ -5,6 +5,8 @@
 {% from "_device_components.html" import apple_tv_link %}
 {% from "_season_picker.html" import season_picker %}
 {% from "_watch_status.html" import watch_status_field %}
+{% from "_rating_picker.html" import rating_picker %}
+{% from "_request_timeline.html" import request_timeline %}
 {% block page_css %}
   <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
 {% endblock %}
@@ -18,7 +20,11 @@
 {% set completed_seasons = completed_seasons | default([]) %}
 <div class="tv-page">
 {% if notice in ['saved','updated'] %}<p class="product-notice" role="status">{% if notice == 'saved' %}Your watch history and rating were saved.{% else %}Check finished. Review the current result below.{% endif %}</p>{% endif %}
+{% if message %}<p class="product-notice" role="status">{{ message }}</p>{% endif %}
 {% if tv_error %}<p class="product-notice notice-danger" role="status">{{ tv_error }}</p>{% endif %}
+{% if not watch_in_app and ((cloud_playback and cloud_episodes) or (local_playback and local_episodes) or card.in_plex_episodes) %}
+<p class="product-notice" role="status">In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles here.</p>
+{% endif %}
 {% call detail_top_bar() %}
   {{ detail_back('/plus/tv', 'Your TV shows', back_href | default(none, true), back_label | default(none, true)) }}
   {% if (cloud_playback and cloud_episodes) or (local_playback and local_episodes) %}<div class="detail-top-actions title-library-actions" role="group" aria-label="Library actions"><a class="detail-delete-action" href="/plus/tv/{{ card.tmdb_id }}/remove"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span>{{ 'Rate & delete copy' if card.status == 'completed' else 'Delete copy' }}</span></a></div>{% endif %}
@@ -43,7 +49,30 @@
     {% set episode_label = 'S' ~ featured_episode.season ~ ' E' ~ featured_episode.episode %}
     {{ playback_link(featured_episode.url, action ~ ' · ' ~ episode_label, action ~ ' ' ~ card.title ~ ', season ' ~ featured_episode.season ~ ', episode ' ~ featured_episode.episode) }}
   {% elif not cloud_playback and card.plex_url %}<a class="button button-primary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>{% endif %}
-  <a class="button {{ 'button-secondary' if featured_episode or (not cloud_playback and card.plex_url) else 'button-primary' }}" href="{{ '?season=' ~ featured_episode.season if featured_episode and featured_episode.season != selected_season else '' }}#tv-seasons">Explore episodes</a>
+  {% set has_tv_media = (cloud_playback and cloud_episodes) or (local_playback and local_episodes) or (card.plex_snapshot_current and card.in_plex_episodes) %}
+  {% set regular_seasons_for_dl = card.seasons | default([]) | rejectattr('season_number', 'equalto', 0) | list %}
+  {% set tv_dl_meta = ((card.year | string ~ ' · ') if card.year else '') ~ (regular_seasons_for_dl | length ~ (' season' if regular_seasons_for_dl | length == 1 else ' seasons') if regular_seasons_for_dl else 'TV series') %}
+  {% if personal_requests | default(false) and not title_request and not has_tv_media %}
+  <form
+    method="post"
+    action="/plus/discover/requests/submit"
+    data-busy-form
+    data-single-flight
+    data-download-confirm
+    data-confirm-title="{{ card.title }}"
+    data-confirm-kind="TV Show"
+    data-confirm-meta="{{ tv_dl_meta }}"
+    data-confirm-poster="{{ series_art }}"
+    data-confirm-action="Download show"
+  >
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="kind" value="tv">
+    <input type="hidden" name="title_id" value="{{ card.tmdb_id }}">
+    <input type="hidden" name="next" value="/plus/tv/{{ card.tmdb_id }}">
+    <button class="button {{ 'button-secondary' if featured_episode or (not cloud_playback and card.plex_url) else 'button-primary' }}" type="submit" data-busy-label="Starting download…">Download show</button>
+  </form>
+  {% endif %}
+  <a class="button {{ 'button-secondary' if featured_episode or (not cloud_playback and card.plex_url) or (personal_requests | default(false) and not title_request and not has_tv_media) else 'button-primary' }}" href="{{ '?season=' ~ featured_episode.season if featured_episode and featured_episode.season != selected_season else '' }}#tv-seasons">Explore episodes</a>
   {% if card.trailer %}
   <button type="button" class="button button-secondary" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">Watch trailer</button>
   {% endif %}
@@ -64,6 +93,24 @@
     <div data-fact-tone="{{ 'ready' if card.plex_snapshot_current and card.in_plex_episodes else 'neutral' }}"><dt>Plex</dt><dd>{% if card.plex_snapshot_current and card.in_plex_episodes %}{{ card.in_plex_episodes }} {{ 'episode' if card.in_plex_episodes == 1 else 'episodes' }} in library{% else %}Availability unconfirmed{% endif %}</dd></div>
     {% endif %}
   </dl>
+  {% if title_request %}
+  <div class="movie-request-progress tv-request-status">
+    <div class="request-card-heading">
+      <strong>{{ title_request.label }}</strong>
+      {% if title_request.can_check %}
+      <form method="post" action="/plus/discover/requests/check" data-busy-form data-single-flight>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="kind" value="tv">
+        <input type="hidden" name="title_id" value="{{ card.tmdb_id }}">
+        <input type="hidden" name="next" value="/plus/tv/{{ card.tmdb_id }}">
+        <button class="text-action" type="submit" data-busy-label="Checking…">Check status</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if title_request.detail %}<p class="hub-meta">{{ title_request.detail }}</p>{% endif %}
+    {% if title_request.timeline %}{{ request_timeline(title_request) }}{% endif %}
+  </div>
+  {% endif %}
   <section id="tv-history" class="tv-history" aria-labelledby="tv-history-title">
     <details class="series-personal-controls"{% if notice == 'saved' %} open{% endif %}>
       <summary id="tv-history-title">Watch status &amp; rating</summary>
@@ -71,7 +118,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
         {{ watch_status_field(card.status if card.status_source and card.status_source != 'none' else '', 'tv-watch-status') }}
-        <label><span>Your rating / 10</span><input type="number" name="rating" min="1" max="10" step="0.5" value="{{ card.rating if card.rating is not none else '' }}" placeholder="Not rated"></label>
+        <div class="rating-field-group"><span class="rating-field-label">Your rating / 10</span>{{ rating_picker('rating', card.rating if card.rating is not none else '', 'tv-rating-' ~ card.tmdb_id, allow_half=true, placeholder='Not rated') }}</div>
         <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ reviews.get(0, {}).get('comment', '') }}</textarea></label>
         <button class="button button-primary" type="submit" data-busy-label="Saving…">Save</button>
       </form>
@@ -119,7 +166,7 @@
   <form method="post" action="/plus/tv/{{ card.tmdb_id }}/season-review" class="product-form" data-busy-form>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="season" value="{{ chosen }}">
-    <label><span>Your rating / 10</span><input type="number" name="rating" min="1" max="10" step="0.5" value="{{ review.rating or '' }}"></label>
+    <div class="rating-field-group"><span class="rating-field-label">Your rating / 10</span>{{ rating_picker('rating', review.rating or '', 'tv-season-rating-' ~ card.tmdb_id ~ '-' ~ chosen, allow_half=true, placeholder='Not rated') }}</div>
     <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ review.comment | default('') }}</textarea></label>
     <button class="button button-secondary" type="submit" data-busy-label="Saving…">Save review</button>
   </form>

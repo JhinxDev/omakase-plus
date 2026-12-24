@@ -187,6 +187,25 @@ class MovieService:
             raise MovieError("transport_timeout") from None
 
     async def _read_bytes(self, service: str, method: str, path: str, *, params=None) -> bytes:
+        if (
+            service == "seerr"
+            and method == "GET"
+            and not self.connections.has_seerr
+            and self.connections.tmdb_enabled
+        ):
+            from omakase.plus import tmdb
+
+            try:
+                return await tmdb.fetch_seerr_compat(
+                    self.connections.tmdb_api_key,
+                    path,
+                    params=params,
+                    transport=self._transport,
+                    resolver=self._resolver,
+                    max_bytes=_MAX_METADATA,
+                )
+            except tmdb.TmdbError as error:
+                raise MovieError(error.code, http_status=error.http_status) from None
         base, headers = self._connection(service)
         try:
             destination = await pin_destination(
@@ -440,7 +459,7 @@ class MovieService:
         store.require_user(self.db, user_id)
         if not self.connections.can_seerr:
             return None
-        if type(tmdb_id) is not int or tmdb_id <= 0 or not self.connections.seerr_url:
+        if type(tmdb_id) is not int or tmdb_id <= 0:
             return None
         from omakase.plus.movie_discovery import MovieDiscoveryService
 

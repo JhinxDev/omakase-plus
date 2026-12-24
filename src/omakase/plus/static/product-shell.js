@@ -411,11 +411,267 @@
     }
   }
 
+  function wireDownloadConfirm() {
+    var modal = document.querySelector('[data-download-confirm-modal]');
+    if (!modal) return;
+    var heading = modal.querySelector('[data-confirm-heading]');
+    var kindEl = modal.querySelector('[data-confirm-kind]');
+    var metaEl = modal.querySelector('[data-confirm-meta]');
+    var posterEl = modal.querySelector('[data-confirm-poster]');
+    var noteEl = modal.querySelector('[data-confirm-note]');
+    var submitBtn = modal.querySelector('[data-confirm-submit]');
+    var cancelBtn = modal.querySelector('[data-confirm-cancel]');
+    var pending = null;
+
+    function close() {
+      if (typeof modal.close === 'function' && modal.open) modal.close();
+      else modal.removeAttribute('open');
+      if (pending && pending.trigger && typeof pending.trigger.focus === 'function') {
+        pending.trigger.focus({ preventScroll: true });
+      }
+      pending = null;
+    }
+
+    document.addEventListener('submit', function (event) {
+      var form = event.target;
+      if (!form || !form.hasAttribute || !form.hasAttribute('data-download-confirm')) return;
+      if (form.dataset.confirmApproved === '1') {
+        delete form.dataset.confirmApproved;
+        return;
+      }
+      event.preventDefault();
+      var submitter = event.submitter || form.querySelector('button[type="submit"]');
+      pending = { form: form, submitter: submitter, trigger: submitter || form };
+      var title = form.getAttribute('data-confirm-title') || 'Confirm download';
+      var kind = form.getAttribute('data-confirm-kind') || 'Download';
+      var meta = form.getAttribute('data-confirm-meta') || '';
+      var poster = form.getAttribute('data-confirm-poster') || '';
+      var action = form.getAttribute('data-confirm-action') || 'Download';
+      if (heading) heading.textContent = title;
+      if (kindEl) kindEl.textContent = kind;
+      if (metaEl) {
+        metaEl.textContent = meta;
+        metaEl.hidden = !meta;
+      }
+      if (posterEl) {
+        if (poster) {
+          posterEl.src = poster;
+          posterEl.hidden = false;
+        } else {
+          posterEl.removeAttribute('src');
+          posterEl.hidden = true;
+        }
+      }
+      if (noteEl) {
+        noteEl.textContent =
+          kind === 'Request title'
+            ? 'Send this title to the household owner for review.'
+            : 'Omakase will add this title and start looking for media using your connected services.';
+      }
+      if (submitBtn) {
+        submitBtn.textContent = action;
+        submitBtn.disabled = false;
+      }
+      if (typeof modal.showModal === 'function') modal.showModal();
+      else modal.setAttribute('open', '');
+      if (submitBtn) submitBtn.focus({ preventScroll: true });
+    }, true);
+
+    if (submitBtn) {
+      submitBtn.addEventListener('click', function () {
+        if (!pending) return;
+        var form = pending.form;
+        var submitter = pending.submitter;
+        submitBtn.disabled = true;
+        form.dataset.confirmApproved = '1';
+        pending = null;
+        if (typeof modal.close === 'function' && modal.open) modal.close();
+        else modal.removeAttribute('open');
+        if (typeof form.requestSubmit === 'function') {
+          if (submitter && form.contains(submitter)) form.requestSubmit(submitter);
+          else form.requestSubmit();
+        } else {
+          form.submit();
+        }
+      });
+    }
+    if (cancelBtn) cancelBtn.addEventListener('click', close);
+    modal.addEventListener('cancel', function (event) {
+      event.preventDefault();
+      close();
+    });
+    modal.addEventListener('click', function (event) {
+      if (event.target === modal) close();
+    });
+  }
+
+  function formatRatingValue(raw) {
+    if (!raw) return '';
+    var num = parseFloat(raw);
+    if (!Number.isFinite(num) || num <= 0) return '';
+    return Number.isInteger(num) ? String(num) : String(num);
+  }
+
+  function syncRatingPicker(picker) {
+    if (!picker) return;
+    var input = picker.querySelector('[data-rating-value]');
+    var display = picker.querySelector('[data-rating-display]');
+    var placeholder = picker.getAttribute('data-rating-placeholder') || 'Rate 1 to 10';
+    var halfBtn = picker.querySelector('[data-rating-half]');
+    var raw = formatRatingValue(input ? input.value : '');
+    var num = raw ? parseFloat(raw) : 0;
+    var base = raw ? Math.floor(num) : 0;
+    var isHalf = raw ? Math.abs(num - base - 0.5) < 0.01 : false;
+    if (display) display.textContent = raw ? raw + ' / 10' : placeholder;
+    if (halfBtn) {
+      halfBtn.setAttribute('aria-pressed', isHalf ? 'true' : 'false');
+      halfBtn.classList.toggle('is-active', isHalf);
+      halfBtn.disabled = !raw || base >= 10;
+    }
+    picker.querySelectorAll('[data-rating-option]').forEach(function (btn) {
+      var val = parseInt(btn.getAttribute('data-rating-option'), 10);
+      var selected = raw && base === val;
+      btn.classList.toggle('is-selected', !!selected);
+      btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    });
+  }
+
+  window.omakaseSyncRating = function (inputEl) {
+    var picker = inputEl && inputEl.closest ? inputEl.closest('[data-rating-picker]') : null;
+    if (picker) syncRatingPicker(picker);
+  };
+
+  function closeAllRatingPanels(except) {
+    document.querySelectorAll('[data-rating-picker]').forEach(function (picker) {
+      if (picker === except) return;
+      var panel = picker.querySelector('[data-rating-panel]');
+      var trigger = picker.querySelector('[data-rating-trigger]');
+      if (panel) panel.hidden = true;
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function wireRatingPickers() {
+    document.querySelectorAll('[data-rating-picker]').forEach(syncRatingPicker);
+    document.addEventListener('click', function (event) {
+      var picker = event.target.closest ? event.target.closest('[data-rating-picker]') : null;
+      if (!picker) {
+        closeAllRatingPanels(null);
+        return;
+      }
+      var trigger = event.target.closest('[data-rating-trigger]');
+      var option = event.target.closest('[data-rating-option]');
+      var halfBtn = event.target.closest('[data-rating-half]');
+      var clearBtn = event.target.closest('[data-rating-clear]');
+      var input = picker.querySelector('[data-rating-value]');
+      var panel = picker.querySelector('[data-rating-panel]');
+      var triggerBtn = picker.querySelector('[data-rating-trigger]');
+      if (trigger && panel) {
+        event.preventDefault();
+        var open = panel.hidden;
+        closeAllRatingPanels(picker);
+        panel.hidden = !open;
+        trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) {
+          var target = panel.querySelector('.rating-pill.is-selected') || panel.querySelector('[data-rating-option="1"]');
+          if (target) target.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (option && input) {
+        event.preventDefault();
+        var val = parseInt(option.getAttribute('data-rating-option'), 10);
+        input.value = String(val);
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        syncRatingPicker(picker);
+        if (panel) panel.hidden = true;
+        if (triggerBtn) {
+          triggerBtn.setAttribute('aria-expanded', 'false');
+          triggerBtn.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (halfBtn && input) {
+        event.preventDefault();
+        var cur = parseFloat(input.value);
+        if (Number.isFinite(cur) && cur >= 1 && cur < 10) {
+          var baseVal = Math.floor(cur);
+          var hasHalf = Math.abs(cur - baseVal - 0.5) < 0.01;
+          input.value = hasHalf ? String(baseVal) : String(baseVal + 0.5);
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          syncRatingPicker(picker);
+        }
+        return;
+      }
+      if (clearBtn && input) {
+        event.preventDefault();
+        input.value = '';
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        syncRatingPicker(picker);
+        if (panel) panel.hidden = true;
+        if (triggerBtn) {
+          triggerBtn.setAttribute('aria-expanded', 'false');
+          triggerBtn.focus({ preventScroll: true });
+        }
+      }
+    });
+    document.addEventListener('keydown', function (event) {
+      var picker = event.target.closest ? event.target.closest('[data-rating-picker]') : null;
+      if (!picker) return;
+      var panel = picker.querySelector('[data-rating-panel]');
+      var trigger = picker.querySelector('[data-rating-trigger]');
+      if (!panel || panel.hidden) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        panel.hidden = true;
+        if (trigger) {
+          trigger.setAttribute('aria-expanded', 'false');
+          trigger.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        var pills = Array.prototype.slice.call(panel.querySelectorAll('[data-rating-option]'));
+        var idx = pills.indexOf(document.activeElement);
+        if (idx !== -1) {
+          event.preventDefault();
+          var nextIdx = event.key === 'ArrowRight'
+            ? (idx + 1) % pills.length
+            : (idx - 1 + pills.length) % pills.length;
+          pills[nextIdx].focus({ preventScroll: true });
+        }
+      }
+    });
+  }
+
+  function wireEpisodeSteppers() {
+    document.addEventListener('click', function (event) {
+      var btn = event.target.closest ? event.target.closest('[data-step-delta]') : null;
+      if (!btn) return;
+      var wrap = btn.closest('[data-episode-stepper]');
+      var input = wrap ? wrap.querySelector('input[type="number"]') : null;
+      if (!input) return;
+      event.preventDefault();
+      var delta = parseInt(btn.getAttribute('data-step-delta'), 10) || 0;
+      var minVal = input.min !== '' ? parseInt(input.min, 10) : 0;
+      var maxVal = input.max !== '' ? parseInt(input.max, 10) : Infinity;
+      var cur = parseInt(input.value, 10);
+      if (!Number.isFinite(cur)) cur = 0;
+      var nextVal = Math.max(minVal, Math.min(maxVal, cur + delta));
+      input.value = String(nextVal);
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+
   function start() {
     var dialog = document.querySelector('[data-edit-home]');
     if (dialog) wireEditHome(dialog);
     wireOpeners();
     wireTrailerModal();
+    wireDownloadConfirm();
+    wireRatingPickers();
+    wireEpisodeSteppers();
     wireArtwork();
     wireArtworkPreference();
     wireMobilePanels();
@@ -436,5 +692,8 @@
   });
   document.addEventListener('omakase:rows-ready', function (event) {
     wireCleanInputs(event.detail);
+    if (event.detail && event.detail.querySelectorAll) {
+      event.detail.querySelectorAll('[data-rating-picker]').forEach(syncRatingPicker);
+    }
   });
 })();

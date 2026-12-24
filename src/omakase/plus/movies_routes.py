@@ -909,6 +909,19 @@ def create_movies_router(
                 return await render(
                     request, user, db, action_card={"title": "Radarr request", "detail": str(exc)}
                 )
+        if not connections.movie_connections(db, user.id).enabled:
+            return await render(
+                request,
+                user,
+                db,
+                action_card={
+                    "title": "Download service not connected",
+                    "detail": (
+                        "Movie search is working, but no movie download service is connected yet. "
+                        "Connect Radarr (local storage) or Riven + Seerr + Plex in Settings > Connections."
+                    ),
+                },
+            )
         return await action(request, user, db, "request", imdb_id=imdb_id, tmdb_id=tmdb_id)
 
     @router.post("/movies/{imdb_id}/verify")

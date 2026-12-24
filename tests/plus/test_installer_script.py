@@ -88,14 +88,52 @@ def test_install_script_generates_compose_and_preserves_master_key(tmp_path):
     assert svc["image"] == "${OMAKASE_IMAGE:-ghcr.io/jhinxdev/omakase-plus:latest}"
     assert svc["security_opt"] == ["no-new-privileges:true"]
     assert svc["cap_drop"] == ["ALL"]
+    assert svc["environment"]["OMAKASE_PLUS_WEB_PLAYER_ENABLED"] == (
+        "${OMAKASE_PLUS_WEB_PLAYER_ENABLED:-true}"
+    )
+    assert "com.centurylinklabs.watchtower.enable=true" in svc["labels"]
+    assert "OMAKASE_PLUS_WEB_PLAYER_ENABLED=true" in env_text
     assert any(v["target"] == "/home/omakase/data" for v in svc["volumes"])
     assert "plex" not in parsed["services"]
+    watchtower = parsed["services"]["watchtower"]
+    assert watchtower["image"] == "nickfedor/watchtower:latest"
+    assert watchtower["environment"]["WATCHTOWER_LABEL_ENABLE"] == "true"
+    assert watchtower["environment"]["WATCHTOWER_CLEANUP"] == "true"
 
     # Second run against same directory must preserve the generated encryption key.
     res2 = subprocess.run(cmd, capture_output=True, text=True)
     assert res2.returncode == 0, res2.stderr + res2.stdout
     secrets_again = (target / ".env.local.secrets").read_text(encoding="utf-8")
     assert f"OMAKASE_PLUS_MASTER_KEY={first_key}" in secrets_again
+
+
+def test_install_script_no_auto_update_and_root_exit_guards(tmp_path):
+    bash = _bash()
+    target = tmp_path / "omakase-no-update"
+    res = subprocess.run(
+        [
+            bash,
+            str(INSTALL_SCRIPT),
+            "--non-interactive",
+            "--no-start",
+            "--no-auto-update",
+            "--dir",
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr + res.stdout
+    parsed = yaml.safe_load((target / "compose.yaml").read_text(encoding="utf-8"))
+    assert "watchtower" not in parsed["services"]
+    assert "labels" not in parsed["services"]["omakase-plus"]
+
+    script_text = INSTALL_SCRIPT.read_text(encoding="utf-8")
+    assert 'if [[ "$HOST_UID" == "0" ]]; then' in script_text
+    assert 'PUID="1000"' in script_text
+    assert 'chown -R "${PUID}:${PGID}" "$INSTALL_DIR/data"' in script_text
+    assert 'exit 1' in script_text
+    assert script_text.index("exit 1") < script_text.index("Omakase Plus is running!")
 
 
 def test_install_script_optional_media_and_plex_flags(tmp_path):

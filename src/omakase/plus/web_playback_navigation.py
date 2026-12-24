@@ -16,9 +16,10 @@ from omakase.plus.web_playback_store import watch_barrier
 
 
 def enabled():
-    return all(
-        os.getenv(name, "").strip().lower() in {"true", "1", "yes", "on"}
-        for name in ("OMAKASE_PLUS_PRIVATE", "OMAKASE_PLUS_WEB_PLAYER_ENABLED")
+    truthy = {"true", "1", "yes", "on"}
+    return (
+        os.getenv("OMAKASE_PLUS_PRIVATE", "").strip().lower() in truthy
+        and os.getenv("OMAKASE_PLUS_WEB_PLAYER_ENABLED", "").strip().lower() in truthy
     )
 
 
@@ -224,6 +225,10 @@ def _attach_navigation(db, cards, user_id, scope):
         if card["partial_playback"]:
             card["lifecycle"] = "in_progress"
         if not player_enabled:
+            card["web_player_disabled"] = True
+            card["playback_navigation_state"] = (
+                "Web player is disabled on this host (set OMAKASE_PLUS_WEB_PLAYER_ENABLED=true)"
+            )
             continue
         card.update(
             play_url=None,

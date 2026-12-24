@@ -4,6 +4,7 @@
 {% from "_request_timeline.html" import request_timeline %}
 {% from "_device_components.html" import apple_tv_link %}
 {% from "_watch_status.html" import watch_status_field %}
+{% from "_rating_picker.html" import rating_picker %}
 {% block page_css %}
   <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
 {% endblock %}
@@ -37,6 +38,9 @@
   {{ detail_back('/plus/movies', 'Your movies', back_href | default(none, true), back_label | default(none, true)) }}
   {% if in_library %}<div class="detail-top-actions title-library-actions" role="group" aria-label="Library actions"><a class="detail-delete-action" href="/plus/movies/{{ card.imdb_id }}/remove"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span>Delete copy</span></a></div>{% endif %}
 {% endcall %}
+{% if not watch_in_app and in_library %}
+<p class="product-notice" role="status">In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles here.</p>
+{% endif %}
 {% call(slot) detail_hero(
   'movie-detail-hero series-hero',
   'movie-detail-heading',
@@ -56,11 +60,22 @@
       {% if not direct_playback and card.plex_url and card.state == 'ready' and not can_play %}
       <a class="button button-primary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>
       {% elif not in_library and not title_request and card.tmdb_id and card.requestable is not sameas false and not card.requested %}
-      <form method="post" action="/plus/movies/request" data-busy-form data-single-flight>
+      <form
+        method="post"
+        action="/plus/movies/request"
+        data-busy-form
+        data-single-flight
+        data-download-confirm
+        data-confirm-title="{{ card.title }}"
+        data-confirm-kind="Movie"
+        data-confirm-meta="{{ (card.year ~ ' · Movie') if card.year else 'Movie' }}"
+        data-confirm-poster="{{ '/plus/movies/' ~ card.imdb_id ~ '/artwork' if card.poster_url else '' }}"
+        data-confirm-action="Download movie"
+      >
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="imdb_id" value="{{ card.imdb_id }}">
         <input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
-        <button class="button button-primary" type="submit" data-busy-label="Requesting…">Request movie</button>
+        <button class="button button-primary" type="submit" data-busy-label="Starting download…">Download movie</button>
       </form>
       {% elif not direct_playback and in_library and not can_play %}
       {{ playback_check('button button-primary') }}
@@ -136,7 +151,7 @@
         <form class="product-form" method="post" action="/plus/movies/history" data-busy-form data-single-flight>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="imdb_id" value="{{ card.imdb_id }}"><input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
           {{ watch_status_field(history.status if status_known else '', 'movie-watch-status') }}
-          <label><span>Your rating / 10</span><input type="number" name="rating" min="1" max="10" step="0.5" value="{{ history.rating if history.rating is not none else '' }}" placeholder="Not rated"></label>
+          <div class="rating-field-group"><span class="rating-field-label">Your rating / 10</span>{{ rating_picker('rating', history.rating if history.rating is not none else '', 'movie-rating-' ~ card.tmdb_id, allow_half=true, placeholder='Not rated') }}</div>
           <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ review_comment | default('') }}</textarea></label>
           <button class="button button-secondary" type="submit" data-busy-label="Saving…">Save</button>
         </form>

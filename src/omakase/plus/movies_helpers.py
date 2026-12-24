@@ -152,13 +152,23 @@ class MovieConnections:
     plex_movies_section_id: int | None = None
     plex_machine_id: str = ""
     seerr_enabled: bool = False
+    tmdb_api_key: str = field(default="", repr=False)
+    tmdb_enabled: bool = False
+
+    @property
+    def has_seerr(self) -> bool:
+        return self.enabled or self.seerr_enabled
 
     @property
     def can_seerr(self) -> bool:
-        return self.enabled or self.seerr_enabled
+        return self.enabled or self.seerr_enabled or self.tmdb_enabled
 
     def __post_init__(self) -> None:
-        if type(self.enabled) is not bool or type(self.seerr_enabled) is not bool:
+        if (
+            type(self.enabled) is not bool
+            or type(self.seerr_enabled) is not bool
+            or type(self.tmdb_enabled) is not bool
+        ):
             raise MovieError("invalid_input")
         if self.enabled:
             for value in (self.riven_url, self.seerr_url, self.plex_url):
@@ -174,6 +184,8 @@ class MovieConnections:
         elif self.seerr_enabled:
             _base(self.seerr_url)
             _secret(self.seerr_api_key)
+        if self.tmdb_enabled:
+            _secret(self.tmdb_api_key)
 
 
 def _text(value: Any, maximum: int, *, required: bool = False) -> str | None:

@@ -1,11 +1,33 @@
 <section id="preferences" class="editorial-panel settings-section">
     <header class="panel-heading"><div><h2>Personalized suggestions</h2></div></header>
     <div class="settings-field">
-      <div><label for="llm_backend">AI provider</label><p>Used when you ask Omakase to make a personalized menu.</p></div>
+      <div>
+        <label for="llm_backend">AI provider</label>
+        <p>Used only when you ask Omakase to make an AI personalized menu. Standard For You shelves work from your AniList history alone.</p>
+        {% if ai_status is defined and ai_status %}
+        <div class="anilist-status-row">
+          <span class="status-chip {{ ai_status.chip_class }}">{{ ai_status.label }}</span>
+          <a class="text-action" href="/plus/settings/ai">{{ 'Manage API key' if ai_status.state == 'connected' else 'Add API key' }}</a>
+        </div>
+        {% endif %}
+      </div>
       <div class="field-control"><select id="llm_backend" name="llm_backend">{% for backend in backends %}<option value="{{ backend }}" {% if backend == stored_backend %}selected{% endif %}>{{ backend_labels.get(backend, backend | title) }}</option>{% endfor %}</select></div>
     </div>
     <div class="settings-field">
-      <div><label for="anilist_username">AniList username</label><p>Fills in your username when you search or import your anime list.</p></div>
+      <div>
+        <label for="anilist_username">AniList username</label>
+        <p>Read-only connection that powers <strong>For You</strong> recommendations and watched filtering. For automatic watch-progress writeback, <a href="/plus/settings/tracking">sign in with AniList OAuth under Watch history</a>.</p>
+        {% if anilist_status is defined and anilist_status %}
+        <div class="anilist-status-box">
+          <div class="anilist-status-row">
+            <span class="status-chip {{ anilist_status.chip_class }}">{{ anilist_status.label }}</span>
+            {% if anilist_status.checked_at %}<small class="meta-id">Checked <time datetime="{{ anilist_status.checked_at }}">{{ anilist_status.checked_at | replace('T', ' ') | replace('Z', ' UTC') }}</time></small>{% endif %}
+            <button class="button button-secondary button-sm" type="submit" formaction="/plus/settings/anilist/test" formnovalidate data-busy-label="Testing…">Test connection</button>
+          </div>
+          {% if anilist_status.detail %}<p class="anilist-status-detail">{{ anilist_status.detail }}</p>{% endif %}
+        </div>
+        {% endif %}
+      </div>
       <div class="field-control"><input type="search" id="anilist_username" name="anilist_username" value="{{ anilist_username }}" placeholder="Your AniList username" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true"></div>
     </div>
   </section>

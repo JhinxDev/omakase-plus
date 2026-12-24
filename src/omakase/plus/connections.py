@@ -104,7 +104,7 @@ _INTEGRATIONS = (
         "seerr",
         "Seerr",
         "SE",
-        "Find movies and resolve their exact metadata.",
+        "Find movies and resolve their exact metadata (Seerr requires a Plex, Jellyfin, or Emby server).",
         "seerr_url",
         "seerr_api_key",
     ),
@@ -139,6 +139,15 @@ _INTEGRATIONS = (
         "Search and manage TV series downloads on local storage.",
         "sonarr_url",
         "sonarr_api_key",
+    ),
+    _Integration(
+        "tmdb",
+        "TMDB",
+        "TM",
+        "Direct movie and TV catalog search, metadata, and artwork without Seerr or a media server.",
+        None,
+        "tmdb_api_key",
+        "https://api.themoviedb.org/3",
     ),
 )
 
@@ -306,6 +315,7 @@ def connection_cards(db, user_id: int) -> list[dict]:
                 "id": spec.id,
                 "name": spec.name,
                 "mark": spec.mark,
+                "logo": "tmdb.svg" if spec.id == "tmdb" else f"{spec.id}.png",
                 "purpose": spec.purpose,
                 "has_url": spec.url_key is not None,
                 "url_saved": bool(url) if spec.url_key else False,
@@ -549,6 +559,11 @@ async def _native_check(
     headers = {"Accept": "application/json", "Host": destination.host_header}
     if spec.id == "realdebrid":
         headers["Authorization"] = "Bearer " + key
+    elif spec.id == "tmdb":
+        from omakase.plus.tmdb import auth_for_key
+
+        auth_headers, _ = auth_for_key(key)
+        headers.update(auth_headers)
     elif spec.id == "plex":
         headers.update(
             {
@@ -644,6 +659,13 @@ async def _native_check(
             ver_resp = await client.get(pinned + "/api/v2/app/version", headers=qbit_headers)
             if ver_resp.status_code != 200 or not ver_resp.text.strip():
                 raise _CheckError("invalid_response", status=ver_resp.status_code)
+        elif spec.id == "tmdb":
+            from omakase.plus.tmdb import auth_for_key
+
+            _, auth_params = auth_for_key(key)
+            payload = _json(await fetch("/authentication", params=auth_params or None))
+            if not isinstance(payload, dict) or payload.get("success") is not True:
+                raise _CheckError("invalid_response")
         elif spec.id in {"radarr", "sonarr"}:
             status = _json(await fetch("/api/v3/system/status"))
             if not isinstance(status, dict) or not isinstance(status.get("version"), str):
@@ -750,6 +772,23 @@ def movie_connections(db, user_id: int) -> MovieConnections:
     base_enabled = private_connections_enabled()
     passed = base_enabled
     seerr_ok = False
+    tmdb_key = ""
+    tmdb_ok = False
+    if base_enabled:
+        tmdb_spec = _spec("tmdb")
+        _, saved_tmdb = _values(db, user_id, tmdb_spec)
+        if saved_tmdb:
+            tmdb_health = _saved_health(db, user_id, tmdb_spec, tmdb_spec.default_url, saved_tmdb)
+            if tmdb_health["state"] == "connected":
+                tmdb_key = saved_tmdb
+                tmdb_ok = True
+        if not tmdb_ok:
+            from omakase.plus.tmdb import host_tmdb_api_key
+
+            env_tmdb = host_tmdb_api_key()
+            if env_tmdb:
+                tmdb_key = env_tmdb
+                tmdb_ok = True
     for integration in ("riven", "seerr", "plex"):
         spec = _spec(integration)
         url, key = _values(db, user_id, spec)
@@ -774,6 +813,8 @@ def movie_connections(db, user_id: int) -> MovieConnections:
         return MovieConnections(
             enabled=bool(passed),
             seerr_enabled=bool(seerr_ok),
+            tmdb_api_key=tmdb_key,
+            tmdb_enabled=bool(tmdb_ok),
             plex_movies_section_id=section,
             plex_machine_id=machine,
             **values,
@@ -895,5 +936,5 @@ def local_transfer_targets(db, user_id: int) -> dict[str, dict[str, str]]:
 def storage_pipeline_cards(db, user_id: int) -> list[dict]:
     """Return ordered local-pipeline connection cards with health states."""
     by_id = {card["id"]: card for card in connection_cards(db, user_id)}
-    order = ("qbittorrent", "radarr", "sonarr", "prowlarr", "seerr")
+    order = ("qbittorrent", "radarr", "sonarr", "prowlarr", "tmdb", "seerr")
     return [by_id[item_id] for item_id in order if item_id in by_id]

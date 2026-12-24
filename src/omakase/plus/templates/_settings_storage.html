@@ -40,7 +40,7 @@
   <div class="storage-pipeline-strip" aria-label="Connected automation and discovery services">
     {% for svc in summary.services %}
     <a class="pipeline-service-pill pipeline-state-{{ svc.health.state }}" href="/plus/settings/connections#connection-{{ svc.id }}">
-      <img src="/plus/static/services/{{ svc.id }}.png" alt="" width="22" height="22">
+      <img src="/plus/static/services/{{ svc.logo | default(svc.id ~ '.png') }}" alt="" width="22" height="22">
       <span>{{ svc.name }}</span>
       <small>{{ svc.label }}</small>
     </a>

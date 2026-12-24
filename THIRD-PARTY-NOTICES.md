@@ -36,3 +36,9 @@ produced by the Blender Foundation and Blender Studio:
 These sample assets are streamed directly from official Blender / public
 reference CDNs at runtime only when a user enters Demo Mode and are not bundled
 inside the application binaries or repository.
+
+## The Movie Database (TMDB)
+
+When an operator or user configures a TMDB API key or Read Access Token for
+direct movie and TV catalog search, Omakase Plus queries the TMDB API. This
+product uses the TMDB API but is not endorsed or certified by TMDB.

@@ -944,7 +944,25 @@ async def _submit_movie(db, scope, title_id):
         raise ForYouError(
             "Find this movie in Search or Movies for You to verify its identity.", 404
         )
-    service = MovieService(db, movie_connections(db, scope.viewer_id))
+    conns = movie_connections(db, scope.viewer_id)
+    if not conns.enabled:
+        if radarr := connections.radarr_client_for_user(db, scope.viewer_id):
+            try:
+                await radarr.request_movie(title_id, tmdb_id=movie["tmdb_id"])
+            except (ArrError, httpx.HTTPError, OSError, TimeoutError) as exc:
+                raise ForYouError(f"Radarr request failed: {exc}") from None
+            with households._transaction(db):
+                db.execute(
+                    """INSERT INTO for_you_requests (user_id,kind,title_id,title) VALUES (?,?,?,?)
+                       ON CONFLICT(user_id,kind,title_id) DO NOTHING""",
+                    (scope.viewer_id, "movie", title_id, (movie.get("title") or title_id)[:300]),
+                )
+            return
+        raise ForYouError(
+            "Movie search is working, but no movie download service is connected yet. "
+            "Connect Radarr (local storage) or Riven + Seerr + Plex in Settings > Connections."
+        )
+    service = MovieService(db, conns)
     await service.request(
         scope.viewer_id,
         imdb_id=title_id,

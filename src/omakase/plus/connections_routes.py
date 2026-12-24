@@ -70,6 +70,7 @@ def create_connections_router(templates, context_factory=None) -> APIRouter:
                     "realdebrid",
                     "prowlarr",
                     "riven",
+                    "tmdb",
                     "seerr",
                     "qbittorrent",
                     "radarr",

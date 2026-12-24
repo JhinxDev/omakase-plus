@@ -28,7 +28,7 @@
 <details class="onboarding-service-card" id="onboarding-{{ cid }}" {% if open_id == cid %}open{% endif %}>
   <summary class="onboarding-service-summary">
     <div class="onboarding-service-id">
-      <img src="/plus/static/services/{{ cid }}.png" alt="" width="28" height="28" decoding="async">
+      <img src="/plus/static/services/{{ card.logo if card and card.logo else (cid ~ '.png') }}" alt="" width="28" height="28" decoding="async">
       <div>
         <strong>{{ title }}</strong>
         <span>{{ desc }}</span>
@@ -118,6 +118,17 @@
         </label>
 
         <label class="onboarding-path-card">
+          <input type="radio" name="setup_path" value="realdebrid_only" {% if onboarding_setup_path == 'realdebrid_only' %}checked{% endif %}>
+          <span class="onboarding-card-body">
+            <span class="onboarding-card-top">
+              <strong>Real-Debrid only</strong>
+              <span class="onboarding-badge">No media server</span>
+            </span>
+            <small>Play matched titles from Real-Debrid in the browser and add a free TMDB key for Movie &amp; TV search without Plex or Seerr.</small>
+          </span>
+        </label>
+
+        <label class="onboarding-path-card">
           <input type="radio" name="setup_path" value="existing" {% if onboarding_setup_path == 'existing' %}checked{% endif %}>
           <span class="onboarding-card-body">
             <span class="onboarding-card-top">
@@ -197,7 +208,18 @@
       </div>
     </form>
 
-    {% if onboarding_setup_path == 'local_nas' %}
+    {% if onboarding_web_player_enabled is defined and not onboarding_web_player_enabled %}
+    <div class="onboarding-feedback is-error" role="status">
+      In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles in the browser.
+    </div>
+    {% endif %}
+    {% if onboarding_setup_path == 'realdebrid_only' %}
+    <div class="onboarding-note onboarding-note-accent">
+      <h3>Real-Debrid only (no media server needed)</h3>
+      <p>Select <strong>Real-Debrid only</strong> as your playback source above, connect your <strong>Real-Debrid</strong> API token, and add a free <strong>TMDB</strong> API key below for movie and TV search. You do <strong>not</strong> need Plex, Jellyfin, Emby, or Seerr.</p>
+      <p class="onboarding-service-detail">Only add Seerr if you already run a Plex, Jellyfin, or Emby server. LAN service URLs require <code>OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true</code> ({{ 'enabled on this host' if onboarding_private_catalog_allowed else 'currently off on this host' }}).</p>
+    </div>
+    {% elif onboarding_setup_path == 'local_nas' %}
     <div class="onboarding-note onboarding-note-accent">
       <div class="onboarding-note-head">
         <h3>Recommended local NAS workflow</h3>
@@ -269,8 +291,9 @@ docker compose --env-file .env.local -f compose.local.yaml --profile plex up -d<
       <div class="onboarding-group">
         <h3>Discovery &amp; Automation</h3>
         <div class="onboarding-service-grid">
-          {{ service_drawer('prowlarr', 'Prowlarr', 'Expanded anime & release indexers', 'http://prowlarr:9696', 'API key') }}
-          {{ service_drawer('seerr', 'Seerr', 'Movie & TV search catalogs and requests', 'http://seerr:5055', 'API key') }}
+          {{ service_drawer('tmdb', 'TMDB', 'Free movie & TV search with no media server', '', 'v3 API key or v4 Read Access Token') }}
+          {{ service_drawer('prowlarr', 'Prowlarr', 'Expanded anime & release indexers (LAN URLs need OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true)', 'http://prowlarr:9696', 'API key') }}
+          {{ service_drawer('seerr', 'Seerr', 'Optional · Seerr setup requires a Plex, Jellyfin, or Emby server', 'http://seerr:5055', 'API key') }}
           {{ service_drawer('radarr', 'Radarr', 'Automated movie intake on NAS storage', 'http://radarr:7878', 'API key') }}
           {{ service_drawer('sonarr', 'Sonarr', 'Automated TV episode intake on NAS storage', 'http://sonarr:8989', 'API key') }}
         </div>
@@ -291,9 +314,12 @@ docker compose --env-file .env.local -f compose.local.yaml --profile plex up -d<
               <h3>AniList &amp; Watch Sync</h3>
             </div>
           </div>
-          <span class="onboarding-state-tag {{ 'is-ready' if ready_to_track else '' }}">{{ 'Connected' if anilist_oauth else 'Username saved' if anilist_username else 'Optional' }}</span>
+          <span class="onboarding-state-tag {{ 'is-ready' if (onboarding_anilist_status is defined and onboarding_anilist_status.state == 'connected') or ready_to_track else '' }}">{{ onboarding_anilist_status.label if onboarding_anilist_status is defined else ('Connected' if anilist_oauth else 'Username saved' if anilist_username else 'Optional') }}</span>
         </div>
-        <p>Save your AniList username to import lists and recommendations, or connect AniList OAuth so completed episodes sync automatically.</p>
+        <p>Your <strong>AniList username</strong> enables read-only history for <strong>For You</strong> recommendations and watched filtering. Connect <strong>AniList OAuth</strong> if you also want Omakase to write completed episodes back to AniList.</p>
+        {% if onboarding_anilist_status is defined and onboarding_anilist_status.detail %}
+        <p class="anilist-status-detail">{{ onboarding_anilist_status.detail }}</p>
+        {% endif %}
         <form method="post" action="/plus/onboarding/tracking" class="onboarding-tracking-form">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <label class="onboarding-field">

@@ -714,7 +714,10 @@
         else progressInput.removeAttribute("max");
       }
       if (capLabel) capLabel.textContent = total ? `/ ${total}` : "";
-      if (scoreInput) scoreInput.value = trigger.dataset.score || "";
+      if (scoreInput) {
+        scoreInput.value = trigger.dataset.score || "";
+        window.omakaseSyncRating?.(scoreInput);
+      }
       setModalMessage("");
       if (saveBtn) { saveBtn.disabled = false; clearButtonBusy(saveBtn); saveBtn.textContent = "Save"; }
       if (dismissBtn) { dismissBtn.disabled = false; clearButtonBusy(dismissBtn); dismissBtn.textContent = "Not interested"; }
