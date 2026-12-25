@@ -11,14 +11,35 @@ stuck helper cannot outlive the run that started it.
 
 from __future__ import annotations
 
+import gc
 import os
 import shutil
 import subprocess
+import tempfile
 
 import pytest
 
 DEFAULT_PROCESS_TIMEOUT_SECONDS = 180
 CHILD_REAP_TIMEOUT_SECONDS = 10
+
+
+@pytest.fixture(scope="session", autouse=True)
+def suite_temp_folder(tmp_path_factory):
+    """Give ``tempfile`` one folder per run and remove it afterwards.
+
+    Many fixtures call ``tempfile.mkdtemp()`` and never delete the result, so every
+    run used to leave its test databases in the user's temp folder for good. A file
+    that is still open on Windows stays behind, but inside pytest's own folder, which
+    pytest prunes on later runs.
+    """
+    folder = tmp_path_factory.mktemp("tempfile")
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            patch.setenv(name, str(folder))
+        patch.setattr(tempfile, "tempdir", str(folder))
+        yield folder
+    gc.collect()  # Close database connections nobody holds any more, so Windows lets go of the files.
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture(scope="session")
