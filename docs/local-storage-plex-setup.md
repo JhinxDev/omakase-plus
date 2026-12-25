@@ -41,8 +41,8 @@ with a private Plus deployment.
 Copy the examples:
 
 ```bash
-cp .env.local.example .env.local
-cp .env.local.secrets.example .env.local.secrets
+[ -e .env.local ] || cp .env.local.example .env.local
+[ -e .env.local.secrets ] || cp .env.local.secrets.example .env.local.secrets
 chmod 0600 .env.local.secrets
 ```
 

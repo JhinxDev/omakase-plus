@@ -32,14 +32,22 @@ curl -fsSL https://omakase-plus.jhinx.dev/install.sh | bash
 
 Follow the prompts to choose your install folder (`~/omakase-plus`), port (`8766`), network mode (localhost, LAN, or custom HTTPS domain), and optional media directory or Plex container. When the healthcheck passes, open the printed `/plus` URL in your browser to create the first admin account. To upgrade later, run `cd ~/omakase-plus && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d`.
 
+You can run the installer again to change your answers. It writes `compose.yaml` anew and sets the image, address, port, user and media folder in `.env.local` again. Everything else stays: your master key, your other secrets and settings such as a moved `OMAKASE_DATA_PATH`.
+
+If your database is there but its master key is missing, for example after a move that left the hidden `.env.local.secrets` behind, the installer stops before it changes anything and tells you how to put the key back. Only if that key is lost for good, create a new one. Your library, history and ratings stay, but you have to enter your saved connections again:
+
+```bash
+curl -fsSL https://omakase-plus.jhinx.dev/install.sh | bash -s -- --new-master-key
+```
+
 ### Manual source install (`compose.standalone.yaml`)
 
 Use a reviewed source checkout on a Linux host with Git, Python 3, Docker Engine
 and the Compose plugin already installed. From the repository root, copy the configuration examples:
 
 ```bash
-cp .env.local.example .env.local
-cp .env.local.secrets.example .env.local.secrets
+[ -e .env.local ] || cp .env.local.example .env.local
+[ -e .env.local.secrets ] || cp .env.local.secrets.example .env.local.secrets
 chmod 0600 .env.local.secrets
 ```
 

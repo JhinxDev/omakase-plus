@@ -37,8 +37,10 @@ mutable data, imports, and managed library separate:
 ```
 
 Copy `.env.local.example` to `.env.local` and
-`.env.local.secrets.example` to `.env.local.secrets`. Use absolute `/srv`
-paths, set the exact `OMAKASE_REVISION`, and restrict secrets:
+`.env.local.secrets.example` to `.env.local.secrets` once. Never copy the example
+over a secret file you already use: it holds the only key to your saved
+connections. Use absolute `/srv` paths, set the exact `OMAKASE_REVISION`, and
+restrict secrets:
 
 ```bash
 chmod 0600 .env.local.secrets

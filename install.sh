@@ -20,6 +20,7 @@ AUTO_UPDATE=""
 NON_INTERACTIVE="false"
 NO_START="false"
 DRY_RUN="false"
+NEW_MASTER_KEY="false"
 
 usage() {
   cat <<'EOF'
@@ -39,6 +40,8 @@ Options:
   --auto-update           Enable nightly automatic container updates via Watchtower (default)
   --no-auto-update        Disable automatic container updates
   --image IMAGE           Container image reference (default: ghcr.io/jhinxdev/omakase-plus:latest)
+  --new-master-key        Create a new master key because the old one is lost. Saved connections
+                          must then be entered again. An existing key is never replaced.
   --non-interactive       Accept flags/defaults without prompting
   --no-start              Write config files only; do not pull or start containers
   --dry-run               Print planned actions without writing files or running Docker
@@ -120,6 +123,10 @@ while [[ $# -gt 0 ]]; do
       DRY_RUN="true"
       shift
       ;;
+    --new-master-key)
+      NEW_MASTER_KEY="true"
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -195,6 +202,52 @@ generate_master_key() {
   fail "Cannot generate random OMAKASE_PLUS_MASTER_KEY (need openssl, python3, or /dev/urandom)."
 }
 
+# An env file without the byte order mark and line endings that some editors add.
+env_lines() {
+  sed $'1s/^\xef\xbb\xbf//; s/\r$//' "$1"
+}
+
+# Print the value Docker Compose reads for a setting, or nothing. Compose accepts "export",
+# spaces, quotes and a colon, and the last line for a setting counts.
+env_value() {
+  local file="$1" name="$2" value
+  [[ -f "$file" ]] || return 0
+  value="$(env_lines "$file" \
+    | sed -n -E "s/^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*[=:][[:space:]]*//p" \
+    | tail -n 1)"
+  case "$value" in
+    \"*) value="${value#\"}"; value="${value%%\"*}" ;;
+    \'*) value="${value#\'}"; value="${value%%\'*}" ;;
+    *) value="${value%% #*}"; value="${value%"${value##*[![:space:]]}"}" ;;
+  esac
+  printf '%s' "$value"
+}
+
+stop_without_master_key() {
+  local problem="is missing"
+  if [[ -e "$SECRETS_FILE" ]]; then
+    problem="has no OMAKASE_PLUS_MASTER_KEY"
+  fi
+  cat >&2 <<EOF
+Error: The master key of this installation is missing. Nothing was changed.
+
+  Saved settings : $DATABASE
+  Key file       : $SECRETS_FILE ($problem)
+
+Omakase encrypted your saved connections with that key. A new key cannot read them.
+
+If you still have the old key, put its OMAKASE_PLUS_MASTER_KEY line back into the key file and
+run the installer again. The line is in the hidden file .env.local.secrets of an earlier install
+folder or a backup. If the old container still exists, this command prints it:
+  docker inspect omakase-plus --format '{{range .Config.Env}}{{println .}}{{end}}' | grep MASTER_KEY
+
+If the old key is lost, run the installer again with --new-master-key, for example:
+  curl -fsSL https://omakase-plus.jhinx.dev/install.sh | bash -s -- --dir $(printf '%q' "$INSTALL_DIR") --new-master-key
+Your library, history and ratings stay. You have to enter your saved connections again.
+EOF
+  exit 1
+}
+
 extract_host_from_url() {
   local url="$1"
   local without_scheme="${url#http://}"
@@ -209,6 +262,26 @@ fi
 
 if [[ -z "$INSTALL_DIR" ]]; then
   INSTALL_DIR="$(prompt_input 'Install directory' "$DEFAULT_DIR")"
+fi
+
+ENV_FILE="$INSTALL_DIR/.env.local"
+SECRETS_FILE="$INSTALL_DIR/.env.local.secrets"
+if [[ -e "$SECRETS_FILE" && ! -r "$SECRETS_FILE" ]]; then
+  fail "Cannot read $SECRETS_FILE. Run the installer as the user who installed Omakase Plus, or with sudo."
+fi
+MASTER_KEY="$(env_value "$SECRETS_FILE" OMAKASE_PLUS_MASTER_KEY)"
+
+# The database is in ./data unless .env.local names another folder.
+DATA_DIR="$(env_value "$ENV_FILE" OMAKASE_DATA_PATH)"
+DATA_DIR="${DATA_DIR:-./data}"
+case "$DATA_DIR" in
+  /*) ;;
+  '~/'* | '$HOME/'* | '${HOME}/'*) DATA_DIR="${HOME:-}/${DATA_DIR#*/}" ;;
+  *) DATA_DIR="$INSTALL_DIR/${DATA_DIR#./}" ;;
+esac
+DATABASE="$DATA_DIR/omakase-plus.db"
+if [[ -z "$MASTER_KEY" && -s "$DATABASE" && "$NEW_MASTER_KEY" != "true" ]]; then
+  stop_without_master_key
 fi
 
 if [[ -z "$PORT" ]]; then
@@ -328,13 +401,18 @@ if [[ "$DRY_RUN" == "true" ]]; then
   printf '  Media folder      : %s\n' "${MEDIA_PATH:-none (app-only)}"
   printf '  Bundled Plex      : %s\n' "$WITH_PLEX"
   printf '  Auto updates      : %s\n' "$AUTO_UPDATE"
+  printf '  Master key        : %s\n' "$( [[ -n "$MASTER_KEY" ]] && printf 'keep the existing one' || printf 'create a new one' )"
   exit 0
 fi
 
 info "Preparing workspace in $INSTALL_DIR"
-mkdir -p "$INSTALL_DIR/data"
-if [[ "$HOST_UID" == "0" ]]; then
-  chown -R "${PUID}:${PGID}" "$INSTALL_DIR/data"
+mkdir -p "$INSTALL_DIR"
+# A data folder you chose yourself is left alone: creating it here could hide a missing drive.
+if [[ "$DATA_DIR" == "$INSTALL_DIR/data" ]]; then
+  mkdir -p "$INSTALL_DIR/data"
+  if [[ "$HOST_UID" == "0" ]]; then
+    chown -R "${PUID}:${PGID}" "$INSTALL_DIR/data"
+  fi
 fi
 if [[ "$USE_MEDIA_MOUNTS" == "true" ]]; then
   mkdir -p "$INSTALL_DIR/library"
@@ -349,26 +427,41 @@ if [[ "$USE_MEDIA_MOUNTS" == "true" ]]; then
   fi
 fi
 
-SECRETS_FILE="$INSTALL_DIR/.env.local.secrets"
-EXISTING_MASTER_KEY=""
-if [[ -f "$SECRETS_FILE" ]]; then
-  EXISTING_MASTER_KEY="$(sed -n 's/^OMAKASE_PLUS_MASTER_KEY=//p' "$SECRETS_FILE" | head -n 1 | tr -d '\r\n')"
-fi
-
-if [[ -n "$EXISTING_MASTER_KEY" ]]; then
-  MASTER_KEY="$EXISTING_MASTER_KEY"
+if [[ -n "$MASTER_KEY" ]]; then
   info "Preserving existing OMAKASE_PLUS_MASTER_KEY in $SECRETS_FILE"
 else
   MASTER_KEY="$(generate_master_key)"
   umask 077
-  printf 'OMAKASE_PLUS_MASTER_KEY=%s\n' "$MASTER_KEY" > "$SECRETS_FILE"
+  # Only add a line, so that every other secret in the file stays.
+  if [[ -s "$SECRETS_FILE" && -n "$(tail -c 1 "$SECRETS_FILE")" ]]; then
+    printf '\n' >> "$SECRETS_FILE"
+  fi
+  printf 'OMAKASE_PLUS_MASTER_KEY=%s\n' "$MASTER_KEY" >> "$SECRETS_FILE"
   chmod 600 "$SECRETS_FILE" 2>/dev/null || true
   info "Generated new OMAKASE_PLUS_MASTER_KEY in $SECRETS_FILE"
+  if [[ -s "$DATABASE" ]]; then
+    warn "Connections saved with the old key cannot be read. Open Settings > Connections and enter them again."
+  fi
 fi
 
-ENV_FILE="$INSTALL_DIR/.env.local"
+# The installer sets these again on every run. Every other line stays, such as a moved data
+# folder or access to services on your own network.
+ENV_TITLE='# Omakase Plus configuration (keep secrets in .env.local.secrets)'
+MANAGED='OMAKASE_(IMAGE|PUID|PGID|BIND_ADDRESS|PORT|PLUS_URL|ALLOWED_HOSTS|SESSION_COOKIE_SECURE|IMPORT_PATH)'
+if [[ -f "$ENV_FILE" ]]; then
+  OTHER_SETTINGS="$(env_lines "$ENV_FILE" \
+    | grep -v -E "^[[:space:]]*(export[[:space:]]+)?${MANAGED}[[:space:]]*[=:]" \
+    | grep -v -F -x "$ENV_TITLE" || true)"
+else
+  OTHER_SETTINGS="OMAKASE_PLUS_WEB_PLAYER_ENABLED=true
+# Set to true when connecting Seerr, Prowlarr, Sonarr, or Radarr on a LAN IP.
+OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=false
+OMAKASE_DATA_PATH=./data
+TZ=${TZ:-Etc/UTC}"
+fi
+
 cat > "$ENV_FILE" <<EOF
-# Omakase Plus configuration (keep secrets in .env.local.secrets)
+$ENV_TITLE
 OMAKASE_IMAGE=$IMAGE
 OMAKASE_PUID=$PUID
 OMAKASE_PGID=$PGID
@@ -377,19 +470,14 @@ OMAKASE_PORT=$PORT
 OMAKASE_PLUS_URL=$PUBLIC_URL
 OMAKASE_ALLOWED_HOSTS=$ALLOWED_HOSTS
 OMAKASE_SESSION_COOKIE_SECURE=$SECURE_COOKIES
-OMAKASE_PLUS_WEB_PLAYER_ENABLED=true
-# Set to true when connecting Seerr, Prowlarr, Sonarr, or Radarr on a LAN IP.
-OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=false
-OMAKASE_DATA_PATH=./data
-TZ=${TZ:-Etc/UTC}
+$OTHER_SETTINGS
 EOF
 
 if [[ "$USE_MEDIA_MOUNTS" == "true" ]]; then
-  EFFECTIVE_IMPORT="${MEDIA_PATH:-./library}"
-  cat >> "$ENV_FILE" <<EOF
-OMAKASE_IMPORT_PATH=$EFFECTIVE_IMPORT
-OMAKASE_LIBRARY_PATH=./library
-EOF
+  printf 'OMAKASE_IMPORT_PATH=%s\n' "${MEDIA_PATH:-./library}" >> "$ENV_FILE"
+  if [[ -z "$(env_value "$ENV_FILE" OMAKASE_LIBRARY_PATH)" ]]; then
+    printf 'OMAKASE_LIBRARY_PATH=./library\n' >> "$ENV_FILE"
+  fi
 fi
 
 COMPOSE_FILE="$INSTALL_DIR/compose.yaml"
@@ -553,6 +641,6 @@ fi
 printf '\nOmakase Plus is running!\n\n'
 printf '  Web UI      : %s/plus\n' "${PUBLIC_URL%/}"
 printf '  Directory   : %s\n' "$INSTALL_DIR"
-printf '  Secrets     : %s/.env.local.secrets (back up with %s/data)\n' "$INSTALL_DIR" "$INSTALL_DIR"
+printf '  Secrets     : %s (back up with %s)\n' "$SECRETS_FILE" "$DATA_DIR"
 printf '  Auto updates: %s\n' "$( [[ "$AUTO_UPDATE" == "true" ]] && printf 'enabled (nightly via Watchtower)' || printf 'disabled' )"
 printf '  Update      : cd %s && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d\n\n' "$INSTALL_DIR"
