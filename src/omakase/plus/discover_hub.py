@@ -18,7 +18,7 @@ from omakase.plus.http_pool import client_scope
 from omakase.plus.movie_discovery import MovieDiscoveryService
 from omakase.plus.movies import MovieError, MovieService, _art, _iso
 from omakase.plus.product_views import plex_visible_counts
-from omakase.plus.secrets import read_secret
+from omakase.plus.secrets import SecretUnreadable, read_secret
 from omakase.plus.trailers import extract_anilist_trailer
 
 _QUERY = """
@@ -627,8 +627,12 @@ async def _refresh_watch_history(key, token, username):
 
 
 async def _tracker_state(db, user_id):
-    token = read_secret(db, user_id, "anilist_oauth_token")
-    username = None if token else read_secret(db, user_id, "anilist_username")
+    try:
+        token = read_secret(db, user_id, "anilist_oauth_token")
+        username = None if token else read_secret(db, user_id, "anilist_username")
+    except SecretUnreadable:
+        # A history that cannot be checked, not a viewer without one.
+        return None, ()
     if not token and not username:
         return frozenset(), ()
     binding = hashlib.sha256(

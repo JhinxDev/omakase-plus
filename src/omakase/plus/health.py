@@ -23,6 +23,7 @@ _REASON_COPY = {
     "PARTIAL_CATALOG_ERROR": "Some source searches failed",
     "CATALOG_NOT_CHECKED": "Waiting for the first search",
     "CATALOG_SETUP_INCOMPLETE": "Expanded search needs setup",
+    "SAVED_SETTINGS_UNREADABLE": "Saved, unreadable",
 }
 
 
@@ -64,6 +65,14 @@ def health_guidance(item: dict[str, Any], section: str = "catalog") -> dict[str,
     kind = str(item.get("kind") or "").lower()
     if code == "READY" and item.get("status") == "healthy":
         return None
+    if code == "SAVED_SETTINGS_UNREADABLE":
+        return dict(
+            cause="These settings are still saved, but this server cannot read them.",
+            next_step="Put the original master key back, or clear the unreadable settings and enter them again.",
+            href="/plus/settings/connections#master-key",
+            label="See what to do",
+            category="Configuration needed",
+        )
     if section == "catalog":
         href, label = "/plus/settings/sources", "Review search settings"
         if kind == "prowlarr":

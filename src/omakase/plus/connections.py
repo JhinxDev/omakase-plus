@@ -27,7 +27,12 @@ from omakase.plus.outbound import (
     pin_destination,
 )
 from omakase.plus.prowlarr import private_catalog_urls_allowed
-from omakase.plus.secrets import encrypt, read_secret
+from omakase.plus.secrets import (
+    SecretUnreadable,
+    encrypt,
+    read_secret,
+    secret_is_unreadable,
+)
 from omakase.plus.web_security import private_plus_enabled
 
 _MAX_BYTES = 256 * 1024
@@ -35,6 +40,7 @@ _DETAILS = {
     "untested": "Saved. Test this connection before using it.",
     "needs_configuration": "Add the server address and a key to connect.",
     "disconnected": "This service is not connected.",
+    "unreadable": "This connection is still saved, but this server cannot read it.",
     "connected": "The service accepted a read-only authenticated check.",
     "indexer_cooldowns": "Prowlarr is connected. Some indexers are temporarily unavailable.",
     "indexer_status_unavailable": "Prowlarr is connected. Individual indexer status could not be checked.",
@@ -56,7 +62,9 @@ _LABELS = {
     "configured": "Not tested",
     "incomplete": "Finish setup",
     "disconnected": "Not connected",
+    "unreadable": "Saved, unreadable",
 }
+_PLEX_FACTS = ("plex_movies_section_id", "plex_machine_id")
 
 
 class ConnectionInputError(ValueError):
@@ -169,21 +177,50 @@ def _spec(integration: str) -> _Integration:
 
 
 def _read(db, user_id: int, key: str) -> str:
+    """Return a saved value, or "" when there is none or it cannot be read.
+
+    Enough for showing a page or reaching a service. Before treating "" as "the person
+    has not connected this", ask ``unreadable`` or ``require_readable``.
+    """
     try:
         return read_secret(db, user_id, key) or ""
     except (InvalidTag, ValueError):
         return ""
 
 
+def _saved(db, user_id: int, key: str) -> bool:
+    """Whether a value is saved, readable or not."""
+    return bool(_read(db, user_id, key)) or secret_is_unreadable(db, user_id, key)
+
+
 def _keys(db, user_id: int, spec: _Integration) -> tuple[str | None, str]:
     # Retain the exact existing pair. Never combine a new URL with a legacy key.
     if (
         spec.id == "seerr"
-        and not any(_read(db, user_id, name) for name in ("seerr_url", "seerr_api_key"))
-        and any(_read(db, user_id, name) for name in ("overseerr_url", "overseerr_api_key"))
+        and not any(_saved(db, user_id, name) for name in ("seerr_url", "seerr_api_key"))
+        and any(_saved(db, user_id, name) for name in ("overseerr_url", "overseerr_api_key"))
     ):
         return "overseerr_url", "overseerr_api_key"
     return spec.url_key, spec.secret_key
+
+
+def unreadable(db, user_id: int, integration: str) -> bool:
+    """Whether this service is saved, but its address or key cannot be read."""
+    return any(
+        secret_is_unreadable(db, user_id, name)
+        for name in _keys(db, user_id, _spec(integration))
+        if name
+    )
+
+
+def unreadable_integrations(db, user_id: int) -> tuple[str, ...]:
+    return tuple(spec.id for spec in _INTEGRATIONS if unreadable(db, user_id, spec.id))
+
+
+def require_readable(db, user_id: int, integration: str) -> None:
+    """Stop before acting as if an unreadable service had never been connected."""
+    if unreadable(db, user_id, integration):
+        raise SecretUnreadable()
 
 
 def _values(db, user_id: int, spec: _Integration) -> tuple[str, str]:
@@ -297,6 +334,8 @@ def _saved_health(db, user_id: int, spec: _Integration, url: str, key: str) -> d
                 return result
         except (ValueError, TypeError):
             pass
+    if not (url and key) and unreadable(db, user_id, spec.id):
+        return _health("unreadable", "unreadable")
     if not key and (not spec.url_key or not url):
         return _health("disconnected", "disconnected")
     if not url or not key:
@@ -355,11 +394,18 @@ def save_connection(
     values = [(secret_key, next_key)]
     if url_key:
         values.append((url_key, next_url))
+    # What Omakase noted about the previous Plex server does not describe a new one, and
+    # an address that cannot be read has to count as a different server.
+    other_server = integration == "plex" and (
+        _origin(previous_url) != _origin(next_url)
+        if previous_url
+        else unreadable(db, user_id, integration)
+    )
     with db:
-        if integration == "plex" and previous_url and _origin(previous_url) != _origin(next_url):
+        if other_server:
             db.executemany(
                 "DELETE FROM user_secrets WHERE user_id=? AND key_name=?",
-                [(user_id, name) for name in ("plex_movies_section_id", "plex_machine_id")],
+                [(user_id, name) for name in _PLEX_FACTS],
             )
         db.executemany(
             "INSERT INTO user_secrets(user_id,key_name,encrypted_value) VALUES (?,?,?) "
@@ -394,7 +440,7 @@ def disconnect_connection(db, user_id: int, integration: str) -> None:
     if integration == "seerr":
         names.extend(("overseerr_url", "overseerr_api_key"))
     if integration == "plex":
-        names.extend(("plex_movies_section_id", "plex_machine_id"))
+        names.extend(_PLEX_FACTS)
     changed = (
         db.execute(
             "SELECT 1 FROM user_secrets WHERE user_id=? AND key_name IN ("
@@ -701,6 +747,11 @@ async def test_connection(
     retry_at = _date(previous.get("retry_at"))
     if retry_at and retry_at > now:
         return previous
+    if previous["state"] == "unreadable":
+        raise ConnectionInputError(
+            f"{spec.name} is saved, but this server's master key cannot read it. "
+            "Put the original key back, or enter this connection again."
+        )
     if not url or not key:
         raise ConnectionInputError("Save this service's address and key before testing.")
     try:
@@ -815,6 +866,9 @@ def movie_connections(db, user_id: int) -> MovieConnections:
             seerr_enabled=bool(seerr_ok),
             tmdb_api_key=tmdb_key,
             tmdb_enabled=bool(tmdb_ok),
+            unreadable=any(
+                unreadable(db, user_id, name) for name in ("riven", "seerr", "plex", "tmdb")
+            ),
             plex_movies_section_id=section,
             plex_machine_id=machine,
             **values,
@@ -831,11 +885,15 @@ def qbittorrent_acquisition_preferred() -> bool:
 def qbittorrent_provider_for_user(
     db, user_id: int, *, allow_delete: bool = False, delete_files: bool = False
 ):
-    """Build a QBittorrentProvider from saved user connection or env fallback."""
+    """Build a QBittorrentProvider from saved user connection or env fallback.
+
+    An unreadable connection raises: the server's own client must not stand in for it.
+    """
     from omakase.plus.providers.qbittorrent import QBittorrentProvider
 
     if not private_connections_enabled():
         return None
+    require_readable(db, user_id, "qbittorrent")
     spec = _spec("qbittorrent")
     url, key = _values(db, user_id, spec)
     if not url or not key:
@@ -864,11 +922,12 @@ def qbittorrent_provider_for_user(
 
 
 def radarr_client_for_user(db, user_id: int):
-    """Build a RadarrClient when configured for this user."""
+    """Build a RadarrClient when configured for this user. Raises when it is unreadable."""
     from omakase.plus.radarr_sonarr import RadarrClient
 
     if not private_connections_enabled():
         return None
+    require_readable(db, user_id, "radarr")
     url, key = _values(db, user_id, _spec("radarr"))
     if not url or not key:
         return None
@@ -879,11 +938,12 @@ def radarr_client_for_user(db, user_id: int):
 
 
 def sonarr_client_for_user(db, user_id: int):
-    """Build a SonarrClient when configured for this user."""
+    """Build a SonarrClient when configured for this user. Raises when it is unreadable."""
     from omakase.plus.radarr_sonarr import SonarrClient
 
     if not private_connections_enabled():
         return None
+    require_readable(db, user_id, "sonarr")
     url, key = _values(db, user_id, _spec("sonarr"))
     if not url or not key:
         return None
@@ -900,7 +960,9 @@ def local_transfer_targets(db, user_id: int) -> dict[str, dict[str, str]]:
     targets: dict[str, dict[str, str]] = {}
 
     qb_url, qb_key = _values(db, user_id, _spec("qbittorrent"))
-    if not qb_url or not qb_key:
+    if unreadable(db, user_id, "qbittorrent"):
+        qb_url = qb_user = qb_pass = ""  # not the server's own client instead
+    elif not qb_url or not qb_key:
         qb_url = os.getenv("OMAKASE_QBITTORRENT_URL", "").strip()
         qb_user = os.getenv("OMAKASE_QBITTORRENT_USERNAME", "").strip()
         qb_pass = os.getenv("OMAKASE_QBITTORRENT_PASSWORD", "").strip()

@@ -106,7 +106,7 @@
         {% if title_request and title_request.timeline %}
         <div class="movie-request-progress">
           <h3>Request timeline</h3>
-          {% if cloud_playback and not in_library %}
+          {% if (cloud_playback or title_request.paused) and direct_playback and not in_library %}
           <strong data-request-label aria-live="polite">{{ title_request.status_label }}</strong>
           <p data-request-detail>{{ title_request.detail }}</p>
           {% endif %}
@@ -119,7 +119,7 @@
           {% endif %}
         </div>
         {% endif %}
-        {% if not direct_playback %}
+        {% if not direct_playback and not playback_unreadable %}
         <details class="movie-verification-details">
           <summary>Check details</summary>
           <p>{{ card.detail }}</p>

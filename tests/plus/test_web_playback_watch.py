@@ -15,6 +15,7 @@ from omakase.plus.secrets import store_secret
 from omakase.plus.viewing_history import anime_viewing_recency, viewing_history
 from omakase.plus.watch.models import WatchEvent
 from omakase.plus.web_playback_watch import observe_playback
+from tests.plus.master_key_fixture import NEW_KEY, use_key
 
 
 @pytest.fixture
@@ -470,6 +471,9 @@ def test_invalid_auth_or_credential_releases_deferred_hold(fixture, monkeypatch,
         now=300,
     )
     assert cleanup.has_active_playback_hold(db, user_id=1, monitor_id=monitor, now=301)
+    with monkeypatch.context() as restarted:  # unreadable is not gone: they may still watch
+        use_key(restarted, NEW_KEY)
+        assert cleanup.has_active_playback_hold(db, user_id=1, monitor_id=monitor, now=301)
     calls = []
     monkeypatch.setattr(
         cleanup, "request_title_removal", lambda *a, **k: calls.append(k) or {"status": "queued"}

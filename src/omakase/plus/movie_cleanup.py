@@ -64,7 +64,11 @@ def watched_and_rated_manually(history) -> bool:
 
 
 def record_movie_cleanup_intent(db, *, user_id, imdb_id, backend_scope, before, after, now):
-    """Record only an explicit new completion in the movie history transaction."""
+    """Record only an explicit new completion in the movie history transaction.
+
+    ``backend_scope`` is ``None`` while the saved connection cannot be read. The request itself
+    names its server then, and the worker compares the two again before it removes anything.
+    """
     if not watched_and_rated_manually(after):
         db.execute(
             """UPDATE movie_cleanup_jobs SET state='cancelled'
@@ -81,7 +85,8 @@ def record_movie_cleanup_intent(db, *, user_id, imdb_id, backend_scope, before, 
            SELECT s.cleanup_owner_id, s.imdb_id, s.cleanup_tag, s.backend_scope, ?
            FROM movie_submissions s
            JOIN movie_cleanup_preferences p ON p.user_id=s.cleanup_owner_id
-           WHERE s.cleanup_owner_id=? AND s.imdb_id=? AND s.backend_scope=?
+           WHERE s.cleanup_owner_id=? AND s.imdb_id=?
+             AND s.backend_scope=COALESCE(?, s.backend_scope)
              AND s.cleanup_tag IS NOT NULL AND p.enabled=1
            ON CONFLICT (user_id, imdb_id, cleanup_tag) DO UPDATE
              SET queued_at=excluded.queued_at, state='queued', attempts=0, retry_at=NULL,

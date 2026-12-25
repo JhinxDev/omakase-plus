@@ -51,6 +51,11 @@ dynamic routes, retain current data and keep writers fenced. A label, HTTP healt
 result or assumed read-only setting cannot establish this. If no safe route is
 qualified, keep affected writers fenced and prepare a forward fix.
 
+If signed-in pages say **Saved settings can't be read** after the change, the new
+container has a different master key. Put the
+[original key](plus-secrets-checklist.md#if-saved-settings-cant-be-read) back and
+do not clear the settings: they are intact.
+
 Retain current and immediate-prior recovery identities and original failure
 evidence. Resume only the exact recorded writer states after real-target proof.
 

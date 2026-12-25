@@ -457,6 +457,18 @@ def personal_legacy_visible(db, scope, *, domain, canonical_id, season=0):
     )
 
 
+def removed_titles(db, scope, *, domain) -> set[str]:
+    """What a person took off this list, for when no source can say what is left."""
+    return {
+        row[0]
+        for row in db.execute(
+            "SELECT canonical_id FROM library_items WHERE library_id=? AND domain=?"
+            " AND state='removed'",
+            (scope.library_id, domain),
+        )
+    }
+
+
 def tv_episode_rows(db, media: MediaBinding, *, season: int, limit=100):
     """Public cached episode facts + real viewer watch state, with no GET copying."""
     media = binding(db, media.scope, item_id=media.item_id)

@@ -36,7 +36,7 @@ from omakase.plus.plex_setup import (
 )
 from omakase.plus.provider_limits import cooldown_hooks
 from omakase.plus.providers.realdebrid import RealDebridProvider
-from omakase.plus.secrets import read_secret
+from omakase.plus.secrets import read_secret, secret_is_unreadable
 from omakase.plus.series_adoption import (
     apply_existing_series_adoption_plan,
     build_existing_series_adoption_plan,
@@ -128,6 +128,8 @@ def _provider_for_plan(db, user_id: int):
     try:
         return _provider_for_user(db, user_id)
     except InvalidTag:
+        if not secret_is_unreadable(db, user_id, "realdebrid_api_key"):
+            raise  # another saved service; its own text says what to do
         raise ValueError(
             "The saved Real-Debrid key cannot be read with the current encryption key. "
             "Check that OMAKASE_PLUS_MASTER_KEY matches the key used to save it."

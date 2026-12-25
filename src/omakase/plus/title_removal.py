@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from omakase.plus.manifest import validate_curator_receipt
+from omakase.plus.master_key import paused_accounts, require_readable_connections
 from omakase.plus.media_store import record_sync_run
 from omakase.plus.providers import playback as playback_providers
 
@@ -400,6 +401,8 @@ def _request_title_removal_impl(
             raise TitleRemovalError("A removal with a different scope is already open")
         return {"id": int(existing["id"]), "status": existing["status"], "idempotent": True}
 
+    # What is deleted, and where, follows from the saved playback source.
+    require_readable_connections(db, user_id)
     local_only = _local_only_removal(db, user_id) and scope == "plex_and_provider"
     local_eps = {}
     if local_only:
@@ -695,12 +698,18 @@ async def process_provider_removals(
     provider_factory: Callable[[int], object],
     completed_at: str,
 ) -> int:
-    """Idempotently delete confirmed, eligible RD items and retain all other assets."""
+    """Idempotently delete confirmed, eligible RD items and retain all other assets.
+
+    Accounts whose connections cannot be read wait: without the token a removal would be
+    recorded as finished while its files are still there.
+    """
     completed_at = _timestamp(completed_at, "completed_at")
     removals = db.execute(
         """SELECT * FROM media_title_removals
            WHERE status IN ('plex_removed', 'provider_failed') AND scope = 'plex_and_provider'
-           ORDER BY id"""
+             AND user_id NOT IN (SELECT value FROM json_each(?))
+           ORDER BY id""",
+        (json.dumps(paused_accounts(db)),),
     ).fetchall()
     processed = 0
     providers: dict[int, object] = {}

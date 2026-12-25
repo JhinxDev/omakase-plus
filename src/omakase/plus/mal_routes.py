@@ -34,6 +34,7 @@ _MESSAGES = {
     "operator_configuration_required": "An administrator must configure the MyAnimeList OAuth client and public callback first.",
     "persistent_encryption_configuration_required": "An administrator must configure persistent secret encryption first.",
     "connection_required": "Connect and verify both personal tracker accounts first.",
+    "saved_connection_unreadable": "This tracker connection is saved, but this server's master key cannot read it. Nothing was changed or deleted. Settings > Connections explains what to do.",
     "provider_identity_changed": "The tracker account changed. Reconnect and review a new preview.",
     "identity_linked_elsewhere": "This tracker identity is already linked to another Omakase account. Disconnect it there before linking it here.",
     "invalid_oauth_state": "This connection request does not belong to this session or has already been used. Start again.",

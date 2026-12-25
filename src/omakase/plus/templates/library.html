@@ -79,7 +79,7 @@
     {{ plex_library.title_count }} titles in Plex · synced
     <time data-local-datetime="{{ plex_library.generated_at }}" datetime="{{ plex_library.generated_at }}">{{ plex_library.generated_at }} UTC</time>
   </span>
-  {% else %}
+  {% elif not playback_unreadable %}
   <span class="plex-library-status plex-library-disconnected">Plex inventory not synced yet</span>
   {% endif %}
 </div>{% endif %}
@@ -110,9 +110,10 @@
         {{ catalog_card_copy(item.title, item.year, format_label) }}
       </div>
     </a>
-    {{ progress_bar(item, show_availability=not direct_playback) }}
-    {% if cloud_playback and item.play_url %}<p class="collection-card-availability" data-status-tone="ready">In Real-Debrid</p>{% elif local_playback and (item.play_url or item.episode_play_urls) %}<p class="collection-card-availability" data-status-tone="ready">On local storage</p>{% endif %}
-    {% if not direct_playback %}<details class="watchlist-coverage">
+    {% set plex_coverage = not direct_playback and (item.plex_visible or not playback_unreadable) %}
+    {{ progress_bar(item, show_availability=plex_coverage) }}
+    {% if cloud_playback and item.play_url %}<p class="collection-card-availability" data-status-tone="ready">In Real-Debrid</p>{% elif local_playback and (item.play_url or item.episode_play_urls) %}<p class="collection-card-availability" data-status-tone="ready">On local storage</p>{% elif playback_unreadable and not item.plex_visible %}<p class="collection-card-availability" data-status-tone="neutral">Availability unconfirmed</p>{% endif %}
+    {% if plex_coverage %}<details class="watchlist-coverage">
       <summary>Availability details</summary>
     {% if item.publication_pending %}<p>Preparing for your library.</p>{% endif %}
     <div class="coverage-triptych" role="group" aria-label="Coverage for {{ item.title }}">
@@ -141,7 +142,7 @@
 <div class="product-empty product-empty-large">
   <span class="empty-mark" aria-hidden="true"></span>
   <h2>{% if query %}No titles match these filters.{% elif lifecycle_filter == 'in_progress' %}Nothing in progress{% elif lifecycle_filter == 'completed' %}No watched anime yet{% else %}No titles match these filters.{% endif %}</h2>
-  <p>{% if query %}Try a different search.{% elif lifecycle_filter == 'completed' %}Anime you finish appear here.{% else %}Titles with a copy ready to watch appear here.{% endif %}</p>
+  <p>{% if query %}Try a different search.{% elif lifecycle_filter == 'completed' %}Anime you finish appear here.{% elif playback_unreadable %}Omakase can check for copies once your saved settings can be read.{% else %}Titles with a copy ready to watch appear here.{% endif %}</p>
   <a class="button button-secondary" href="/plus/library">{% if lifecycle_filter in ['in_progress', 'completed'] %}Back to collection{% else %}Clear filters{% endif %}</a>
   <a class="button button-primary" href="/plus/discover">Explore anime</a>
 </div>

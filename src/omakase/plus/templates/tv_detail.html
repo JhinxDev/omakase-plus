@@ -89,6 +89,8 @@
     <div data-fact-tone="{{ 'pending' if cloud_error or cloud_partial else 'ready' if cloud_episodes else 'neutral' }}"><dt>Real-Debrid</dt><dd>{% if cloud_error %}Could not check availability{% elif cloud_episodes %}{{ cloud_episodes | length }} {{ 'episode' if cloud_episodes | length == 1 else 'episodes' }} matched{% if cloud_partial %} · Check incomplete{% endif %}{% elif cloud_partial %}Availability check incomplete{% else %}No matched episodes{% endif %}</dd></div>
     {% elif local_playback %}
     <div data-fact-tone="{{ 'ready' if local_episodes else 'neutral' }}"><dt>Local storage</dt><dd>{% if local_episodes %}{{ local_episodes | length }} {{ 'episode' if local_episodes | length == 1 else 'episodes' }} on storage{% else %}No local episodes matched{% endif %}</dd></div>
+    {% elif playback_unreadable and not (card.plex_snapshot_current and card.in_plex_episodes) %}
+    <div data-fact-tone="neutral"><dt>Availability</dt><dd>Unconfirmed until saved settings can be read</dd></div>
     {% else %}
     <div data-fact-tone="{{ 'ready' if card.plex_snapshot_current and card.in_plex_episodes else 'neutral' }}"><dt>Plex</dt><dd>{% if card.plex_snapshot_current and card.in_plex_episodes %}{{ card.in_plex_episodes }} {{ 'episode' if card.in_plex_episodes == 1 else 'episodes' }} in library{% else %}Availability unconfirmed{% endif %}</dd></div>
     {% endif %}
@@ -141,7 +143,7 @@
   {% endif %}
 {% endif %}
 {% endcall %}
-{% if not direct_playback %}<section class="tv-availability" aria-labelledby="tv-availability-title"><div><h2 id="tv-availability-title">Plex availability</h2><p>{{ card.detail or 'Check Plex for an exact match. Catalog listings and watched history do not establish playable availability.' }}</p></div><form method="post" action="/plus/tv/{{ card.tmdb_id }}/check" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Checking Plex…">Check in Plex</button></form></section>{% elif cloud_playback and cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
+{% if not direct_playback and not playback_unreadable %}<section class="tv-availability" aria-labelledby="tv-availability-title"><div><h2 id="tv-availability-title">Plex availability</h2><p>{{ card.detail or 'Check Plex for an exact match. Catalog listings and watched history do not establish playable availability.' }}</p></div><form method="post" action="/plus/tv/{{ card.tmdb_id }}/check" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Checking Plex…">Check in Plex</button></form></section>{% elif cloud_playback and cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
 <section id="tv-seasons" class="tv-seasons" aria-labelledby="tv-seasons-title"><header class="stream-section-heading"><h2 id="tv-seasons-title">Episodes</h2></header>
 {% if cloud_partial %}<p class="product-notice" role="status">Some Real-Debrid files are still unchecked. Refresh this page to check more episodes.</p>{% endif %}
 {% if card.seasons %}

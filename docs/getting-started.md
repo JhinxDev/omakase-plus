@@ -48,8 +48,9 @@ by the configured `OMAKASE_PUID`/`OMAKASE_PGID` (default 1000:1000). It holds
 the private database and account state. Generate an encryption key with
 `python3 -c 'import secrets; print(secrets.token_hex(32))'` and save it as
 `OMAKASE_PLUS_MASTER_KEY` in `.env.local.secrets`. Keep that key and the database
-backed up together; never commit the secret file. Media path values in the example
-are unused by the standalone file.
+backed up together; never commit the secret file. A new key cannot open settings
+saved with an earlier one. Media path values in the example are unused by the
+standalone file.
 
 ```bash
 docker compose --env-file .env.local -f compose.standalone.yaml config --quiet
@@ -134,6 +135,9 @@ replacement for protected deployment.
 Credentials belong in your own account's Settings or the documented deployment
 secret file, never in a screenshot, issue, source example or committed `.env`.
 The database and encryption key both matter for recovery; store backups safely.
+If Omakase says **Saved settings can't be read**, it was started with another key.
+[Put the original key back](plus-secrets-checklist.md#if-saved-settings-cant-be-read)
+before you enter anything again.
 
 ## Add media deliberately
 

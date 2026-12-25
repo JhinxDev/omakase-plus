@@ -5,6 +5,11 @@ Choose **Change key** to enter a replacement, or **Cancel** to keep the saved ke
 **Remove key** is a separate action. Connection status describes the last check;
 having a saved key alone does not mean the service is reachable.
 
+**Saved, unreadable** means a setting is still stored, but the server was started
+with a different master key and cannot open it. Nothing was deleted. The notice
+**Saved settings can't be read** links to the affected settings and
+[how to fix it](plus-secrets-checklist.md#if-saved-settings-cant-be-read).
+
 Search hints and results align with the field. On a phone, the catalog selector
 and search field stack so titles have room. Use the arrow keys to choose a
 suggestion, Enter to open it, or Escape to close it.

@@ -351,6 +351,9 @@ def _assert_saved_but_unreadable(status, mode):
     assert anilist["label"] == ai["label"] == "Saved, unreadable"
     checklist = {item["id"]: item["state"] for item in status["checklist"]}
     assert checklist["anilist"] == checklist["ai"] == "needs_attention"
+    saved = status["saved_settings"]
+    assert (saved["state"], saved["code"]) == ("needs_attention", "unreadable")
+    assert "OMAKASE_PLUS_MASTER_KEY" in saved["detail"] and len(saved["unreadable"]) == 2
     text = json.dumps(status)
     assert not any(value in text for value in UNREADABLE_CASES[mode].values())
 

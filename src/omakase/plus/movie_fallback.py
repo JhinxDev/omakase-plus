@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
@@ -22,6 +23,7 @@ from omakase.plus.debrid_library import (
     account_binding,
     account_token,
 )
+from omakase.plus.master_key import paused_accounts
 from omakase.plus.movies import MovieError, MovieService
 from omakase.plus.provider_limits import ProviderRateLimit, cooldown_hooks
 from omakase.plus.providers import playback as playback_providers
@@ -530,8 +532,10 @@ async def refresh_pending(db, *, heartbeat, library=None):
            FROM movie_requests r
            JOIN movie_catalog c USING(user_id, imdb_id)
            WHERE r.code NOT IN ('copy_removed', 'acquiring', 'searching', 'verifying', 'unreleased')
+             AND r.user_id NOT IN (SELECT value FROM json_each(?))
            ORDER BY r.updated_at ASC, r.imdb_id
-           LIMIT 8"""
+           LIMIT 8""",
+        (json.dumps(paused_accounts(db)),),
     ).fetchall()
     cloud_library = library or DebridLibrary()
     inventory_cache: dict[int, set[str]] = {}

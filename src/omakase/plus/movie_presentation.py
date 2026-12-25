@@ -138,7 +138,7 @@ def _stamp(value, now):
     return parsed.astimezone(timezone.utc)
 
 
-def present_movie(card, *, now=None, cloud_ids=None, local_ids=None):
+def present_movie(card, *, now=None, cloud_ids=None, local_ids=None, unreadable=False):
     """Add display vocabulary without changing history, records or connections."""
     now = now or datetime.now(timezone.utc)
     code = card.get("code", "verifying")
@@ -202,6 +202,13 @@ def present_movie(card, *, now=None, cloud_ids=None, local_ids=None):
                 "Availability unconfirmed",
                 "neutral",
                 "Omakase has no confirmed matching copy on local storage.",
+            )
+    elif unreadable and code != "copy_removed":
+        if not (card.get("plex_present") or card.get("state") == "ready"):
+            label, tone, summary = (
+                "Availability unconfirmed",
+                "neutral",
+                "Omakase can check for a copy once your saved settings can be read.",
             )
     history = card.get("history") or {}
     watch_label = (
