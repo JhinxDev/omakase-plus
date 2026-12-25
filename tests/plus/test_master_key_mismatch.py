@@ -7,18 +7,18 @@ Reading a page must also never change what is stored: the original key may come 
 
 from __future__ import annotations
 
-import asyncio
 import html
 import importlib
 import logging
 import re
 import sys
+from collections import OrderedDict
 
 import pytest
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
-from omakase.plus import households, transfer_activity
+from omakase.plus import households
 from omakase.plus.auth import create_session
 from omakase.plus.master_key import PAUSED_REASON
 from omakase.plus.media_store import upsert_asset
@@ -61,7 +61,6 @@ FEATURES = {
     "ANILIST_CLIENT_SECRET": "synthetic-client-secret",
 }
 NOTICE = "Saved settings can't be read"
-TOO_SOON = 429  # the page that reads live statuses may not be opened twice in a row
 MAIN_PAGES = (
     "/plus/home",
     "/plus/library",
@@ -134,6 +133,14 @@ class Browser:
         return self.client.post(path, data=form, headers={"Accept": "text/html"})
 
 
+def forget_recent_reads(app):
+    """Empty the per-account limits and caches that live in memory, as a real restart does."""
+    for route in iter_route_contexts(app.routes):
+        for cell in getattr(getattr(route, "endpoint", None), "__closure__", None) or ():
+            if isinstance(cell.cell_contents, OrderedDict):
+                cell.cell_contents.clear()
+
+
 @pytest.fixture
 def start(data, monkeypatch):
     """Start the real server with a given master key and sign one account in."""
@@ -144,6 +151,7 @@ def start(data, monkeypatch):
         use_key(monkeypatch, key, **options)
         sys.modules.pop("omakase.web.server", None)
         app = importlib.import_module("omakase.web.server").app
+        forget_recent_reads(app)
         client = TestClient(
             app,
             base_url="https://testserver",
@@ -185,7 +193,7 @@ def problems(browser, paths, *, notices, normal=None):
         response = browser.get(path)
         status, page = response.status_code, html.unescape(response.text)
         whole_page = status == 200 and "<nav" in page
-        if status >= 500 or (normal and status not in {normal[path], TOO_SOON}):
+        if status >= 500 or (normal and status != normal[path]):
             found[path] = status
         elif whole_page and page.count(NOTICE) != notices:
             found[path] = f"{page.count(NOTICE)} notices"
@@ -236,7 +244,13 @@ def test_the_server_log_warns_once_at_startup(start, caplog, key, said):
     assert "@example.invalid" not in warnings[0]
 
 
-def test_a_service_page_names_what_is_saved_but_unreadable(start):
+@pytest.mark.parametrize("old_name", ["", "over"], ids=["seerr", "overseerr"])
+def test_a_service_page_names_what_is_saved_but_unreadable(start, data, old_name):
+    # Seerr was once called Overseerr, and older servers still have it saved that way.
+    data.execute(
+        "UPDATE user_secrets SET key_name=? || key_name WHERE key_name LIKE 'seerr%'", (old_name,)
+    )
+    data.commit()
     page = html.unescape(start(NEW_KEY).get("/plus/settings/connections").text)
     listed = re.search(r'<ul class="master-key-items".*?</ul>', page, re.S)[0]
     assert re.findall(r"<li>(.*?)</li>", listed)[:4] == ["Real-Debrid", "Plex", "Riven", "Seerr"]
@@ -250,14 +264,14 @@ NO_REMOVAL = "Copies can't be removed while saved settings can't be read."
 # What each page says, and what it said while it took "unreadable" for "not set up".
 WORDING = {
     "/plus/cloud": ("Real-Debrid connection is still saved", "Connect Real-Debrid to browse"),
-    "/plus/library": (NOTICE, "Plex inventory not synced yet"),
+    "/plus/library": ("Availability unconfirmed", "Plex inventory not synced yet"),
     "/plus/library?lifecycle=waiting": ("Synthetic Anime", "Missing 12 episodes"),
     f"/plus/library/{MONITOR[OWNER]}": (UNKNOWN, "Library evidence"),
     f"/plus/library/{MONITOR[OWNER]}/remove": (NO_REMOVAL, None),
     "/plus/movies": ("Settings > Connections explains what to do", "integration is disabled"),
     "/plus/movies/tt0000001": ("Omakase can check for a copy once", "Movie unavailable"),
     "/plus/movies/tt0000001/remove": (NO_REMOVAL, "could not be verified"),
-    "/plus/tv": (NOTICE, "Sync collection from Plex"),
+    "/plus/tv": ("can't check which shows are available", "Sync collection from Plex"),
     "/plus/tv/22": (UNKNOWN, "Check in Plex"),
     "/plus/tv/22/remove": (NO_REMOVAL, "is available in local storage"),
     "/plus/tv?view=available": ("can't check which shows are available", "No shows confirmed"),
@@ -265,6 +279,7 @@ WORDING = {
         "Settings > Connections explains what to do",
         "Try again in a moment",
     ),
+    "/plus/discover?mode=recommend": ("Saved, unreadable", "Unconfigured"),
     "/plus/health/overview": (
         "Saved, but this server cannot read it",
         "12 sources answered",
@@ -341,11 +356,13 @@ def words(browser, path):
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
 
 
-@pytest.mark.parametrize("source", ["realdebrid", "plex"])
+@pytest.mark.parametrize("source", ["realdebrid", "plex", "local"])
 def test_saved_titles_stay_listed_while_their_copies_cannot_be_checked(
     start, data, account, source
 ):
     account(source)
+    if source == "local":  # with a second source, nobody can say that local storage was chosen
+        save(data, OWNER, {name: SAVED[name] for name in ("plex_url", "plex_token")})
     browser = start(NEW_KEY)
     for path, title in (
         ("/plus/library", "Synthetic Anime"),
@@ -359,16 +376,47 @@ def test_saved_titles_stay_listed_while_their_copies_cannot_be_checked(
     assert "Clean-up waits until your saved settings can be read." in title_page
     assert "removed from Plex unless" not in title_page
 
-    # What the person took off the list does not come back meanwhile.
-    personal = households.ensure_personal_library(data, user_id=OWNER)
-    scope = households.resolve_scope(data, viewer_id=OWNER, library_id=personal)
-    library = households.LibraryRepository(data, scope)
-    for path, domain, title_id, title in (
-        ("/plus/movies", "movie", "tt0000001", "Synthetic Movie"),
-        ("/plus/tv", "tv", "22", "Synthetic Show"),
+    # What the person took off the list does not come back meanwhile, and a list with
+    # nothing left to show says why instead of inviting them to start one.
+    take_off_the_list(data)
+    for path, title, said, never in (
+        ("/plus/movies", "Synthetic Movie", "explains what to do", "Your next movie starts here"),
+        ("/plus/tv", "Synthetic Show", "can't check which shows are", "Make room for a new"),
+    ):
+        page = words(browser, path)
+        assert title not in page and said in page and never not in page, path
+
+
+def take_off_the_list(db):
+    """Remove the movie and the show from OWNER's own list, as their Remove button does."""
+    personal = households.ensure_personal_library(db, user_id=OWNER)
+    scope = households.resolve_scope(db, viewer_id=OWNER, library_id=personal)
+    library = households.LibraryRepository(db, scope)
+    for domain, title_id, title in (
+        ("movie", "tt0000001", "Synthetic Movie"),
+        ("tv", "22", "Synthetic Show"),
     ):
         library.remove_membership(library.add(domain=domain, canonical_id=title_id, title=title))
-        assert title not in words(browser, path), path
+
+
+@pytest.mark.parametrize("key", [OLD_KEY, NEW_KEY], ids=["right-key", "other-key"])
+@pytest.mark.parametrize("source", ["realdebrid", "plex"])
+def test_watched_titles_stay_in_watched_after_leaving_the_list(start, data, account, source, key):
+    account(source)
+    data.execute("UPDATE movie_history SET status='completed'")
+    data.execute(
+        "UPDATE tv_catalog SET metadata_json=json_set(metadata_json,'$.in_collection',json('true'))"
+    )
+    data.execute(
+        "INSERT INTO tv_history(user_id,tmdb_id,status,status_source,updated_at)"
+        " VALUES(?,22,'completed','manual','2026-12-01')",
+        (OWNER,),
+    )
+    data.commit()
+    take_off_the_list(data)
+    browser = start(key)
+    assert "Synthetic Movie" in words(browser, "/plus/movies?view=completed")
+    assert "Synthetic Show" in words(browser, "/plus/tv?view=completed")
 
 
 def test_local_storage_keeps_working_because_no_other_source_is_possible(start, account):
@@ -403,7 +451,7 @@ def test_an_open_request_says_it_waits_and_offers_nothing_that_would_fail(
     assert "Everything looks healthy" not in page
     downloads = source == "local"  # the one account here that saved download services
     assert ("These figures leave out qBittorrent, Radarr, Sonarr until" in page) == downloads
-    services = asyncio.run(transfer_activity.collect_live_transfers(data, OWNER))["services"]
+    services = browser.get("/plus/api/transfers/live").json()["services"]
     assert {row["configured"] for row in services.values()} == {downloads}
     assert not any(row["ok"] for row in services.values())
     assert not re.search(r'action="/plus/requests/[^"]+/(check|retry)"', page)
@@ -413,6 +461,7 @@ def test_an_open_request_says_it_waits_and_offers_nothing_that_would_fail(
     assert f"Waiting {PAUSED_REASON}" in words(browser, "/plus/movies/tt0000001")
     answer = browser.get("/plus/movies/tt0000001/request-status").json()
     assert (answer["label"], answer["detail"]) == ("Waiting", PAUSED_REASON)
+    assert (answer["display_label"], answer["display_tone"]) == ("Waiting", "attention")
     assert not answer["can_check"] and not answer["can_retry"]
 
 
@@ -441,6 +490,9 @@ def test_a_linked_app_keeps_browsing_and_gets_the_reason_for_a_refused_request(s
         "/watchlist",
         "/watchlist/all",
         "/catalog?kind=anime&view=watchlist",
+        "/catalog?kind=anime&view=watched",  # nothing watched yet, which needs no source to know
+        "/catalog?kind=movie&view=watched",
+        "/catalog?kind=tv&view=watched",
         "/catalog-search?q=synthetic&kind=all",
     )
     answers = {path: browser.client.get(APP + path).status_code for path in reads}

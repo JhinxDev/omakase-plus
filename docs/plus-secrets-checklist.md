@@ -39,13 +39,14 @@ What you see until it is fixed:
   affected settings and the two ways to fix them. Accounts whose settings can be
   read see nothing.
 - Your lists still show the titles you saved, but Omakase can't check for copies
-  or play them until the saved source can be read. An account that uses only
-  local storage keeps playing.
-- Automatic downloads, clean-up and tracker sync wait for that account and carry
-  on by themselves once its settings can be read. Open requests say **Waiting**.
-  An action that needs an affected connection answers with the reason and changes
-  nothing.
-- In a shared library, members are told that the owner's settings can't be read.
+  or play them until the saved source can be read. Titles it only found at that
+  source are missing until then. An account that uses only local storage keeps
+  playing.
+- Automatic downloads and clean-up wait for that account, and so does tracker
+  sync if a tracker sign-in is affected. They carry on by themselves once its
+  settings can be read. Open requests say **Waiting**. An action that needs an
+  affected connection answers with the reason and changes nothing.
+- In a shared library, members are told when the owner's settings can't be read.
   Only the owner can fix that.
 - The iPhone, iPad and Apple TV apps stay linked. A list that needs an affected
   connection says that it could not be loaded.
@@ -80,6 +81,6 @@ The encrypted values cannot be recovered. In **Settings → Connections**, tick
 **The original key is lost** and choose **Clear unreadable settings**. This
 deletes only the listed settings of the signed-in account and cannot be undone.
 Each affected account does this for itself, then enters its connections again.
-A removal that was still waiting for a cleared service ends without deleting the
-files there.
+Copies that were still waiting to be removed from a cleared service may stay
+there.
 You can also replace one service at a time by entering its address and key again.

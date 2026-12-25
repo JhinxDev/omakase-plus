@@ -4,7 +4,7 @@
 {% block story_content %}
         {% if status_code == 503 and locked %}
         <h2 id="error-brand">Locked, <i>not lost.</i></h2>
-        <p>Your saved settings are still here. They need the key that locked them.</p>
+        <p>{{ "The owner's" if someone_elses else 'Your' }} saved settings are still here. They need the key that locked them.</p>
         {% elif status_code == 503 %}
         <h2 id="error-brand">First, <i>a key.</i></h2>
         <p>Omakase only saves private settings encrypted, and this server has no key for that yet.</p>
@@ -18,7 +18,9 @@
         <span class="page-kicker">{{ error_code }}</span>
         <h1 id="error-heading">{{ title }}</h1>
         <p>{{ message }}</p>
-        {% if status_code == 503 and signed_in %}
+        {% if status_code == 503 and someone_elses %}
+        <a class="button button-primary button-wide" href="/plus/home">Back to your library</a>
+        {% elif status_code == 503 and signed_in %}
         {% if locked %}
         <a class="button button-primary button-wide" href="/plus/settings/connections#master-key">See what to do</a>
         {% else %}

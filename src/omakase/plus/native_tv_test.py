@@ -1133,7 +1133,10 @@ def create_native_tv_test_router(
         return token
 
     def require_readable_source(db, scope):
-        """Answer like an unreachable provider: an empty list looks like a lost library."""
+        """Answer like an unreachable provider: an empty list looks like a lost library.
+
+        Lists of a shared library come from Omakase alone, so an empty one really is empty.
+        """
         if scope.kind == "personal":
             playback_providers.select_to_play(db, scope.viewer_id)
 
@@ -2041,7 +2044,7 @@ def create_native_tv_test_router(
             raise HTTPException(503, "Library check timed out", headers=NO_STORE) from None
         except households.HouseholdError:
             raise HTTPException(404, "Apple TV library unavailable", headers=NO_STORE) from None
-        if not reply["items"] and view != "watchlist":
+        if not reply["items"] and view not in {"watched", "watchlist"}:
             require_readable_source(db, scope)
         return JSONResponse(reply, headers=NO_STORE)
 
@@ -3400,7 +3403,10 @@ def create_native_tv_test_router(
         native_subtitle_key = ""
         cloud_error = None
         resolved = None
-        require_readable_source(db, scope)
+        if scope.kind == "personal":
+            playback_providers.select_to_play(db, scope.viewer_id)
+        else:
+            playback_providers.shared_to_play(db, scope)
         mode = playback_provider(db, scope.viewer_id) if scope.kind == "personal" else "plex"
         if mode != "plex":
             try:

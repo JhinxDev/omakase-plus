@@ -15,6 +15,7 @@ from omakase.plus import household_suggestions as suggestions
 from omakase.plus import households as core
 from omakase.plus.deps import get_db
 from omakase.plus.middleware import require_user
+from omakase.plus.providers import playback as playback_providers
 from omakase.plus.request_limits import bounded_form_route
 from omakase.plus.web_security import csrf_token, require_csrf
 
@@ -857,6 +858,7 @@ def create_household_router(
             selected = scope(db, user, library_id)
             media = binding(db, selected, item_id=item_id)
             core._require(media.domain == "movie", "Choose a movie playback check.", 422)
+            playback_providers.shared_to_play(db, selected)
             key = db.execute(
                 "SELECT plex_key FROM movie_verifications WHERE user_id=? AND imdb_id=? AND plex_key!='' ORDER BY verified_at DESC LIMIT 1",
                 (selected.operational_owner_id, media.canonical_id),

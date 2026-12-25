@@ -115,6 +115,7 @@ from omakase.plus.manifest import (
     store_curator_receipt,
 )
 from omakase.plus.master_key import (
+    OWNER_UNREADABLE,
     REMOVAL_PAUSED,
     background_paused,
     require_readable_connections,
@@ -1735,15 +1736,20 @@ async def add_plan(
         "SELECT id FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
         (user.id, anilist_id),
     ).fetchone()
+    message = "Already in your plan."
     if existing is None:
-        tracker_status = _ensure_anilist_planning_best_effort(db, user.id, anilist_id)
-        db.execute(
-            """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
-               VALUES (?, ?, ?, ?)""",
-            (user.id, anilist_id, title, tracker_status),
-        )
-        db.commit()
-    message = "Already in your plan." if existing else "Added to your AniList plan."
+        try:
+            tracker_status = _ensure_anilist_planning_best_effort(db, user.id, anilist_id)
+        except SecretUnreadable:
+            message = f"{_ANILIST_UNREADABLE} Your list was not changed."
+        else:
+            db.execute(
+                """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
+                   VALUES (?, ?, ?, ?)""",
+                (user.id, anilist_id, title, tracker_status),
+            )
+            db.commit()
+            message = "Added to your AniList plan."
     return RedirectResponse(
         url=f"/plus/add?message={quote(message, safe='')}",
         status_code=302,
@@ -3324,6 +3330,11 @@ async def api_run_status(
 
 
 def _ensure_anilist_planning_best_effort(db, user_id: int, anilist_id: int) -> str:
+    """Plan a title on AniList if that works, and return its status there.
+
+    A sign-in that is saved but unreadable raises instead: a plan recorded now would
+    count as sent, and nothing would send it once the sign-in can be read again.
+    """
     client_id = os.getenv("ANILIST_CLIENT_ID", "")
     client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
     base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
@@ -3342,8 +3353,9 @@ def _ensure_anilist_planning_best_effort(db, user_id: int, anilist_id: int) -> s
                 status = str(receipt["entry"].get("status") or "").strip().upper()
                 if status:
                     return status
-    except (AniListWriteError, KeyError, TypeError, ValueError, httpx.HTTPError):
-        pass
+    except (AniListWriteError, KeyError, TypeError, ValueError, httpx.HTTPError) as error:
+        if str(error) == UNREADABLE:
+            raise SecretUnreadable() from None
     return "PLANNING"
 
 
@@ -3426,17 +3438,19 @@ def _enroll_media_target(db, user, target) -> int:
         "SELECT id FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
         (user.id, target.anilist_id),
     ).fetchone()
+    planning_id = existing["id"] if existing else None
     if not existing:
-        tracker_status = _ensure_anilist_planning_best_effort(db, user.id, target.anilist_id)
-        cursor = db.execute(
-            """INSERT INTO anilist_plannings
-               (user_id, anilist_id, title, status)
-               VALUES (?, ?, ?, ?)""",
-            (user.id, target.anilist_id, target.title, tracker_status),
-        )
-        planning_id = cursor.lastrowid
-    else:
-        planning_id = existing["id"]
+        try:
+            tracker_status = _ensure_anilist_planning_best_effort(db, user.id, target.anilist_id)
+        except SecretUnreadable:
+            pass  # The request does not need AniList. Planning the title later still sends it.
+        else:
+            planning_id = db.execute(
+                """INSERT INTO anilist_plannings
+                   (user_id, anilist_id, title, status)
+                   VALUES (?, ?, ?, ?)""",
+                (user.id, target.anilist_id, target.title, tracker_status),
+            ).lastrowid
     monitor_id = upsert_monitor(
         db,
         user_id=user.id,
@@ -4508,6 +4522,7 @@ async def saved_settings_unavailable(
         {
             "status_code": 503,
             "locked": locked,
+            "someone_elses": str(error) == OWNER_UNREADABLE,
             "error_code": "Settings locked" if locked else "Master key missing",
             "title": "Saved settings can't be read" if locked else "Settings can't be saved",
             "message": str(error),

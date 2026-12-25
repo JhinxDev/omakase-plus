@@ -40,8 +40,8 @@ class SecretUnreadable(InvalidTag):
     The text names no value and is safe to show or log.
     """
 
-    def __init__(self) -> None:
-        super().__init__(WRONG_KEY if master_key_configured() else NO_KEY)
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message or (WRONG_KEY if master_key_configured() else NO_KEY))
 
 
 class MasterKeyMissing(RuntimeError):

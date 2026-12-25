@@ -78,6 +78,10 @@ SAVED = {
     "tmdb_api_key": "syn-tmdb-key",
 }
 
+# What is left when somebody has entered everything again except TMDB and AniList. The other
+# services would answer, so only the rule "nothing starts by halves" still holds work back.
+STILL_LOCKED = ("tmdb_api_key", "anilist_username", "anilist_oauth_token")
+
 # What no page, log line or report may ever show.
 PRIVATE_VALUES = tuple(
     value for value in SAVED.values() if value.startswith("syn-") or "192.0.2." in value
@@ -126,6 +130,16 @@ def add_accounts(db: sqlite3.Connection) -> None:
 def save(db: sqlite3.Connection, user_id: int, values: dict[str, str]) -> None:
     for name, value in values.items():
         plus_secrets.store_secret(db, user_id, name, value)
+
+
+def enter_again(db: sqlite3.Connection, user_id: int, *, except_for) -> None:
+    """Save everything once more under the current key, apart from some names."""
+    for name, value in SAVED.items():
+        if name not in except_for:
+            plus_secrets.delete_secret(db, user_id, name)
+            plus_secrets.store_secret(db, user_id, name, value)
+    db.execute("DELETE FROM user_connection_health WHERE user_id=?", (user_id,))
+    pass_connection_checks(db, user_id)
 
 
 def pass_connection_checks(db: sqlite3.Connection, user_id: int) -> None:

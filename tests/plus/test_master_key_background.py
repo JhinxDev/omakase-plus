@@ -14,13 +14,14 @@ import pytest
 from click.testing import CliRunner
 
 from omakase.cli import cli
-from omakase.plus import households
+from omakase.plus import households, request_candidates
+from omakase.plus.completion_cleanup import process_deferred_completion_cleanup
 from omakase.plus.db import get_db
 from omakase.plus.household_requests import consume_shared_anime_queue, prepare_shared_anime
 from omakase.plus.master_key import OWNER_UNREADABLE, PAUSED
 from omakase.plus.media_sync import run_media_sync
 from omakase.plus.media_types import MediaTarget
-from omakase.plus.secrets import SecretUnreadable, delete_secret
+from omakase.plus.secrets import SecretUnreadable, delete_secret, store_secret
 from tests.plus.master_key_fixture import (
     MONITOR,
     NEW_KEY,
@@ -29,11 +30,13 @@ from tests.plus.master_key_fixture import (
     OWNER,
     PRIVATE_VALUES,
     SAVED,
+    STILL_LOCKED,
     add_accounts,
     add_titles,
     block_network,
     changed_tables,
     contents,
+    enter_again,
     open_database,
     pass_connection_checks,
     queue_background_work,
@@ -125,6 +128,31 @@ def test_scheduled_work_waits_and_carries_on_with_the_original_key(db, monkeypat
     assert changed_tables(before, contents(db)) >= QUEUES
 
 
+def test_scheduled_work_waits_until_everything_has_been_entered_again(db, monkeypatch):
+    use_key(monkeypatch, NEW_KEY)
+    enter_again(db, OWNER, except_for=STILL_LOCKED)
+    before = contents(db)
+    run("sync-media")
+    assert changed_tables(before, contents(db)) == set()
+
+    enter_again(db, OWNER, except_for=())
+    run("sync-media")
+    assert changed_tables(before, contents(db)) >= QUEUES
+
+
+def test_shows_on_local_storage_wait_as_well(db, tmp_path, monkeypatch):
+    (tmp_path / "library").mkdir()
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(tmp_path / "library"))
+    db.execute("UPDATE tv_catalog SET metadata_json=json_set(metadata_json,'$.seasons',json('[]'))")
+    use_key(monkeypatch, NEW_KEY)
+    for locked in (STILL_LOCKED, ()):
+        enter_again(db, OWNER, except_for=locked)
+        store_secret(db, OWNER, "preferred_playback_provider", "local")
+        before = contents(db)
+        run("sync-media")
+        assert ("tv_provider_requests" in changed_tables(before, contents(db))) == (not locked)
+
+
 @pytest.mark.parametrize(
     ("key", "cause"),
     [(NEW_KEY, "does not match the key"), (None, "is not set")],
@@ -146,6 +174,10 @@ def test_a_waiting_account_does_not_hold_up_the_others(db, monkeypatch):
     use_key(monkeypatch, NEW_KEY)
     add_everything(db, OTHER)
     waiting, ready = queued(db, OWNER), queued(db, OTHER)
+    # First in line, it does not even use up a run that has room for a single title.
+    finished = [row[0] for row in ready["deferred_completion_cleanup"]]
+    assert process_deferred_completion_cleanup(db, limit=1) == finished
+    db.commit()
     run("sync-media")
     assert queued(db, OWNER) == waiting
     assert changed_tables(ready, queued(db, OTHER)) == QUEUES
@@ -158,6 +190,15 @@ def test_check_now_answers_waiting_without_counting_a_failure(db, monkeypatch):
     assert [(item.outcome, item.detail) for item in receipt.monitor_results] == [
         ("waiting", PAUSED)
     ]
+    assert changed_tables(before, contents(db)) == set()
+
+
+def test_a_release_search_never_replaces_the_last_result_with_no_sources(db, monkeypatch):
+    wanted = request_candidates.JudgeRequest(title="Synthetic Movie", year=2020)
+    use_key(monkeypatch, NEW_KEY)
+    before = contents(db)
+    with pytest.raises(SecretUnreadable):
+        asyncio.run(request_candidates.refresh(db, OWNER, "movie", "tt0000001", wanted, force=True))
     assert changed_tables(before, contents(db)) == set()
 
 

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from omakase.plus import connections
+from omakase.plus.master_key import OWNER_UNREADABLE
 from omakase.plus.secrets import SecretUnreadable, secret_is_unreadable
 
 AUTO = "auto"
@@ -289,6 +290,18 @@ def playback_provider(db, user_id: int) -> str:
 def shared_publication() -> Selection:
     """Shared household libraries play through the managed publication."""
     return Selection(PROVIDERS["plex"], "household", "household")
+
+
+def shared_to_play(db, scope) -> Selection:
+    """``shared_publication`` for starting playback.
+
+    A shared title plays from the owner's Plex server with the viewer's own sign-in, and
+    each of them can only put their own part right.
+    """
+    connections.require_readable(db, scope.viewer_id, "plex")
+    if connections.unreadable(db, scope.operational_owner_id, "plex"):
+        raise SecretUnreadable(OWNER_UNREADABLE)
+    return shared_publication()
 
 
 def provider_options() -> tuple[tuple[str, str], ...]:

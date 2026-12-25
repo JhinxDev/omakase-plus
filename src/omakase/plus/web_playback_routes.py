@@ -1020,6 +1020,8 @@ def create_player_router(
                     headers=HEADERS,
                 )
             _require_publication_route(selection)
+        else:
+            playback_providers.shared_to_play(db, scope)
         return templates.TemplateResponse(
             request,
             "player.html",
@@ -1155,7 +1157,7 @@ def create_player_router(
         selection = (
             playback_providers.select_to_play(db, user.id)
             if scope.kind == "personal"
-            else playback_providers.shared_publication()
+            else playback_providers.shared_to_play(db, scope)
         )
         if monitor is None and selection.direct_playback_route:
             raise HTTPException(

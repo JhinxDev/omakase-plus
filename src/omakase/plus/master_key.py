@@ -111,6 +111,16 @@ class UnreadableSettings:
         return any(name not in _COSMETIC for name in self.names)
 
     @property
+    def waiting(self) -> str:
+        """What stands still for this account meanwhile, as the start of a sentence."""
+        tracker_sync = self.trackers or "anilist_oauth_token" in self.names
+        if self.pauses_background_work and tracker_sync:
+            return "automatic downloads, clean-up and tracker sync wait"
+        if self.pauses_background_work:
+            return "automatic downloads and clean-up wait"
+        return "tracker sync waits" if tracker_sync else ""
+
+    @property
     def explanation(self) -> str:
         """The cause and the way out in plain words, for people and agents alike."""
         return WRONG_KEY if self.key_configured else NO_KEY

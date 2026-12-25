@@ -74,6 +74,8 @@ def test_setup_status_names_the_cause_and_the_fix(db, tmp_path, monkeypatch, key
     assert report["background_work_paused"] is True
     assert report["fix_url"] == "/plus/settings/connections#master-key"
     assert {"Real-Debrid", "Plex", "AniList sync", "Display name"} <= set(report["unreadable"])
+    steps = {step["id"]: (step["state"], step["label"]) for step in status["checklist"]}
+    assert steps["playback"] == steps["catalog"] == ("needs_attention", "Saved, unreadable")
     assert not [value for value in PRIVATE_VALUES if value in json.dumps(status)]
 
 

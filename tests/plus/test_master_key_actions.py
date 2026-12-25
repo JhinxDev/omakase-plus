@@ -11,15 +11,18 @@ import hashlib
 import html
 import re
 from html.parser import HTMLParser
+from types import SimpleNamespace
 from urllib.parse import unquote
 
 import httpx
 import pytest
 
-from omakase.plus import households, mal_routes, movies_store, routes
+from omakase.plus import anilist as anilist_api
+from omakase.plus import automation, direct, households, mal_routes, movies_store, routes
 from omakase.plus.master_key import OWNER_UNREADABLE
+from omakase.plus.media_types import MediaTarget
 from omakase.plus.movies import MovieService
-from omakase.plus.secrets import NO_KEY, WRONG_KEY, delete_secret, read_secret, store_secret
+from omakase.plus.secrets import NO_KEY, WRONG_KEY, read_secret, store_secret
 from tests.plus.master_key_fixture import (
     MONITOR,
     NEW_KEY,
@@ -27,13 +30,16 @@ from tests.plus.master_key_fixture import (
     OTHER,
     OWNER,
     SAVED,
+    STILL_LOCKED,
     changed_tables,
     ciphertext,
     contents,
-    pass_connection_checks,
+    enter_again,
     queue_background_work,
+    use_key,
 )
 from tests.plus.test_households import shared
+from tests.plus.test_master_key_mismatch import APP, link_app
 from tests.plus.test_master_key_mismatch import data as data
 from tests.plus.test_master_key_mismatch import start as start
 
@@ -155,12 +161,16 @@ def visible(response):
 
 
 @pytest.mark.parametrize(
-    ("key", "explanation"), [(NEW_KEY, WRONG_KEY), (None, NO_KEY)], ids=["other-key", "no-key"]
+    ("key", "locked", "explanation"),
+    [(NEW_KEY, SAVED, WRONG_KEY), (None, SAVED, NO_KEY), (NEW_KEY, STILL_LOCKED, WRONG_KEY)],
+    ids=["other-key", "no-key", "still-locked"],
 )
 def test_actions_that_need_a_connection_are_refused_and_change_nothing(
-    start, busy, key, explanation
+    start, busy, key, locked, explanation
 ):
     browser = start(key, production=key is None)
+    if locked is not SAVED:
+        enter_again(busy, OWNER, except_for=locked)
     before = contents(busy)
     answers = {}
     for path, form in REFUSED.items():
@@ -175,6 +185,143 @@ def test_the_same_actions_run_with_the_original_key(start, busy):
     browser = start(OLD_KEY)
     refused = [path for path, form in REFUSED.items() if WRONG_KEY in browser.post(path, form).text]
     assert refused == []
+
+
+@pytest.fixture
+def anilist(monkeypatch):
+    """Titles that were really sent to the AniList plan."""
+    sent = []
+
+    def plan(token, anilist_id):
+        sent.append(anilist_id)
+        return {"entry": {"status": "PLANNING"}}
+
+    monkeypatch.setattr(routes, "ensure_in_planning", plan)
+    monkeypatch.setattr(anilist_api, "is_token_valid", lambda token: True)
+    return sent
+
+
+PLAN = {"anilist_id": "151810", "title": "Synthetic Plan"}
+
+
+@pytest.mark.parametrize("key", [NEW_KEY, None], ids=["other-key", "no-key"])
+def test_a_plan_that_could_not_be_sent_is_not_called_added(start, data, anilist, key):
+    browser = start(key, production=key is None)
+    before = contents(data)
+    answer = unquote(browser.post("/plus/add/plan", PLAN).headers["location"])
+    assert "The saved AniList sign-in cannot be read with this server's master key." in answer
+    assert "Your list was not changed." in answer and "Added" not in answer
+    assert anilist == [] and changed_tables(before, contents(data)) == set()
+
+    answer = unquote(start(OLD_KEY).post("/plus/add/plan", PLAN).headers["location"])
+    assert "Added to your AniList plan." in answer and anilist == [151810]
+
+
+COPIES_MAY_STAY = "Copies still waiting to be removed from those services may stay there."
+
+
+@pytest.mark.parametrize(
+    ("unreadable", "waits"),
+    [
+        (set(SAVED), "automatic downloads, clean-up and tracker sync wait"),
+        ({"realdebrid_api_key"}, "automatic downloads and clean-up wait"),
+        ({"anilist_oauth_token"}, "tracker sync waits"),
+        ({"display_name"}, ""),
+    ],
+    ids=["everything", "realdebrid", "anilist", "display-name"],
+)
+def test_the_notice_names_only_the_work_that_really_waits(start, data, unreadable, waits):
+    browser = start(NEW_KEY)
+    enter_again(data, OWNER, except_for=unreadable)
+    data.execute("DELETE FROM tracker_bridge_connections")  # signed in to apart from AniList itself
+    data.commit()
+    page = visible(browser.get("/plus/settings/connections"))
+    panel = re.search(r'<section id="master-key".*?</section>', page, re.S)[0]
+    said = re.search(
+        r"Until this is fixed, (?:titles can't be played and )?([^<]*?) for this account", panel
+    )
+    assert (said[1] if said else "") == waits
+    # Clearing cannot be undone, so it says what waiting clean-up would no longer reach.
+    assert (COPIES_MAY_STAY in panel) == ("clean-up" in waits)
+
+
+def test_an_emptied_username_is_not_reported_as_saved_when_it_was_kept(start, data):
+    browser = start(NEW_KEY)
+    before = saved_rows(data)
+    answer = browser.post("/plus/onboarding/tracking", {"anilist_username": ""})
+    page = visible(browser.get(answer.headers["location"]))
+    assert "No changes made." in page and "Watch tracking preferences updated." not in page
+    assert saved_rows(data) == before
+    # With a username this server can read, emptying the field removes it as always.
+    store_secret(data, OWNER, "anilist_username", "synthetic-viewer")
+    answer = browser.post("/plus/onboarding/tracking", {"anilist_username": ""})
+    assert "Watch tracking preferences updated." in visible(browser.get(answer.headers["location"]))
+    assert "anilist_username" not in saved_rows(data)
+
+
+@pytest.mark.parametrize(
+    "locked",
+    [{"anilist_oauth_token"}, SAVED.keys() - {"anilist_oauth_token"}],
+    ids=["cannot-plan", "cannot-download"],
+)
+def test_planning_and_downloading_happen_together_or_not_at_all(
+    start, data, anilist, monkeypatch, locked
+):
+    downloads = []
+
+    async def download(*args, **options):
+        downloads.append(args)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(automation, "search_and_download", download)
+    browser = start(NEW_KEY)
+
+    def ask():
+        title = {"anilist_id": 151810, "title": "Synthetic Plan"}
+        return browser.client.post("/plus/api/plan-and-download", json=title)
+
+    enter_again(data, OWNER, except_for=locked)
+    before = contents(data)
+    answer = ask()
+    assert (answer.status_code, answer.json()) == (503, {"detail": WRONG_KEY})
+    assert anilist == downloads == [] and changed_tables(before, contents(data)) == set()
+
+    enter_again(data, OWNER, except_for=())
+    assert ask().json()["status"] == "ok" and anilist == [151810] and len(downloads) == 1
+
+
+def test_a_title_requested_without_the_anilist_sign_in_can_still_be_planned(
+    start, data, anilist, monkeypatch
+):
+    target = MediaTarget(
+        anilist_id=151810,
+        title="Synthetic Plan",
+        search_titles=("Synthetic Plan",),
+        format="TV",
+        status="FINISHED",
+        episodes=12,
+        aired_episodes=12,
+        season_number=1,
+        season="FALL",
+        season_year=2026,
+        genres=(),
+        next_airing_at=None,
+    )
+
+    async def check(*args, **options):
+        return SimpleNamespace(outcome="complete", monitor_results=())
+
+    monkeypatch.setattr(direct, "resolve_direct_request", lambda *_, **__: target)
+    monkeypatch.setattr(routes, "run_media_sync", check)
+    browser = start(NEW_KEY)
+    enter_again(data, OWNER, except_for={"anilist_oauth_token"})
+    answer = browser.post("/plus/add/acquire", {"anilist_id": "151810"}).headers["location"]
+    assert "Added." in unquote(answer) and anilist == []
+    assert "Synthetic Plan" in visible(browser.get("/plus/requests"))
+    use_key(monkeypatch, NEW_KEY)
+    store_secret(data, OWNER, "anilist_oauth_token", SAVED["anilist_oauth_token"])
+    answer = unquote(browser.post("/plus/add/plan", PLAN).headers["location"])
+    assert "Added to your AniList plan." in answer and anilist == [151810]
 
 
 def test_playing_is_refused_with_the_reason_and_starts_nothing(start, busy):
@@ -225,6 +372,22 @@ def test_watch_progress_is_still_saved(start, busy):
     # The clean-up that follows a finished title waits instead of being skipped.
     waiting = busy.execute("SELECT monitor_id FROM deferred_completion_cleanup").fetchall()
     assert (ANIME,) in [tuple(row) for row in waiting]
+
+    tracked = browser.client.post(
+        "/plus/api/discover/track",
+        json={
+            "kind": "anime",
+            "media_id": 151810,
+            "title": "Synthetic Tracked",
+            "status": "watching",
+            "progress": 5,
+        },
+        headers={"x-csrf-token": browser.csrf_token()},
+    ).json()
+    assert (tracked["status"], tracked["tracker_status"]) == ("ok", "local_only")
+    assert "AniList was not updated, because this server cannot read" in tracked["detail"]
+    saved = busy.execute("SELECT progress_episodes FROM watch_entries WHERE anilist_id=151810")
+    assert saved.fetchone()[0] == 5
     assert ciphertext(busy) == before
 
 
@@ -260,6 +423,27 @@ def test_a_source_has_to_be_chosen_before_it_is_saved(start, data, page):
     assert saved_rows(data) == before
 
 
+def test_setup_goes_on_without_answering_an_unreadable_question_again(start, data):
+    browser = start(NEW_KEY)
+    forms = Forms(browser.get("/plus/onboarding?step=1").text).forms
+    form = next(form for form in forms if form["action"] == "/plus/onboarding/intent")
+    before = saved_rows(data)
+    answer = browser.client.post(form["action"], data=grouped(form["fields"]))
+    assert (answer.status_code, answer.headers["location"]) == (303, "/plus/onboarding?step=2")
+    assert saved_rows(data) == before
+
+
+def test_a_source_entered_again_does_not_take_over_from_the_one_that_was_chosen(start, data):
+    store_secret(data, OWNER, "preferred_playback_provider", "plex")
+    browser = start(NEW_KEY)
+    enter_again(data, OWNER, except_for=SAVED.keys() - {"realdebrid_api_key"})
+    page = browser.get(f"/plus/watch/{ANIME}/1")
+    assert page.status_code == 503 and WRONG_KEY in visible(page)
+    # Once the choice has been made again, there is nothing left to guess.
+    store_secret(data, OWNER, "preferred_playback_provider", "realdebrid")
+    assert WRONG_KEY not in visible(browser.get(f"/plus/watch/{ANIME}/1"))
+
+
 def test_a_movie_rated_meanwhile_is_still_cleaned_up_later(start, busy):
     scope = hashlib.sha256(SAVED["riven_url"].encode()).hexdigest()
     movies_store.claim_submission(  # Omakase asked for this copy, so it may also remove it
@@ -271,8 +455,11 @@ def test_a_movie_rated_meanwhile_is_still_cleaned_up_later(start, busy):
         {"imdb_id": "tt0000001", "tmdb_id": "11", "status": "completed", "rating": "9"},
     )
     assert saved.status_code == 303
-    jobs = busy.execute("SELECT imdb_id FROM movie_cleanup_jobs WHERE user_id=?", (OWNER,))
-    assert ("tt0000001",) in [tuple(row) for row in jobs]
+    job = busy.execute(
+        "SELECT backend_scope,cleanup_tag,state FROM movie_cleanup_jobs WHERE imdb_id='tt0000001'"
+    ).fetchall()
+    # For the server and the copy that Omakase itself asked for, and for nothing else.
+    assert [tuple(row) for row in job] == [(scope, "0123456789abcdef" * 2, "queued")]
 
 
 def test_a_tracker_sign_in_that_fails_keeps_the_one_that_is_saved(start, busy, monkeypatch):
@@ -359,13 +546,7 @@ def test_nothing_is_sent_for_a_shared_library_while_one_value_is_unreadable(
     monkeypatch.setattr(MovieService, "_backend", not_there_yet)
     monkeypatch.setattr(MovieService, "_bytes", record)
     browser = start(NEW_KEY, user_id=viewer)
-    for name, value in SAVED.items():
-        if name != "realdebrid_api_key":  # everything else was entered again
-            delete_secret(data, OWNER, name)
-            store_secret(data, OWNER, name, value)
-    data.execute("DELETE FROM user_connection_health")
-    pass_connection_checks(data, OWNER)
-
+    enter_again(data, OWNER, except_for={"realdebrid_api_key"})
     before = contents(data)
     answer = browser.post(
         f"/plus/libraries/{shared_library.library_id}/items/{item}/request-movie",
@@ -373,6 +554,62 @@ def test_nothing_is_sent_for_a_shared_library_while_one_value_is_unreadable(
     )
     assert answer.status_code == 503 and reason in visible(answer)
     assert sent == [] and changed_tables(before, contents(data)) == set()
+
+
+@pytest.mark.parametrize(
+    ("viewer", "member_key", "reason"),
+    [(OWNER, OLD_KEY, WRONG_KEY), (OTHER, OLD_KEY, WRONG_KEY), (OTHER, NEW_KEY, OWNER_UNREADABLE)],
+    ids=["owner", "member", "member-who-signed-in-again"],
+)
+def test_playing_from_a_shared_library_names_the_sign_in_that_cannot_be_read(
+    start, data, shared_library, monkeypatch, viewer, member_key, reason
+):
+    use_key(monkeypatch, member_key)
+    store_secret(data, OTHER, "plex_token", "syn-member-plex-token")
+    library = households.LibraryRepository(data, shared_library)
+    library.add(
+        domain="anime",
+        canonical_id="151807",
+        title="Synthetic Anime",
+        season=1,
+        legacy_id=str(ANIME),
+    )
+    movie = library.add(
+        domain="movie", canonical_id="tt0000001", title="Synthetic Movie", legacy_id="tt0000001"
+    )
+    data.execute(
+        "INSERT INTO movie_verifications(user_id,imdb_id,fingerprint,plex_key,state,code,detail,"
+        "verified_at,expires_at) VALUES(?,'tt0000001',?,'7','verifying','indexed','Indexed',"
+        "'2026-12-01T12:00:00Z','2026-12-01T12:15:00Z')",
+        (OWNER, "e" * 64),
+    )
+    data.commit()
+    browser = start(NEW_KEY, user_id=viewer)
+    headers = {"x-csrf-token": browser.csrf_token()}
+    before = contents(data)
+
+    page = browser.get(f"/plus/watch/{ANIME}/1?library_id={shared_library.library_id}")
+    assert page.status_code == 503 and reason in visible(page)
+    # Only the person whose settings these are gets sent to them.
+    assert ("#master-key" in page.text) == (reason == WRONG_KEY)
+    body = {"monitor_id": ANIME, "episode_number": 1, "library_id": shared_library.library_id}
+    answer = browser.client.post("/plus/api/playback/sessions", json=body, headers=headers)
+    assert (answer.status_code, answer.json()) == (503, {"detail": reason})
+    answer = browser.post(
+        f"/plus/libraries/{shared_library.library_id}/items/{movie}/verify-movie",
+        {"request_key": "d" * 32},
+    )
+    assert answer.status_code == 503 and reason in visible(answer)
+    assert changed_tables(before, contents(data)) == set()
+
+    app, shared_scope = link_app(browser).client, f"library_id={shared_library.library_id}"
+    title = {"watch_path": f"/plus/watch/{ANIME}/1"}
+    answer = app.post(f"{APP}/play?{shared_scope}", json=title)
+    assert (answer.status_code, answer.json()) == (503, {"detail": reason})
+    # Lists of a shared library come from Omakase alone, so an empty one really is empty.
+    for kind, count in (("anime", 1), ("movie", 1), ("tv", 0)):
+        answer = app.get(f"{APP}/catalog?kind={kind}&{shared_scope}")
+        assert (answer.status_code, len(answer.json()["items"])) == (200, count), kind
 
 
 def test_download_rules_are_replaced_only_after_ticking_the_box(start, data):
@@ -427,6 +664,20 @@ def test_clearing_is_not_possible_while_the_server_has_no_key(start, busy):
     refused = browser.post(CLEAR, {"confirm": "1"})
     assert refused.status_code == 422 and NO_KEY in visible(refused)
     assert changed_tables(before, contents(busy)) == set()
+
+
+def test_clearing_ends_the_requests_that_waited_in_a_shared_library(start, data, shared_library):
+    library = households.LibraryRepository(data, shared_library)
+    movie = library.add(
+        domain="movie", canonical_id="tt0000001", title="Synthetic Movie", legacy_id="tt0000001"
+    )
+    waiting = library.queue_request(movie, idempotency_key="waiting")
+    browser = start(NEW_KEY)
+    page = visible(browser.get("/plus/settings/connections"))
+    assert "It also disconnects Home library from those services and cancels queued" in page
+    assert browser.post(CLEAR, {"confirm": "1"}).status_code == 303
+    event = data.execute("SELECT state FROM library_request_events WHERE id=?", (waiting,))
+    assert event.fetchone()[0] == "cancelled"
 
 
 def test_clearing_removes_one_accounts_unreadable_values_and_nothing_else(start, busy):

@@ -32,6 +32,10 @@ from omakase.plus.web_playback_navigation import catalog_resume_progress
 from omakase.plus.web_playback_source import PlaybackSourceError
 from omakase.plus.web_security import csrf_token, require_csrf
 
+UNKNOWN_AVAILABILITY = (
+    "Your saved settings cannot be read, so Omakase can't check which shows are available."
+)
+
 
 def _episode_navigation(db, user_id, card, *, cloud_episodes=None):
     """Project existing exact catalog/player records without resolving Plex on page load."""
@@ -211,10 +215,7 @@ def create_tv_router(
         try:
             svc = service(db, user)
             if selection.unreadable and view == "available":
-                raise TVError(
-                    "Your saved settings cannot be read, so Omakase can't check which shows are "
-                    "available."
-                )
+                raise TVError(UNKNOWN_AVAILABILITY)
             if hasattr(svc, "collection_page"):
                 filters = {"query": q.strip()} if q else {}
                 if direct_playback:
@@ -268,13 +269,19 @@ def create_tv_router(
             from omakase.plus.households import selected_scope
 
             personal = selected_scope(db, viewer_id=user.id)
-            removed = removed_titles(db, personal, domain="tv") if selection.unreadable else ()
+            removed = (
+                removed_titles(db, personal, domain="tv")
+                if selection.unreadable and view != "completed"
+                else ()
+            )
             cards = [
                 card
                 for card in cards
                 if str(card["tmdb_id"]) not in removed
                 and personal_legacy_visible(db, personal, domain="tv", canonical_id=card["tmdb_id"])
             ]
+        if selection.unreadable and not cards and view == "all":
+            error = error or UNKNOWN_AVAILABILITY
         from omakase.plus.product_views import saved_media_watchlist
 
         return templates.TemplateResponse(

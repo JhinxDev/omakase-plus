@@ -39,6 +39,7 @@ _NOTICES = {
     "saved": "Connection saved. Run a test to verify access.",
     "tested": "Connection check finished. Review the status badge below.",
     "tracking-saved": "Watch tracking preferences updated.",
+    "unchanged": "No changes made.",
 }
 
 
@@ -318,6 +319,7 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
             username = _valid_anilist_username(form.get("anilist_username", ""))
         except ValueError as error:
             return _render_step(request, user, db, step=3, error=str(error), status_code=422)
+        notice = "tracking-saved"
         if username:
             from omakase.plus import discover_hub
             from omakase.plus import setup_status as setup_status_mod
@@ -325,10 +327,10 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
             store_secret(db, user.id, "anilist_username", username)
             discover_hub._history.clear()
             await setup_status_mod.verify_anilist_username(db, user.id, username)
-        else:
-            delete_blanked_secret(db, user.id, "anilist_username")
+        elif not delete_blanked_secret(db, user.id, "anilist_username"):
+            notice = "unchanged"
         return RedirectResponse(
-            "/plus/onboarding?step=3&notice=tracking-saved", status_code=303, headers=_HEADERS
+            f"/plus/onboarding?step=3&notice={notice}", status_code=303, headers=_HEADERS
         )
 
     @router.post("/onboarding/finish")

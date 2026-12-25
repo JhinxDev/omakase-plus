@@ -195,8 +195,6 @@ def create_movies_router(
             present_movie(card, cloud_ids=cloud_ids, local_ids=local_ids, unreadable=unreadable)
             for card in cards
         ]
-        if unreadable and not cards and view in {"all", "available"}:
-            error = error or MovieError("connections_unreadable").detail
         if households_enabled() if callable(households_enabled) else households_enabled:
             from omakase.plus.household_media import personal_legacy_visible, removed_titles
             from omakase.plus.households import selected_scope
@@ -204,7 +202,7 @@ def create_movies_router(
             personal = selected_scope(db, viewer_id=user.id)
             removed = (
                 removed_titles(db, personal, domain="movie")
-                if unreadable and view != "requests"
+                if unreadable and view not in {"requests", "completed"}
                 else ()
             )
             cards = [
@@ -215,6 +213,8 @@ def create_movies_router(
                     db, personal, domain="movie", canonical_id=card["imdb_id"]
                 )
             ]
+        if unreadable and not cards and view in {"all", "available"}:
+            error = error or MovieError("connections_unreadable").detail
         from omakase.plus.product_views import saved_media_watchlist
 
         return templates.TemplateResponse(
