@@ -29,6 +29,41 @@ def _bash() -> str:
     return bash
 
 
+DOCKER = """#!/usr/bin/env bash
+folder="$(dirname "$0")"
+printf '%s\\n' "$*" >> "$folder/docker.log"
+if [[ "$1" == inspect && -e "$folder/container" ]]; then
+  case "$*" in
+    *Labels*) cat "$folder/installed-from" ;;
+    *Env*) cat "$folder/container" ;;
+  esac
+  exit 0
+fi
+exit 1
+"""
+
+
+@pytest.fixture(autouse=True)
+def stubs(tmp_path, monkeypatch) -> Path:
+    """A stand-in for docker, so that no test looks at a real container."""
+    folder = tmp_path / "stubs"
+    folder.mkdir()
+    _stub(folder, "docker", DOCKER)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ["PATH"]]))
+    return folder
+
+
+def _stub(folder: Path, name: str, script: str) -> None:
+    (folder / name).write_text(script, encoding="utf-8", newline="\n")
+    (folder / name).chmod(0o755)
+
+
+def _old_container(stubs: Path, *, installed_from: str = "") -> None:
+    """The container of an earlier installation, which still knows its key."""
+    (stubs / "container").write_text(f"PATH=/bin\n{RESTORED}TZ=Etc/UTC\n", encoding="utf-8")
+    (stubs / "installed-from").write_text(f"{installed_from}\n", encoding="utf-8")
+
+
 def test_ghcr_workflow_is_valid_yaml():
     assert GHCR_WORKFLOW.is_file()
     workflow = yaml.safe_load(GHCR_WORKFLOW.read_text(encoding="utf-8"))
@@ -171,8 +206,8 @@ KEY = "test-key-" + "a" * 55
 RESTORED = f"OMAKASE_PLUS_MASTER_KEY={KEY}\n"
 
 
-def _install(target: Path, *options: str, env=None) -> subprocess.CompletedProcess:
-    return subprocess.run(
+def _install(target: Path, *options: str, env=None, cwd=None) -> subprocess.CompletedProcess:
+    res = subprocess.run(
         [
             _bash(),
             str(INSTALL_SCRIPT),
@@ -186,7 +221,11 @@ def _install(target: Path, *options: str, env=None) -> subprocess.CompletedProce
         text=True,
         encoding="utf-8",
         env=env,
+        cwd=cwd,
     )
+    assert KEY not in res.stdout + res.stderr
+    assert not re.search(r"[0-9a-f]{64}", res.stdout + res.stderr)
+    return res
 
 
 def _installation(
@@ -239,6 +278,85 @@ def test_missing_key_next_to_a_database_stops_before_any_change(tmp_path, secret
 
 @pytest.mark.parametrize(
     "data_path",
+    ["/mnt/not-connected/omakase", "${POOL}/omakase"],
+    ids=["drive missing", "variable"],
+)
+def test_missing_key_stops_when_the_database_cannot_be_seen(tmp_path, data_path):
+    target = _installation(tmp_path / "omakase", secrets=None, data_path=data_path)
+    shutil.rmtree(target / "data")
+    before = _files(target)
+
+    res = _install(target)
+
+    assert res.returncode != 0
+    assert _files(target) == before
+    assert "Nothing was changed" in res.stderr
+    assert re.search(r"Found +: .*omakase/\.env\.local\n", res.stderr)
+
+
+def test_missing_key_stops_before_root_changes_owners_or_containers(tmp_path, stubs):
+    _stub(stubs, "id", "#!/usr/bin/env bash\necho 0\n")
+    _stub(stubs, "chown", '#!/usr/bin/env bash\ntouch "$(dirname "$0")/chown.log"\n')
+    target = _installation(tmp_path / "omakase", secrets=None)
+    before = _files(target)
+
+    res = subprocess.run(
+        [_bash(), str(INSTALL_SCRIPT), "--non-interactive", "--dir", str(target)],
+        capture_output=True,
+        text=True,
+    )
+
+    assert res.returncode != 0
+    assert "Nothing was changed" in res.stderr
+    assert _files(target) == before
+    assert not (stubs / "chown.log").exists()
+    calls = (stubs / "docker.log").read_text(encoding="utf-8").splitlines()
+    assert calls and all(call.startswith("inspect ") for call in calls)
+
+
+@pytest.mark.parametrize("options", [(), ("--new-master-key",)], ids=["plain", "new key"])
+def test_the_last_copy_of_the_key_in_the_old_container_is_kept(tmp_path, stubs, options):
+    elsewhere = tmp_path / "earlier install"
+    elsewhere.mkdir()
+    _old_container(stubs, installed_from=elsewhere.as_posix())
+    target = tmp_path / "omakase"
+
+    res = _install(target, *options)
+
+    assert res.returncode != 0
+    assert not target.exists()
+    assert "Nothing was changed" in res.stderr
+    assert "container omakase-plus still has one" in res.stderr
+    assert "--dir " in res.stderr and "earlier\\ install" in res.stderr
+    assert "docker rm -f omakase-plus" in res.stderr
+
+
+def test_an_old_container_without_a_key_does_not_stop_a_new_installation(tmp_path, stubs):
+    (stubs / "container").write_text("OMAKASE_PLUS_MASTER_KEY=\n", encoding="utf-8")
+
+    res = _install(tmp_path / "omakase")
+
+    assert res.returncode == 0, res.stderr
+
+
+def test_the_printed_command_puts_the_key_of_the_old_container_back(tmp_path, stubs):
+    target = _installation(tmp_path / "my omakase", secrets=b"ANILIST_CLIENT_ID=test-id")
+    _old_container(stubs, installed_from=target.as_posix())
+
+    stopped = _install(target)
+    assert stopped.returncode != 0
+    assert "If you meant" not in stopped.stderr
+    command = next(line for line in stopped.stderr.splitlines() if "docker inspect" in line)
+    _stub(stubs, "printed.sh", command.strip() + "\n")
+    subprocess.run([_bash(), str(stubs / "printed.sh")], check=True)
+
+    assert _install(target).returncode == 0
+    lines = (target / ".env.local.secrets").read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if line] == ["ANILIST_CLIENT_ID=test-id", RESTORED.strip()]
+
+
+@pytest.mark.parametrize(
+    "data_path",
     [
         "./storage/app",
         '"storage/app"',
@@ -281,16 +399,20 @@ def test_dry_run_reports_the_missing_key_too(tmp_path):
         pytest.param(f"\ufeff{RESTORED}".replace("\n", "\r\n"), id="saved by Notepad"),
         pytest.param(RESTORED.rstrip(), id="no line break at the end"),
         pytest.param(f"OMAKASE_PLUS_MASTER_KEY=\n{RESTORED}", id="empty example line before"),
+        pytest.param(f"# caf\udce9\n{RESTORED}", id="character from another encoding"),
     ],
 )
 def test_existing_key_is_found_however_compose_accepts_it(tmp_path, line):
-    secrets = line.encode("utf-8")
+    secrets = line.encode("utf-8", "surrogateescape")
     target = _installation(tmp_path / "omakase", secrets=secrets)
+    (target / ".env.local.secrets").chmod(0o644)
 
     res = _install(target)
 
     assert res.returncode == 0, res.stderr
     assert (target / ".env.local.secrets").read_bytes() == secrets
+    if os.name != "nt":
+        assert (target / ".env.local.secrets").stat().st_mode & 0o777 == 0o600
 
 
 def test_new_master_key_is_added_once_and_keeps_every_other_line(tmp_path):
@@ -304,6 +426,8 @@ def test_new_master_key_is_added_once_and_keeps_every_other_line(tmp_path):
     secrets = (target / ".env.local.secrets").read_bytes()
     added = secrets.removeprefix(other + b"\n")
     assert re.fullmatch(rb"OMAKASE_PLUS_MASTER_KEY=[0-9a-f]{64}\n", added)
+    if os.name != "nt":
+        assert (target / ".env.local.secrets").stat().st_mode & 0o777 == 0o600
 
     # The same command from the shell history must not replace the key again.
     again = _install(target, "--new-master-key")
@@ -332,18 +456,152 @@ def test_key_is_added_without_questions_when_nothing_was_saved(tmp_path, databas
     os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0,
     reason="needs a file the current user cannot read",
 )
-def test_unreadable_key_file_is_not_taken_for_a_missing_one(tmp_path):
+@pytest.mark.parametrize("name", [".env.local", ".env.local.secrets"])
+def test_unreadable_file_is_not_taken_for_a_missing_one(tmp_path, name):
     target = _installation(tmp_path / "omakase", secrets=RESTORED.encode())
-    secrets = target / ".env.local.secrets"
-    secrets.chmod(0)
+    before = _files(target)
+    (target / name).chmod(0)
     try:
         res = _install(target, "--new-master-key")
     finally:
-        secrets.chmod(0o600)
+        (target / name).chmod(0o600)
 
     assert res.returncode != 0
-    assert "Cannot read" in res.stderr
-    assert secrets.read_bytes() == RESTORED.encode()
+    assert "Cannot read" in res.stderr and name in res.stderr
+    assert _files(target) == before
+
+
+def test_no_key_is_written_when_none_can_be_created(tmp_path, stubs):
+    for name in ("openssl", "python3", "python", "od"):
+        _stub(stubs, name, "#!/usr/bin/env bash\nexit 1\n")
+    target = tmp_path / "omakase"
+
+    res = _install(target)
+
+    assert res.returncode != 0
+    assert "Cannot create a master key" in res.stderr
+    assert not target.exists()
+
+
+def test_another_tool_creates_the_key_when_openssl_fails(tmp_path, stubs):
+    _stub(stubs, "openssl", "#!/usr/bin/env bash\nexit 1\n")
+
+    res = _install(tmp_path / "omakase")
+
+    assert res.returncode == 0, res.stderr
+    secrets = (tmp_path / "omakase" / ".env.local.secrets").read_bytes()
+    assert re.fullmatch(rb"OMAKASE_PLUS_MASTER_KEY=[0-9a-f]{64}\n", secrets)
+
+
+def _settings(target: Path) -> dict[str, str]:
+    lines = (target / ".env.local").read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+
+
+FIRST_ANSWERS = ("--port", "9000", "--bind", "0.0.0.0", "--public-url", "https://media.example.com")
+
+
+def test_second_run_without_answers_changes_nothing(tmp_path):
+    target = tmp_path / "omakase"
+    media = tmp_path / "media"
+    media.mkdir()
+    options = ("--image", "example/omakase:1", "--media-path", str(media), "--with-plex")
+    first = _install(
+        target, *FIRST_ANSWERS, *options, "--no-auto-update", "--allowed-hosts", "nas.example.com"
+    )
+    assert first.returncode == 0, first.stderr
+    before = _files(target)
+
+    again = _install(target)
+
+    assert again.returncode == 0, again.stderr
+    assert _files(target) == before
+    settings = _settings(target)
+    assert settings["OMAKASE_BIND_ADDRESS"] == "0.0.0.0"
+    assert settings["OMAKASE_PLUS_URL"] == "https://media.example.com"
+    assert settings["OMAKASE_ALLOWED_HOSTS"] == "nas.example.com"
+    assert settings["OMAKASE_SESSION_COOKIE_SECURE"] == "true"
+
+
+@pytest.mark.parametrize(
+    "options,changed",
+    [
+        (("--port", "9100"), {"OMAKASE_PORT": "9100"}),
+        (("--allowed-hosts", "b.example.com"), {"OMAKASE_ALLOWED_HOSTS": "b.example.com"}),
+        (("--image", "example/omakase:2"), {"OMAKASE_IMAGE": "example/omakase:2"}),
+        (
+            ("--bind", "127.0.0.1"),
+            {
+                "OMAKASE_BIND_ADDRESS": "127.0.0.1",
+                "OMAKASE_PLUS_URL": "http://127.0.0.1:9000",
+                "OMAKASE_ALLOWED_HOSTS": "localhost,127.0.0.1",
+                "OMAKASE_SESSION_COOKIE_SECURE": "false",
+            },
+        ),
+    ],
+    ids=["port", "hosts", "image", "address"],
+)
+def test_second_run_with_one_answer_changes_only_that(tmp_path, options, changed):
+    target = tmp_path / "omakase"
+    assert _install(target, *FIRST_ANSWERS).returncode == 0
+    before = _settings(target)
+
+    res = _install(target, *options)
+
+    assert res.returncode == 0, res.stderr
+    assert _settings(target) == before | changed
+
+
+def test_a_media_folder_stays_until_none_is_chosen(tmp_path):
+    target = tmp_path / "omakase"
+    media = tmp_path / "media"
+    media.mkdir()
+    assert _install(target, "--media-path", str(media)).returncode == 0
+    assert _install(target).returncode == 0
+    assert _settings(target)["OMAKASE_IMPORT_PATH"] == str(media)
+    assert "/media/import" in (target / "compose.yaml").read_text(encoding="utf-8")
+
+    assert _install(target, "--media-path", "none").returncode == 0
+    assert "OMAKASE_IMPORT_PATH" not in _settings(target)
+    assert "/media/import" not in (target / "compose.yaml").read_text(encoding="utf-8")
+
+
+def test_automatic_updates_start_on_and_stay_off_once_refused(tmp_path):
+    target = tmp_path / "omakase"
+    compose = target / "compose.yaml"
+    assert _install(target).returncode == 0
+    assert _install(target).returncode == 0
+    assert "watchtower" in compose.read_text(encoding="utf-8")
+    assert _install(target, "--no-auto-update").returncode == 0
+    assert _install(target).returncode == 0
+    assert "watchtower" not in compose.read_text(encoding="utf-8")
+    assert _install(target, "--auto-update").returncode == 0
+    assert "watchtower" in compose.read_text(encoding="utf-8")
+
+
+def test_settings_with_a_character_from_another_encoding_stay(tmp_path):
+    target = _installation(tmp_path / "omakase", secrets=RESTORED.encode())
+    line = b"OMAKASE_DATA_PATH=./storage # d\xe9plac\xe9"
+    (target / ".env.local").write_bytes(b"OMAKASE_PORT=9000\n" + line + b"\n")
+
+    res = _install(target)
+
+    assert res.returncode == 0, res.stderr
+    lines = (target / ".env.local").read_bytes().splitlines()
+    assert line in lines and b"OMAKASE_PORT=9000" in lines
+
+
+def test_a_relative_folder_is_printed_in_full(tmp_path):
+    _installation(tmp_path / "omakase", secrets=None)
+
+    res = _install(Path("omakase"), cwd=tmp_path)
+
+    assert res.returncode != 0
+    command = next(
+        line for line in res.stderr.splitlines() if "--new-master-key" in line and "|" in line
+    )
+    folder = re.search(r"--dir (\S+) ", command).group(1)
+    assert folder.startswith("/") and folder.endswith("/omakase")
 
 
 def test_second_run_changes_only_what_was_asked(tmp_path):
@@ -396,35 +654,32 @@ def test_second_run_updates_a_settings_file_saved_by_notepad(tmp_path):
 
 
 @pytest.mark.parametrize("moved", [False, True], ids=["default folder", "moved folder"])
-def test_root_prepares_only_the_default_data_folder(tmp_path, moved):
-    stubs = tmp_path / "bin"
-    stubs.mkdir()
-    (stubs / "id").write_text("#!/usr/bin/env bash\necho 0\n", encoding="utf-8")
-    (stubs / "chown").write_text(
-        '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$CHOWN_LOG"\n', encoding="utf-8"
+@pytest.mark.parametrize("user", ["", "1001"], ids=["first run", "earlier user"])
+def test_root_keeps_the_user_and_prepares_only_the_default_data_folder(
+    tmp_path, stubs, moved, user
+):
+    _stub(stubs, "id", "#!/usr/bin/env bash\necho 0\n")
+    _stub(
+        stubs, "chown", '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$(dirname "$0")/chown.log"\n'
     )
-    for stub in stubs.iterdir():
-        stub.chmod(0o755)
+    (stubs / "chown.log").touch()
     folder = "storage" if moved else "data"
     target = _installation(
         tmp_path / "omakase", secrets=RESTORED.encode(), folder=folder, data_path=f"./{folder}"
     )
-    log = tmp_path / "chown.log"
-    log.touch()
+    if user:
+        with (target / ".env.local").open("a", encoding="utf-8") as settings:
+            settings.write(f"OMAKASE_PUID={user}\nOMAKASE_PGID={user}\n")
 
-    res = _install(
-        target,
-        env={
-            **os.environ,
-            "PATH": os.pathsep.join([str(stubs), os.environ["PATH"]]),
-            "CHOWN_LOG": log.as_posix(),
-        },
-    )
+    res = _install(target)
 
     assert res.returncode == 0, res.stderr
     assert "Running as root" in res.stdout
-    owned = log.read_text(encoding="utf-8").splitlines()
-    assert len(owned) == (0 if moved else 1)
+    settings = _settings(target)
+    owner = user or "1000"
+    assert (settings["OMAKASE_PUID"], settings["OMAKASE_PGID"]) == (owner, owner)
+    owned = (stubs / "chown.log").read_text(encoding="utf-8").splitlines()
+    assert [line.split()[:2] for line in owned] == ([] if moved else [["-R", f"{owner}:{owner}"]])
     assert (target / "data").exists() is not moved
 
 
