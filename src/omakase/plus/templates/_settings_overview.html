@@ -13,11 +13,11 @@
       <span class="section-index">Current setup</span>
       <h2 id="overview-storage-heading">{{ storage_summary.active_label }}</h2>
       <p class="storage-hero-subtitle">
-        {% if disk %}{{ disk.used_label }} used · {{ (disk.free_percent if disk.free_percent is defined else (100 - disk.percent)) | round | int }}% free of {{ disk.total_label }} · {{ counts.total_files | default(0) }} local files{% elif storage_summary.mounted %}{{ counts.total_files | default(0) }} local files indexed{% else %}Manage playback source, local NAS storage, and connected services.{% endif %}
+        {% if storage_summary.unreadable %}{{ storage_summary.unreadable }} Omakase does not switch to another source by itself.{% elif disk %}{{ disk.used_label }} used · {{ (disk.free_percent if disk.free_percent is defined else (100 - disk.percent)) | round | int }}% free of {{ disk.total_label }} · {{ counts.total_files | default(0) }} local files{% elif storage_summary.mounted %}{{ counts.total_files | default(0) }} local files indexed{% else %}Manage playback source, local NAS storage, and connected services.{% endif %}
       </p>
     </div>
-    <span class="status-chip {{ 'status-good' if storage_summary.is_local or storage_summary.mounted else 'status-neutral' }}">
-      {{ 'Local NAS active' if storage_summary.is_local else storage_summary.active_label }}
+    <span class="status-chip {{ 'status-warn' if storage_summary.unreadable else 'status-good' if storage_summary.is_local or storage_summary.mounted else 'status-neutral' }}">
+      {{ 'Needs attention' if storage_summary.unreadable else 'Local NAS active' if storage_summary.is_local else storage_summary.active_label }}
     </span>
   </div>
   {% if disk %}

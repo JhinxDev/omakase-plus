@@ -13,9 +13,11 @@ from omakase.plus.anilist import (
     save_completed_entry,
     save_progress_entry,
 )
+from omakase.plus.master_key import accounts_unable_to_read
 from omakase.plus.secrets import read_secret
 from omakase.plus.tracker import safe_tracker_detail
 from omakase.plus.tracker_sync import (
+    UNREADABLE,
     BridgeError,
     anilist_credential_fingerprint,
     require_anilist_credential,
@@ -53,10 +55,21 @@ def process_tracker_outbox(
     outbox_id: int | None = None,
     attempted_only: bool = False,
 ) -> dict[str, int]:
-    """Lease and process a bounded batch without rolling local progress back."""
+    """Lease and process a bounded batch without rolling local progress back.
+
+    A batch leaves out accounts whose AniList sign-in cannot be read. One update made right
+    now is still tried once, because only tried updates are picked up again later.
+    """
     timestamp = now or datetime.now(timezone.utc).strftime(_UTC_FORMAT)
     items = claim_tracker_outbox(
-        db, limit=limit, now=timestamp, outbox_id=outbox_id, attempted_only=attempted_only
+        db,
+        limit=limit,
+        now=timestamp,
+        outbox_id=outbox_id,
+        attempted_only=attempted_only,
+        exclude_users=accounts_unable_to_read(db, "anilist_oauth_token")
+        if outbox_id is None
+        else (),
     )
     counts = {"claimed": len(items), "synced": 0, "failed": 0, "conflict": 0}
     for item in items:
@@ -140,12 +153,14 @@ def process_tracker_outbox(
                     synced_at=timestamp,
                 )
                 counts["synced"] += 1
-        except BridgeError:
+        except BridgeError as exc:
             mark_tracker_outbox_failed(
                 db,
                 item=item,
                 detail="AniList write outcome needs review; local progress preserved"
                 if dispatched
+                else "Saved AniList sign-in cannot be read; local progress preserved"
+                if str(exc) == UNREADABLE
                 else "Tracker writer busy or connection changed; local progress preserved",
                 updated_at=timestamp,
                 not_before=None if dispatched else _retry_at(timestamp, item.attempt_count),

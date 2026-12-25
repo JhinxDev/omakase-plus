@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from omakase.plus import connections, package_receipts
 from omakase.plus.deps import get_db
+from omakase.plus.master_key import require_readable_connections
 from omakase.plus.middleware import require_user
 from omakase.plus.request_limits import bounded_form_route
 from omakase.plus.web_security import csrf_token, require_csrf
@@ -72,6 +73,7 @@ def create_receipts_router(templates, context_factory=None) -> APIRouter:
         receipt = package_receipts.get_receipt(db, user.id, receipt_id)
         if receipt is None:
             raise HTTPException(404, "Package receipt not found", headers=_HEADERS)
+        require_readable_connections(db, user.id)
         qbit = connections.qbittorrent_provider_for_user(db, user.id)
         arr = None
         if receipt["domain"] == "movie":

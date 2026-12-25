@@ -21,7 +21,7 @@ plain BYOK/Lite deployment into the authenticated Plus product.
 | `OMAKASE_UPDATE_CHECKS` | `true` | Set `false` to skip the update feed check. |
 | `OMAKASE_SESSION_COOKIE_SECURE` | derived | Force the session cookie's Secure flag. When empty, it is derived from an `https://` `OMAKASE_PLUS_URL`. |
 | `OMAKASE_CSRF_KEY` | master key | HMAC key for session-bound CSRF tokens; empty falls back to `OMAKASE_PLUS_MASTER_KEY`. |
-| `OMAKASE_PLUS_MASTER_KEY` | empty | Master key that encrypts saved service credentials. Required before saving provider keys; keep it out of source. |
+| `OMAKASE_PLUS_MASTER_KEY` | empty | Master key that encrypts saved service credentials. Required before saving provider keys; keep it out of source. With a different key, saved settings [can't be read](plus-secrets-checklist.md#if-saved-settings-cant-be-read) until the original one is back. |
 
 ## Plus product, sessions and features
 

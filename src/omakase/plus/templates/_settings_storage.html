@@ -9,13 +9,14 @@
       <span class="section-index">Active playback &amp; storage</span>
       <h2 id="active-setup-heading">{{ summary.active_label | default('Local storage' if storage_local_configured else 'Automatic selection') }}</h2>
       <p class="storage-hero-subtitle">
-        {% if summary.is_local %}Playing directly from your mounted NAS library in Omakase web and Apple TV. Plex and Real-Debrid are optional.
+        {% if summary.unreadable %}{{ summary.unreadable }} Omakase does not switch to another source by itself.
+        {% elif summary.is_local %}Playing directly from your mounted NAS library in Omakase web and Apple TV. Plex and Real-Debrid are optional.
         {% elif summary.is_cloud %}Streaming directly from Real-Debrid cloud cache.
         {% else %}Select your preferred playback source in Connections or configure local NAS storage below.{% endif %}
       </p>
     </div>
-    <span class="status-chip {{ 'status-good' if summary.is_local or summary.mounted or storage_cloud_configured else 'status-neutral' }}">
-      {{ 'Active: Local NAS' if summary.is_local else ('Active: ' ~ summary.active_label if summary.active_label else 'Setup available') }}
+    <span class="status-chip {{ 'status-warn' if summary.unreadable else 'status-good' if summary.is_local or summary.mounted or storage_cloud_configured else 'status-neutral' }}">
+      {{ 'Needs attention' if summary.unreadable else 'Active: Local NAS' if summary.is_local else ('Active: ' ~ summary.active_label if summary.active_label else 'Setup available') }}
     </span>
   </div>
 
@@ -74,7 +75,8 @@
   <header class="storage-heading">
     <img class="service-logo" src="/plus/static/services/qbittorrent.png" alt="" width="40" height="40">
     <div><h2>Download automation</h2><p>qBittorrent, Radarr &amp; Sonarr</p></div>
-    <span class="status-chip {{ 'status-good' if storage_download_configured else 'status-neutral' }}">{{ 'Download server configured' if storage_download_configured else 'Not configured' }}</span>
+    {% if unreadable_settings and 'qBittorrent' in unreadable_settings.items %}<span class="status-chip status-warn">Saved, unreadable</span>
+    {% else %}<span class="status-chip {{ 'status-good' if storage_download_configured else 'status-neutral' }}">{{ 'Download server configured' if storage_download_configured else 'Not configured' }}</span>{% endif %}
   </header>
   <p>Downloads run on your isolated VPN downloader and land directly in local NAS storage without requiring Plex library checks.</p>
   <div class="storage-action-row">
@@ -87,7 +89,8 @@
   <header class="storage-heading">
     <img class="service-logo" src="/plus/static/services/realdebrid.png" alt="" width="40" height="40">
     <div><h2>Cloud downloads &amp; cache</h2><p>Real-Debrid · {{ 'Optional backup' if summary.is_local else 'Cloud source' }}</p></div>
-    <span class="status-chip {{ 'status-neutral' if summary.is_local else ('status-good' if storage_cloud_configured else 'status-neutral') }}">{{ 'Saved · Optional' if (storage_cloud_configured and summary.is_local) else ('Key saved' if storage_cloud_configured else 'Optional') }}</span>
+    {% if unreadable_settings and 'Real-Debrid' in unreadable_settings.items %}<span class="status-chip status-warn">Saved, unreadable</span>
+    {% else %}<span class="status-chip {{ 'status-neutral' if summary.is_local else ('status-good' if storage_cloud_configured else 'status-neutral') }}">{{ 'Saved · Optional' if (storage_cloud_configured and summary.is_local) else ('Key saved' if storage_cloud_configured else 'Optional') }}</span>{% endif %}
   </header>
   <p>Real-Debrid provides optional cloud-cached streaming when enabled as your playback source. Real-Debrid is completely optional when using local NAS storage.</p>
   <p class="settings-muted">Cloud cache is not a permanent backup of your media.</p>

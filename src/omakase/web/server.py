@@ -23,6 +23,7 @@ Or:        python -m omakase web
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import tempfile
 from contextlib import asynccontextmanager, closing
@@ -108,9 +109,11 @@ async def _lifespan(app):
     protect_access_log()
     if _PLUS_MOUNTED:
         from omakase.plus.db import _connect
+        from omakase.plus.master_key import operator_warning
 
-        with closing(_connect()):
-            pass
+        with closing(_connect()) as db:
+            if warning := operator_warning(db):
+                logging.getLogger("uvicorn.error").warning(warning)
     try:
         yield
     finally:
@@ -226,8 +229,12 @@ app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static"
 # Conditionally mount Plus routes in private mode (workstation/self-hosted app).
 if _PLUS_MOUNTED:
     from omakase.plus.routes import router as plus_router  # noqa: E402
+    from omakase.plus.routes import saved_settings_unavailable  # noqa: E402
+    from omakase.plus.secrets import MasterKeyMissing, SecretUnreadable  # noqa: E402
 
     app.include_router(plus_router)
+    for _error in (SecretUnreadable, MasterKeyMissing):
+        app.add_exception_handler(_error, saved_settings_unavailable)
 
 
 @app.get("/docs", include_in_schema=False)

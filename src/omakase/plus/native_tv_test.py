@@ -24,7 +24,14 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from omakase.plus import avatar, cloud_progress, households, local_library, native_watch_credit
+from omakase.plus import (
+    avatar,
+    cloud_progress,
+    connections,
+    households,
+    local_library,
+    native_watch_credit,
+)
 from omakase.plus import native_tv_devices as devices
 from omakase.plus import web_playback_store as store
 from omakase.plus.anime_synopsis import cached_synopsis
@@ -153,6 +160,7 @@ from omakase.plus.native_tv_library import (
 )
 from omakase.plus.posters import PosterUnavailable, banner_bytes, poster_bytes
 from omakase.plus.product_views import saved_watchlist
+from omakase.plus.providers import playback as playback_providers
 from omakase.plus.request_limits import bounded_form_route
 from omakase.plus.tv_service import plain
 from omakase.plus.web_playback_admission import Admission, Busy
@@ -1119,7 +1127,15 @@ def create_native_tv_test_router(
     def cloud_token(db, scope):
         if scope.kind != "personal" or scope.viewer_id != scope.operational_owner_id:
             raise HTTPException(403, "Cloud files use your personal library", headers=NO_STORE)
-        return account_token(db, scope.viewer_id)
+        token = account_token(db, scope.viewer_id)
+        if not token:
+            connections.require_readable(db, scope.viewer_id, "realdebrid")
+        return token
+
+    def require_readable_source(db, scope):
+        """Answer like an unreachable provider: an empty list looks like a lost library."""
+        if scope.kind == "personal":
+            playback_providers.select_to_play(db, scope.viewer_id)
 
     def check_cloud(db, entry):
         if entry is None or not native_tv_library_enabled():
@@ -2025,6 +2041,8 @@ def create_native_tv_test_router(
             raise HTTPException(503, "Library check timed out", headers=NO_STORE) from None
         except households.HouseholdError:
             raise HTTPException(404, "Apple TV library unavailable", headers=NO_STORE) from None
+        if not reply["items"] and view != "watchlist":
+            require_readable_source(db, scope)
         return JSONResponse(reply, headers=NO_STORE)
 
     def _native_card_payload(card):
@@ -2894,6 +2912,8 @@ def create_native_tv_test_router(
             raise HTTPException(error.status, str(error), headers=NO_STORE) from None
         except (ValueError, households.HouseholdError):
             raise HTTPException(404, "Apple TV title unavailable", headers=NO_STORE) from None
+        if not reply["items"]:
+            require_readable_source(db, scope)
         if mode == "realdebrid":
             candidates = [item for item in reply["items"] if item.get("watch_path")]
             next_episode = next(
@@ -3380,6 +3400,7 @@ def create_native_tv_test_router(
         native_subtitle_key = ""
         cloud_error = None
         resolved = None
+        require_readable_source(db, scope)
         mode = playback_provider(db, scope.viewer_id) if scope.kind == "personal" else "plex"
         if mode != "plex":
             try:

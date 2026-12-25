@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from omakase.plus import households as core
+from omakase.plus.master_key import OWNER_UNREADABLE
 
 
 def catalog_connections(db, scope):
@@ -20,7 +21,10 @@ def catalog_connections(db, scope):
     core._require(
         declared is not None, "The owner has not shared a catalog connection for this library.", 409
     )
-    return movie_connections(db, scope.operational_owner_id)
+    connections = movie_connections(db, scope.operational_owner_id)
+    if connections.unreadable and not connections.can_seerr and scope.role != "owner":
+        raise core.HouseholdError(OWNER_UNREADABLE, 503)
+    return connections
 
 
 def actor_catalog_metadata(db, *, viewer_id, domain, canonical_id):

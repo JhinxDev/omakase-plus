@@ -16,6 +16,7 @@ _IMDB = re.compile(r"tt[0-9]{7,10}\Z")
 _BACKEND_ID = re.compile(r"[A-Za-z0-9_-]{1,100}\Z")
 _DETAILS = {
     "disabled": "Movies integration is disabled.",
+    "connections_unreadable": "The saved connections cannot be read with this server's master key. Nothing was changed or deleted. Settings > Connections explains what to do.",
     "unsafe_destination": "This service destination is blocked by the deployment network policy.",
     "invalid_input": "Movie input is invalid.",
     "identity_mismatch": "IMDb and TMDB movie identities do not agree.",
@@ -154,6 +155,13 @@ class MovieConnections:
     seerr_enabled: bool = False
     tmdb_api_key: str = field(default="", repr=False)
     tmdb_enabled: bool = False
+    # Saved, but this server's master key cannot open them: not the same as "not set up".
+    unreadable: bool = False
+
+    @property
+    def refusal(self) -> str:
+        """Why these connections cannot be used, as a ``MovieError`` code."""
+        return "connections_unreadable" if self.unreadable else "disabled"
 
     @property
     def has_seerr(self) -> bool:

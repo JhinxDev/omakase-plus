@@ -50,6 +50,12 @@ class MovieHistoryService:
             (_base(config.plex_url) + "\0" + config.plex_token).encode()
         ).hexdigest()
 
+    def _request_scope(self) -> str | None:
+        """The movie server requests go to, or ``None`` when its saved address is unreadable."""
+        if getattr(getattr(self.movies, "connections", None), "unreadable", False):
+            return None
+        return getattr(self.movies, "_scope", "")
+
     def sync_status(self, user_id: int) -> dict[str, Any]:
         """Read saved import evidence for this account and current connection only.
 
@@ -234,7 +240,7 @@ class MovieHistoryService:
                 self.db,
                 user_id=user_id,
                 imdb_id=imdb_id,
-                backend_scope=getattr(self.movies, "_scope", ""),
+                backend_scope=self._request_scope(),
                 before=before,
                 after=result,
                 now=_iso(self.movies._clock()),

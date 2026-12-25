@@ -7,6 +7,9 @@
     {% if language_settings_enabled | default(false) %}<p class="settings-language-link"><a href="/plus/settings/languages">Audio & subtitle languages</a></p>{% endif %}
     <p class="settings-download-help">Omakase looks for your first choice, then tries the fallback qualities in order. Changes apply to future searches. Existing copies stay as they are.</p>
       {% if acquisition_policy_warning %}<p class="setting-warning" role="alert">{{ acquisition_policy_warning }}</p>{% endif %}
+      {% if unreadable_settings and 'acquisition_policy' in unreadable_settings.names %}
+      <div class="policy-switches"><label class="checkbox-row"><input type="checkbox" name="replace_unreadable" value="1" required>Replace my saved download settings with the ones below</label></div>
+      {% endif %}
     {% for position in (1, 2, 3) %}
     {% set selected_resolution = acquisition_policy.allowed_resolutions[position - 1] if acquisition_policy.allowed_resolutions | length >= position else '' %}
     <div class="settings-field">

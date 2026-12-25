@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from omakase.plus import movies_store as store
+from omakase.plus.master_key import background_paused
 from omakase.plus.movies import MovieError, MovieService, _imdb, _iso, _time
 
 
@@ -41,6 +42,8 @@ async def request_language(service, actor_user_id: int, *, request_id: str) -> d
         event_id = intent[0]
 
         def require_shared_authority():
+            if background_paused(service.db, scope.operational_owner_id):
+                raise MovieError("connections_unreadable")
             if scope.kind == "household":
                 shared = {
                     row[0]

@@ -40,7 +40,9 @@ async def get_current_user(
     from omakase.plus.avatar import avatar_context
 
     request.state.account_avatar = avatar_context(db, row["id"])
-    from omakase.plus import households
+    from omakase.plus import households, master_key
+
+    request.state.unreadable_settings = master_key.unreadable_settings(db, row["id"])
 
     if households.feature_enabled():
         import sqlite3

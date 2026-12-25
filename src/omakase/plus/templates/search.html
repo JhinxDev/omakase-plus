@@ -12,7 +12,7 @@
   </form>
   <p class="catalog-search-hint">Title search. For personal recommendations, visit <a href="/plus/discover">For you</a>.</p>
 </section>
-{% if search_error %}<div class="product-notice notice-danger" role="alert">{{ search_error }} Try again in a moment.</div>{% endif %}
+{% if search_error %}<div class="product-notice notice-danger" role="alert">{{ search_error }}{% if search_can_retry | default(true) %} Try again in a moment.{% endif %}</div>{% endif %}
 {% if search_warnings %}<div class="product-notice notice-danger" role="status"><strong>Search is incomplete.</strong>{% for warning in search_warnings %}<p>{{ warning.label }}: {{ warning.detail }}{% if warning.retry_after %} Try again in {{ warning.retry_after }} seconds.{% endif %}</p>{% endfor %}</div>{% endif %}
 {% if cards %}
 <header class="stream-section-heading"><div><h2>Matching titles</h2></div><span class="catalog-result-count">{{ cards | length }} {{ 'match' if cards | length == 1 else 'matches' }}</span></header>

@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 from omakase.plus.media_types import SyncLeaseReceipt
@@ -644,8 +644,12 @@ def list_due_monitors(
     *,
     now: str,
     limit: int = 100,
+    exclude_users: Sequence[int] = (),
 ) -> list[sqlite3.Row]:
-    """Return active monitors scheduled no later than ``now`` in stable order."""
+    """Return active monitors scheduled no later than ``now`` in stable order.
+
+    ``exclude_users`` are left out before the limit, so waiting accounts cannot fill the batch.
+    """
     now = _timestamp("now", now)
     limit = _positive_int("limit", limit)
     from omakase.plus.local_list import MONITOR_EXCLUDED_SQL
@@ -671,12 +675,13 @@ def list_due_monitors(
                          AND next_check_at <= ?
                      )
                  )
+                 AND user_id NOT IN (SELECT value FROM json_each(?))
                ORDER BY
                    CASE WHEN next_check_at IS NULL THEN 0 ELSE 1 END,
                    next_check_at ASC,
                    id ASC
                LIMIT ?""",
-            (now, limit),
+            (now, json.dumps(list(exclude_users)), limit),
         ).fetchall()
     )
 

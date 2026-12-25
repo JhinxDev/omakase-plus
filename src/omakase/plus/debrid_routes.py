@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from omakase.plus import cloud_progress, local_library
+from omakase.plus import cloud_progress, connections, local_library
 from omakase.plus import web_playback_store as store
 from omakase.plus.debrid_anime import anime_episodes, resolve_anime
 from omakase.plus.debrid_catalog import catalog_title, resolve_catalog
@@ -170,7 +170,8 @@ def create_debrid_router(
     ):
         token = account_token(db, user.id)
         if not token:
-            return render(request, user, disconnected=True)
+            unreadable = playback_providers.realdebrid_unreadable(db, user.id)
+            return render(request, user, disconnected=True, unreadable=unreadable)
         try:
             if folder:
                 rows = await library.files(token, folder)
@@ -224,7 +225,8 @@ def create_debrid_router(
     ):
         token = account_token(db, user.id)
         if not token:
-            return render(request, user, disconnected=True)
+            unreadable = playback_providers.realdebrid_unreadable(db, user.id)
+            return render(request, user, disconnected=True, unreadable=unreadable)
         if request.method == "POST":
             form = await request.form()
             require_csrf(request, form.get("csrf_token", ""))
@@ -258,6 +260,7 @@ def create_debrid_router(
         use_local = bool(named and selection.local_route)
         token = "" if use_local else account_token(db, user.id)
         if not use_local and not token:
+            connections.require_readable(db, user.id, "realdebrid")
             raise HTTPException(403, "Connect Real-Debrid to play cloud files", headers=HEADERS)
         binding = browser_binding(request, user)
         session_binding = hashlib.sha256(
@@ -497,7 +500,7 @@ def create_debrid_router(
         return None
 
     def verify_named_target(db, user, scope, domain, key, season, episode):
-        selection = playback_providers.select(db, user.id)
+        selection = playback_providers.select_to_play(db, user.id)
         if not selection.direct_playback_route:
             raise HTTPException(409, f"Your playback source is {selection.label}", headers=HEADERS)
         title = exact_title(

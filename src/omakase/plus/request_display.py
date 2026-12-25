@@ -5,8 +5,11 @@ from __future__ import annotations
 CATEGORIES = ("active", "attention", "history")
 
 
-def decorate_display(model, *, local_mode: bool = False):
-    """Attach clean product-grade labels, tones, summaries, and TV episode progress bars."""
+def decorate_display(model, *, local_mode: bool = False, waiting: str = ""):
+    """Attach clean product-grade labels, tones, summaries, and TV episode progress bars.
+
+    ``waiting`` is why nothing can happen to an open request right now, if anything is.
+    """
     if not isinstance(model, dict):
         return model
     kind = model.get("kind")
@@ -234,6 +237,19 @@ def decorate_display(model, *, local_mode: bool = False):
         and not transfer_state
     ):
         display_subline = "Check Sonarr queue or retry search for missing episodes"
+
+    if waiting and not resolved and not removed:
+        display_tone, display_label, display_subline = "attention", "Waiting", ""
+        display_detail = waiting
+        model.update(
+            label=display_label,
+            status_label=display_label,
+            detail=waiting,
+            next_action=None,
+            can_check=False,
+            can_retry=False,
+            paused=True,
+        )
 
     model["progress"] = progress
     model["display_tone"] = display_tone

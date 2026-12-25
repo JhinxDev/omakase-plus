@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_saved_unreadable.html" import saved_unreadable with context %}
 {% block extra_head %}
   <link rel="stylesheet" href="/plus/static/onboarding.css?v={{ asset_version }}">
 {% endblock %}
@@ -18,6 +19,9 @@
 {% set anilist_oauth = onboarding_anilist_oauth | default(false) %}
 {% set ready_to_watch = onboarding_ready_to_watch | default(false) %}
 {% set ready_to_track = onboarding_ready_to_track | default(false) %}
+{% set unreadable_count = onboarding_unreadable_count | default(0) %}
+{% set playback_unreadable = onboarding_playback_unreadable | default(false) and not ready_to_watch %}
+{% set tracking_unreadable = (onboarding_anilist_status | default({})).code == 'unreadable' %}
 {% set open_id = onboarding_open | default('') %}
 {% set notice_copy = onboarding_notice | default('') %}
 {% set error_copy = onboarding_error | default('') %}
@@ -36,7 +40,7 @@
     </div>
     <div class="onboarding-service-status">
       {% if card %}
-      <span class="onboarding-state-tag {{ 'is-ready' if state == 'connected' else 'is-saved' if card.key_saved else '' }}">{{ card.label }}</span>
+      <span class="onboarding-state-tag {{ 'is-ready' if state == 'connected' else 'is-saved' if card.key_saved or state == 'unreadable' else '' }}">{{ card.label }}</span>
       {% endif %}
       <span class="onboarding-chevron" aria-hidden="true">Configure</span>
     </div>
@@ -91,9 +95,10 @@
     <header class="onboarding-panel-head">
       <p class="onboarding-kicker">Step {{ onboarding_step }} of 4{% if onboarding_completed %} · Reviewing your setup{% endif %}</p>
       <div class="onboarding-readiness-strip" aria-label="Setup readiness">
-        <span class="onboarding-summary-pill {{ 'is-ready' if ready_to_watch else '' }}">{{ 'Playback ready' if ready_to_watch else 'Playback pending' }}</span>
-        <span class="onboarding-summary-pill {{ 'is-ready' if connected_count else '' }}">{{ connected_count }} {{ 'service' if connected_count == 1 else 'services' }} linked</span>
-        <span class="onboarding-summary-pill {{ 'is-ready' if ready_to_track else '' }}">{{ 'Tracking linked' if ready_to_track else 'Tracking optional' }}</span>
+        <span class="onboarding-summary-pill {{ 'is-ready' if ready_to_watch else '' }}">{{ 'Playback ready' if ready_to_watch else ('Playback unreadable' if playback_unreadable else 'Playback pending') }}</span>
+        {% if connected_count or not unreadable_count %}<span class="onboarding-summary-pill {{ 'is-ready' if connected_count else '' }}">{{ connected_count }} {{ 'service' if connected_count == 1 else 'services' }} linked</span>{% endif %}
+        {% if unreadable_count %}<span class="onboarding-summary-pill">{{ unreadable_count }} {{ 'service' if unreadable_count == 1 else 'services' }} unreadable</span>{% endif %}
+        <span class="onboarding-summary-pill {{ 'is-ready' if ready_to_track and not tracking_unreadable else '' }}">{{ 'Tracking unreadable' if tracking_unreadable else ('Tracking linked' if ready_to_track else 'Tracking optional') }}</span>
       </div>
     </header>
 
@@ -103,6 +108,7 @@
 
     <form method="post" action="/plus/onboarding/intent" class="onboarding-step1-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ saved_unreadable('onboarding_setup_path', 'Choose a path to replace it, or none to keep it.') }}
       <fieldset class="onboarding-options onboarding-path-grid">
         <legend class="sr-only">Choose your setup path</legend>
 
@@ -165,6 +171,7 @@
       <details class="onboarding-details" {% if onboarding_intent != 'explore' %}open{% endif %}>
         <summary>Media &amp; playback preference <span class="onboarding-details-current">{{ onboarding_intent_label }}</span></summary>
         <p class="onboarding-details-hint">Optional hint saved for your profile.</p>
+        {{ saved_unreadable('onboarding_intent', 'Choose one to replace it, or none to keep it.') }}
         <fieldset class="onboarding-options onboarding-intent-row">
           <legend class="sr-only">Media preference</legend>
           <label class="onboarding-compact-choice">
@@ -200,8 +207,10 @@
       </div>
       <div class="onboarding-playback-controls">
         <select name="provider" aria-label="Preferred playback source">
+          {% set ask = playback_choice_unreadable | default(false) %}
+          {% if ask %}<option value="" selected>Choose a source</option>{% endif %}
           {% for value, label in playback_options %}
-          <option value="{{ value }}" {% if playback_provider == value %}selected{% endif %}>{{ label }}</option>
+          <option value="{{ value }}" {% if playback_provider == value and not ask %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
         <button type="submit" class="button button-secondary">Save source</button>
@@ -241,7 +250,7 @@
       <h3>Use the services you already own</h3>
       <p>Omakase combines discovery, viewing history, and playback. Choose local NAS storage or Real-Debrid for direct playback, or connect your existing Plex, Seerr, Radarr, Sonarr, and Prowlarr services below. Connecting does not install software or move media.</p>
     </div>
-    {% else %}
+    {% elif onboarding_setup_path == 'fresh_plex' %}
     <div class="onboarding-note">
       <h3>Optional Plex, with an operator in control</h3>
       <p>Docker must already be installed on your server. Prepare app data and media directories, private configuration, and the encryption key using <code>docs/local-storage-plex-setup.md</code> in the repository. Then review the configuration before starting the existing Plex profile:</p>
@@ -326,9 +335,10 @@ docker compose --env-file .env.local -f compose.local.yaml --profile plex up -d<
             <span>AniList username</span>
             <input type="text" name="anilist_username" value="{{ anilist_username }}" placeholder="Your AniList handle" maxlength="80" autocomplete="off">
           </label>
+          {{ saved_unreadable('anilist_username') }}
           <div class="onboarding-inline-actions">
             <button type="submit" class="button button-primary">Save tracker</button>
-            <a class="button button-secondary" href="/plus/integrations/anilist/connect">{{ 'Reconnect OAuth' if anilist_oauth else 'Connect AniList OAuth' }}</a>
+            <a class="button button-secondary" href="/plus/integrations/anilist/connect">{{ 'Reconnect OAuth' if anilist_oauth or tracking_unreadable else 'Connect AniList OAuth' }}</a>
           </div>
         </form>
       </div>
@@ -382,9 +392,9 @@ docker compose --env-file .env.local -f compose.local.yaml --profile plex up -d<
     <p class="onboarding-lead">Your profile is configured. Head to Home to start browsing and watching, or jump directly to Devices, Tracking, or Service Health.</p>
 
     <div class="onboarding-final-summary">
-      <div><strong>Playback</strong><span>{{ 'Ready' if ready_to_watch else 'Configure in Step 2 or Connections' }}</span></div>
-      <div><strong>Connected services</strong><span>{{ connected_count }} configured</span></div>
-      <div><strong>Watch tracking</strong><span>{{ 'AniList linked' if ready_to_track else 'Optional, link anytime' }}</span></div>
+      <div><strong>Playback</strong><span>{{ 'Ready' if ready_to_watch else ('Saved, unreadable' if playback_unreadable else 'Configure in Step 2 or Connections') }}</span></div>
+      <div><strong>Connected services</strong><span>{{ connected_count }} configured{% if unreadable_count %}, {{ unreadable_count }} unreadable{% endif %}</span></div>
+      <div><strong>Watch tracking</strong><span>{{ 'Saved, unreadable' if tracking_unreadable else ('AniList linked' if ready_to_track else 'Optional, link anytime') }}</span></div>
     </div>
 
     <div class="onboarding-launchpad">

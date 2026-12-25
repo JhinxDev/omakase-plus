@@ -16,7 +16,13 @@ from omakase.plus.middleware import require_user
 from omakase.plus.native_tv_test import native_tv_library_enabled
 from omakase.plus.providers import playback as playback_providers
 from omakase.plus.request_limits import bounded_form_route
-from omakase.plus.secrets import delete_secret, read_secret, store_secret
+from omakase.plus.secrets import (
+    delete_blanked_secret,
+    read_secret,
+    read_secret_for_display,
+    secret_is_unreadable,
+    store_secret,
+)
 from omakase.plus.web_security import csrf_token, require_csrf
 
 _HEADERS = {"Cache-Control": "private, no-store"}
@@ -76,12 +82,16 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
         error: str = "",
         status_code: int = 200,
     ):
-        intent = read_secret(db, user.id, "onboarding_intent") or "explore"
-        if intent not in _INTENTS:
-            intent = "explore"
-        setup_path = read_secret(db, user.id, "onboarding_setup_path") or "standalone"
-        if setup_path not in _SETUP_PATHS:
-            setup_path = "standalone"
+        # An unreadable answer selects nothing: a default would replace it on the next save.
+        intent = setup_path = ""
+        if not secret_is_unreadable(db, user.id, "onboarding_intent"):
+            intent = read_secret(db, user.id, "onboarding_intent")
+            if intent not in _INTENTS:
+                intent = "explore"
+        if not secret_is_unreadable(db, user.id, "onboarding_setup_path"):
+            setup_path = read_secret(db, user.id, "onboarding_setup_path")
+            if setup_path not in _SETUP_PATHS:
+                setup_path = "standalone"
         context = (
             context_factory(request, user, active_page="setup")
             if context_factory
@@ -100,8 +110,8 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
         playback_selection = playback_providers.select(db, user.id)
         import_configured = bool(os.getenv("OMAKASE_IMPORT_ROOT", "").strip())
         library_configured = bool(os.getenv("OMAKASE_LIBRARY_ROOT", "").strip())
-        anilist_username = read_secret(db, user.id, "anilist_username") or ""
-        anilist_oauth = bool(read_secret(db, user.id, "anilist_oauth_token"))
+        anilist_username = read_secret_for_display(db, user.id, "anilist_username") or ""
+        anilist_oauth = bool(read_secret_for_display(db, user.id, "anilist_oauth_token"))
         from omakase.plus import setup_status as setup_status_mod
         from omakase.plus.web_playback_navigation import enabled as web_player_enabled
 
@@ -139,17 +149,25 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
                 "onboarding_step": step,
                 "onboarding_intent": intent,
                 "onboarding_setup_path": setup_path,
-                "onboarding_setup_path_label": _SETUP_PATHS[setup_path],
-                "onboarding_intent_label": _INTENTS[intent],
+                "onboarding_setup_path_label": _SETUP_PATHS.get(
+                    setup_path, "Connect your services"
+                ),
+                "onboarding_intent_label": _INTENTS.get(intent, "Saved, unreadable"),
                 "onboarding_connections": cards,
                 "onboarding_connections_by_id": connections_by_id,
                 "onboarding_connected_count": connected_count,
-                "onboarding_completed": read_secret(db, user.id, "onboarding_completed") == "true",
+                "onboarding_unreadable_count": len(
+                    connections.unreadable_integrations(db, user.id)
+                ),
+                "onboarding_completed": read_secret_for_display(db, user.id, "onboarding_completed")
+                == "true",
                 "onboarding_import_configured": import_configured,
                 "onboarding_library_configured": library_configured,
                 "onboarding_devices_enabled": bool(native_tv_library_enabled()),
                 "onboarding_server_origin": server_origin,
                 "onboarding_playback_provider": playback_choice,
+                "onboarding_playback_unreadable": playback_selection.unreadable,
+                "playback_choice_unreadable": playback_providers.choice_unreadable(db, user.id),
                 "onboarding_playback_options": playback_providers.provider_options(),
                 "onboarding_anilist_username": anilist_username,
                 "onboarding_anilist_oauth": anilist_oauth,
@@ -186,14 +204,18 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
     @router.post("/onboarding/intent")
     async def intent(request: Request, user=Depends(require_user), db=Depends(get_db)):
         form = await _form(request, "intent", "setup_path")
-        selected = form.get("intent", "")
-        if selected not in _INTENTS:
+        selected = form.get("intent")
+        # The form selects nothing while the saved answer is unreadable, so none means "keep it".
+        if selected is None and secret_is_unreadable(db, user.id, "onboarding_intent"):
+            pass
+        elif selected not in _INTENTS:
             raise HTTPException(422, "Choose how you want to start")
         # Older forms and saved accounts have only a storage intent.
         setup_path = form.get("setup_path")
         if setup_path is not None and setup_path not in _SETUP_PATHS:
             raise HTTPException(422, "Choose a setup path")
-        store_secret(db, user.id, "onboarding_intent", selected)
+        if selected is not None:
+            store_secret(db, user.id, "onboarding_intent", selected)
         if setup_path is not None:
             store_secret(db, user.id, "onboarding_setup_path", setup_path)
         return RedirectResponse("/plus/onboarding?step=2", status_code=303, headers=_HEADERS)
@@ -202,6 +224,15 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
     async def save_playback(request: Request, user=Depends(require_user), db=Depends(get_db)):
         form = await _form(request, "provider")
         provider = form.get("provider", "")
+        if provider == "":  # "Choose a source", offered while the saved choice is unreadable
+            return _render_step(
+                request,
+                user,
+                db,
+                step=2,
+                error="Choose a playback source before you save. Nothing was changed.",
+                status_code=422,
+            )
         if provider not in playback_providers.PLAYBACK_PROVIDERS:
             raise HTTPException(422, "Choose a playback source")
         store_secret(db, user.id, playback_providers.PROVIDER_KEY, provider)
@@ -295,7 +326,7 @@ def create_onboarding_router(templates, context_factory=None) -> APIRouter:
             discover_hub._history.clear()
             await setup_status_mod.verify_anilist_username(db, user.id, username)
         else:
-            delete_secret(db, user.id, "anilist_username")
+            delete_blanked_secret(db, user.id, "anilist_username")
         return RedirectResponse(
             "/plus/onboarding?step=3&notice=tracking-saved", status_code=303, headers=_HEADERS
         )

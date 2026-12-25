@@ -15,6 +15,10 @@ Selection is deterministic:
    therefore the default whenever the household has connected an account, and
    Plex is used only by households that linked Plex and did not pick another
    provider explicitly.
+4. A choice or link that is saved but unreadable (another master key) selects
+   nothing. Moving on to the next provider would play, file or remove media
+   somewhere the household did not choose. A choice among one possible provider
+   is no question, so a library on local storage keeps playing.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from omakase.plus import connections
+from omakase.plus.secrets import SecretUnreadable, secret_is_unreadable
 
 AUTO = "auto"
 CLOUD_ROUTE = "cloud"
@@ -56,6 +61,7 @@ class Provider:
     route: str
     capabilities: PlaybackCapabilities
     linked: Callable[[Any, int], bool]
+    unreadable: Callable[[Any, int], bool] = lambda db, user_id: False
 
 
 def realdebrid_linked(db, user_id: int) -> bool:
@@ -65,11 +71,21 @@ def realdebrid_linked(db, user_id: int) -> bool:
     return bool(connections._read(db, user_id, "realdebrid_api_key"))
 
 
+def realdebrid_unreadable(db, user_id: int) -> bool:
+    return connections.private_connections_enabled() and connections.unreadable(
+        db, user_id, "realdebrid"
+    )
+
+
 def plex_linked(db, user_id: int) -> bool:
     """Plex needs both a server address and a token to be a usable link."""
     return bool(
         connections._read(db, user_id, "plex_url") and connections._read(db, user_id, "plex_token")
     )
+
+
+def plex_unreadable(db, user_id: int) -> bool:
+    return connections.unreadable(db, user_id, "plex")
 
 
 def local_linked(db, user_id: int) -> bool:
@@ -102,6 +118,7 @@ PROVIDERS: dict[str, Provider] = {
             requires_link=False,
         ),
         linked=realdebrid_linked,
+        unreadable=realdebrid_unreadable,
     ),
     "plex": Provider(
         id="plex",
@@ -118,6 +135,7 @@ PROVIDERS: dict[str, Provider] = {
             requires_link=True,
         ),
         linked=plex_linked,
+        unreadable=plex_unreadable,
     ),
     "local": Provider(
         id="local",
@@ -157,8 +175,15 @@ class Selection:
         return self.provider.id if self.provider is not None else ""
 
     @property
+    def unreadable(self) -> bool:
+        """Something is saved here, but this server's master key cannot open it."""
+        return self.source == "unreadable"
+
+    @property
     def label(self) -> str:
-        return self.provider.label if self.provider is not None else "No media provider"
+        if self.provider is not None:
+            return self.provider.label
+        return "Saved, unreadable" if self.unreadable else "No media provider"
 
     @property
     def route(self) -> str:
@@ -200,16 +225,27 @@ def saved_choice(db, user_id: int) -> str:
     return saved if saved in PLAYBACK_PROVIDERS else AUTO
 
 
+def choice_unreadable(db, user_id: int) -> bool:
+    """A form must then ask for a choice instead of offering ``auto`` as the saved one."""
+    return secret_is_unreadable(db, user_id, PROVIDER_KEY)
+
+
 def linked_providers(db, user_id: int) -> tuple[Provider, ...]:
     """Every provider whose link requirement is satisfied, in auto order."""
     return tuple(provider for provider in AUTO_ORDER if provider.linked(db, user_id))
 
 
-def _auto_provider(db, user_id: int) -> Provider | None:
+def _unreadable_selection(provider: Provider, saved: str) -> Selection:
+    return Selection(None, saved, "unreadable", f"{provider.label} is saved but cannot be read.")
+
+
+def _auto_selection(db, user_id: int, saved: str, source: str, reason: str = "") -> Selection:
     for provider in AUTO_ORDER:
         if provider.linked(db, user_id):
-            return provider
-    return None
+            return Selection(provider, saved, source, reason)
+        if provider.unreadable(db, user_id):
+            return _unreadable_selection(provider, saved)
+    return Selection(None, saved, source, reason)
 
 
 def select(db, user_id: int) -> Selection:
@@ -219,13 +255,30 @@ def select(db, user_id: int) -> Selection:
         chosen = PROVIDERS[saved]
         if chosen.linked(db, user_id):
             return Selection(chosen, saved, "saved")
-        return Selection(
-            _auto_provider(db, user_id),
-            saved,
-            "unavailable",
-            f"{chosen.label} is not connected.",
+        if chosen.unreadable(db, user_id):
+            return _unreadable_selection(chosen, saved)
+        return _auto_selection(
+            db, user_id, saved, "unavailable", f"{chosen.label} is not connected."
         )
-    return Selection(_auto_provider(db, user_id), saved, "auto")
+    if choice_unreadable(db, user_id):
+        possible = [
+            provider
+            for provider in AUTO_ORDER
+            if provider.linked(db, user_id) or provider.unreadable(db, user_id)
+        ]
+        if len(possible) > 1:
+            return Selection(
+                None, saved, "unreadable", "Your saved playback source cannot be read."
+            )
+    return _auto_selection(db, user_id, saved, "auto")
+
+
+def select_to_play(db, user_id: int) -> Selection:
+    """``select`` for starting playback, where "not connected" would be the wrong answer."""
+    selection = select(db, user_id)
+    if selection.unreadable:
+        raise SecretUnreadable()
+    return selection
 
 
 def playback_provider(db, user_id: int) -> str:
