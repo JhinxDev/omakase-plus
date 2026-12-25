@@ -1012,7 +1012,7 @@ def create_player_router(
         if (episode_number == 0) != (monitor["format"] == "MOVIE"):
             raise HTTPException(404, "Title unavailable")
         if scope.kind == "personal":
-            selection = playback_providers.select(db, user.id)
+            selection = playback_providers.select_to_play(db, user.id)
             if selection.direct_playback_route:
                 intent = "?play=1" if play else ""
                 return RedirectResponse(
@@ -1020,6 +1020,8 @@ def create_player_router(
                     headers=HEADERS,
                 )
             _require_publication_route(selection)
+        else:
+            playback_providers.shared_to_play(db, scope)
         return templates.TemplateResponse(
             request,
             "player.html",
@@ -1047,7 +1049,7 @@ def create_player_router(
             scope = personal_scope(db, user.id)
         except PlaybackSourceError:
             raise HTTPException(404, "Title unavailable in your library") from None
-        selection = playback_providers.select(db, user.id)
+        selection = playback_providers.select_to_play(db, user.id)
         if selection.direct_playback_route:
             intent = "?play=1" if play else ""
             return RedirectResponse(
@@ -1129,7 +1131,7 @@ def create_player_router(
         if (body.episode_number == 0) != (monitor["format"] == "MOVIE"):
             raise HTTPException(404, "Title unavailable")
         if scope.kind == "personal":
-            selection = playback_providers.select(db, user.id)
+            selection = playback_providers.select_to_play(db, user.id)
             if selection.direct_playback_route:
                 raise HTTPException(
                     409,
@@ -1153,9 +1155,9 @@ def create_player_router(
 
     async def start_session(request, body, user, db, scope, *, monitor=None):
         selection = (
-            playback_providers.select(db, user.id)
+            playback_providers.select_to_play(db, user.id)
             if scope.kind == "personal"
-            else playback_providers.shared_publication()
+            else playback_providers.shared_to_play(db, scope)
         )
         if monitor is None and selection.direct_playback_route:
             raise HTTPException(

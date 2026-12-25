@@ -31,6 +31,7 @@ from omakase.plus.coverage import (
     select_episode_cover,
 )
 from omakase.plus.identity import identity_rejection_reason
+from omakase.plus.master_key import PAUSED, paused_accounts
 from omakase.plus.media_store import (
     acquire_sync_lease,
     close_abandoned_sync_runs,
@@ -2704,11 +2705,12 @@ def _selected_monitors(
     now: str,
     monitor_ids: Sequence[int] | None,
     include_finished_inactive: bool = False,
+    waiting: Sequence[int] = (),
 ) -> list[sqlite3.Row]:
     if monitor_ids is None:
         return [
             row
-            for row in list_due_monitors(db, now=now)
+            for row in list_due_monitors(db, now=now, exclude_users=waiting)
             if not _monitor_withdrawn(db, int(row["id"]))
         ]
     normalized = tuple(dict.fromkeys(int(value) for value in monitor_ids if int(value) > 0))
@@ -2887,11 +2889,15 @@ async def run_media_sync(
             await refresh_pending(db, heartbeat=heartbeat)
             await movie_fallback.refresh_pending(db, heartbeat=heartbeat)
         _maintain_web_playback(db)
+        # "Cannot read the connection" is not "disconnected": these accounts keep their
+        # schedule, provider health and failure counts until the right key is back.
+        waiting = paused_accounts(db)
         selected_monitors = _selected_monitors(
             db,
             now=started_at,
             monitor_ids=monitor_ids,
             include_finished_inactive=recheck is not None,
+            waiting=waiting,
         )
         health_user_ids = {int(row["user_id"]) for row in selected_monitors}
         if monitor_ids is None:
@@ -2904,7 +2910,7 @@ async def run_media_sync(
             )
         providers_by_user: dict[int, object] = {}
         paused_users = set()
-        for health_user_id in sorted(health_user_ids):
+        for health_user_id in sorted(health_user_ids.difference(waiting)):
             try:
                 provider = provider_factory(health_user_id)
             except ProviderRateLimit:
@@ -2941,6 +2947,9 @@ async def run_media_sync(
 
         for monitor in selected_monitors:
             monitor_id = int(monitor["id"])
+            if int(monitor["user_id"]) in waiting:
+                results.append(SchedulerMonitorResult(monitor_id, "waiting", PAUSED))
+                continue
             if int(monitor["user_id"]) in paused_users:
                 results.append(
                     SchedulerMonitorResult(

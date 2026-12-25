@@ -27,7 +27,10 @@ shown independently of the server connection.
 
 Blank address/key fields keep saved values. Replacing a server origin requires
 a replacement key; disconnecting removes only that integration. Saved credentials
-are encrypted and are not returned to the browser. A service's own installation,
+are encrypted and are not returned to the browser. **Saved, unreadable** means the
+service is still saved but the server has a different
+[master key](plus-secrets-checklist.md#if-saved-settings-cant-be-read), so put
+that key back instead of entering the service again. A service's own installation,
 provider subscription and library setup are separate from connecting it here.
 
 ### Trusted network policy

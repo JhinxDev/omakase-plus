@@ -16,6 +16,8 @@
 {% endblock %}
 {% block content %}
   {% set episode_count = title.display_episode_count | default(title.required) %}
+  {# Without its saved source, "missing" would be a guess. Copies verified in Plex still count. #}
+  {% set availability_unknown = playback_unreadable and not title.plex_visible %}
 {% macro watchlist_action() %}
   {% if title.local_list_removed %}<form method="post" action="/plus/library/{{ title.id }}/local-list/restore" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="detail-utility-action" type="submit" data-busy-label="Restoring…">Restore to Omakase list</button></form>
   {% else %}<a class="detail-delete-action" href="/plus/library/{{ title.id }}/remove"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span>{{ 'Delete copy' if (title.play_url or title.episode_play_urls or title.current_assets) else 'Remove from list…' }}</span></a>{% endif %}
@@ -138,8 +140,8 @@
       <div class="series-viewing-summary" data-fact-tone="viewing"><dt class="series-fact-label">Viewing progress</dt><dd>{{ progress_bar(title, show_availability=false) }}{% if title.next_episode %}<p class="series-up-next">Up next: episode {{ title.next_episode }}</p>{% endif %}</dd></div>
       {% if title.state != 'archived' and not plex_removal %}
       <div class="series-source-summary" data-fact-tone="{{ 'ready' if direct_playback and (title.episode_play_urls or title.play_url) else 'neutral' }}">
-        <dt class="series-fact-label">{{ 'Real-Debrid' if cloud_playback else ('Local storage' if local_playback else 'Plex availability') }}</dt>
-        <dd>{% if cloud_playback %}{% if title.episode_play_urls %}{{ title.episode_play_urls | length }} {{ 'episode' if title.episode_play_urls | length == 1 else 'episodes' }} in Real-Debrid{% elif title.play_url %}In Real-Debrid{% else %}Availability unconfirmed{% endif %}{% elif local_playback %}{% if title.episode_play_urls %}{{ title.episode_play_urls | length }} {{ 'episode' if title.episode_play_urls | length == 1 else 'episodes' }} on storage{% elif title.play_url %}On local storage{% else %}Availability unconfirmed{% endif %}{% else %}{{ ready_badge(title) }}{% endif %}</dd>
+        <dt class="series-fact-label">{{ 'Real-Debrid' if cloud_playback else ('Local storage' if local_playback else ('Availability' if availability_unknown else 'Plex availability')) }}</dt>
+        <dd>{% if availability_unknown %}Unconfirmed until saved settings can be read{% elif cloud_playback %}{% if title.episode_play_urls %}{{ title.episode_play_urls | length }} {{ 'episode' if title.episode_play_urls | length == 1 else 'episodes' }} in Real-Debrid{% elif title.play_url %}In Real-Debrid{% else %}Availability unconfirmed{% endif %}{% elif local_playback %}{% if title.episode_play_urls %}{{ title.episode_play_urls | length }} {{ 'episode' if title.episode_play_urls | length == 1 else 'episodes' }} on storage{% elif title.play_url %}On local storage{% else %}Availability unconfirmed{% endif %}{% else %}{{ ready_badge(title) }}{% endif %}</dd>
       </div>
       {% endif %}
     </dl>
@@ -183,7 +185,7 @@
     {% endif %}
     <form method="post" action="/plus/library/{{ title.id }}/watch/complete" data-busy-form>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      {% if not direct_playback and remove_completed_from_plex and title.watch_status != 'completed' %}
+      {% if not direct_playback and not availability_unknown and remove_completed_from_plex and title.watch_status != 'completed' %}
       <input type="hidden" name="completion_policy_present" value="1">
       <label class="completion-keep"><input type="checkbox" name="keep_completed_in_plex" value="1" {% if title.keep_completed_in_plex %}checked{% endif %}> Keep this anime in Plex for rewatching</label>
       {% endif %}
@@ -193,14 +195,14 @@
       </div>
       <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ review_comment | default('') }}</textarea></label>
       <button class="button button-primary" type="submit" data-busy-label="Saving…">{{ 'Save rating' if title.watch_status == 'completed' else 'Mark series complete' }}</button>
-      <p class="episode-help">Saved in Omakase. If you have connected AniList, Omakase attempts to sync completion and your optional score. {% if not direct_playback and remove_completed_from_plex and title.watch_status != 'completed' %}This season or movie will be removed from Plex unless you choose to keep it. Your history, rating and source media stay saved.{% else %}This does not delete media.{% endif %}</p>
+      <p class="episode-help">Saved in Omakase. If you have connected AniList, Omakase attempts to sync completion and your optional score. {% if availability_unknown %}Clean-up waits until your saved settings can be read.{% elif not direct_playback and remove_completed_from_plex and title.watch_status != 'completed' %}This season or movie will be removed from Plex unless you choose to keep it. Your history, rating and source media stay saved.{% else %}This does not delete media.{% endif %}</p>
     </form>
   </div>
   </details>
 {% if title.play_url and native_tv_test_enabled %}<details class="series-device-options"><summary>Watch on Apple TV</summary>{{ apple_tv_link(title.play_url, native_tv_test_enabled, csrf_token) }}</details>{% endif %}
 </div>
 {% elif slot == 'body' %}
-{% if not direct_playback %}
+{% if not direct_playback and not availability_unknown %}
 <details class="title-technical-details" id="media-availability">
   <summary>Title options</summary>
 
@@ -366,7 +368,7 @@
   {% set has_missing = title.required > title.usable %}
   {% set has_upgrades = title.format != 'MOVIE' and title.quality_recheck_enabled and title.fallback_episodes %}
   <header class="stream-section-heading"><div><h2 id="episode-heading">Episodes{% if title.season_number %} · Season {{ title.season_number }}{% endif %}</h2>{% if episode_count %}<p>{{ episode_count }} episodes</p>{% endif %}</div>
-    {% if not direct_playback and title.can_recheck and (has_missing or has_upgrades) %}
+    {% if not direct_playback and not availability_unknown and title.can_recheck and (has_missing or has_upgrades) %}
     <form method="post" action="/plus/library/{{ title.id }}/retry" data-busy-form data-single-flight class="episode-recheck">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="intent" value="{{ 'episodes_quality' if has_upgrades else 'missing' }}">
@@ -390,7 +392,7 @@
       {% set episode_action = 'Replay' if watched else 'Resume' if resume else 'Play' %}
       <h3>{% if episode_url %}<a class="series-episode-caption-link" href="{{ episode_url }}" aria-label="{{ episode_action }} episode {{ episode }}">{% endif %}<span class="series-episode-number">Episode {{ episode }}</span>{% if episode_url %}<span class="series-episode-action-label">{{ episode_action }} {{ play_icon() }}</span>{% endif %}<span data-episode-title></span>{% if episode_url %}</a>{% endif %}</h3>
       {% if title.state == 'archived' or episode in title.upcoming_episodes or episode > title.required or not episode_available %}
-      <p class="series-episode-facts"><span class="episode-readiness">{% if title.state == 'archived' %}{{ title.status_label }}{% elif episode in title.upcoming_episodes %}Upcoming{% elif episode > title.required %}Release status unknown{% elif direct_playback %}Availability unconfirmed{% else %}Not yet verified{% endif %}</span>{% if episode in title.upcoming_episodes and episode == title.required + 1 and title.next_release_at %}<small class="episode-release-date">Expected <time datetime="{{ title.next_release_at }}" data-local-datetime="{{ title.next_release_at }}">{{ title.next_release_at[:10] }}</time></small>{% endif %}</p>
+      <p class="series-episode-facts"><span class="episode-readiness">{% if title.state == 'archived' %}{{ title.status_label }}{% elif episode in title.upcoming_episodes %}Upcoming{% elif episode > title.required %}Release status unknown{% elif direct_playback or availability_unknown %}Availability unconfirmed{% else %}Not yet verified{% endif %}</span>{% if episode in title.upcoming_episodes and episode == title.required + 1 and title.next_release_at %}<small class="episode-release-date">Expected <time datetime="{{ title.next_release_at }}" data-local-datetime="{{ title.next_release_at }}">{{ title.next_release_at[:10] }}</time></small>{% endif %}</p>
       {% endif %}
       {% if not direct_playback and title.episode_qualities and episode in title.episode_qualities and title.episode_qualities[episode].quality == '720p' %}
       {% set quality = title.episode_qualities[episode] %}<div class="episode-quality-row"><span class="episode-quality quality-fallback" title="{{ quality.detail }}">{{ quality.label }}</span></div>

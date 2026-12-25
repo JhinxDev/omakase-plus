@@ -9,7 +9,10 @@
 {% if folder or error %}
   <a class="cloud-back" href="/plus/cloud">← Cloud files</a>
 {% endif %}
-{% if disconnected %}
+{% if disconnected and unreadable %}
+  <p>Your Real-Debrid connection is still saved, but this server can't read it. Your files are untouched.</p>
+  <a class="button button-primary" href="/plus/settings/connections#master-key">See what to do</a>
+{% elif disconnected %}
   <p>Connect Real-Debrid to browse the files in your account.</p>
   <a class="button button-primary" href="/plus/settings/connections#connection-realdebrid">Connect Real-Debrid</a>
 {% elif error %}

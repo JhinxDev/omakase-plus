@@ -41,8 +41,8 @@ with a private Plus deployment.
 Copy the examples:
 
 ```bash
-cp .env.local.example .env.local
-cp .env.local.secrets.example .env.local.secrets
+[ -e .env.local ] || cp .env.local.example .env.local
+[ -e .env.local.secrets ] || cp .env.local.secrets.example .env.local.secrets
 chmod 0600 .env.local.secrets
 ```
 
@@ -282,9 +282,12 @@ explicit. Omakase does not manage host routes.
 ## 6. Diagnose, support, upgrade, recover
 
 `omakase plus doctor` performs read-only directory, capacity, filesystem,
-ffprobe, SQLite, Plex, provider, and selected VPN checks. A failure includes a
-stable reason code and remediation. It never creates a category, library, file,
-or database.
+ffprobe, SQLite, saved-settings, Plex, provider, and selected VPN checks. A
+failure includes a stable reason code and remediation. It never creates a
+category, library, file, or database. The `saved-settings` check fails when the
+[master key](plus-secrets-checklist.md#if-saved-settings-cant-be-read) does not
+open what the accounts saved, so run Doctor inside the container, where the
+server's own key is set.
 
 Create a shareable diagnostic:
 

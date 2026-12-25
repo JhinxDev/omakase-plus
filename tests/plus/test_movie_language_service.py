@@ -8,7 +8,9 @@ import pytest
 
 from omakase.plus import connections, households
 from omakase.plus.movies import MovieService
+from omakase.plus.secrets import delete_secret, store_secret
 from tests.plus import test_playback_proof as proof_fixtures
+from tests.plus.master_key_fixture import OLD_KEY, use_key
 from tests.plus.test_playback_proof import request, transport
 
 
@@ -229,6 +231,19 @@ def test_owner_personal_connectors_are_not_implicit_shared_acquisition_authority
     svc, calls = acquisition_backend(data)
     result = asyncio.run(svc.request_language(2, request_id=snap.request_id))
     assert result["state"] != "ready" and calls == []
+
+
+def test_a_member_requests_nothing_while_a_setting_of_the_owner_is_unreadable(data, monkeypatch):
+    snap, _ = acquisition(data)
+    svc, calls = acquisition_backend(data)
+    with monkeypatch.context() as another_server:
+        use_key(another_server, OLD_KEY)
+        store_secret(data[0], 1, "tmdb_api_key", "synthetic-key")
+    result = asyncio.run(svc.request_language(2, request_id=snap.request_id))
+    assert result["state"] != "ready" and calls == []
+    delete_secret(data[0], 1, "tmdb_api_key")
+    asyncio.run(svc.request_language(2, request_id=snap.request_id))
+    assert len([r for r in calls if r.method == "POST"]) == 1
 
 
 @pytest.mark.parametrize("consumer", ["cache", "proof", "rewrite"])

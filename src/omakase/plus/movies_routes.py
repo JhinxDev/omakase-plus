@@ -20,6 +20,12 @@ from omakase.plus.connections import movie_connections
 from omakase.plus.debrid_catalog import movie_ids
 from omakase.plus.debrid_library import DebridLibraryError, catalog_library
 from omakase.plus.deps import get_db
+from omakase.plus.master_key import (
+    PAUSED_REASON,
+    REMOVAL_PAUSED,
+    background_paused,
+    require_readable_connections,
+)
 from omakase.plus.middleware import require_user
 from omakase.plus.movie_artwork import movie_artwork
 from omakase.plus.movie_cleanup import MovieCleanupUnavailable, movie_cleanup_enabled
@@ -65,6 +71,13 @@ def create_movies_router(
         if not playback_providers.select(db, user.id).local_route:
             return None
         return local_library.local_movie_ids(db, user.id)
+
+    def sources_unreadable(db, user):
+        """Whether the services that know this account's copies are saved but unreadable."""
+        movies = movie_connections(db, user.id)
+        return playback_providers.select(db, user.id).unreadable or (
+            movies.unreadable and not movies.enabled
+        )
 
     def service(db, user):
         return (
@@ -119,13 +132,16 @@ def create_movies_router(
         cloud_ids, cloud_error = await cloud_availability(db, user)
         local_ids = local_availability(db, user) if cloud_ids is None else None
         direct_ids = cloud_ids if cloud_ids is not None else local_ids
+        unreadable = direct_ids is None and sources_unreadable(db, user)
+        if unreadable:  # nobody to ask, so show what is saved instead of an empty library
+            direct_ids = set()
         cards, error = [], ""
         collection_view = view in {"all", "watching", "available"}
         try:
             if q and view == "discover":
                 cards = await svc.search(user.id, q)
             else:
-                source_view = "available" if collection_view else view
+                source_view = "available" if collection_view and not unreadable else view
                 cards = (
                     await svc.list(user.id, view=source_view)
                     if direct_ids is None
@@ -175,19 +191,30 @@ def create_movies_router(
                 )
                 and (card["history"] or {}).get("status") != "completed"
             ]
-        cards = [present_movie(card, cloud_ids=cloud_ids, local_ids=local_ids) for card in cards]
+        cards = [
+            present_movie(card, cloud_ids=cloud_ids, local_ids=local_ids, unreadable=unreadable)
+            for card in cards
+        ]
         if households_enabled() if callable(households_enabled) else households_enabled:
-            from omakase.plus.household_media import personal_legacy_visible
+            from omakase.plus.household_media import personal_legacy_visible, removed_titles
             from omakase.plus.households import selected_scope
 
             personal = selected_scope(db, viewer_id=user.id)
+            removed = (
+                removed_titles(db, personal, domain="movie")
+                if unreadable and view not in {"requests", "completed"}
+                else ()
+            )
             cards = [
                 card
                 for card in cards
-                if personal_legacy_visible(
+                if card["imdb_id"] not in removed
+                and personal_legacy_visible(
                     db, personal, domain="movie", canonical_id=card["imdb_id"]
                 )
             ]
+        if unreadable and not cards and view in {"all", "available"}:
+            error = error or MovieError("connections_unreadable").detail
         from omakase.plus.product_views import saved_media_watchlist
 
         return templates.TemplateResponse(
@@ -388,7 +415,9 @@ def create_movies_router(
             cloud_ids, cloud_error = await cloud_availability(db, user)
             local_ids = local_availability(db, user) if cloud_ids is None else None
             direct_ids = cloud_ids if cloud_ids is not None else local_ids
-            cards = await svc.list(user.id) if direct_ids is None else []
+            unreadable = direct_ids is None and sources_unreadable(db, user)
+            # With nobody to ask, the saved title still opens.
+            cards = await svc.list(user.id) if direct_ids is None and not unreadable else []
             card = next((item for item in cards if item["imdb_id"] == imdb_id), None)
             if card is None:
                 card = await svc.detail(user.id, imdb_id)
@@ -399,7 +428,9 @@ def create_movies_router(
                 trailer = await svc.movie_trailer(user.id, int(card["tmdb_id"]))
                 if trailer:
                     card["trailer"] = trailer
-            card = present_movie(card, cloud_ids=cloud_ids, local_ids=local_ids)
+            card = present_movie(
+                card, cloud_ids=cloud_ids, local_ids=local_ids, unreadable=unreadable
+            )
             title_request = request_status(db, user.id, "movie", imdb_id, movie_card=card)
             removal = cleanup_status(db, user.id, imdb_id)
             if removal == "removed" and (
@@ -424,6 +455,7 @@ def create_movies_router(
                 "cloud_playback": cloud_ids is not None,
                 "local_playback": local_ids is not None,
                 "direct_playback": direct_ids is not None,
+                "playback_unreadable": unreadable,
                 "cloud_error": cloud_error,
                 "title_request": title_request,
                 "notice": notice
@@ -557,7 +589,7 @@ def create_movies_router(
         movie_fallback.attach_summaries(db, user.id, [status])
         from omakase.plus.request_status import decorate_display
 
-        decorate_display(status)
+        decorate_display(status, waiting=PAUSED_REASON if background_paused(db, user.id) else "")
         return JSONResponse(
             {
                 **request_payload(status),
@@ -904,6 +936,7 @@ def create_movies_router(
         from omakase.plus import connections
         from omakase.plus.radarr_sonarr import ArrError
 
+        require_readable_connections(db, user.id)
         if radarr := connections.radarr_client_for_user(db, user.id):
             try:
                 await radarr.request_movie(imdb_id, tmdb_id=tmdb_id)
@@ -949,6 +982,7 @@ def create_movies_router(
         db=Depends(get_db),
     ):
         require_csrf(request, csrf)
+        require_readable_connections(db, user.id)
         return await action(request, user, db, "refresh", imdb_id=imdb_id)
 
     def guard_personal_removal(db, user):
@@ -1054,6 +1088,7 @@ def create_movies_router(
             raise HTTPException(404, "Movie not found")
         headers = {"Cache-Control": "private, no-store"}
         json_reply = request.headers.get("accept") == "application/json"
+        require_readable_connections(db, user.id)
         try:
             confirm_movie_cleanup(service(db, user), user.id, imdb_id, confirmation)
         except (MovieCleanupUnavailable, MovieError):
@@ -1104,7 +1139,9 @@ def create_movies_router(
         confirmation = ""
         blocked_reason = ""
         can_delete = False
-        if cloud_playback:
+        if background_paused(db, user.id):
+            blocked_reason = REMOVAL_PAUSED
+        elif cloud_playback:
             try:
                 preview = await preview_movie_cleanup(
                     db,
@@ -1245,6 +1282,8 @@ def create_movies_router(
                 error="Choose whether to keep or delete this copy.",
                 status_code=422,
             )
+        if decision == "delete":  # before the rating is saved, so a refusal changes nothing
+            require_readable_connections(db, user.id)
         try:
             parsed_rating = float(rating) if rating.strip() else UNSET
             review_kwargs = (
@@ -1414,6 +1453,7 @@ def create_movies_router(
 
         form = await request.form()
         require_csrf(request, str(form.get("csrf_token", "")))
+        require_readable_connections(db, user.id)
         selection = playback_providers.select(db, user.id)
         cloud_playback = selection.cloud_route
         storage_label = "local storage" if selection.local_route else "Real-Debrid"
@@ -1462,6 +1502,7 @@ def create_movies_router(
 
         form = await request.form()
         require_csrf(request, str(form.get("csrf_token", "")))
+        require_readable_connections(db, user.id)
         if not playback_providers.select(db, user.id).cloud_route:
             raise HTTPException(409, "Real-Debrid cleanup requires cloud playback mode.")
         raw_ids = [str(value) for value in form.getlist("item_id")]

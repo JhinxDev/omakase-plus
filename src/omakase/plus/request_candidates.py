@@ -618,7 +618,10 @@ async def _gather_queries(
 async def _run_search(db, user_id, kind, title_id, request, catalogs, timeout, on_matches):
     if catalogs is None:
         from omakase.plus.catalog_config import configured_catalogs
+        from omakase.plus.master_key import require_readable_connections
 
+        # Otherwise "no sources" would replace the last real result.
+        require_readable_connections(db, user_id)
         catalogs = configured_catalogs(db, user_id, kind=kind).sources
 
     if not catalogs:

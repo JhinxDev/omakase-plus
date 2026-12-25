@@ -154,6 +154,14 @@
         <span><a href="/plus/settings/updates">View update details</a></span>
       </aside>
       {% endif %}
+      {% block saved_settings_notice %}
+      {% if unreadable_settings %}
+      <aside class="review-mode-banner saved-settings-banner" role="status" aria-label="Saved settings">
+        <strong>Saved settings can't be read</strong>
+        <span>{% if unreadable_settings.key_configured %}This server's master key doesn't match the one that encrypted them.{% else %}This server was started without its master key.{% endif %} Nothing was deleted. <a href="/plus/settings/connections#master-key">See what to do</a></span>
+      </aside>
+      {% endif %}
+      {% endblock %}
 
       <div class="product-workspace">
         {% if households_enabled %}

@@ -122,12 +122,12 @@ class MovieService:
 
     def _guard(self, user_id: int) -> None:
         if not self.connections.enabled:
-            raise MovieError("disabled")
+            raise MovieError(self.connections.refusal)
         store.require_user(self.db, user_id)
 
     def _guard_seerr(self, user_id: int) -> None:
         if not self.connections.can_seerr:
-            raise MovieError("disabled")
+            raise MovieError(self.connections.refusal)
         store.require_user(self.db, user_id)
 
     def _connection(self, service: str) -> tuple[str, dict[str, str]]:

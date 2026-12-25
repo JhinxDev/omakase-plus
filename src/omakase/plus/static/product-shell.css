@@ -1359,6 +1359,9 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 .onboarding-path-grid > .onboarding-path-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .update-available-banner { background: rgba(195, 177, 255, 0.12); border-bottom: 1px solid rgba(195, 177, 255, 0.3); }
 .update-available-banner a { color: #d8cbff; text-decoration: underline; text-underline-offset: 3px; }
+.saved-settings-banner { font-size: 0.875rem; }
+/* Padding gives the link a 44px target without making the notice taller. */
+.saved-settings-banner a { display: inline-block; margin: -0.8rem -0.25rem; padding: 0.8rem 0.25rem; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .tv-request-status { margin-top: 0.9rem; padding: 0.85rem 1rem; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.03); }
 .meta-id { font-size: 0.75rem; color: var(--om-muted, #a9b3c7); font-variant-numeric: tabular-nums; }
 .status-chip.status-warn { background: rgba(245, 185, 90, 0.16); color: #f6cb82; border: 1px solid rgba(245, 185, 90, 0.35); }
