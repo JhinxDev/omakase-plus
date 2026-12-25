@@ -15,6 +15,8 @@ identifier; it does not replace the public release version.
 - The server log warns once at startup, `omakase plus doctor` has a new `saved-settings` check, `setup-status` (CLI, API and MCP) reports `saved_settings`, and `sync-media` and `sync-trackers` say why an account waits. See [If saved settings can't be read](docs/plus-secrets-checklist.md#if-saved-settings-cant-be-read).
 - Message boxes on the Movies page and on a title that can't be opened have the same inner spacing as on the TV page.
 - Updated the optional MCP protocol test to expect the read-only `omakase_setup_status` tool added in 1.0.11, so CI on `main` passes again, and moved the README header to the shared public repository layout.
+- Movie suggestions work for accounts that use TMDB without Seerr. The movie part of For You and the movie filters failed every time, and "More like this" on a movie page never appeared. Answers from TMDB and from Seerr are now remembered separately, so they never mix.
+- "More like this" on movie and show pages no longer depends on who opened the page first. The list was remembered for all accounts together, so an account without a working catalog could empty it for everyone for a minute.
 - `setup-status` (CLI and the `omakase_setup_status` MCP tool) no longer fails when `OMAKASE_PLUS_MASTER_KEY` is missing or wrong. Saved AniList and AI settings are reported as saved but unreadable, and `plan-existing-movies` and `plan-existing-series` now say why they cannot read the saved Real-Debrid key.
 
 ## 1.0.12 - 2026-12-24
