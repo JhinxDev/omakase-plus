@@ -11,6 +11,7 @@ identifier; it does not replace the public release version.
 ### Fixed
 
 - Updated the optional MCP protocol test to expect the read-only `omakase_setup_status` tool added in 1.0.11, so CI on `main` passes again, and moved the README header to the shared public repository layout.
+- Movie suggestions work for accounts that use TMDB without Seerr. The movie part of For You and the movie filters failed every time, and "More like this" on a movie page never appeared. Answers from TMDB and from Seerr are now remembered separately, so they never mix.
 - `setup-status` (CLI and the `omakase_setup_status` MCP tool) no longer fails when `OMAKASE_PLUS_MASTER_KEY` is missing or wrong. Saved AniList and AI settings are reported as saved but unreadable, and `plan-existing-movies` and `plan-existing-series` now say why they cannot read the saved Real-Debrid key.
 
 ## 1.0.12 - 2026-12-24

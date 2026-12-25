@@ -5,15 +5,21 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from omakase.plus import connections, tmdb
+from omakase.plus import connections, discover_hub, tmdb
 from omakase.plus.db import run_migrations
-from omakase.plus.movies import MovieService
+from omakase.plus.deps import get_db
+from omakase.plus.movie_discovery import MovieDiscoveryService
+from omakase.plus.movies import MovieError, MovieService
 from omakase.plus.movies_helpers import MovieConnections
+from omakase.plus.routes import _login_attempts, router
 from omakase.plus.tv_service import TVService
 
 
@@ -164,6 +170,29 @@ def _mock_transport(seen):
             )
         if path == "/3/genre/movie/list":
             return httpx.Response(200, json={"genres": [{"id": 878, "name": "Science Fiction"}]})
+        if path in {"/3/discover/movie", "/3/movie/300/recommendations"}:
+            return httpx.Response(
+                200,
+                json={
+                    "page": 1,
+                    "total_pages": 1,
+                    "total_results": 1,
+                    "results": [
+                        {
+                            "id": 101,
+                            "title": "Dune",
+                            "release_date": "2021-09-15",
+                            "poster_path": "/dune.jpg",
+                            "backdrop_path": "/dune-bg.jpg",
+                            "overview": "A desert epic.",
+                            "genre_ids": [878],
+                            "popularity": 88.5,
+                            "vote_average": 7.8,
+                            "vote_count": 12000,
+                        }
+                    ],
+                },
+            )
         return httpx.Response(404, json={"status_message": "Not found"})
 
     return httpx.MockTransport(handler)
@@ -243,6 +272,134 @@ def test_movie_and_tv_search_via_tmdb_without_seerr(db):
     for req in seen:
         qs = parse_qs(urlsplit(str(req.url)).query)
         assert "api_key" in qs or req.headers.get("Authorization", "").startswith("Bearer ")
+
+
+TMDB_ONLY = {"tmdb_api_key": "v3validkey123456", "tmdb_enabled": True}
+
+
+def test_movie_suggestions_work_with_tmdb_alone(db):
+    seen = []
+    movies = MovieService(db, MovieConnections(**TMDB_ONLY), transport=_mock_transport(seen))
+
+    cards = asyncio.run(MovieDiscoveryService(movies).discover(1, sort="popular", limit=5))
+
+    assert [(card["title"], card["imdb_id"]) for card in cards] == [("Dune", "tt1160419")]
+    assert cards[0]["requestable"] is True
+    # Answers are kept for a while, exactly like answers that came through Seerr.
+    calls = len(seen)
+    asyncio.run(MovieDiscoveryService(movies).discover(1, sort="popular", limit=5))
+    assert asyncio.run(movies.movie_trailer(1, 101))["id"] == "n9xhJrPXop4"
+    assert len(seen) == calls
+
+
+def test_an_unavailable_tmdb_is_reported_and_not_asked_again_at_once(db):
+    seen = []
+
+    def down(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(503)
+
+    movies = MovieService(db, MovieConnections(**TMDB_ONLY), transport=httpx.MockTransport(down))
+    for _ in range(2):
+        with pytest.raises(MovieError) as error:
+            asyncio.run(MovieDiscoveryService(movies).discover(1, sort="popular"))
+        assert error.value.code == "backend_unavailable"
+    assert len(seen) == 1
+
+
+def test_answers_of_tmdb_and_seerr_are_kept_apart(db):
+    saved = {"seerr_url": "https://seerr.invalid", "seerr_api_key": "seerr-secret"}
+
+    def scope(**connections):
+        return MovieDiscoveryService(MovieService(db, MovieConnections(**connections)))._scope
+
+    tmdb_alone = scope(**TMDB_ONLY)
+    # TMDB still answers while a saved Seerr is not connected.
+    assert scope(**TMDB_ONLY, **saved) == tmdb_alone
+    assert scope(**TMDB_ONLY, **saved, seerr_enabled=True) == scope(**saved, seerr_enabled=True)
+    assert scope(**saved, seerr_enabled=True) != tmdb_alone
+
+
+@pytest.fixture()
+def viewer(tmp_path, monkeypatch):
+    """A signed-in browser whose TMDB requests are answered offline."""
+    monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+    monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "a" * 64)
+    monkeypatch.setenv("OMAKASE_PLUS_INVITE", "test123")
+    monkeypatch.delenv("OMAKASE_TMDB_API_KEY", raising=False)
+    path = tmp_path / "omakase-plus.db"
+
+    def database():
+        connection = sqlite3.connect(path, check_same_thread=False)
+        connection.row_factory = sqlite3.Row
+        run_migrations(connection)
+        return connection
+
+    transport = _mock_transport([])
+    fetch = tmdb.fetch_seerr_compat
+
+    async def offline(key, path, **options):
+        return await fetch(key, path, **{**options, "transport": transport})
+
+    monkeypatch.setattr(tmdb, "fetch_seerr_compat", offline)
+    for cache in (
+        _login_attempts,
+        discover_hub._similar_cache,
+        discover_hub._screen_rows,
+        discover_hub._screen_tasks,
+    ):
+        cache.clear()
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = database
+    with TestClient(app) as client:
+        account = {"email": "viewer@example.test", "password": "secret123"}
+        client.post("/plus/signup", data={**account, "confirm_password": account["password"]})
+        client.db = database()
+        yield client
+        client.db.close()
+    for cache in (_login_attempts, discover_hub._similar_cache, discover_hub._screen_rows):
+        cache.clear()
+
+
+def _connect_tmdb(client):
+    connections.save_connection(client.db, 1, "tmdb", api_key=TMDB_ONLY["tmdb_api_key"])
+    result = asyncio.run(
+        connections.test_connection(client.db, 1, "tmdb", transport=_mock_transport([]))
+    )
+    assert result["state"] == "connected"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "/plus/discover/rows?kind=movies",
+        "/plus/discover/rows?kind=screen",
+        "/plus/discover?kind=movies&sort=popular",
+        "/plus/similar/movie/300",
+    ],
+)
+def test_pages_show_movie_suggestions_with_tmdb_alone(viewer, page):
+    _connect_tmdb(viewer)
+
+    response = viewer.get(page)
+
+    assert response.status_code == 200
+    assert "Dune" in response.text
+
+
+def test_similar_movies_another_account_loaded_need_a_catalog_of_your_own(viewer):
+    # The list is remembered for everyone, but this account has nothing to look titles up with.
+    discover_hub._similar_cache[("movie", 300)] = (
+        time.monotonic() + 600,
+        [{"id": 101, "title": "Dune", "mediaType": "movie"}],
+    )
+
+    response = viewer.get("/plus/similar/movie/300")
+
+    assert response.status_code == 200
+    assert "Dune" not in response.text
+    assert viewer.db.execute("SELECT count(*) FROM movie_discovery_cache").fetchone()[0] == 0
 
 
 def test_host_env_tmdb_fallback_unlocks_catalog(db, monkeypatch):
