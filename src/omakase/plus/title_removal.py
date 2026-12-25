@@ -578,6 +578,8 @@ def _request_title_removal_impl(
                 ),
             )
         removal_id = int(cursor.lastrowid)
+        # What blocked an automatic cleanup before is settled now.
+        db.execute("DELETE FROM completion_plex_cleanup_blocks WHERE monitor_id = ?", (monitor_id,))
         for asset in assets:
             eligible = scope == "plex_and_provider" and _provider_deletion_eligible(asset)
             db.execute(

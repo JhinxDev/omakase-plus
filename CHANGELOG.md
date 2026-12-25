@@ -16,7 +16,7 @@ identifier; it does not replace the public release version.
 - Removal pages name Real-Debrid only for copies from there. Downloads in qBittorrent are called source items. If you play from local storage, the page now also names the Real-Debrid downloads that are deleted together with the local files.
 - If you rate a title and remove it in one step, the message afterwards says that your rating was saved. Before, it said that ratings and AniList were not changed.
 - Removing anime without Plex no longer mentions Plex, also when you remove several titles at once. That page now lists the local files it deletes, and says how many titles could not be removed.
-- If a local anime file cannot be deleted, Omakase says so and keeps the title, as it already did for movies and shows. Before, the page claimed that the media was removed. After an automatic cleanup, the title page says it and offers to try again.
+- If a local anime file cannot be deleted, Omakase says so and keeps the title, as it already did for movies and shows. Before, the page claimed that the media was removed. After an automatic cleanup, the title page says it and offers to try again, until the title is removed.
 - After **Request only** on the Requests page, Omakase now says that the downloaded files were kept. Before, it claimed that they were removed. It also says when some files may still be there, for example because Radarr or Sonarr did not answer.
 - The empty TV page no longer points to the **Library tools** menu when that menu is hidden because you play from local storage.
 - Choice menus no longer push the tracking settings past the edge of a phone screen, and long choices wrap instead of being cut.

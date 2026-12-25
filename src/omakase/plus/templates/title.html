@@ -50,7 +50,7 @@
   <a href="/plus/library/{{ title.id }}/remove">View removal status</a>
 </div>
 {% endif %}
-{% if title.cleanup_block and not (direct_playback and 'Plex' in title.cleanup_block) %}
+{% if title.cleanup_block and (not direct_playback or title.cleanup_block.startswith('Failed deleting ')) %}
 <div class="product-notice notice-danger" role="status"><strong>{{ 'Automatic cleanup' if direct_playback else 'Plex removal' }} needs attention.</strong> {{ title.cleanup_block }}
   <form method="post" action="/plus/library/{{ title.id }}/completion-cleanup/retry"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit">{{ 'Try again' if direct_playback else 'Retry removal from Plex' }}</button></form>
 </div>

@@ -925,6 +925,9 @@ class _RealDebrid:
         self.deleted.append(torrent_id)
         return True
 
+    # A removal by hand uses these names.
+    get_item, delete_item = get_torrent, delete_torrent
+
 
 def _automatic_cleanup(db, monkeypatch, *, plex: bool, expected: str = ""):
     """Finish a title with both clean-ups on, up to the step that deletes at Real-Debrid."""
@@ -1445,37 +1448,86 @@ def test_a_local_file_that_cannot_be_deleted_is_reported_and_not_recorded(db, mo
     assert db.execute("SELECT status FROM media_assets").fetchone()[0] == "downloaded"
 
 
-def test_an_automatic_cleanup_that_is_blocked_by_a_local_file_can_be_tried_again(db, monkeypatch):
-    from omakase.plus import completion_cleanup, local_library
+@pytest.mark.parametrize("way", ["try again", "remove by hand"])
+def test_an_automatic_cleanup_that_a_local_file_blocked_can_be_made_up_for(
+    db, monkeypatch, tmp_path, way
+):
+    from types import SimpleNamespace
+    from urllib.parse import unquote
 
+    from markupsafe import escape
+
+    from omakase.plus import completion_cleanup, local_library, routes
+
+    def in_use(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    episode = tmp_path / "Plex media" / "1.mkv"
+    episode.parent.mkdir()
+    episode.write_bytes(b"made up")
+    with monkeypatch.context() as locked:
+        locked.setenv("OMAKASE_LIBRARY_ROOT", str(episode.parent))
+        locked.setattr(Path, "unlink", in_use)
+        failure = local_library.delete_local_title_files([episode])
+    stuck = escape(failure[1][0])
     _watch_from(monkeypatch, "local")
     _one_local_file(monkeypatch)
     with monkeypatch.context() as locked:
-        stuck = "Failed deleting 1.mkv: in use"
-        locked.setattr(local_library, "delete_local_title_files", lambda _: ([], [stuck]))
-        owner, monitor, _ = _automatic_cleanup(db, monkeypatch, plex=False, expected="blocked")
+        locked.setattr(local_library, "delete_local_title_files", lambda _: failure)
+        owner, monitor, account = _automatic_cleanup(
+            db, monkeypatch, plex=False, expected="blocked"
+        )
+    said = routes._completion_message(SimpleNamespace(cleanup={"status": "blocked"}))
+    assert "Automatic cleanup needs attention" in said and "Plex" not in said
 
     def page(direct_playback=True):
         title = title_detail(db, user_id=owner, monitor_id=monitor)
         html = _render("title.html", title=title, direct_playback=direct_playback)
         return html if "needs attention" in html else ""
 
+    def press_try_again():
+        monkeypatch.setattr(routes, "_require_csrf", lambda *_: None)
+        user = SimpleNamespace(id=owner)
+        answer = asyncio.run(
+            routes.retry_completed_plex_cleanup(None, monitor, csrf_token="", user=user, db=db)
+        )
+        return unquote(answer.headers["location"].split("message=", 1)[1]).split("&")[0]
+
     assert f"<strong>Automatic cleanup needs attention.</strong> {stuck}" in page()
     assert "Try again</button>" in page() and "from Plex" not in page()
     assert f"<strong>Plex removal needs attention.</strong> {stuck}" in page(direct_playback=False)
     assert "Retry removal from Plex</button>" in page(direct_playback=False)
 
-    # A reason from the time with Plex says nothing to somebody who no longer uses it.
-    db.execute("UPDATE completion_plex_cleanup_blocks SET detail='This is a shared Plex title'")
-    assert page() == ""
-
-    completion_cleanup.retry_completion_cleanup(
-        db, user_id=owner, monitor_id=monitor, requested_at="2026-07-28T08:06:00Z"
-    )
-    _finish(db)
+    if way == "try again":
+        completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=owner, enabled=False)
+        assert press_try_again().startswith("Nothing was removed.")
+        assert page() and account.deleted == []
+        completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=owner, enabled=True)
+        assert press_try_again() == "Removal started."
+        _finish(db)
+    else:
+        monkeypatch.setattr(routes, "_removal_provider", lambda *_: account)
+        _press_remove(db, monkeypatch, owner, monitor)
     assert page() == page(direct_playback=False) == ""
     receipt = db.execute("SELECT status, detail FROM media_title_removals").fetchone()
     assert tuple(receipt) == ("complete", f"{LOCAL_DONE} 1 source item deleted.")
+    assert account.deleted == ["rd-solo-leveling"]
+
+
+@pytest.mark.parametrize("reason", ["shared Plex title", "Shared media must stay available"])
+def test_a_blocked_cleanup_that_is_no_problem_without_plex_is_not_shown_there(
+    db, monkeypatch, reason
+):
+    owner, monitor, _ = _seed_title(db)
+    db.execute(
+        "INSERT INTO completion_plex_cleanup_blocks(monitor_id,user_id,requested_at,detail) "
+        "VALUES(?,?,'2026-07-28T08:05:00Z',?)",
+        (monitor, owner, reason),
+    )
+    title = title_detail(db, user_id=owner, monitor_id=monitor)
+
+    assert reason in _render("title.html", title=title, direct_playback=False)
+    assert reason not in _render("title.html", title=title, direct_playback=True)
 
 
 def test_local_only_title_removal_renders_single_clean_action_without_duplicate_form(db):

@@ -1869,7 +1869,7 @@ def _completion_message(result) -> str:
     if cleanup.get("status") == "awaiting_plex":
         message += f" {cleanup['detail']}. Your history and rating are saved."
     elif cleanup.get("status") == "blocked":
-        message += " Plex removal needs attention; your history and rating are saved."
+        message += " Automatic cleanup needs attention; your history and rating are saved."
     elif cleanup.get("status") == "kept":
         message += f" {cleanup['detail']}."
     return message
@@ -2049,11 +2049,12 @@ async def retry_completed_plex_cleanup(
     except TitleRemovalError as exc:
         db.rollback()
         return _watch_action_error(monitor_id, exc)
-    message = (
-        "Removal from Plex is queued."
-        if result["status"] == "awaiting_plex"
-        else result.get("detail", "Your current completion preference is active.")
-    )
+    answers = {
+        "awaiting_plex": "Removal from Plex is queued.",
+        "plex_removed": "Removal started.",
+        "disabled": "Nothing was removed. Automatic cleanup is off or no longer applies here.",
+    }
+    message = answers.get(result["status"]) or result["detail"]
     return _watch_action_redirect(monitor_id, message, completed=True)
 
 
