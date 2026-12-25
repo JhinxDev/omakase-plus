@@ -1480,7 +1480,7 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
     title_id = _identity(kind, title_id)
     scope = _scope(db, user_id)
     now_iso = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
-    removed_files = 0
+    removed_files = failed_files = 0
 
     if kind == "tv":
         tmdb_id = int(title_id)
@@ -1520,16 +1520,20 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                     pass
             local_files = local_library.local_tv_files(db, scope.viewer_id, tmdb_id)
             if local_files:
-                removed, _ = local_library.delete_local_title_files(f.path for f in local_files)
+                removed, errors = local_library.delete_local_title_files(
+                    f.path for f in local_files
+                )
                 removed_files += len(removed)
+                failed_files += len(errors)
             canonical_candidates = [str(tmdb_id)] + ([imdb_id] if imdb_id else [])
             placeholders = ",".join("?" for _ in canonical_candidates)
-            db.execute(
-                f"UPDATE package_receipts SET status='deleted', "
-                f"deleted_at=COALESCE(deleted_at, ?), updated_at=? "
-                f"WHERE user_id=? AND domain='tv' AND canonical_id IN ({placeholders})",
-                (now_iso, now_iso, scope.viewer_id, *canonical_candidates),
-            )
+            if not failed_files:
+                db.execute(
+                    f"UPDATE package_receipts SET status='deleted', "
+                    f"deleted_at=COALESCE(deleted_at, ?), updated_at=? "
+                    f"WHERE user_id=? AND domain='tv' AND canonical_id IN ({placeholders})",
+                    (now_iso, now_iso, scope.viewer_id, *canonical_candidates),
+                )
         db.execute(
             "DELETE FROM tv_provider_requests WHERE user_id=? AND title_id=?",
             (scope.viewer_id, tmdb_id),
@@ -1573,14 +1577,18 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                 except (ArrError, httpx.HTTPError, OSError, TimeoutError):
                     pass
             if local_files:
-                removed, _ = local_library.delete_local_title_files(f.path for f in local_files)
+                removed, errors = local_library.delete_local_title_files(
+                    f.path for f in local_files
+                )
                 removed_files += len(removed)
-            db.execute(
-                "UPDATE package_receipts SET status='deleted', "
-                "deleted_at=COALESCE(deleted_at, ?), updated_at=? "
-                "WHERE user_id=? AND domain='movie' AND canonical_id=?",
-                (now_iso, now_iso, scope.viewer_id, imdb_id),
-            )
+                failed_files += len(errors)
+            if not failed_files:
+                db.execute(
+                    "UPDATE package_receipts SET status='deleted', "
+                    "deleted_at=COALESCE(deleted_at, ?), updated_at=? "
+                    "WHERE user_id=? AND domain='movie' AND canonical_id=?",
+                    (now_iso, now_iso, scope.viewer_id, imdb_id),
+                )
         db.execute(
             "DELETE FROM movie_requests WHERE user_id=? AND imdb_id=?",
             (scope.viewer_id, imdb_id),
@@ -1607,10 +1615,11 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
             for mon in monitor_rows:
                 ep_map = local_library.local_anime_episodes(db, scope.viewer_id, int(mon["id"]))
                 if ep_map:
-                    removed, _ = local_library.delete_local_title_files(
+                    removed, errors = local_library.delete_local_title_files(
                         entry.path for entry in ep_map.values()
                     )
                     removed_files += len(removed)
+                    failed_files += len(errors)
         db.execute(
             "DELETE FROM for_you_requests WHERE user_id=? AND kind='anime' AND title_id=?",
             (scope.viewer_id, str(anilist_id)),
@@ -1629,4 +1638,5 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
         "kind": kind,
         "title_id": title_id,
         "deleted_files": removed_files,
+        "failed_files": failed_files,
     }

@@ -10,10 +10,15 @@ identifier; it does not replace the public release version.
 
 ### Changed
 
-- Planning a title on the Add page now says where it was really saved: on your AniList plan, in Omakase only (with a hint to connect AniList), or already on your AniList list with another state. This notice also appears only once on **For You** and on TV show pages.
-- Removal receipts now say what happened to each copy. When Real-Debrid was disconnected before an automatic cleanup finished, the receipt and the title pages say that the copy was kept there. Older receipts are corrected too, and removals without Plex no longer mention Plex. Nothing more is deleted than before.
+- Planning a title on the Add page now says where it was really saved: on your AniList plan, in Omakase only (with a hint to connect AniList), or already on your AniList list with another state. If you connect AniList later, planning the title again also adds it there. The plan button on **For You** no longer says "Saved to watchlist" for a title that AniList already lists with another state.
+- Notices appear only once on **For You** and on TV show pages.
+- When Real-Debrid was disconnected before an automatic cleanup finished, the removal receipt and the title pages now say that the copy was kept there. Before, they claimed that it was deleted. Older receipts are corrected too. Nothing more is deleted than before.
+- Removal pages name Real-Debrid only for copies from there. Downloads in qBittorrent are called source items.
+- Removing anime without Plex no longer mentions Plex, also when you remove several titles at once. That page now lists the local files it deletes, and says how many titles could not be removed.
+- If a local anime file cannot be deleted, Omakase says so and keeps the title, as it already did for movies and shows. Before, the page claimed that the media was removed.
+- After **Request only** on the Requests page, Omakase now says that the downloaded files were kept. Before, it claimed that they were removed. It also says when some local files could not be deleted.
 - The empty TV page no longer points to the **Library tools** menu when that menu is hidden because you play from local storage.
-- Choice menus no longer push the tracking settings past the edge of a phone screen, and long saved choices wrap instead of being cut.
+- Choice menus no longer push the tracking settings past the edge of a phone screen, and long choices wrap instead of being cut.
 
 ### Fixed
 

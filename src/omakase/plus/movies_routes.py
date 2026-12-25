@@ -689,7 +689,9 @@ def create_movies_router(
                 "live_transfers": live_transfers,
                 "title_norm": transfer_activity.normalize_transfer_title,
                 "local_playback": selection.local_route,
-                "notice": notice if notice in {"deleted", "checked", "retried"} else "",
+                "notice": notice
+                if notice in {"deleted", "kept", "failed", "checked", "retried"}
+                else "",
                 "csrf_token": csrf_token(request),
             },
             headers=_no_store(),
@@ -861,8 +863,11 @@ def create_movies_router(
         live_transfer_reads.pop(user.id, None)
         if wants_json(request):
             return JSONResponse(result, headers=_no_store())
+        notice = (
+            "kept" if delete_files == "0" else "failed" if result["failed_files"] else "deleted"
+        )
         return RedirectResponse(
-            "/plus/requests?notice=deleted", status_code=303, headers=_no_store()
+            f"/plus/requests?notice={notice}", status_code=303, headers=_no_store()
         )
 
     async def action(request, user, db, operation, **kwargs):

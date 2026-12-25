@@ -1371,8 +1371,8 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 }
 
 .app-listbox { position: relative; width: 100%; }
-/* A saved setting stays readable on a narrow screen: its value wraps instead of being cut. */
-.settings-field .app-listbox-trigger [data-listbox-text] { white-space: normal; }
+/* A chosen value stays readable on a narrow screen: it wraps instead of being cut. */
+.app-listbox-trigger [data-listbox-text] { white-space: normal; }
 .app-listbox:has([aria-expanded="true"]) { position: relative; z-index: 90; }
 :is(.editorial-panel, .settings-section, .connection-panel, .connection-form, .connection-field, .settings-field, .field-control, .household-panel):has(.app-listbox [aria-expanded="true"]) {
   position: relative;

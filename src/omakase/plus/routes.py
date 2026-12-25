@@ -1717,6 +1717,22 @@ def _plan_notice(db, user_id: int, anilist_status: str) -> str:
     return "Saved in Omakase only. Connect AniList in Settings to plan titles there too."
 
 
+def _plan_again(db, user_id: int, anilist_id: int, saved_status: str) -> str:
+    """Answer for a title that is saved already, and catch up on AniList if it is not there."""
+    if name := _LIST_NAMES.get(saved_status):
+        return f"Already on your list as {name}."
+    anilist_status = _plan_on_anilist(db, user_id, anilist_id)
+    if anilist_status == "PLANNING":
+        return "This title is in your AniList plan."
+    if anilist_status:
+        db.execute(
+            "UPDATE anilist_plannings SET status = ? WHERE user_id = ? AND anilist_id = ?",
+            (anilist_status, user_id, anilist_id),
+        )
+        db.commit()
+    return _plan_notice(db, user_id, anilist_status)
+
+
 @router.post("/add/plan")
 async def add_plan(
     request: Request,
@@ -1740,10 +1756,8 @@ async def add_plan(
         )
         db.commit()
         message = _plan_notice(db, user.id, anilist_status)
-    elif name := _LIST_NAMES.get(existing["status"]):
-        message = f"Already on your list as {name}."
     else:
-        message = "Already in your plan."
+        message = _plan_again(db, user.id, anilist_id, existing["status"])
     return RedirectResponse(
         url=f"/plus/add?message={quote(message, safe='')}",
         status_code=302,
@@ -2279,11 +2293,19 @@ async def request_completed_library_cleanup(
             error=str(exc),
             status_code=422,
         )
+    order = (
+        "Open a title to see what was deleted"
+        if preview["cloud_only"]
+        else f"Plex proof is required before eligible {preview['source']} media is deleted"
+    )
     message = (
         f"Cleanup started for {receipt['requested']} completed title"
-        f"{'s' if receipt['requested'] != 1 else ''}. Plex proof is required before "
-        "eligible Real-Debrid media is deleted; AniList was not changed."
+        f"{'s' if receipt['requested'] != 1 else ''}. {order}; AniList was not changed."
     )
+    if receipt["failed"]:
+        message += (
+            f" {receipt['failed']} could not be removed. Try again from the title page to see why."
+        )
     return RedirectResponse(
         url=f"/plus/library?lifecycle=completed&message={quote(message, safe='')}",
         status_code=302,
@@ -2455,18 +2477,20 @@ async def remove_title_media(
             status_code=422,
         )
     done = title_removal_preview(db, user_id=user.id, monitor_id=monitor_id)["progress"]
-    if done["local_files"] and done["status"] == "complete":
+    if done["status"] == "awaiting_plex":
+        message = (
+            "Removal started. Plex will unpublish this title first; eligible "
+            f"{preview['source']} media will be deleted only after that proof. "
+            "AniList was not changed."
+        )
+    elif done["local_files"] and done["status"] == "complete":
         message = (
             "Media removed from local storage. A Package Receipt was saved so you can "
             "re-download anytime. Watch history, ratings, and AniList were not changed."
         )
-    elif preview.get("cloud_only"):
-        message = f"{done['detail']} Watch history, ratings, and AniList were not changed."
     else:
-        message = (
-            "Removal started. Plex will unpublish this title first; eligible "
-            "Real-Debrid media will be deleted only after that proof. AniList was not changed."
-        )
+        so_far = "Removal started." if done["status"] == "plex_removed" else done["detail"]
+        message = f"{so_far} Watch history, ratings, and AniList were not changed."
     return RedirectResponse(
         url=f"/plus/library/{monitor_id}?message={quote(message, safe='')}",
         status_code=302,
@@ -4339,11 +4363,16 @@ async def plan_api(
 
     # Local dedupe
     existing = db.execute(
-        "SELECT id FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
+        "SELECT status FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
         (user.id, anilist_id),
     ).fetchone()
     if existing:
-        return {"status": "already_planned"}
+        if status_val != "PLANNING":
+            return {"status": "already_planned"}
+        return {
+            "status": "already_planned",
+            "detail": _plan_again(db, user.id, anilist_id, existing["status"]),
+        }
 
     client_id = os.getenv("ANILIST_CLIENT_ID", "")
     client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
@@ -4382,6 +4411,11 @@ async def plan_api(
     )
     db.commit()
 
+    if tracker_status != status_val:
+        return {
+            "status": "already_planned",
+            "detail": _plan_notice(db, user.id, tracker_status),
+        }
     return {"status": "ok"}
 
 

@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import unquote
 
 import pytest
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+from starlette.datastructures import FormData
 
 from omakase.plus import db as plus_db
+from omakase.plus import local_library, package_receipts, routes
 from omakase.plus.media_store import (
     ensure_media_provider,
     record_sync_run,
     upsert_asset,
     upsert_monitor,
 )
+from omakase.plus.providers import playback
 from omakase.plus.title_removal import (
     TitleRemovalError,
     bulk_title_removal_preview,
@@ -306,3 +314,76 @@ def test_bulk_request_returns_partial_failure_receipts(db: sqlite3.Connection, m
     assert result["requested"] == 1
     assert result["failed"] == 1
     assert [item["monitor_id"] for item in result["results"]] == [first_id, second_id]
+
+
+BASE = "{% block page_intro %}{% endblock %}{% block eyebrow %}{% endblock %}{% block content %}{% endblock %}"
+
+
+@pytest.mark.parametrize("kind", ["realdebrid", "qbittorrent"])
+@pytest.mark.parametrize("source", ["plex", "realdebrid", "local"])
+def test_bulk_cleanup_describes_what_happens_with_each_source(
+    db, monkeypatch, source, kind
+) -> None:
+    selection = playback.Selection(playback.PROVIDERS[source], saved=source, source="setting")
+    monkeypatch.setattr(playback, "select", lambda *_: selection)
+    monkeypatch.setattr(playback, "plex_linked", lambda *_: source == "plex")
+    files = {number: SimpleNamespace(path=Path(f"{number}.mkv")) for number in (1, 2)}
+    monkeypatch.setattr(local_library, "local_anime_episodes", lambda *_: files)
+    monkeypatch.setattr(local_library, "delete_local_title_files", lambda paths: (list(paths), []))
+    monkeypatch.setattr(package_receipts, "snapshot_before_delete", lambda *_, **__: None)
+    monkeypatch.setattr(routes, "_require_csrf", lambda *_: None)
+    owner = _user(db)
+    title = _title(db, user_id=owner, anilist_id=151807, title="Solo Leveling")
+    db.execute("UPDATE media_providers SET kind=?", (kind,))
+
+    preview = bulk_title_removal_preview(db, user_id=owner, monitor_ids=[title])
+    pages = FileSystemLoader(Path(routes.__file__).parent / "templates")
+    env = Environment(
+        loader=ChoiceLoader([DictLoader({"base.html": BASE}), pages]), autoescape=True
+    )
+
+    def page():
+        cleanup = bulk_title_removal_preview(db, user_id=owner, monitor_ids=[title])
+        return env.get_template("bulk_cleanup.html").render(cleanup=cleanup, csrf_token="fixture")
+
+    html = page()
+
+    async def form():
+        return FormData([("monitor_id", str(title)), ("confirmation", preview["confirmation"])])
+
+    answer = asyncio.run(
+        routes.request_completed_library_cleanup(
+            SimpleNamespace(form=form), user=SimpleNamespace(id=owner), db=db
+        )
+    )
+    message = unquote(answer.headers["location"].split("message=", 1)[1])
+
+    assert ("1 Real-Debrid item eligible" in html) is (kind == "realdebrid")
+    assert ("1 source item eligible" in html) is (kind == "qbittorrent")
+    assert "Cleanup already open" in page()
+    for text in (html, message, page()):
+        assert ("plex" in text.lower()) is (source == "plex")
+        assert kind == "realdebrid" or "Real-Debrid" not in text
+    assert ("2 local files" in html) is ("local storage" in html) is (source == "local")
+    assert "could not be removed" not in message
+
+
+def test_bulk_cleanup_says_how_many_titles_could_not_be_removed(db, monkeypatch) -> None:
+    monkeypatch.setattr(routes, "_require_csrf", lambda *_: None)
+    monkeypatch.setattr(routes, "bulk_title_removal_preview", lambda *_, **__: {"cloud_only": True})
+    monkeypatch.setattr(
+        routes, "request_bulk_title_removal", lambda *_, **__: {"requested": 1, "failed": 2}
+    )
+
+    async def form():
+        return FormData([("monitor_id", "1")])
+
+    answer = asyncio.run(
+        routes.request_completed_library_cleanup(
+            SimpleNamespace(form=form), user=SimpleNamespace(id=1), db=db
+        )
+    )
+
+    message = unquote(answer.headers["location"].split("message=", 1)[1])
+    assert message.startswith("Cleanup started for 1 completed title. ")
+    assert "2 could not be removed." in message

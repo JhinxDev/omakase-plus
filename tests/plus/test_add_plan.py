@@ -81,7 +81,7 @@ def test_planning_without_anilist_says_it_is_saved_in_omakase_only(viewer):
     assert "Saved in Omakase only" in notice and "Connect AniList" in notice
     assert "Added to your AniList plan" not in notice
     assert _saved(viewer) == ["PLANNING"]
-    assert _plan(viewer) == "Already in your plan."
+    assert _plan(viewer) == notice and _saved(viewer) == ["PLANNING"]
 
 
 @pytest.mark.parametrize(
@@ -124,6 +124,55 @@ def test_planning_a_title_with_another_state_on_anilist_names_that_state(
     assert "Added to your AniList plan" not in notice
     assert _saved(viewer) == [status]
     assert _plan(viewer) == f"Already on your list as {name}."
+
+
+def _plan_from_for_you(viewer) -> dict:
+    """Press the plan button of a suggestion and return the answer that the button shows."""
+    return viewer.post(
+        "/plus/api/plan", json={"anilist_id": ANIME, "title": "Solo Leveling"}
+    ).json()
+
+
+@pytest.mark.parametrize("press", [_plan, lambda viewer: _plan_from_for_you(viewer)["detail"]])
+@pytest.mark.parametrize(
+    "status,said",
+    [
+        ("PLANNING", "This title is in your AniList plan."),
+        ("COMPLETED", "already on your AniList list as Completed"),
+        (httpx.ConnectError("offline"), "AniList did not confirm"),
+    ],
+)
+def test_planning_again_after_connecting_anilist_catches_up_there(
+    viewer, monkeypatch, press, status, said
+):
+    assert "Saved in Omakase only" in _plan(viewer)
+    _sign_in_to_anilist(viewer, monkeypatch, status)
+
+    assert said in press(viewer)
+
+    assert _saved(viewer) == ["COMPLETED" if status == "COMPLETED" else "PLANNING"]
+
+
+@pytest.mark.parametrize("status,name", [("COMPLETED", "Completed"), ("DROPPED", "Dropped")])
+def test_the_plan_button_of_a_suggestion_names_another_state_on_anilist(
+    viewer, monkeypatch, status, name
+):
+    _sign_in_to_anilist(viewer, monkeypatch, status)
+
+    first, second = _plan_from_for_you(viewer), _plan_from_for_you(viewer)
+
+    # The button says "Already saved" for this answer, "Saved to watchlist" for "ok".
+    assert first["status"] == second["status"] == "already_planned"
+    assert f"already on your AniList list as {name}" in first["detail"]
+    assert second["detail"] == f"Already on your list as {name}."
+    assert _saved(viewer) == [status]
+
+
+def test_the_plan_button_of_a_suggestion_still_confirms_a_new_plan(viewer, monkeypatch):
+    _sign_in_to_anilist(viewer, monkeypatch, "PLANNING")
+
+    assert _plan_from_for_you(viewer) == {"status": "ok"}
+    assert _plan_from_for_you(viewer)["status"] == "already_planned"
 
 
 def test_requesting_a_title_does_not_need_anilist(viewer, monkeypatch):

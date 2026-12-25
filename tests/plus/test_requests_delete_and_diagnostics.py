@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from omakase.plus import (
@@ -461,6 +464,66 @@ def test_local_mode_replaces_stale_cloud_copy_and_deletes_incomplete_requests(
     }
     cloud_model = request_status.decorate_display(dict(sample), local_mode=False)
     assert cloud_model["display_subline"] == "Cloud transfer active"
+
+
+@pytest.mark.parametrize("kind,title_id", [("movie", "tt0119038"), ("tv", "2316"), ("anime", "21")])
+@pytest.mark.parametrize(
+    "delete_files,errors,notice,receipt",
+    [
+        ("0", [], "Request removed. Downloaded files were kept.", "active"),
+        ("1", [], "Request and local files removed.", "deleted"),
+        ("1", ["in use"], "Request removed, but some local files could not be deleted.", "active"),
+    ],
+)
+def test_the_notice_after_deleting_a_request_says_what_happened_to_its_files(
+    client: TestClient, monkeypatch, kind, title_id, delete_files, errors, notice, receipt
+):
+    uid = _signup_local(client)
+    csrf = _csrf_from_html(client.get("/plus/requests").text)
+    files = {1: SimpleNamespace(path=Path("1.mkv"))}
+    monkeypatch.setattr(local_library, "local_movie_files", lambda *_: list(files.values()))
+    monkeypatch.setattr(local_library, "local_tv_files", lambda *_: list(files.values()))
+    monkeypatch.setattr(local_library, "local_anime_episodes", lambda *_: files)
+    monkeypatch.setattr(
+        local_library, "delete_local_title_files", lambda _: ([] if errors else ["1.mkv"], errors)
+    )
+    with sqlite3.connect(client.db_path) as db:
+        db.row_factory = sqlite3.Row
+        upsert_monitor(
+            db,
+            user_id=uid,
+            anilist_id=21,
+            anilist_planning_id=None,
+            title="One Piece",
+            format="TV",
+            release_status="FINISHED",
+            season_number=1,
+            expected_episodes=1,
+            aired_episodes=1,
+        )
+        if kind != "anime":
+            package_receipts.record_package_receipt(
+                db,
+                user_id=uid,
+                domain=kind,
+                canonical_id=title_id,
+                title="Made up",
+                status="active",
+            )
+        db.commit()
+
+    page = client.post(
+        f"/plus/requests/{kind}/{title_id}/delete",
+        data={"csrf_token": csrf, "delete_files": delete_files},
+    )
+
+    assert page.status_code == 200
+    assert [line for line in page.text.splitlines() if "requests-notice" in line] == [
+        f'  <p class="product-notice requests-notice" role="status">{notice}</p>'
+    ]
+    with sqlite3.connect(client.db_path) as db:
+        states = [row[0] for row in db.execute("SELECT status FROM package_receipts")]
+    assert states == ([] if kind == "anime" else [receipt])
 
 
 def test_transfer_activity_formats_arr_states_with_spacing_and_flags_blocked_imports(
