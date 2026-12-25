@@ -962,6 +962,36 @@ def _automatic_cleanup(db, monkeypatch, *, plex: bool, expected: str = ""):
     return owner, monitor, account
 
 
+def test_a_removal_by_hand_cancels_the_automatic_cleanup_that_still_waits(db, monkeypatch):
+    from omakase.plus import completion_cleanup
+
+    with monkeypatch.context() as playing:
+        playing.setattr(completion_cleanup, "has_active_playback_hold", lambda *_, **__: True)
+        owner, monitor, account = _automatic_cleanup(
+            db, monkeypatch, plex=False, expected="deferred"
+        )
+    request_title_removal(
+        db,
+        user_id=owner,
+        monitor_id=monitor,
+        confirmation="Solo Leveling",
+        requested_at="2026-07-28T08:06:00Z",
+    )
+    db.execute(
+        "UPDATE media_title_removals SET status='complete', completed_at='2026-07-28T08:06:30Z'"
+    )
+    # The same title is downloaded again before the next check for waiting clean-ups.
+    db.execute("UPDATE media_assets SET status='downloaded', provider_asset_id='downloaded-again'")
+    db.commit()
+
+    assert completion_cleanup.process_deferred_completion_cleanup(db) == []
+
+    _finish(db)
+    assert account.asked == account.deleted == []
+    assert db.execute("SELECT count(*) FROM media_title_removals").fetchone()[0] == 1
+    assert db.execute("SELECT status FROM media_assets").fetchone()[0] == "downloaded"
+
+
 def _finish(db):
     def no_provider(_user_id):
         raise AssertionError("An automatic clean-up checks the account itself")
@@ -1480,9 +1510,9 @@ def test_an_automatic_cleanup_that_a_local_file_blocked_can_be_made_up_for(
     said = routes._completion_message(SimpleNamespace(cleanup={"status": "blocked"}))
     assert "Automatic cleanup needs attention" in said and "Plex" not in said
 
-    def page(direct_playback=True):
+    def page(direct_playback=True, **context):
         title = title_detail(db, user_id=owner, monitor_id=monitor)
-        html = _render("title.html", title=title, direct_playback=direct_playback)
+        html = _render("title.html", title=title, direct_playback=direct_playback, **context)
         return html if "needs attention" in html else ""
 
     def press_try_again():
@@ -1497,6 +1527,9 @@ def test_an_automatic_cleanup_that_a_local_file_blocked_can_be_made_up_for(
     assert "Try again</button>" in page() and "from Plex" not in page()
     assert f"<strong>Plex removal needs attention.</strong> {stuck}" in page(direct_playback=False)
     assert "Retry removal from Plex</button>" in page(direct_playback=False)
+    unknown = page(direct_playback=False, playback_unreadable=True)  # so Plex is a guess
+    assert f"<strong>Automatic cleanup needs attention.</strong> {stuck}" in unknown
+    assert "Try again</button>" in unknown and "from Plex" not in unknown
 
     if way == "try again":
         completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=owner, enabled=False)

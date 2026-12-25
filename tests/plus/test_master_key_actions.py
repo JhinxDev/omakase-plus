@@ -43,7 +43,7 @@ from tests.plus.test_master_key_mismatch import APP, link_app
 from tests.plus.test_master_key_mismatch import data as data
 from tests.plus.test_master_key_mismatch import start as start
 
-ANIME, WATCHED_ANIME = MONITOR[OWNER], MONITOR[OWNER] + 2
+ANIME, LEAVING_ANIME, WATCHED_ANIME = (MONITOR[OWNER] + number for number in range(3))
 RATED_REMOVAL = {"decision": "delete", "rating": "9"}
 
 # Every action that asks, fetches or deletes something with a saved connection.
@@ -70,6 +70,12 @@ REFUSED = {
         "completion_prompt": "1",
         "decision": "delete",
         "score_ten": "9",
+    },
+    # Its removal is already open. It waits too, so nothing has "started".
+    f"/plus/library/{LEAVING_ANIME}/remove": {"confirmation": "Synthetic Removed"},
+    "/plus/library/completed/cleanup/request": {
+        "monitor_id": str(LEAVING_ANIME),
+        "confirmation": "REMOVE 1 COMPLETED TITLES",
     },
     "/plus/settings/anilist/test": {},
     "/plus/tracker-bridge/verify-anilist": {},

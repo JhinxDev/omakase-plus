@@ -493,6 +493,8 @@ def _request_title_removal_impl(
         raise TitleRemovalError("Type the exact title to confirm removal")
     if shared and scope != "plex_only":
         raise TitleRemovalError("This is a shared Plex title and cannot be removed here")
+    # What is deleted, and where, follows from the saved playback source. An open removal waits too.
+    require_readable_connections(db, user_id)
     existing = db.execute(
         """SELECT id, status, scope FROM media_title_removals
            WHERE monitor_id = ? AND status <> 'complete'""",
@@ -503,8 +505,6 @@ def _request_title_removal_impl(
             raise TitleRemovalError("A removal with a different scope is already open")
         return {"id": int(existing["id"]), "status": existing["status"], "idempotent": True}
 
-    # What is deleted, and where, follows from the saved playback source.
-    require_readable_connections(db, user_id)
     local_only = _local_only_removal(db, user_id) and scope == "plex_and_provider"
     local_eps = {}
     if local_only:
@@ -581,8 +581,10 @@ def _request_title_removal_impl(
                 ),
             )
         removal_id = int(cursor.lastrowid)
-        # What blocked an automatic cleanup before is settled now.
+        # An automatic cleanup that was blocked or still waits is settled now. Left in the queue,
+        # it would delete a copy that is downloaded again later.
         db.execute("DELETE FROM completion_plex_cleanup_blocks WHERE monitor_id = ?", (monitor_id,))
+        db.execute("DELETE FROM deferred_completion_cleanup WHERE monitor_id = ?", (monitor_id,))
         for asset in assets:
             eligible = scope == "plex_and_provider" and _provider_deletion_eligible(asset)
             db.execute(
