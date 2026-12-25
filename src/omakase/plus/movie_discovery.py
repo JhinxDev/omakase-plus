@@ -15,6 +15,7 @@ from datetime import timedelta
 from typing import Any
 
 from omakase.plus import movies_store as store
+from omakase.plus import tmdb
 from omakase.plus.movie_history import WATCH_STATUSES, MovieHistoryService
 from omakase.plus.movies import (
     MovieError,
@@ -65,11 +66,13 @@ class MovieDiscoveryService:
         self.history, self._ttl = MovieHistoryService(movies), cache_seconds
         self.notice = ""
         self.last_options = {}
-        self._scope = (
-            hashlib.sha256(_base(movies.connections.seerr_url).encode()).hexdigest()
-            if movies.connections.seerr_url
-            else ""
-        )
+        # Answers are kept per catalog: the connected Seerr, or TMDB itself without one.
+        connections, catalog = movies.connections, ""
+        if connections.has_seerr:
+            catalog = _base(connections.seerr_url)
+        elif connections.tmdb_enabled:
+            catalog = tmdb.API_BASE
+        self._scope = hashlib.sha256(catalog.encode()).hexdigest() if catalog else ""
 
     @staticmethod
     def _key(kind: str, identity: Any) -> str:
@@ -153,6 +156,8 @@ class MovieDiscoveryService:
     async def _cache(
         self, kind: str, identity: Any, loader: Callable[[], Awaitable[Any]], *, deadline=None
     ) -> tuple[Any, bool]:
+        if not self._scope:
+            raise MovieError("disabled")
         key = self._key(kind, identity)
         row = self._row(key)
         previous = json.loads(row["payload_json"]) if row is not None else None

@@ -5,20 +5,22 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from omakase.plus import connections
+from omakase.plus import connections, master_key
 from omakase.plus.deps import get_db
 from omakase.plus.middleware import require_user
 from omakase.plus.providers import playback as playback_providers
 from omakase.plus.request_limits import bounded_form_route
-from omakase.plus.secrets import store_secret
+from omakase.plus.secrets import NO_KEY, master_key_configured, store_secret
 from omakase.plus.web_security import csrf_token, require_csrf
 
 _PRIVATE_HEADERS = {"Cache-Control": "private, no-store"}
+_CHOOSE_SOURCE = "Choose a playback source before you save. Nothing was changed."
 _NOTICES = {
     "saved": "Connection saved. Test it to confirm access.",
     "tested": "Connection check finished. Review its result below.",
     "disconnected": "Connection removed from your account.",
     "playback-saved": "Playback source saved.",
+    "cleared": "Unreadable settings cleared. You can connect those services again below.",
 }
 
 
@@ -33,7 +35,7 @@ async def _form(request: Request):
     if len(await request.body()) > 4096:
         raise HTTPException(status_code=413, detail="Connection form is too large")
     form = await request.form()
-    for name in ("csrf_token", "url", "api_key"):
+    for name in ("csrf_token", "url", "api_key", "confirm"):
         if len(form.getlist(name)) > 1 or not isinstance(form.get(name, ""), str):
             raise HTTPException(status_code=422, detail="Invalid connection form")
     require_csrf(request, form.get("csrf_token", ""))
@@ -88,6 +90,14 @@ def create_connections_router(templates, context_factory=None) -> APIRouter:
                 "csrf_token": csrf_token(request),
                 "connections": connections.connection_cards(db, user.id),
                 "connection_scopes": affected_scopes,
+                "unreadable_shared_libraries": sorted(
+                    {
+                        library["name"]
+                        for integration in connections.unreadable_integrations(db, user.id)
+                        for library in affected_scopes.get(integration, ())
+                        if library["kind"] == "household"
+                    }
+                ),
                 "connections_notice": _NOTICES.get(notice, ""),
                 "connections_error": error,
                 "movies_ready": (
@@ -98,6 +108,7 @@ def create_connections_router(templates, context_factory=None) -> APIRouter:
                     )
                 ),
                 "playback_provider": playback_providers.saved_choice(db, user.id),
+                "playback_choice_unreadable": playback_providers.choice_unreadable(db, user.id),
                 "playback_provider_options": playback_providers.provider_options(),
                 "playback_selection": playback_providers.select(db, user.id),
             },
@@ -128,6 +139,8 @@ def create_connections_router(templates, context_factory=None) -> APIRouter:
     async def save_playback(request: Request, user=Depends(require_user), db=Depends(get_db)):
         form = await _form(request)
         provider = form.get("provider")
+        if provider == "":  # "Choose a source", offered while the saved choice is unreadable
+            return render(request, user, db, error=_CHOOSE_SOURCE, status_code=422)
         if (
             len(form.getlist("provider")) != 1
             or not isinstance(provider, str)
@@ -136,6 +149,26 @@ def create_connections_router(templates, context_factory=None) -> APIRouter:
             raise HTTPException(422, "Choose a playback source")
         store_secret(db, user.id, playback_providers.PROVIDER_KEY, provider)
         return redirect("playback-source", "playback-saved")
+
+    @router.post("/settings/connections/clear-unreadable")
+    async def clear_unreadable(request: Request, user=Depends(require_user), db=Depends(get_db)):
+        form = await _form(request)
+        if not master_key_configured():
+            return render(request, user, db, error=NO_KEY, status_code=422)
+        if form.get("confirm") != "1":
+            return render(
+                request,
+                user,
+                db,
+                error="Nothing was cleared. Tick the box to confirm that the original key is lost.",
+                status_code=422,
+            )
+        master_key.clear_unreadable(db, user.id)
+        return RedirectResponse(
+            "/plus/settings/connections?notice=cleared",
+            status_code=303,
+            headers=_PRIVATE_HEADERS,
+        )
 
     @router.post("/settings/connections/{integration}/save")
     async def save(

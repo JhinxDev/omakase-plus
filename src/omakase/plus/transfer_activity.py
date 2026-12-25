@@ -636,6 +636,9 @@ async def collect_live_transfers(
             bucket["speed_bps"] += int(item.get("speed_bps") or 0)
             bucket["speed_label"] = format_speed(bucket["speed_bps"])
 
+    def configured(name: str, target: dict[str, str] | None) -> bool:
+        return bool(target) or connections.unreadable(db, user_id, name)
+
     download_bps = int(qb_res.get("download_bps") or 0)
     upload_bps = int(qb_res.get("upload_bps") or 0)
     migration_bps = int(migration.get("speed_bps") or 0) if migration.get("active") else 0
@@ -662,17 +665,17 @@ async def collect_live_transfers(
         "by_title": by_title,
         "services": {
             "qbittorrent": {
-                "configured": bool(qb_target),
+                "configured": configured("qbittorrent", qb_target),
                 "ok": bool(qb_res.get("ok")),
                 "active": len(qb_items),
             },
             "radarr": {
-                "configured": bool(radarr_target),
+                "configured": configured("radarr", radarr_target),
                 "ok": bool(radarr_res.get("ok")),
                 "active": len(radarr_res.get("items") or []),
             },
             "sonarr": {
-                "configured": bool(sonarr_target),
+                "configured": configured("sonarr", sonarr_target),
                 "ok": bool(sonarr_res.get("ok")),
                 "active": len(sonarr_res.get("items") or []),
             },

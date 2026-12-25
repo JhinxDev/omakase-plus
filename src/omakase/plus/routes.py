@@ -114,6 +114,12 @@ from omakase.plus.manifest import (
     build_library_manifest,
     store_curator_receipt,
 )
+from omakase.plus.master_key import (
+    OWNER_UNREADABLE,
+    REMOVAL_PAUSED,
+    background_paused,
+    require_readable_connections,
+)
 from omakase.plus.media_store import upsert_monitor
 from omakase.plus.media_sync import reconcile_curator_blocked_assets, run_media_sync
 from omakase.plus.media_types import MediaRecheckIntent
@@ -162,7 +168,16 @@ from omakase.plus.repairs import (
 )
 from omakase.plus.request_limits import bounded_form_route
 from omakase.plus.search_routes import create_search_router
-from omakase.plus.secrets import delete_secret, read_secret, store_secret
+from omakase.plus.secrets import (
+    MasterKeyMissing,
+    SecretUnreadable,
+    delete_blanked_secret,
+    delete_secret,
+    read_secret,
+    read_secret_for_display,
+    secret_is_unreadable,
+    store_secret,
+)
 from omakase.plus.title_removal import (
     TitleRemovalError,
     bulk_title_removal_preview,
@@ -183,6 +198,7 @@ from omakase.plus.tracker import (
 )
 from omakase.plus.tracker_reconciliation import Provider
 from omakase.plus.tracker_sync import (
+    UNREADABLE,
     BridgeError,
     BridgeService,
     anilist_credential_fingerprint,
@@ -227,6 +243,10 @@ _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
 templates.context_processors.append(lambda request: {"google_enabled": google_enabled()})
+# Set for the signed-in account by the session lookup, so every page can carry the notice.
+templates.context_processors.append(
+    lambda request: {"unreadable_settings": getattr(request.state, "unreadable_settings", None)}
+)
 
 router = APIRouter(prefix="/plus")
 _STATIC_ASSETS = {
@@ -1434,6 +1454,8 @@ async def library_page(
                     and not local_playback
                     and min(item["usable"], item["plex_visible"]) > 0
                 )
+                # Nobody can say what is available, and hiding titles would look like losing them.
+                or (selection.unreadable and lifecycle != "available")
             )
         ]
     title_suggestions = [
@@ -1464,6 +1486,7 @@ async def library_page(
             "cloud_playback": cloud_playback,
             "local_playback": local_playback,
             "direct_playback": cloud_playback or local_playback,
+            "playback_unreadable": selection.unreadable,
             "plex_library": latest_plex_library_summary(db),
             "query": query,
             "title_suggestions": title_suggestions,
@@ -1689,6 +1712,8 @@ async def add_acquire(
     message = (
         "Added. Omakase will keep looking while the current media sync finishes."
         if receipt.outcome == "already_running"
+        else f"Added. {receipt.monitor_results[0].detail}"
+        if any(result.outcome == "waiting" for result in receipt.monitor_results)
         else "Added. The first media check has completed."
     )
     return RedirectResponse(
@@ -1711,15 +1736,20 @@ async def add_plan(
         "SELECT id FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
         (user.id, anilist_id),
     ).fetchone()
+    message = "Already in your plan."
     if existing is None:
-        tracker_status = _ensure_anilist_planning_best_effort(db, user.id, anilist_id)
-        db.execute(
-            """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
-               VALUES (?, ?, ?, ?)""",
-            (user.id, anilist_id, title, tracker_status),
-        )
-        db.commit()
-    message = "Already in your plan." if existing else "Added to your AniList plan."
+        try:
+            tracker_status = _ensure_anilist_planning_best_effort(db, user.id, anilist_id)
+        except SecretUnreadable:
+            message = f"{_ANILIST_UNREADABLE} Your list was not changed."
+        else:
+            db.execute(
+                """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
+                   VALUES (?, ?, ?, ?)""",
+                (user.id, anilist_id, title, tracker_status),
+            )
+            db.commit()
+            message = "Added to your AniList plan."
     return RedirectResponse(
         url=f"/plus/add?message={quote(message, safe='')}",
         status_code=302,
@@ -1792,6 +1822,7 @@ async def title_page(
             "title": title,
             "back_href": "/plus/discover" if back_from_discover else "/plus/library",
             "back_label": "For You" if back_from_discover else "Your anime",
+            "playback_unreadable": playback_providers.select(db, user.id).unreadable,
             "cloud_playback": playback_providers.select(db, user.id).cloud_route,
             "local_playback": playback_providers.select(db, user.id).local_route,
             "direct_playback": playback_providers.select(db, user.id).direct_playback_route,
@@ -2138,6 +2169,8 @@ def _render_title_removal(
 ):
     from omakase.plus.providers import playback as playback_providers
 
+    if not error and (preview["asset_count"] or preview["progress"]):
+        error = REMOVAL_PAUSED if background_paused(db, user.id) else ""
     return templates.TemplateResponse(
         request,
         "title_remove.html",
@@ -2197,6 +2230,7 @@ async def completed_library_cleanup_preview(
 ):
     form = await request.form()
     _require_csrf(request, str(form.get("csrf_token", "")))
+    require_readable_connections(db, user.id)
     try:
         monitor_ids = _selected_monitor_ids(list(form.getlist("monitor_id")))
         preview = bulk_title_removal_preview(
@@ -2362,6 +2396,8 @@ async def remove_title_media(
             )
             if not review_state["is_completed"]:
                 raise TitleRemovalError("Type the exact title to confirm removal")
+            if decision == "delete":  # before the rating is saved, so a refusal changes nothing
+                require_readable_connections(db, user.id)
             note = title_reviews.clean_comment(comment) if comment is not None else None
             score = int(score_ten) if score_ten.strip() else None
             if score is not None and not 1 <= score <= 10:
@@ -2517,8 +2553,11 @@ async def discover_page(
             ),
             "",
         )
-    configured_backend = read_secret(db, user.id, "llm_backend") or (
-        "openai" if read_secret(db, user.id, "llm_api_key") else "ollama"
+    configured_backend = read_secret_for_display(db, user.id, "llm_backend") or (
+        "openai" if read_secret_for_display(db, user.id, "llm_api_key") else "ollama"
+    )
+    ai_unreadable = any(
+        secret_is_unreadable(db, user.id, name) for name in ("llm_backend", "llm_api_key")
     )
     return templates.TemplateResponse(
         request,
@@ -2533,12 +2572,16 @@ async def discover_page(
             "active_job_id": active_job_id,
             "codex_worker": get_worker_status(db),
             "configured_backend": configured_backend,
-            "configured_model": read_secret(db, user.id, "llm_model") or "",
-            "ai_api_configured": bool(read_secret(db, user.id, "llm_api_key"))
-            or configured_backend == "ollama",
+            "configured_model": read_secret_for_display(db, user.id, "llm_model") or "",
+            "ai_api_configured": not ai_unreadable
+            and (
+                bool(read_secret_for_display(db, user.id, "llm_api_key"))
+                or configured_backend == "ollama"
+            ),
+            "ai_unreadable": ai_unreadable,
             "taste_profile": profile["content"] if profile else "",
             "taste_profile_updated": profile["updated_at"] if profile else "",
-            "anilist_username": read_secret(db, user.id, "anilist_username") or "",
+            "anilist_username": read_secret_for_display(db, user.id, "anilist_username") or "",
             "discover_mode": mode,
             "message": message,
         },
@@ -3153,14 +3196,18 @@ async def api_run(
     tp = db.execute("SELECT content FROM taste_profiles WHERE user_id = ?", (user.id,)).fetchone()
     taste_profile_content = tp["content"] if tp else ""
 
-    api_key = read_secret(db, user.id, "llm_api_key")
-    llm_type = read_secret(db, user.id, "llm_backend") or ""
-    if not llm_type:
-        llm_type = "openai" if api_key else "ollama"
+    # Unreadable settings stop the run here: guessing another provider or another person's
+    # AniList list would be worse than saying so.
     if options.provider == "codex":
         llm_type = "codex"
         api_key = None
         model = model or "gpt-6-astra"
+    else:
+        api_key = read_secret(db, user.id, "llm_api_key")
+        llm_type = read_secret(db, user.id, "llm_backend") or ("openai" if api_key else "ollama")
+    default_username = (
+        "" if username.strip() else read_secret(db, user.id, "anilist_username") or ""
+    )
 
     default_model = "qwen2.5:7b" if mode == "fast" else "qwen2.5:14b"
     llm_url, llm_type_resolved, model_resolved, supports_json = resolve_model_preset(
@@ -3177,7 +3224,6 @@ async def api_run(
         tmp.close()
         profile_path = tmp.name
 
-    default_username = read_secret(db, user.id, "anilist_username") or ""
     feedback = feedback_for_prompt(db, user.id)
     cfg = OmakaseConfig(
         source=source,
@@ -3284,6 +3330,11 @@ async def api_run_status(
 
 
 def _ensure_anilist_planning_best_effort(db, user_id: int, anilist_id: int) -> str:
+    """Plan a title on AniList if that works, and return its status there.
+
+    A sign-in that is saved but unreadable raises instead: a plan recorded now would
+    count as sent, and nothing would send it once the sign-in can be read again.
+    """
     client_id = os.getenv("ANILIST_CLIENT_ID", "")
     client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
     base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
@@ -3302,8 +3353,9 @@ def _ensure_anilist_planning_best_effort(db, user_id: int, anilist_id: int) -> s
                 status = str(receipt["entry"].get("status") or "").strip().upper()
                 if status:
                     return status
-    except (AniListWriteError, KeyError, TypeError, ValueError, httpx.HTTPError):
-        pass
+    except (AniListWriteError, KeyError, TypeError, ValueError, httpx.HTTPError) as error:
+        if str(error) == UNREADABLE:
+            raise SecretUnreadable() from None
     return "PLANNING"
 
 
@@ -3386,17 +3438,19 @@ def _enroll_media_target(db, user, target) -> int:
         "SELECT id FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
         (user.id, target.anilist_id),
     ).fetchone()
+    planning_id = existing["id"] if existing else None
     if not existing:
-        tracker_status = _ensure_anilist_planning_best_effort(db, user.id, target.anilist_id)
-        cursor = db.execute(
-            """INSERT INTO anilist_plannings
-               (user_id, anilist_id, title, status)
-               VALUES (?, ?, ?, ?)""",
-            (user.id, target.anilist_id, target.title, tracker_status),
-        )
-        planning_id = cursor.lastrowid
-    else:
-        planning_id = existing["id"]
+        try:
+            tracker_status = _ensure_anilist_planning_best_effort(db, user.id, target.anilist_id)
+        except SecretUnreadable:
+            pass  # The request does not need AniList. Planning the title later still sends it.
+        else:
+            planning_id = db.execute(
+                """INSERT INTO anilist_plannings
+                   (user_id, anilist_id, title, status)
+                   VALUES (?, ?, ?, ?)""",
+                (user.id, target.anilist_id, target.title, tracker_status),
+            ).lastrowid
     monitor_id = upsert_monitor(
         db,
         user_id=user.id,
@@ -3462,6 +3516,7 @@ def _build_storage_summary(db, user_id: int) -> tuple[dict, dict]:
         **local_info,
         "active_label": selection.label
         or ("Local storage or NAS" if selection.local_route else "Real-Debrid"),
+        "unreadable": selection.reason if selection.unreadable else "",
         "is_local": bool(selection.local_route),
         "is_cloud": bool(selection.cloud_route),
         "is_direct": bool(selection.direct_playback_route),
@@ -3478,7 +3533,9 @@ def _build_storage_summary(db, user_id: int) -> tuple[dict, dict]:
             os.getenv("OMAKASE_QBITTORRENT_URL")
             or connections.local_transfer_targets(db, user_id).get("qbittorrent")
         ),
-        "storage_cloud_configured": bool(read_secret(db, user_id, "realdebrid_api_key")),
+        "storage_cloud_configured": bool(
+            read_secret_for_display(db, user_id, "realdebrid_api_key")
+        ),
     }
     return summary, flags
 
@@ -3520,24 +3577,31 @@ async def settings_page(
         )
     stored = {}
     for key_name in _SECRET_KEYS:
-        val = read_secret(db, user.id, key_name)
+        val = read_secret_for_display(db, user.id, key_name)
         stored[key_name] = "••••••••" if val else ""
 
     # Exclude the backend selector from the API key list — it's rendered separately
     api_keys = {k: v for k, v in _SECRET_KEYS.items() if k != "llm_backend"}
     api_stored = {k: v for k, v in stored.items() if k != "llm_backend"}
 
-    stored_backend = read_secret(db, user.id, "llm_backend") or "openai"
+    # Blank when unreadable: the form then asks for a choice, and saving it untouched
+    # does not replace the saved one with a default.
+    stored_backend = (
+        ""
+        if secret_is_unreadable(db, user.id, "llm_backend")
+        else read_secret(db, user.id, "llm_backend") or "openai"
+    )
     backends = sorted(backend for backend in list_backends() if backend != "codex")
 
-    anilist_username = read_secret(db, user.id, "anilist_username") or ""
-    anilist_connected = bool(read_secret(db, user.id, "anilist_oauth_token"))
+    anilist_username = read_secret_for_display(db, user.id, "anilist_username") or ""
+    anilist_connected = bool(read_secret_for_display(db, user.id, "anilist_oauth_token"))
     anilist_oauth_ready = bool(
         os.getenv("ANILIST_CLIENT_ID", "") and os.getenv("ANILIST_CLIENT_SECRET", "")
     )
     catalog_configuration = configured_catalogs(db, user.id)
     catalog_stored = {
-        key_name: bool(read_secret(db, user.id, key_name)) for key_name in _CATALOG_SECRET_KEYS
+        key_name: bool(read_secret_for_display(db, user.id, key_name))
+        for key_name in _CATALOG_SECRET_KEYS
     }
     current_session = request.cookies.get(_SESSION_COOKIE, "")
     other_session_count = session_count(db, user.id, except_session_id=current_session)
@@ -3548,6 +3612,12 @@ async def settings_page(
     policy_warning = ""
     try:
         acquisition_policy = load_user_acquisition_policy(db, user.id)
+    except SecretUnreadable:
+        acquisition_policy = AcquisitionPolicy()
+        policy_warning = (
+            "Your saved download settings can't be read with this server's master key. "
+            "The form shows the defaults instead."
+        )
     except ValueError:
         acquisition_policy = AcquisitionPolicy()
         policy_warning = "Saved download criteria were invalid. Safe defaults are active."
@@ -3587,7 +3657,7 @@ async def settings_page(
             "other_session_count": other_session_count,
             "backends": backends,
             "stored_backend": stored_backend,
-            "stored_model": read_secret(db, user.id, "llm_model") or "",
+            "stored_model": read_secret_for_display(db, user.id, "llm_model") or "",
             "codex_worker": get_worker_status(db),
             "anilist_username": anilist_username,
             "anilist_connected": anilist_connected,
@@ -3686,6 +3756,14 @@ async def settings_post(
         if form.get("reset_acquisition_policy", ""):
             delete_secret(db, user_id, ACQUISITION_POLICY_STORAGE_KEY)
             saved_keys.append("default download criteria restored")
+        elif form.get("replace_unreadable") != "1" and secret_is_unreadable(
+            db, user_id, ACQUISITION_POLICY_STORAGE_KEY
+        ):
+            message = "Your saved download settings were kept. Tick the box to replace them."
+            return RedirectResponse(
+                url=f"{return_path}?error={quote(message, safe='')}",
+                status_code=302,
+            )
         else:
             try:
                 acquisition_policy = policy_from_form(form)
@@ -3714,11 +3792,8 @@ async def settings_post(
         if raw_model:
             store_secret(db, user_id, "llm_model", raw_model)
             saved_keys.append("llm_model")
-        else:
-            had_model = bool(read_secret(db, user_id, "llm_model"))
-            delete_secret(db, user_id, "llm_model")
-            if had_model:
-                saved_keys.append("llm_model removed")
+        elif delete_blanked_secret(db, user_id, "llm_model"):
+            saved_keys.append("llm_model removed")
 
     # AniList username is a plain (non-masked) preference, not a secret key:
     # store the submitted value directly, verify it immediately, or clear it when blanked.
@@ -3733,11 +3808,9 @@ async def settings_post(
         anilist_note = verified["detail"]
         saved_keys.append("AniList username")
     elif "anilist_username" in form:
-        had_anilist = bool(read_secret(db, user_id, "anilist_username"))
-        delete_secret(db, user_id, "anilist_username")
-        discover_hub._history.clear()
-        if had_anilist:
+        if delete_blanked_secret(db, user_id, "anilist_username"):
             saved_keys.append("anilist_username removed")
+        discover_hub._history.clear()
 
     label_map = {
         "llm_backend": "AI provider",
@@ -3988,8 +4061,9 @@ async def anilist_callback(
             status_code=502,
         )
 
-    BridgeService(db, None, None).disconnect(user.id, Provider.ANILIST)
     store_secret(db, user.id, "anilist_oauth_token", token)
+    # Only now: a server without its master key stops above, and the old connection stays.
+    BridgeService(db, None, None).disconnect(user.id, Provider.ANILIST)
     return RedirectResponse(url="/plus/settings/tracking", status_code=302)
 
 
@@ -4007,6 +4081,9 @@ async def anilist_disconnect(
     return RedirectResponse(
         url="/plus/settings/tracking?saved=AniList+disconnected", status_code=302
     )
+
+
+_ANILIST_UNREADABLE = "The saved AniList sign-in cannot be read with this server's master key."
 
 
 def _sync_completed_tracker_action(
@@ -4058,7 +4135,15 @@ def _sync_completed_tracker_action(
                 action_id=action.id,
                 remote_entry_id=int(remote["id"]),
             )
-    except BridgeError:
+    except BridgeError as exc:
+        if str(exc) == UNREADABLE:
+            detail = "Saved AniList sign-in cannot be read; local history preserved"
+            mark_failed(db, user_id=user_id, action_id=action.id, detail=detail)
+            return {
+                "tracker_status": "deferred",
+                "detail": f"{_ANILIST_UNREADABLE} Local history was kept; "
+                "retry once the original key is back.",
+            }
         mark_failed(
             db,
             user_id=user_id,
@@ -4340,10 +4425,12 @@ async def plan_api(
                     add_to_planning(token, anilist_id, status_val)
                 require_writer_lease(db, user.id, lease)
                 require_anilist_credential(db, user.id, credential)
-    except BridgeError:
+    except BridgeError as exc:
         return {
             "status": "deferred",
-            "detail": "Tracker writer busy or connection changed. No confirmed list update; retry after review.",
+            "detail": f"{_ANILIST_UNREADABLE} Your list was not changed."
+            if str(exc) == UNREADABLE
+            else "Tracker writer busy or connection changed. No confirmed list update; retry after review.",
         }
     except ValueError as e:
         return {"status": "error", "detail": str(e)}
@@ -4388,6 +4475,7 @@ async def plan_and_download(
         or not title.strip()
     ):
         return {"status": "error", "detail": "anilist_id and title are required"}
+    require_readable_connections(db, user.id)
 
     # 1. Add to AniList Planning if not already planned
     existing = db.execute(
@@ -4414,7 +4502,35 @@ async def plan_and_download(
     return result
 
 
-# ── Friendly browser 404 ────────────────────────────────────
+# ── Friendly browser errors ─────────────────────────────────
+
+
+async def saved_settings_unavailable(
+    request: Request, error: SecretUnreadable | MasterKeyMissing
+) -> Response:
+    """Answer an action that needs a saved setting this server's master key cannot open.
+
+    Pages that only show something keep working without it. The app registers this for the
+    rest, so nobody meets a blank server error or a wrong "not connected".
+    """
+    if "text/html" not in request.headers.get("accept", ""):
+        return _machine_response({"detail": str(error)}, 503)
+    locked = isinstance(error, SecretUnreadable)
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        {
+            "status_code": 503,
+            "locked": locked,
+            "someone_elses": str(error) == OWNER_UNREADABLE,
+            "error_code": "Settings locked" if locked else "Master key missing",
+            "title": "Saved settings can't be read" if locked else "Settings can't be saved",
+            "message": str(error),
+            "signed_in": bool(request.cookies.get(_SESSION_COOKIE)),
+        },
+        status_code=503,
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.get("/{path:path}", response_class=HTMLResponse)

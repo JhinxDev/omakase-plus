@@ -144,7 +144,7 @@ body.product-body .household-panel .button-primary:hover {
 .pipeline-service-pill img{border-radius:5px;object-fit:contain;flex:none}
 .pipeline-service-pill small{padding:.1rem .45rem;border-radius:999px;font-size:0.75rem;font-weight:600;background:#ffffff12;color:#b8c3d6}
 .pipeline-service-pill.pipeline-state-connected small{background:#123326;color:#8ee5be}
-.pipeline-service-pill.pipeline-state-error small,.pipeline-service-pill.pipeline-state-degraded small{background:#342617;color:#f3c18b}
+.pipeline-service-pill.pipeline-state-error small,.pipeline-service-pill.pipeline-state-degraded small,.pipeline-service-pill.pipeline-state-unreadable small{background:#342617;color:#f3c18b}
 .storage-hero-actions,.storage-action-row{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin-top:.35rem}
 .storage-choice-optional{opacity:.92}
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -12,7 +13,13 @@ from omakase.plus import language_store
 from omakase.plus.acquisition_policy import load_user_acquisition_policy
 from omakase.plus.household_media import binding, prepare_addition
 from omakase.plus.language_policy import LanguageRequestSnapshot, resolve_effective_language
+from omakase.plus.master_key import (
+    OWNER_UNREADABLE,
+    paused_accounts,
+    require_readable_connections,
+)
 from omakase.plus.media_types import MediaTarget
+from omakase.plus.secrets import SecretUnreadable
 
 
 @dataclass(frozen=True)
@@ -85,6 +92,17 @@ def _receipt(
     )
 
 
+@contextmanager
+def _owner_settings(scope):
+    """Unreadable settings are the owner's to fix, so a member is told who can."""
+    try:
+        yield
+    except SecretUnreadable:
+        if scope.role == "owner":
+            raise
+        raise core.HouseholdError(OWNER_UNREADABLE, 503) from None
+
+
 def _outcome(db, event, code, detail):
     db.execute(
         "UPDATE library_request_events SET result_code=?,detail=?,updated_at=? WHERE id=?",
@@ -114,6 +132,8 @@ def prepare_shared_anime(
                 "Shared media requests are disabled by the library owner.",
                 403,
             )
+            with _owner_settings(scope):
+                require_readable_connections(db, scope.operational_owner_id)
         media = prepare_addition(
             db,
             scope,
@@ -489,6 +509,8 @@ def prepare_movie_language_request(
                 "The owner must explicitly share Plex, Riven and Seerr connections before movie acquisition.",
                 403,
             )
+            with _owner_settings(scope):
+                require_readable_connections(db, scope.operational_owner_id)
         defaults, allow_member, allow_override = language_store.library_defaults(db, scope)
         effective = resolve_effective_language(
             defaults.for_domain("movie"),
@@ -534,10 +556,12 @@ def prepare_movie_language_request(
             item_id,
             media.resource_id,
         )
+        with _owner_settings(scope):
+            acquisition_policy = load_user_acquisition_policy(db, scope.operational_owner_id)
         language_store.record_request(
             db,
             snapshot,
-            acquisition_policy=load_user_acquisition_policy(db, scope.operational_owner_id),
+            acquisition_policy=acquisition_policy,
             intent=intent,
             household_event_id=event,
         )
@@ -647,7 +671,10 @@ async def checked_anime_driver(db, *, context, heartbeat):
 
 
 async def consume_shared_anime_queue(db, *, limit=10, qualifier=None, driver=None):
-    """One finite fair pass. No loop, no uncertain retry, capability off by default."""
+    """One finite fair pass. No loop, no uncertain retry, capability off by default.
+
+    Requests stay queued while the library owner's connections cannot be read.
+    """
     if not core.feature_enabled():
         return ()
     qualifier = qualifier or publication_qualifier
@@ -667,8 +694,9 @@ async def consume_shared_anime_queue(db, *, limit=10, qualifier=None, driver=Non
               'provider_rate_limited','language_pending_verification','pending','partial',
               'complete','degraded','no_candidates','language_unknown','language_pipeline_unsupported')))
             AND (e.next_attempt_at IS NULL OR julianday(e.next_attempt_at)<=julianday(?))
+            AND l.owner_user_id NOT IN (SELECT value FROM json_each(?))
         ) ORDER BY turn,updated_at,event_id LIMIT ?""",
-        (now, limit),
+        (now, json.dumps(paused_accounts(db)), limit),
     ).fetchall()
     outcomes = []
     for row in rows:

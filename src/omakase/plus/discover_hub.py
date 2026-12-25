@@ -18,7 +18,7 @@ from omakase.plus.http_pool import client_scope
 from omakase.plus.movie_discovery import MovieDiscoveryService
 from omakase.plus.movies import MovieError, MovieService, _art, _iso
 from omakase.plus.product_views import plex_visible_counts
-from omakase.plus.secrets import read_secret
+from omakase.plus.secrets import SecretUnreadable, read_secret
 from omakase.plus.trailers import extract_anilist_trailer
 
 _QUERY = """
@@ -107,7 +107,7 @@ _catalog: tuple[dict, ...] = ()
 _catalog_due = 0.0
 _catalog_task: asyncio.Task | None = None
 _seed_recs: OrderedDict[int, tuple[float, list[dict]]] = OrderedDict()
-_similar_cache: OrderedDict[tuple[str, int], tuple[float, list[dict]]] = OrderedDict()
+_similar_cache: OrderedDict[tuple[str, str, int], tuple[float, list[dict]]] = OrderedDict()
 _tv_art_cache: OrderedDict[tuple[int, int], str] = OrderedDict()
 _screen_rows = OrderedDict()
 _screen_tasks: dict[tuple[int, str], asyncio.Task] = {}
@@ -627,8 +627,12 @@ async def _refresh_watch_history(key, token, username):
 
 
 async def _tracker_state(db, user_id):
-    token = read_secret(db, user_id, "anilist_oauth_token")
-    username = None if token else read_secret(db, user_id, "anilist_username")
+    try:
+        token = read_secret(db, user_id, "anilist_oauth_token")
+        username = None if token else read_secret(db, user_id, "anilist_username")
+    except SecretUnreadable:
+        # A history that cannot be checked, not a viewer without one.
+        return None, ()
     if not token and not username:
         return frozenset(), ()
     binding = hashlib.sha256(
@@ -1202,6 +1206,36 @@ def _record_tv_art(user_id: int, media_id: int, artwork: str) -> None:
         _tv_art_cache.popitem(last=False)
 
 
+async def _similar_rows(
+    discovery: MovieDiscoveryService, kind: str, tmdb_id: int, enough: int
+) -> list[dict]:
+    """Titles the account's own catalog lists as similar, remembered per catalog."""
+    now, key = time.monotonic(), (discovery._scope, kind, tmdb_id)
+    cached = _similar_cache.get(key)
+    if cached and cached[0] > now:
+        return cached[1]
+    rows: list[dict] = []
+    for relation in ("recommendations", "similar"):
+        try:
+            data = await discovery.movies._json(
+                "seerr", f"/api/v1/{kind}/{tmdb_id}/{relation}", params={"page": "1"}
+            )
+        except MovieError as error:
+            if error.code == "connection_rejected":
+                return rows  # One account's refused key says nothing about the title.
+            continue
+        results = data.get("results")
+        if isinstance(results, list):
+            rows += [item for item in results if isinstance(item, dict) and not item.get("adult")]
+        if len(rows) >= enough:
+            break
+    _similar_cache[key] = (now + (1800 if rows else 60), rows)
+    _similar_cache.move_to_end(key)
+    if len(_similar_cache) > 64:
+        _similar_cache.popitem(last=False)
+    return rows
+
+
 async def similar_titles(
     db, user_id: int, kind: str, media_id: str, *, limit: int = 12
 ) -> list[dict]:
@@ -1276,7 +1310,7 @@ async def similar_titles(
         return picked
 
     svc = MovieService(db, movie_connections(db, user_id))
-    now = time.monotonic()
+    discovery = MovieDiscoveryService(svc)
 
     if kind == "tv":
         try:
@@ -1285,31 +1319,7 @@ async def similar_titles(
             return []
         if seed_tmdb <= 0:
             return []
-        cache_key = ("tv", seed_tmdb)
-        cached = _similar_cache.get(cache_key)
-        if cached and cached[0] > now:
-            raw_results = cached[1]
-        else:
-            raw_results = []
-            for endpoint in (
-                f"/api/v1/tv/{seed_tmdb}/recommendations",
-                f"/api/v1/tv/{seed_tmdb}/similar",
-            ):
-                try:
-                    data = await svc._json("seerr", endpoint, params={"page": "1"})
-                except MovieError:
-                    continue
-                rows = data.get("results")
-                if isinstance(rows, list):
-                    for item in rows:
-                        if isinstance(item, dict) and not item.get("adult"):
-                            raw_results.append(item)
-                if len(raw_results) >= limit * 2:
-                    break
-            _similar_cache[cache_key] = (now + (1800 if raw_results else 60), raw_results)
-            _similar_cache.move_to_end(cache_key)
-            if len(_similar_cache) > 64:
-                _similar_cache.popitem(last=False)
+        raw_results = await _similar_rows(discovery, "tv", seed_tmdb, limit * 2)
 
         excluded_ids, excluded_titles = _feedback_exclusions(db, user_id, "tv")
         excluded_ids.add(seed_tmdb)
@@ -1422,31 +1432,7 @@ async def similar_titles(
             if row["tmdb_id"]:
                 excluded_ids.add(int(row["tmdb_id"]))
 
-        cache_key = ("movie", seed_tmdb)
-        cached = _similar_cache.get(cache_key)
-        if cached and cached[0] > now:
-            raw_results = cached[1]
-        else:
-            raw_results = []
-            for endpoint in (
-                f"/api/v1/movie/{seed_tmdb}/recommendations",
-                f"/api/v1/movie/{seed_tmdb}/similar",
-            ):
-                try:
-                    data = await svc._json("seerr", endpoint, params={"page": "1"})
-                except MovieError:
-                    continue
-                rows = data.get("results")
-                if isinstance(rows, list):
-                    for item in rows:
-                        if isinstance(item, dict) and not item.get("adult"):
-                            raw_results.append(item)
-                if len(raw_results) >= limit * 2:
-                    break
-            _similar_cache[cache_key] = (now + (1800 if raw_results else 60), raw_results)
-            _similar_cache.move_to_end(cache_key)
-            if len(_similar_cache) > 64:
-                _similar_cache.popitem(last=False)
+        raw_results = await _similar_rows(discovery, "movie", seed_tmdb, limit * 2)
 
         candidates = []
         seen_tids: set[int] = set()
@@ -1467,7 +1453,6 @@ async def similar_titles(
             if len(candidates) >= limit + 4:
                 break
 
-        discovery = MovieDiscoveryService(svc)
         semaphore = asyncio.Semaphore(4)
 
         async def resolve_movie(tid: int, row: dict) -> tuple[dict, dict] | None:

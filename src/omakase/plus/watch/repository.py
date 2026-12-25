@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import secrets
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
 from omakase.plus.watch.models import TrackerOutboxItem, WatchDecision, WatchEntry, WatchEvent
@@ -374,6 +375,7 @@ def claim_tracker_outbox(
     now: str,
     outbox_id: int | None = None,
     attempted_only: bool = False,
+    exclude_users: Sequence[int] = (),
 ) -> list[TrackerOutboxItem]:
     """Atomically lease eligible tracker work in creation order."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
@@ -401,8 +403,17 @@ def claim_tracker_outbox(
                           OR (sync_state = 'leased' AND leased_at < ?))
                      AND (? IS NULL OR id = ?)
                      AND (? = 0 OR attempt_count > 0)
+                     AND user_id NOT IN (SELECT value FROM json_each(?))
                    ORDER BY created_at, id LIMIT ?""",
-                (now, expired_before, outbox_id, outbox_id, int(attempted_only), limit),
+                (
+                    now,
+                    expired_before,
+                    outbox_id,
+                    outbox_id,
+                    int(attempted_only),
+                    json.dumps(list(exclude_users)),
+                    limit,
+                ),
             ).fetchall()
         ]
         claimed: list[TrackerOutboxItem] = []

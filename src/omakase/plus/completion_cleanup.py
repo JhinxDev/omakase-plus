@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
+from omakase.plus.master_key import PAUSED, background_paused, paused_accounts
 from omakase.plus.title_removal import TitleRemovalError, request_title_removal
 
 
@@ -100,21 +102,22 @@ def queue_completion_cleanup(
            AND last_source IN ('manual','web_player','apple_tv')""",
         (user_id, monitor_id),
     ).fetchone()
-    token = (
-        account_token(db, user_id)
-        if trusted_completion and remove_from_realdebrid(db, user_id=user_id)
-        else None
-    )
-    if not plex and not token:
+    provider_cleanup = bool(trusted_completion and remove_from_realdebrid(db, user_id=user_id))
+    waiting = background_paused(db, user_id)
+    token = account_token(db, user_id) if provider_cleanup and not waiting else None
+    if not plex and not token and not (provider_cleanup and waiting):
         return {"status": "disabled"}
     if monitor["keep_completed_in_plex"]:
         return {"status": "kept", "detail": "Kept in Plex for this title"}
-    if has_active_playback_hold(db, user_id=user_id, monitor_id=monitor_id, now=now):
+    if waiting or has_active_playback_hold(db, user_id=user_id, monitor_id=monitor_id, now=now):
         db.execute(
             "INSERT INTO deferred_completion_cleanup(monitor_id,user_id,requested_at) VALUES(?,?,?) ON CONFLICT(monitor_id) DO NOTHING",
             (monitor_id, user_id, requested_at),
         )
-        return {"status": "deferred", "detail": "Waiting for active playback to finish"}
+        return {
+            "status": "deferred",
+            "detail": PAUSED if waiting else "Waiting for active playback to finish",
+        }
     try:
         remove_provider = bool(
             token
@@ -252,7 +255,9 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
             if playback_providers.select(db, hold["user_id"]).local_route
             else None
         )
-        if plex_cred is None and rd_cred is None and local_cred is None:
+        # A viewer whose credentials cannot be read may still be watching.
+        unverifiable = background_paused(db, hold["user_id"])
+        if plex_cred is None and rd_cred is None and local_cred is None and not unverifiable:
             continue
         # Auth IDs remain local opaque values. Inspect only a bounded newest set,
         # without invoking authentication (which may renew or delete sessions).
@@ -292,7 +297,7 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
             if row[0] not in bindings:
                 continue
             expected_cred = expected_creds.get(row[1], plex_cred)
-            if expected_cred is not None and row[2] == expected_cred:
+            if unverifiable or (expected_cred is not None and row[2] == expected_cred):
                 matched = True
                 break
         if not matched:
@@ -330,13 +335,18 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
 
 
 def process_deferred_completion_cleanup(db, *, now=None, limit=20):
-    """Retry bounded deferred completions after the final writer closes/expires."""
+    """Retry bounded deferred completions after the final writer closes/expires.
+
+    Accounts with unreadable connections keep their place in the queue.
+    """
     if type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("Choose a cleanup limit from 1 to 20")
     handled = []
     rows = db.execute(
-        "SELECT * FROM deferred_completion_cleanup ORDER BY requested_at,monitor_id LIMIT ?",
-        (limit,),
+        "SELECT * FROM deferred_completion_cleanup "
+        "WHERE user_id NOT IN (SELECT value FROM json_each(?)) "
+        "ORDER BY requested_at,monitor_id LIMIT ?",
+        (json.dumps(paused_accounts(db)), limit),
     ).fetchall()
     for row in rows:
         if has_active_playback_hold(

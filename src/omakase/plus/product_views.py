@@ -17,6 +17,7 @@ from omakase.plus.episode_quality import episode_qualities, read_publication_rec
 from omakase.plus.health import reason_label
 from omakase.plus.manifest import validate_curator_receipt
 from omakase.plus.media_store import covered_episodes, verified_asset_coverage
+from omakase.plus.secrets import read_secret_for_display
 from omakase.plus.viewing_history import anime_viewing_recency
 from omakase.plus.views.watchlist_views import (
     remove_media_watchlist as remove_media_watchlist,
@@ -1325,6 +1326,22 @@ def health_view(db, *, user_id: int) -> dict[str, Any]:
                         "source": "Automatic Plex check",
                     }
                 )
+    from omakase.plus.connections import unreadable_integrations
+
+    unreadable = set(unreadable_integrations(db, user_id))
+
+    def mark_unreadable(items, detail="Saved, but this server cannot read it."):
+        """An earlier check says nothing about a connection that cannot be read now."""
+        for item in items:
+            item.update(
+                status="degraded",
+                reason_code="SAVED_SETTINGS_UNREADABLE",
+                reason_label=reason_label("SAVED_SETTINGS_UNREADABLE"),
+                detail=detail,
+            )
+
+    mark_unreadable(item for item in providers if item["kind"] in unreadable)
+    mark_unreadable(plex_targets if "plex" in unreadable else ())
     for item in providers:
         item["source"] = "Automatic media-source check"
         item["status_label"] = _component_status_label(item["status"], kind="provider")
@@ -1370,19 +1387,23 @@ def health_view(db, *, user_id: int) -> dict[str, Any]:
             }
         )
     catalog_configuration = configured_catalogs(db, user_id)
+    if catalog_configuration.state == "unreadable":
+        mark_unreadable(
+            (item for item in catalogs if item["kind"] == "prowlarr"), catalog_configuration.detail
+        )
     if catalog_configuration.state != "optional" and "prowlarr" not in present_catalogs:
         configured = catalog_configuration.state == "ready"
+        reason_code = {
+            "ready": "CATALOG_NOT_CHECKED",
+            "unreadable": "SAVED_SETTINGS_UNREADABLE",
+        }.get(catalog_configuration.state, "CATALOG_SETUP_INCOMPLETE")
         catalogs.append(
             {
                 "kind": "prowlarr",
                 "label": "Prowlarr expanded search",
                 "status": "unknown" if configured else "degraded",
-                "reason_code": (
-                    "CATALOG_NOT_CHECKED" if configured else "CATALOG_SETUP_INCOMPLETE"
-                ),
-                "reason_label": reason_label(
-                    "CATALOG_NOT_CHECKED" if configured else "CATALOG_SETUP_INCOMPLETE"
-                ),
+                "reason_code": reason_code,
+                "reason_label": reason_label(reason_code),
                 "detail": catalog_configuration.detail,
                 "candidate_count": 0,
                 "checked_at": None,
@@ -1456,13 +1477,7 @@ def setup_view(db, *, user_id: int) -> dict[str, Any]:
             (user_id,),
         ).fetchone()[0]
     )
-    identity_ready = (
-        db.execute(
-            "SELECT 1 FROM user_secrets WHERE user_id = ? AND key_name = 'anilist_oauth_token'",
-            (user_id,),
-        ).fetchone()
-        is not None
-    )
+    identity_ready = read_secret_for_display(db, user_id, "anilist_oauth_token") is not None
     steps = {
         "deployment": {
             "status": "ready" if provider_ready or monitor_count else "pending",

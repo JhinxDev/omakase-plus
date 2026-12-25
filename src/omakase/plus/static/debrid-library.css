@@ -1,6 +1,6 @@
 .cloud-library { display: grid; gap: 1.25rem; }
 .cloud-library video { width: 100%; max-height: 74vh; background: #000; }
-.cloud-back { justify-self: start; }
+.cloud-back, .cloud-library > .button { justify-self: start; }
 .cloud-search { display: flex; gap: .65rem; }
 .cloud-search input { min-width: 0; width: min(28rem, 100%); }
 .cloud-rows { list-style: none; padding: 0; margin: 0; }

@@ -178,6 +178,28 @@ from omakase.plus.agent_cli import agent_cli  # noqa: E402
 plus.add_command(agent_cli)
 
 
+def _sync_failure(exc, fallback):
+    """The plain reason when saved settings cannot be read, otherwise the fixed text."""
+    from omakase.plus.secrets import MasterKeyMissing, SecretUnreadable
+
+    return str(exc) if isinstance(exc, (MasterKeyMissing, SecretUnreadable)) else fallback
+
+
+def _warn_about_master_key(data_dir=None):
+    """Tell whoever reads the scheduler's log why some accounts are waiting."""
+    import sqlite3
+
+    from omakase.plus.db import _database_path
+    from omakase.plus.master_key import operator_warning_for
+
+    try:
+        warning = operator_warning_for(_database_path(data_dir))
+    except (OSError, sqlite3.Error):
+        return  # the run itself has already said what is wrong with the database
+    if warning:
+        click.echo(f"Warning: {warning}", err=True)
+
+
 @plus.command("sync-trackers")
 @click.option("--max-accounts", default=2, type=click.IntRange(1, 10), show_default=True)
 @click.option("--budget-seconds", default=60, type=click.IntRange(1, 120), show_default=True)
@@ -191,8 +213,12 @@ def sync_trackers_command(max_accounts, budget_seconds, data_dir):
             data_dir=data_dir, max_accounts=max_accounts, budget_seconds=budget_seconds
         )
     except Exception as exc:
-        raise click.ClickException("Tracker synchronization check failed") from exc
+        raise click.ClickException(
+            _sync_failure(exc, "Tracker synchronization check failed")
+        ) from exc
     click.echo(json.dumps(receipt, sort_keys=True))
+    if receipt["state"] != "disabled":
+        _warn_about_master_key(data_dir)
 
 
 @plus.command("sync-media")
@@ -203,8 +229,9 @@ def sync_media_command():
     try:
         receipt = media_cli.sync_media_once()
     except Exception as exc:
-        raise click.ClickException("Media scheduler failed") from exc
+        raise click.ClickException(_sync_failure(exc, "Media scheduler failed")) from exc
     click.echo(f"Media scheduler: {receipt.outcome}")
+    _warn_about_master_key()
 
 
 @plus.command("plan-existing-movies")

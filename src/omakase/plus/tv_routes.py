@@ -14,6 +14,11 @@ from omakase.plus.connections import movie_connections
 from omakase.plus.debrid_catalog import tv_episode_ids, tv_ids
 from omakase.plus.debrid_library import DebridLibrary, DebridLibraryError, catalog_library
 from omakase.plus.deps import get_db
+from omakase.plus.master_key import (
+    REMOVAL_PAUSED,
+    background_paused,
+    require_readable_connections,
+)
 from omakase.plus.middleware import require_user
 from omakase.plus.movie_artwork import movie_artwork
 from omakase.plus.movies import MovieError, _positive
@@ -26,6 +31,10 @@ from omakase.plus.web_playback_catalog import personal_scope
 from omakase.plus.web_playback_navigation import catalog_resume_progress
 from omakase.plus.web_playback_source import PlaybackSourceError
 from omakase.plus.web_security import csrf_token, require_csrf
+
+UNKNOWN_AVAILABILITY = (
+    "Your saved settings cannot be read, so Omakase can't check which shows are available."
+)
 
 
 def _episode_navigation(db, user_id, card, *, cloud_episodes=None):
@@ -205,10 +214,14 @@ def create_tv_router(
         direct_ids = cloud_ids if cloud_playback else local_ids
         try:
             svc = service(db, user)
+            if selection.unreadable and view == "available":
+                raise TVError(UNKNOWN_AVAILABILITY)
             if hasattr(svc, "collection_page"):
                 filters = {"query": q.strip()} if q else {}
                 if direct_playback:
                     filters["cloud_ids"] = direct_ids
+                if selection.unreadable:
+                    filters["availability_known"] = False
                 collection_page = await svc.collection_page(
                     user.id, view=view, offset=offset, verified_only=True, **filters
                 )
@@ -252,15 +265,23 @@ def create_tv_router(
                 card["watched_percent"] = progress.get(str(card["tmdb_id"]))
                 card["progress_scope"] = "of the current episode watched"
         if households_enabled() if callable(households_enabled) else households_enabled:
-            from omakase.plus.household_media import personal_legacy_visible
+            from omakase.plus.household_media import personal_legacy_visible, removed_titles
             from omakase.plus.households import selected_scope
 
             personal = selected_scope(db, viewer_id=user.id)
+            removed = (
+                removed_titles(db, personal, domain="tv")
+                if selection.unreadable and view != "completed"
+                else ()
+            )
             cards = [
                 card
                 for card in cards
-                if personal_legacy_visible(db, personal, domain="tv", canonical_id=card["tmdb_id"])
+                if str(card["tmdb_id"]) not in removed
+                and personal_legacy_visible(db, personal, domain="tv", canonical_id=card["tmdb_id"])
             ]
+        if selection.unreadable and not cards and view == "all":
+            error = error or UNKNOWN_AVAILABILITY
         from omakase.plus.product_views import saved_media_watchlist
 
         return templates.TemplateResponse(
@@ -275,6 +296,7 @@ def create_tv_router(
                 "cloud_playback": cloud_playback,
                 "local_playback": local_playback,
                 "direct_playback": direct_playback,
+                "playback_unreadable": selection.unreadable,
                 "cloud_ids": cloud_ids,
                 "local_ids": local_ids,
                 "cloud_error": cloud_error,
@@ -502,6 +524,7 @@ def create_tv_router(
                 "cloud_playback": cloud_playback,
                 "local_playback": local_playback,
                 "direct_playback": direct_playback,
+                "playback_unreadable": selection.unreadable,
                 "cloud_episodes": cloud_episodes,
                 "local_episodes": local_episodes,
                 "cloud_error": cloud_error,
@@ -747,6 +770,7 @@ def create_tv_router(
 
         form = await request.form()
         require_csrf(request, str(form.get("csrf_token", "")))
+        require_readable_connections(db, user.id)
         selection = playback_providers.select(db, user.id)
         cloud_playback = selection.cloud_route
         storage_label = "local storage" if selection.local_route else "Real-Debrid"
@@ -795,6 +819,7 @@ def create_tv_router(
 
         form = await request.form()
         require_csrf(request, str(form.get("csrf_token", "")))
+        require_readable_connections(db, user.id)
         if not playback_providers.select(db, user.id).cloud_route:
             raise HTTPException(409, "Real-Debrid cleanup requires cloud playback mode.")
         raw_ids = [str(value) for value in form.getlist("item_id")]
@@ -842,7 +867,9 @@ def create_tv_router(
         files: list[dict] = []
         blocked_reason = ""
         can_delete = False
-        if cloud_playback:
+        if background_paused(db, user.id):
+            blocked_reason = REMOVAL_PAUSED
+        elif cloud_playback:
             try:
                 preview = await preview_tv_cleanup(
                     db,
@@ -954,6 +981,8 @@ def create_tv_router(
                 error="Choose whether to keep or delete this copy.",
                 status_code=422,
             )
+        if decision == "delete":  # before the rating is saved, so a refusal changes nothing
+            require_readable_connections(db, user.id)
         try:
             parsed_rating = float(rating) if rating.strip() else UNSET
             review_kwargs = (

@@ -19,9 +19,10 @@ from omakase.plus.debrid_catalog import (
     tv_episode_ids,
 )
 from omakase.plus.debrid_library import DebridLibraryError, account_binding, account_token
+from omakase.plus.master_key import paused_accounts
 from omakase.plus.movies import MovieError
 from omakase.plus.providers import playback
-from omakase.plus.secrets import read_secret
+from omakase.plus.secrets import read_secret_for_display
 from omakase.plus.web_playback_catalog import personal_scope
 
 MAX_EPISODES = 500
@@ -75,7 +76,7 @@ _STALE_RIVEN_LABELS = frozenset(
 def _local_missing_label(db, user_id: int) -> str:
     return (
         "Searching in Sonarr"
-        if read_secret(db, user_id, "sonarr_url")
+        if read_secret_for_display(db, user_id, "sonarr_url")
         else "Checking local storage"
     )
 
@@ -137,6 +138,8 @@ def source_binding(db, user_id, service):
     if getattr(selection, "cloud_route", False):
         token = account_token(db, user_id)
         return ("Real-Debrid", account_binding(token)) if token else None
+    if getattr(selection, "source", "") == "unreadable":
+        return None  # never record another library's episodes for this account
     return ("Plex", service._plex_scope()) if service.connections.enabled else None
 
 
@@ -899,9 +902,11 @@ async def refresh_pending(db, *, heartbeat):
     if enabled():
         rows = db.execute(
             """SELECT user_id,title_id FROM tv_provider_requests
-               WHERE attempted_at IS NULL
-                  OR attempted_at<strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 minutes')
-               ORDER BY attempted_at,title_id LIMIT 4"""
+               WHERE (attempted_at IS NULL
+                  OR attempted_at<strftime('%Y-%m-%dT%H:%M:%SZ','now','-4 minutes'))
+                 AND user_id NOT IN (SELECT value FROM json_each(?))
+               ORDER BY attempted_at,title_id LIMIT 4""",
+            (json.dumps(paused_accounts(db)),),
         ).fetchall()
         library = DebridLibrary()
         for user_id, tmdb_id in rows:
@@ -934,12 +939,14 @@ async def _refresh_local_pending(db, *, heartbeat):
     from omakase.plus.connections import movie_connections
     from omakase.plus.tv_service import TVError, TVService
 
+    paused = paused_accounts(db)
     candidate_users = [
         int(row[0])
         for row in db.execute(
             "SELECT DISTINCT user_id FROM tv_provider_requests UNION SELECT DISTINCT user_id FROM tv_catalog"
         ).fetchall()
-        if getattr(playback.select(db, int(row[0])), "local_route", False)
+        if int(row[0]) not in paused
+        and getattr(playback.select(db, int(row[0])), "local_route", False)
     ]
     if not candidate_users:
         return

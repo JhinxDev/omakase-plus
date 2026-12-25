@@ -1,3 +1,4 @@
+{% from "_saved_unreadable.html" import saved_unreadable with context %}
 <section id="preferences" class="editorial-panel settings-section">
     <header class="panel-heading"><div><h2>Personalized suggestions</h2></div></header>
     <div class="settings-field">
@@ -7,16 +8,17 @@
         {% if ai_status is defined and ai_status %}
         <div class="anilist-status-row">
           <span class="status-chip {{ ai_status.chip_class }}">{{ ai_status.label }}</span>
-          <a class="text-action" href="/plus/settings/ai">{{ 'Manage API key' if ai_status.state == 'connected' else 'Add API key' }}</a>
+          <a class="text-action" href="/plus/settings/ai">{{ 'Add API key' if ai_status.state == 'not_connected' else 'Manage API key' }}</a>
         </div>
         {% endif %}
       </div>
-      <div class="field-control"><select id="llm_backend" name="llm_backend">{% for backend in backends %}<option value="{{ backend }}" {% if backend == stored_backend %}selected{% endif %}>{{ backend_labels.get(backend, backend | title) }}</option>{% endfor %}</select></div>
+      <div class="field-control"><select id="llm_backend" name="llm_backend">{% if not stored_backend %}<option value="" selected>Choose a provider</option>{% endif %}{% for backend in backends %}<option value="{{ backend }}" {% if backend == stored_backend %}selected{% endif %}>{{ backend_labels.get(backend, backend | title) }}</option>{% endfor %}</select></div>
     </div>
     <div class="settings-field">
       <div>
         <label for="anilist_username">AniList username</label>
         <p>Read-only connection that powers <strong>For You</strong> recommendations and watched filtering. For automatic watch-progress writeback, <a href="/plus/settings/tracking">sign in with AniList OAuth under Watch history</a>.</p>
+        {{ saved_unreadable('anilist_username') }}
         {% if anilist_status is defined and anilist_status %}
         <div class="anilist-status-box">
           <div class="anilist-status-row">

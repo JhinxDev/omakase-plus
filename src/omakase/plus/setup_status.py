@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 from cryptography.exceptions import InvalidTag
 
-from omakase.plus import connections
+from omakase.plus import connections, master_key
 from omakase.plus.anilist import API_URL as _ANILIST_ENDPOINT
 from omakase.plus.outbound import OutboundError, pin_destination
 from omakase.plus.providers import playback as playback_providers
@@ -439,9 +439,30 @@ def saved_ai_status(db, user_id: int) -> dict[str, Any]:
 def _normalize_connection_state(raw_state: str) -> str:
     if raw_state == "connected":
         return "connected"
-    if raw_state in {"degraded", "error", "rate_limited", "configured", "incomplete"}:
+    if raw_state in {
+        "degraded",
+        "error",
+        "rate_limited",
+        "configured",
+        "incomplete",
+        "unreadable",
+    }:
         return "needs_attention"
     return "not_connected"
+
+
+def _saved_settings_status(db, user_id: int) -> dict[str, Any]:
+    """Whether everything this account saved can be read. Names only, never a value."""
+    found = master_key.unreadable_settings(db, user_id)
+    return {
+        "state": "needs_attention" if found else "connected",
+        "code": "unreadable" if found else "readable",
+        "label": _UNREADABLE_LABEL if found else "Readable",
+        "detail": found.explanation if found else "Every saved setting can be read.",
+        "unreadable": list(found.items) if found else [],
+        "background_work_paused": bool(found and found.pauses_background_work),
+        "fix_url": master_key.SETTINGS_URL,
+    }
 
 
 def build_setup_status(db, user_id: int) -> dict[str, Any]:
@@ -468,7 +489,7 @@ def build_setup_status(db, user_id: int) -> dict[str, Any]:
             "name": card["name"],
             "state": norm_state,
             "raw_state": raw_state,
-            "label": _LABELS[norm_state],
+            "label": _UNREADABLE_LABEL if raw_state == "unreadable" else _LABELS[norm_state],
             "chip_class": _CHIP_CLASSES[norm_state],
             "detail": detail,
             "unlocks": _UNLOCKS.get(card["id"], card.get("purpose", "")),
@@ -478,19 +499,49 @@ def build_setup_status(db, user_id: int) -> dict[str, Any]:
         conn_rows.append(row)
         by_id[card["id"]] = row
 
+    unreadable = {name for name, row in by_id.items() if row["raw_state"] == "unreadable"}
     catalog_ready = (
         by_id.get("tmdb", {}).get("state") == "connected"
         or by_id.get("seerr", {}).get("state") == "connected"
+        # The host key answers while the account's own one cannot be read.
+        or (env_tmdb_set and "tmdb" in unreadable)
     )
-    catalog_state = "connected" if catalog_ready else "not_connected"
-    catalog_detail = (
-        "TMDB or Seerr is ready for movie and TV search."
-        if catalog_ready
-        else "Add a free TMDB API key (no media server needed) or connect Seerr."
+    catalog_state, catalog_label, catalog_detail = (
+        "connected",
+        _LABELS["connected"],
+        "TMDB or Seerr is ready for movie and TV search.",
     )
+    if not catalog_ready and unreadable & {"tmdb", "seerr"}:
+        catalog_state, catalog_label, catalog_detail = (
+            "needs_attention",
+            _UNREADABLE_LABEL,
+            "Your saved TMDB or Seerr connection cannot be read. Nothing was deleted.",
+        )
+    elif not catalog_ready:
+        catalog_state, catalog_label, catalog_detail = (
+            "not_connected",
+            _LABELS["not_connected"],
+            "Add a free TMDB API key (no media server needed) or connect Seerr.",
+        )
 
     playback_ready = bool(selection.provider is not None and selection.provider.linked(db, user_id))
-    playback_state = "connected" if playback_ready else "not_connected"
+    playback_state, playback_label, playback_detail = (
+        "not_connected",
+        _LABELS["not_connected"],
+        "Connect Real-Debrid, local storage, or Plex.",
+    )
+    if playback_ready:
+        playback_state, playback_label, playback_detail = (
+            "connected",
+            selection.label,
+            f"Active source: {selection.label}.",
+        )
+    elif selection.unreadable:
+        playback_state, playback_label, playback_detail = (
+            "needs_attention",
+            _UNREADABLE_LABEL,
+            f"{selection.reason} Nothing was deleted.",
+        )
     if not player_on:
         web_player_item = {
             "id": "web_player",
@@ -517,13 +568,9 @@ def build_setup_status(db, user_id: int) -> dict[str, Any]:
             "id": "playback",
             "title": "Playback source",
             "state": playback_state,
-            "label": selection.label if playback_ready else _LABELS["not_connected"],
+            "label": playback_label,
             "chip_class": _CHIP_CLASSES[playback_state],
-            "detail": (
-                f"Active source: {selection.label}."
-                if playback_ready
-                else "Connect Real-Debrid, local storage, or Plex."
-            ),
+            "detail": playback_detail,
             "href": "/plus/settings/connections#connection-playback-source",
         },
         web_player_item,
@@ -531,7 +578,7 @@ def build_setup_status(db, user_id: int) -> dict[str, Any]:
             "id": "catalog",
             "title": "Movie & TV search",
             "state": catalog_state,
-            "label": _LABELS[catalog_state],
+            "label": catalog_label,
             "chip_class": _CHIP_CLASSES[catalog_state],
             "detail": catalog_detail,
             "href": "/plus/settings/connections#connection-tmdb",
@@ -558,6 +605,7 @@ def build_setup_status(db, user_id: int) -> dict[str, Any]:
 
     return {
         "schema_version": "omakase-setup-status-v1",
+        "saved_settings": _saved_settings_status(db, user_id),
         "playback": {
             "provider": playback_providers.saved_choice(db, user_id),
             "active_label": selection.label,
