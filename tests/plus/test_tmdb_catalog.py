@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-import time
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -388,18 +387,88 @@ def test_pages_show_movie_suggestions_with_tmdb_alone(viewer, page):
     assert "Dune" in response.text
 
 
-def test_similar_movies_another_account_loaded_need_a_catalog_of_your_own(viewer):
-    # The list is remembered for everyone, but this account has nothing to look titles up with.
-    discover_hub._similar_cache[("movie", 300)] = (
-        time.monotonic() + 600,
-        [{"id": 101, "title": "Dune", "mediaType": "movie"}],
+@pytest.fixture()
+def similar(db, monkeypatch):
+    """Ask for similar titles as one of four accounts. Counts the calls to each catalog."""
+    seerr = {"seerr_url": "https://seerr.invalid", "seerr_api_key": "seerr-secret"}
+    accounts = {
+        "seerr": MovieConnections(**seerr, seerr_enabled=True),
+        "tmdb": MovieConnections(**TMDB_ONLY),
+        "refused": MovieConnections(tmdb_api_key="v3refused123456", tmdb_enabled=True),
+        "none": MovieConnections(),
+    }
+    names = dict(enumerate(accounts, 1))
+    titles = {101: "movie from seerr", 202: "movie from tmdb"}
+    calls = dict.fromkeys(accounts, 0)
+    down = set()
+
+    async def catalog(movies, service, path, *, params=None):
+        name = next(name for name, saved in accounts.items() if saved == movies.connections)
+        calls[name] += 1
+        if name == "none":
+            raise MovieError("disabled")
+        if name == "refused":
+            raise MovieError("connection_rejected", http_status=401)
+        if name in down:
+            raise MovieError("backend_unavailable", http_status=503)
+        found = 101 if name == "seerr" else 202
+        if "/movie/" in path:
+            return {"results": [{"id": found, "title": titles[found]}]}
+        return {"results": [{"id": found, "name": f"tv from {name}"}]}
+
+    async def details(movies, tmdb_id):
+        title, imdb_id = titles[tmdb_id], f"tt{tmdb_id:07}"
+        return {"imdb_id": imdb_id, "tmdb_id": tmdb_id, "title": title, "year": 2021}
+
+    monkeypatch.setattr(
+        discover_hub, "movie_connections", lambda _db, user_id: accounts[names[user_id]]
     )
+    monkeypatch.setattr(MovieService, "_json", catalog)
+    monkeypatch.setattr(MovieService, "_metadata", details)
+    discover_hub._similar_cache.clear()
 
-    response = viewer.get("/plus/similar/movie/300")
+    def ask(name, kind):
+        user_id = next(number for number, account in names.items() if account == name)
+        found = discover_hub.similar_titles(db, user_id, kind, "300")
+        return [item["title"] for item in asyncio.run(found)]
 
-    assert response.status_code == 200
-    assert "Dune" not in response.text
-    assert viewer.db.execute("SELECT count(*) FROM movie_discovery_cache").fetchone()[0] == 0
+    ask.calls, ask.down = calls, down
+    yield ask
+    discover_hub._similar_cache.clear()
+
+
+def test_similar_titles_come_from_the_catalog_of_the_account(similar):
+    for kind in ("movie", "tv") * 2:
+        assert similar("seerr", kind) == [f"{kind} from seerr"]
+        assert similar("tmdb", kind) == [f"{kind} from tmdb"]
+        # An account without a catalog does not see what others loaded.
+        assert similar("none", kind) == []
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_refused_key_hides_similar_titles_from_nobody_else(similar, kind):
+    assert similar("refused", kind) == []
+    assert similar("tmdb", kind) == [f"{kind} from tmdb"]
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_an_unreachable_catalog_is_not_asked_again_at_once(similar, kind):
+    similar.down.add("seerr")
+    assert similar("seerr", kind) == []
+    asked = similar.calls["seerr"]
+    assert asked and similar("seerr", kind) == []
+    assert similar.calls["seerr"] == asked
+    assert similar("tmdb", kind) == [f"{kind} from tmdb"]
+
+
+def test_nothing_is_stored_for_an_account_without_a_catalog(db):
+    movies = MovieService(db, MovieConnections(), transport=_mock_transport([]))
+
+    with pytest.raises(MovieError) as error:
+        asyncio.run(MovieDiscoveryService(movies)._cache("detail", 101, lambda: None))
+
+    assert error.value.code == "disabled"
+    assert db.execute("SELECT count(*) FROM movie_discovery_cache").fetchone()[0] == 0
 
 
 def test_host_env_tmdb_fallback_unlocks_catalog(db, monkeypatch):
