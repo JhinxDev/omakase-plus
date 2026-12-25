@@ -57,13 +57,31 @@ Example `setup-status` result:
 
 Saved accounts and keys are encrypted with the app's `OMAKASE_PLUS_MASTER_KEY`,
 which `docker exec` inherits from the container. If this process has a different
-key, or none outside `OMAKASE_ENV=production`, `setup-status` still succeeds and
-marks the AniList and AI entries as saved but unreadable: `state` is
-`needs_attention` and `label` is `Saved, unreadable`. AniList also reports the
-code `unreadable`, and `ai.provider` is empty when the saved choice itself cannot
-be read. The `connections` and `playback` entries do not make this distinction
-and show those services as not connected, so check the key before treating them
-as missing. In production mode an unset key is still an error.
+key, or none, `setup-status` still succeeds and says so in `saved_settings`:
+
+```json
+"saved_settings": {
+  "state": "needs_attention",
+  "code": "unreadable",
+  "label": "Saved, unreadable",
+  "detail": "Some saved settings cannot be read with this server's master key ...",
+  "unreadable": ["Real-Debrid", "Plex"],
+  "background_work_paused": true,
+  "fix_url": "/plus/settings/connections#master-key"
+}
+```
+
+`code` is `readable` when everything can be read. An affected service, AniList,
+AI and playback entry has the `state` `needs_attention` and the `label`
+`Saved, unreadable`, and `ai.provider` is empty when the saved choice itself
+cannot be read. Never treat these as missing or enter them again on your own: the
+[original key](plus-secrets-checklist.md#if-saved-settings-cant-be-read) brings
+them back. Clearing them is offered only to the signed-in person in the web app,
+so there is no command or MCP tool for it.
+
+While `background_work_paused` is true, `sync-media` and `sync-trackers` leave
+that account's queues alone and print one warning on standard error. The movie
+commands `request` and `refresh` return the error code `connections_unreadable`.
 
 The private-runtime variable must remain enabled for every invocation (export it
 in your operator environment, or use the existing container's environment).

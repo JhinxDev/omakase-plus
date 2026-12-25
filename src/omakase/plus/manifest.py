@@ -998,16 +998,24 @@ def _build_library_manifest_versioned(
                     raise ManifestContractError("Cross-owner publication contract is ambiguous.")
                 asset["language_contract"] = export_contract(db, asset_id=rows[0][0])
             if quality:
+                from omakase.plus.connections import unreadable
                 from omakase.plus.quality_publication import source_generation
 
                 sources = db.execute(
-                    "SELECT a.id,a.inventory_fingerprint FROM media_assets a JOIN media_monitors m ON m.id=a.monitor_id WHERE m.anilist_id=? AND upper(a.torrent_hash)=? AND a.status='downloaded' AND a.inventory_verified_at IS NOT NULL",
+                    "SELECT a.id,a.inventory_fingerprint,m.user_id FROM media_assets a JOIN media_monitors m ON m.id=a.monitor_id WHERE m.anilist_id=? AND upper(a.torrent_hash)=? AND a.status='downloaded' AND a.inventory_verified_at IS NOT NULL",
                     (title["anilist_id"], asset["torrent_hash"]),
                 ).fetchall()
                 generations = {r[1] for r in sources}
                 if len(generations) != 1:
                     raise ManifestContractError("Quality source inventory is ambiguous.")
                 asset["inventory_generation"] = generations.pop()
+                # The binding includes the saved token. An unreadable one would look like a
+                # new source and make the library rebuild itself.
+                if any(unreadable(db, r[2], "realdebrid") for r in sources):
+                    raise ManifestContractError(
+                        "Quality connector source cannot be read with this server's master key; "
+                        "current generation retained."
+                    )
                 bindings = {source_generation(db, r[0]) for r in sources}
                 if len(bindings) != 1:
                     raise ManifestContractError("Quality connector source is ambiguous.")

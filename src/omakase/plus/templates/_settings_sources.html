@@ -1,3 +1,4 @@
+{% from "_saved_unreadable.html" import saved_unreadable with context %}
 <section class="settings-section">
     <header class="panel-heading">
       <div><h2>Search more places</h2></div>
@@ -16,6 +17,7 @@
         {% if key_name == 'prowlarr_api_key' %}<p>Found under Settings → General in Prowlarr. It is encrypted and never returned to the browser.</p>{% endif %}
         {% if key_name == 'prowlarr_indexer_ids' %}<p>Optional comma-separated Prowlarr IDs. Leave unset to search every enabled source.</p>{% endif %}
         {% if key_name == 'prowlarr_categories' %}<p>Optional comma-separated Torznab categories. The default searches Anime and TV.</p>{% endif %}
+        {{ saved_unreadable(key_name) }}
       </div>
       <div class="field-control">
         {% if catalog_stored.get(key_name) %}

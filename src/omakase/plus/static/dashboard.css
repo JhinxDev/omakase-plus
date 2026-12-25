@@ -1407,6 +1407,22 @@ h2 {
   background: var(--stream-surface-quiet);
 }
 
+.utility-panel {
+  margin-block: 1.5rem;
+  padding: 1.3rem;
+}
+
+.utility-panel h2 {
+  font-size: 1.2rem;
+}
+
+.utility-panel p {
+  max-width: 70ch;
+  color: #bac5d6;
+  font-size: 0.86rem;
+  line-height: 1.75;
+}
+
 .panel-heading {
   display: flex;
   min-height: 64px;

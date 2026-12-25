@@ -46,7 +46,7 @@ def test_anime_browse_is_read_only_and_explicit_request_queues_exact_target(clie
         )
     )
     monkeypatch.setattr(for_you, "resolve_direct_request", resolved)
-    monkeypatch.setattr(for_you, "read_secret", lambda *_: "test-connection")
+    monkeypatch.setattr(for_you.connections, "_saved", lambda *_: True)
 
     cards = client.get("/plus/discover/rows?kind=anime")
     assert cards.status_code == 200

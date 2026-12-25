@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from omakase.plus.secrets import read_secret
+from omakase.plus.secrets import read_secret_for_display
 from omakase.plus.web_security import private_plus_enabled
 
 MAX_INPUT_BYTES = 8 * 1024 * 1024
@@ -102,7 +102,7 @@ def avatar_context(db, user_id: int) -> dict:
     return {
         "avatar_available": row is not None,
         "avatar_revision": row["revision"] if row else "",
-        "display_name": read_secret(db, user_id, "display_name") or "",
+        "display_name": read_secret_for_display(db, user_id, "display_name") or "",
     }
 
 

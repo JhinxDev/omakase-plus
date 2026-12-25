@@ -34,9 +34,9 @@
       </span>
       <div class="ai-provider-copy">
         <strong>{{ provider_display }}</strong>
-        <small>{{ configured_model or ('API key ready' if ai_api_configured else 'Setup required') }}</small>
+        <small>{{ configured_model or ('API key ready' if ai_api_configured else "This server can't read them" if ai_unreadable else 'Setup required') }}</small>
       </div>
-      <span class="ai-provider-state">{{ 'Connected' if ai_api_configured else 'Unconfigured' }}</span>
+      <span class="ai-provider-state">{{ 'Connected' if ai_api_configured else 'Saved, unreadable' if ai_unreadable else 'Unconfigured' }}</span>
     </div>
     {% if worker.online %}
     <div class="ai-provider-chip is-connected">

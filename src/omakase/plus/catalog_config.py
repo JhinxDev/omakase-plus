@@ -14,7 +14,7 @@ from omakase.plus.prowlarr import (
     parse_positive_ids,
     private_catalog_urls_allowed,
 )
-from omakase.plus.secrets import read_secret
+from omakase.plus.secrets import SecretUnreadable, read_secret
 
 _DEFAULT_CATEGORIES = {"anime": (5070, 5000), "movie": (2000,), "tv": (5000,)}
 
@@ -31,13 +31,26 @@ class CatalogConfiguration:
 
 def configured_catalogs(db, user_id: int, *, kind: str = "anime") -> CatalogConfiguration:
     """Build optional catalog sources without returning stored values to callers."""
-    base_url = read_secret(db, user_id, "prowlarr_url") or ""
     public_sources = (
         (AnimeToshoCatalog(),)
         if kind == "anime" and os.getenv("OMAKASE_ANIMETOSHO_ENABLED", "").casefold() == "true"
         else ()
     )
-    api_key = read_secret(db, user_id, "prowlarr_api_key") or ""
+    try:
+        base_url = read_secret(db, user_id, "prowlarr_url") or ""
+        api_key = read_secret(db, user_id, "prowlarr_api_key") or ""
+        saved_indexers = read_secret(db, user_id, "prowlarr_indexer_ids")
+        saved_categories = read_secret(db, user_id, "prowlarr_categories")
+    except SecretUnreadable:
+        # Also when only the filters are unreadable: searching without them would use
+        # sources this account turned off.
+        return CatalogConfiguration(
+            state="unreadable",
+            label="Saved, unreadable",
+            detail="Your Prowlarr settings are saved, but this server's master key cannot read "
+            "them. Searches use the built-in sources only.",
+            sources=public_sources,
+        )
     if not base_url and not api_key:
         return CatalogConfiguration(
             state="ready" if public_sources else "optional",
@@ -57,11 +70,8 @@ def configured_catalogs(db, user_id: int, *, kind: str = "anime") -> CatalogConf
 
     try:
         normalized_url = normalize_base_url(base_url)
-        indexer_ids = parse_positive_ids(read_secret(db, user_id, "prowlarr_indexer_ids"))
-        categories = parse_positive_ids(
-            read_secret(db, user_id, "prowlarr_categories"),
-            default=_DEFAULT_CATEGORIES[kind],
-        )
+        indexer_ids = parse_positive_ids(saved_indexers)
+        categories = parse_positive_ids(saved_categories, default=_DEFAULT_CATEGORIES[kind])
     except ProwlarrConfigurationError:
         return CatalogConfiguration(
             state="invalid",

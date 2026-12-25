@@ -15,8 +15,10 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from omakase.plus.master_key import operator_warning_for
 from omakase.plus.plex import PlexClient, PlexError
 from omakase.plus.providers.qbittorrent import QBittorrentProvider
+from omakase.plus.secrets import master_key_configured
 
 DOCTOR_REPORT_SCHEMA = "omakase-plus-doctor-v1"
 _ACQUISITION_MODES = frozenset({"import-only", "real-debrid", "qbittorrent"})
@@ -88,6 +90,7 @@ def run_doctor(
         _hardlink_check(config.import_root, config.library_root),
         _ffprobe_check(runner),
         _database_check(config.data_dir / "omakase-plus.db"),
+        _saved_settings_check(config.data_dir / "omakase-plus.db"),
         _plex_check(config, transport=plex_transport),
     ]
     if config.acquisition_mode == "qbittorrent":
@@ -310,6 +313,45 @@ def _database_check(path: Path) -> DoctorCheck:
         status="pass",
         reason_code="DATABASE_READY",
         detail=f"SQLite integrity is healthy with {migrations[0]} migrations",
+    )
+
+
+def _saved_settings_check(path: Path) -> DoctorCheck:
+    """Whether the master key given to this command opens what the accounts saved."""
+    try:
+        problem = operator_warning_for(path) if path.exists() else None
+    except (OSError, sqlite3.Error):
+        problem = None  # the database check above reports what is wrong with it
+    if problem is None:
+        return DoctorCheck(
+            name="saved-settings",
+            status="skip",
+            reason_code="DATABASE_NOT_AVAILABLE",
+            detail="There is no database to check yet",
+        )
+    if not problem:
+        return DoctorCheck(
+            name="saved-settings",
+            status="pass",
+            reason_code="SAVED_SETTINGS_READABLE",
+            detail="The master key opens every saved setting",
+        )
+    if master_key_configured() or os.getenv("OMAKASE_ENV", "").strip().lower() == "production":
+        return DoctorCheck(
+            name="saved-settings",
+            status="fail",
+            reason_code="MASTER_KEY_MISMATCH" if master_key_configured() else "MASTER_KEY_MISSING",
+            detail=problem,
+            remediation="Start the server with the original OMAKASE_PLUS_MASTER_KEY, then re-run "
+            "Doctor.",
+        )
+    # Outside the server's own environment a missing key says nothing about the server.
+    return DoctorCheck(
+        name="saved-settings",
+        status="warn",
+        reason_code="MASTER_KEY_NOT_CHECKED",
+        detail="This command has no OMAKASE_PLUS_MASTER_KEY, so saved settings were not checked",
+        remediation="Run Doctor inside the Omakase container, where the server's key is set.",
     )
 
 

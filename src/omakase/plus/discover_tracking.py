@@ -17,7 +17,7 @@ from omakase.plus.anilist import AniListWriteError, save_media_list_entry, with_
 from omakase.plus.connections import movie_connections
 from omakase.plus.feedback import save_feedback
 from omakase.plus.movies import MovieError, MovieService
-from omakase.plus.secrets import read_secret
+from omakase.plus.secrets import read_secret_for_display, secret_is_unreadable
 from omakase.plus.tracker_sync import (
     BridgeError,
     anilist_credential_fingerprint,
@@ -315,9 +315,12 @@ async def save_discover_track(
         elif status == "dropped":
             save_feedback(db, user_id, "anilist", media_id, title, "not_for_me", None)
 
-        has_token = bool(read_secret(db, user_id, "anilist_oauth_token"))
+        has_token = bool(read_secret_for_display(db, user_id, "anilist_oauth_token"))
         tracker_status = "not_connected"
         detail = "Saved in Omakase. Connect AniList in Settings to sync automatically."
+        if secret_is_unreadable(db, user_id, "anilist_oauth_token"):
+            tracker_status = "local_only"
+            detail = "Saved in Omakase. AniList was not updated, because this server cannot read your saved sign-in."
         if has_token:
             import sys
 

@@ -497,7 +497,7 @@ def create_search_router(
         user=Depends(require_user),
         db=Depends(get_db),
     ):
-        cards, warnings, error, status = [], [], "", 200
+        cards, warnings, error, code, status = [], [], "", "", 200
         headers = dict(_CACHE)
         try:
             q = _input(q, kind)
@@ -505,9 +505,9 @@ def create_search_router(
             cards, warnings = payload["results"], payload["warnings"]
             headers.update(retry_headers)
             if kind != "all" and warnings:
-                error = warnings[0]["detail"]
+                error, code = warnings[0]["detail"], warnings[0]["code"]
         except (CatalogSearchError, MovieError, TVError, ValueError, _SearchLimit) as exc:
-            error, _, status, retry = _failure(exc)
+            error, code, status, retry = _failure(exc)
             if retry is not None:
                 headers["Retry-After"] = str(retry)
         return templates.TemplateResponse(
@@ -521,6 +521,8 @@ def create_search_router(
                 "cards": cards,
                 "results": cards,
                 "search_error": error,
+                "search_can_retry": code
+                not in {"connections_unreadable", "shared_catalog_unavailable"},
                 "search_warnings": warnings if kind == "all" else [],
             },
             status_code=status,

@@ -30,7 +30,8 @@
     <div class="transfers-dashboard-header">
       <div>
         <h2 id="live-transfers-heading">Live storage &amp; downloads</h2>
-        <p class="transfers-subtitle">Real-time queue speeds across qBittorrent, Radarr, Sonarr, and local NAS storage.</p>
+        {% set unchecked = ['qBittorrent', 'Radarr', 'Sonarr'] | select('in', unreadable_settings.items) | list if unreadable_settings else [] %}
+        <p class="transfers-subtitle">{% if unchecked %}These figures leave out {{ unchecked | join(', ') }} until your saved settings can be read.{% else %}Real-time queue speeds across qBittorrent, Radarr, Sonarr, and local NAS storage.{% endif %}</p>
       </div>
       {% set stalled_only = (summary.stalled_count | default(0)) > 0 and (summary.download_bps | default(0)) == 0 %}
       <span class="transfers-live-pill" data-transfers-badge data-live-tone="{{ 'attention' if stalled_only else ('downloading' if summary.downloading_count else 'idle') }}">
@@ -197,7 +198,7 @@
             {% endfor %}
           </ul>
           {% else %}
-          <p class="requests-empty">{% if category.key == 'active' %}No active requests right now.{% elif category.key == 'attention' %}Everything looks healthy. Nothing needs attention.{% else %}No completed or archived requests yet.{% endif %}</p>
+          <p class="requests-empty">{% if category.key == 'active' %}No active requests right now.{% elif category.key == 'attention' %}{% if unreadable_settings and unreadable_settings.pauses_background_work %}Open requests wait until your saved settings can be read.{% else %}Everything looks healthy. Nothing needs attention.{% endif %}{% else %}No completed or archived requests yet.{% endif %}</p>
           {% endif %}
         </section>
         {% endfor %}

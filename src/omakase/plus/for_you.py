@@ -41,6 +41,11 @@ from omakase.plus.library_search import (
     score_title_match,
     search_local_library,
 )
+from omakase.plus.master_key import (
+    PAUSED_REASON,
+    background_paused,
+    require_readable_connections,
+)
 from omakase.plus.media_store import upsert_monitor
 from omakase.plus.media_sync import _monitor_withdrawn
 from omakase.plus.movies import MovieError, MovieService
@@ -48,7 +53,6 @@ from omakase.plus.providers import playback as playback_providers
 from omakase.plus.providers.qbittorrent import QBittorrentError
 from omakase.plus.radarr_sonarr import ArrError
 from omakase.plus.search_routes import _input, _SearchLimit, shared_catalog_search
-from omakase.plus.secrets import read_secret
 from omakase.plus.tv_service import TVError, TVService
 from omakase.plus.web_playback_catalog import personal_scope
 from omakase.plus.web_playback_navigation import _candidates
@@ -286,8 +290,8 @@ def _anime_model(db, scope, row, monitor, *, publication=None):
         ready_episodes=ready_eps,
         withdrawn=bool(monitor is not None and _monitor_withdrawn(db, monitor["id"])),
         provider_connected=bool(
-            read_secret(db, scope.viewer_id, "realdebrid_api_key")
-            or read_secret(db, scope.viewer_id, "qbittorrent_url")
+            connections._saved(db, scope.viewer_id, "realdebrid_api_key")
+            or connections._saved(db, scope.viewer_id, "qbittorrent_url")
             or getattr(playback_providers.select(db, scope.viewer_id), "local_route", False)
         ),
     )
@@ -452,13 +456,20 @@ def _request_status(
     return _anime_model(db, scope, row, monitor, publication=publication)
 
 
+def _decorate(db, user_id, models):
+    """Add the display wording, and say so while nothing can happen to a request."""
+    local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
+    waiting = PAUSED_REASON if background_paused(db, user_id) else ""
+    for model in models:
+        status_model.decorate_display(model, local_mode=local_mode, waiting=waiting)
+
+
 def request_status(db, user_id, kind, title_id, *, movie_card=None):
     scope = _scope(db, user_id)
     model = _request_status(db, scope, kind, _identity(kind, title_id), movie_card=movie_card)
     if model is not None:
-        local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
         movie_fallback.attach_summaries(db, user_id, [model])
-        status_model.decorate_display(model, local_mode=local_mode)
+        _decorate(db, user_id, [model])
     return model
 
 
@@ -525,11 +536,9 @@ async def dashboard(db, user_id):
             model = _request_status(db, scope, kind, str(row[0]), publication=publication)
             if model is not None:
                 models.append(model)
-    local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
     request_candidates.attach_search_summaries(db, user_id, models)
     movie_fallback.attach_summaries(db, user_id, models)
-    for model in models:
-        status_model.decorate_display(model, local_mode=local_mode)
+    _decorate(db, user_id, models)
     return status_model.group(models)
 
 
@@ -537,7 +546,6 @@ async def request_detail(db, user_id, kind, title_id):
     """Read-only detail model for one owner-scoped request."""
     title_id = _identity(kind, title_id)
     scope = _scope(db, user_id)
-    local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
     if kind == "movie":
         library = await _movie_library(db, scope, candidates=[title_id])
         model = _request_status(
@@ -549,7 +557,7 @@ async def request_detail(db, user_id, kind, title_id):
         raise ForYouError("Request not found.", 404)
     request_candidates.attach_search_summaries(db, user_id, [model])
     movie_fallback.attach_summaries(db, user_id, [model])
-    status_model.decorate_display(model, local_mode=local_mode)
+    _decorate(db, user_id, [model])
     return model
 
 
@@ -700,11 +708,9 @@ async def recommendations(db, user_id, category):
             db, scope, kind, publication=publication, movie_library=movie_library
         )
     ]
-    local_mode = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
     request_candidates.attach_search_summaries(db, user_id, requests)
     movie_fallback.attach_summaries(db, user_id, requests)
-    for model in requests:
-        status_model.decorate_display(model, local_mode=local_mode)
+    _decorate(db, user_id, requests)
     return {
         "category": category,
         "rows": _project_shelves(
@@ -1058,6 +1064,8 @@ async def submit_request(db, user_id, kind, title_id):
     previous = _request_status(db, scope, kind, title_id)
     if previous:
         return previous
+    if kind != "anime":  # an added anime waits in Omakase's own queue
+        require_readable_connections(db, user_id)
     try:
         if kind == "movie":
             await _submit_movie(db, scope, title_id)
@@ -1172,6 +1180,8 @@ async def _fallback_movie_search(
 async def refresh_request(db, user_id, kind, title_id):
     """Check provider and library state, then record fallback search evidence when needed."""
     title_id = _identity(kind, title_id)
+    if kind != "anime":
+        require_readable_connections(db, user_id)
     scope = _scope(db, user_id)
     selection = playback_providers.select(db, user_id)
     local_route = bool(getattr(selection, "local_route", False))
@@ -1258,6 +1268,8 @@ async def retry_request(db, user_id, kind, title_id):
     submits). A repeated retry therefore returns the same existing request.
     """
     title_id = _identity(kind, title_id)
+    if kind != "anime":
+        require_readable_connections(db, user_id)
     scope = _scope(db, user_id)
     selection = playback_providers.select(db, user_id)
     local_route = bool(getattr(selection, "local_route", False))
@@ -1478,6 +1490,8 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
     import json
 
     title_id = _identity(kind, title_id)
+    if delete_files:  # all or nothing: no local delete while the download client keeps its copy
+        require_readable_connections(db, user_id)
     scope = _scope(db, user_id)
     now_iso = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     removed_files = 0

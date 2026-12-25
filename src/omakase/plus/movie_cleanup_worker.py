@@ -11,6 +11,7 @@ import httpx
 
 from omakase.plus import households
 from omakase.plus.connections import movie_connections
+from omakase.plus.master_key import paused_accounts
 from omakase.plus.movie_cleanup import (
     MovieCleanupProof,
     MovieCleanupUnavailable,
@@ -423,15 +424,20 @@ def _retry(db, job, reason, *, not_before=None):
 
 
 async def process_movie_cleanup_jobs(db, *, heartbeat, service_factory=_service):
-    """Advance at most two jobs once per run while holding the sync lease."""
+    """Advance at most two jobs once per run while holding the sync lease.
+
+    Accounts with unreadable connections wait; a job that cannot reach its services would
+    otherwise be blocked for good.
+    """
     if not movie_cleanup_enabled():
         return
     jobs = db.execute(
         """SELECT * FROM movie_cleanup_jobs
            WHERE state='queued' AND stage NOT IN ('complete', 'blocked')
              AND (retry_at IS NULL OR retry_at<=?)
+             AND user_id NOT IN (SELECT value FROM json_each(?))
            ORDER BY queued_at, user_id, imdb_id LIMIT 2""",
-        (datetime.now(UTC).isoformat(),),
+        (datetime.now(UTC).isoformat(), json.dumps(paused_accounts(db))),
     ).fetchall()
     for job in jobs:
         heartbeat()

@@ -369,8 +369,17 @@ class TVService(MovieService):
         }
 
     async def collection_page(
-        self, user_id, *, view="all", offset=0, query="", cloud_ids=None, verified_only=False
+        self,
+        user_id,
+        *,
+        view="all",
+        offset=0,
+        query="",
+        cloud_ids=None,
+        verified_only=False,
+        availability_known=True,
     ):
+        """``availability_known=False`` lists what is saved, for when no source can be asked."""
         self._owner(user_id)
         if view not in {"all", "watching", "completed", "available"}:
             raise TVError("Invalid TV collection view.")
@@ -381,9 +390,16 @@ class TVService(MovieService):
         stored = "json_extract(c.metadata_json,'$.in_collection')=1"
         if verified_only and view != "completed":
             where += " AND COALESCE(h.status,'unwatched')<>'completed'"
-        else:
+        if not availability_known and view != "completed":
+            where += (
+                f" AND ({stored} OR EXISTS (SELECT 1 FROM for_you_requests q "
+                "WHERE q.user_id=c.user_id AND q.kind='tv' AND q.title_id=c.tmdb_id))"
+            )
+        elif not verified_only or view == "completed":
             where += f" AND {stored}"
-        available = view == "available" or verified_only and view in {"all", "watching"}
+        available = view == "available" or (
+            verified_only and availability_known and view in {"all", "watching"}
+        )
         if available and cloud_ids is not None:
             where += " AND c.tmdb_id IN (SELECT value FROM json_each(?))"
             values.append(json.dumps(sorted(cloud_ids)))
@@ -391,7 +407,9 @@ class TVService(MovieService):
             if not self.connections.enabled:
                 if not verified_only:
                     raise TVError(
-                        "Connect your library in Settings to check which shows are available."
+                        "Your saved connections cannot be read, so availability is unknown."
+                        if self.connections.unreadable
+                        else "Connect your library in Settings to check which shows are available."
                     )
                 where += " AND 0"
             where += """ AND EXISTS (

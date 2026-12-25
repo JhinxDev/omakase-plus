@@ -16,8 +16,10 @@ test against someone else's installation.
 
 Keep encryption keys, OAuth credentials and provider tokens outside source
 control. Back up the database together with its protected encryption key; a
-database backup alone cannot recover encrypted connection settings. Restrict
-backup access and verify recovery on an isolated copy.
+database backup alone cannot recover encrypted connection settings. If Omakase
+starts with another key, it keeps the unreadable settings and
+[says what to do](docs/plus-secrets-checklist.md#if-saved-settings-cant-be-read).
+Restrict backup access and verify recovery on an isolated copy.
 
 Use exact source revisions and the locked dependencies. Review migrations and
 release checks before upgrading. OMAKASE_PLUS_PRIVATE enables the authenticated

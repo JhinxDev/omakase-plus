@@ -2,9 +2,9 @@
   {% for provider, label in [('anilist','AniList'), ('myanimelist','MyAnimeList')] %}
   {% set connection = tracker_status.connections[provider] %}
   <article class="tracker-card">
-    <div><h2>{{ label }}</h2><p>{{ 'Verified as ' ~ connection.name if connection.state == 'verified' else 'Reconnect required' if connection.state == 'reconnect' else 'Not connected to the bridge' }}</p></div>
+    <div><h2>{{ label }}</h2><p>{{ 'Verified as ' ~ connection.name if connection.state == 'verified' else 'Reconnect required' if connection.state == 'reconnect' else 'Saved, unreadable' if connection.state == 'unreadable' else 'Not connected to the bridge' }}</p></div>
     {% if provider == 'myanimelist' %}
-      {% if connection.state == 'reconnect' and mal_oauth_ready %}<form method="post" action="/plus/integrations/myanimelist/connect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-primary" type="submit">Reconnect MyAnimeList</button></form>{% endif %}
+      {% if connection.state in ['reconnect', 'unreadable'] and mal_oauth_ready %}<form method="post" action="/plus/integrations/myanimelist/connect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-primary" type="submit">Reconnect MyAnimeList</button></form>{% endif %}
       {% if connection.state != 'disconnected' %}<form method="post" action="/plus/integrations/myanimelist/disconnect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit">Disconnect MyAnimeList</button></form>
       {% elif mal_oauth_ready %}<form method="post" action="/plus/integrations/myanimelist/connect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-primary" type="submit">Connect MyAnimeList</button></form>
       {% else %}<p class="tracker-hint">An administrator must configure the MyAnimeList OAuth client and callback first.</p>{% endif %}

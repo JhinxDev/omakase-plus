@@ -1,10 +1,12 @@
 {% from "_credential_fields.html" import credential_input %}
+{% from "_saved_unreadable.html" import saved_unreadable with context %}
 <section class="editorial-panel settings-section" aria-labelledby="ai-provider-select-heading">
   <header class="panel-heading"><div><h2 id="ai-provider-select-heading">Provider &amp; model</h2></div></header>
   <div class="settings-field">
     <div><label for="llm_backend">AI provider</label><p>Choose which provider generates personalized recommendation menus.</p></div>
     <div class="field-control">
       <select id="llm_backend" name="llm_backend">
+        {% if stored_backend is defined and not stored_backend %}<option value="" selected>Choose a provider</option>{% endif %}
         {% for backend in backends | default(['openai', 'anthropic', 'gemini', 'deepseek', 'openrouter', 'groq', 'together', 'ollama']) %}
         <option value="{{ backend }}" {% if backend == (stored_backend | default('openai')) %}selected{% endif %}>{{ backend_labels.get(backend, backend | title) }}</option>
         {% endfor %}
@@ -12,7 +14,7 @@
     </div>
   </div>
   <div class="settings-field">
-    <div><label for="llm_model">Model override</label><p>Optional specific model ID. Leave blank to use the default model for your chosen provider.</p></div>
+    <div><label for="llm_model">Model override</label><p>Optional specific model ID. Leave blank to use the default model for your chosen provider.</p>{{ saved_unreadable('llm_model') }}</div>
     <div class="field-control">
       <input type="hidden" name="llm_model_present" value="1">
       <input type="text" id="llm_model" name="llm_model" value="{{ stored_model | default('') }}" maxlength="120" placeholder="Provider default model" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true">
@@ -24,7 +26,7 @@
   {% for key_name, description in keys.items() %}
   {% if key_name != 'realdebrid_api_key' %}
   <div class="settings-field secret-field credential-setting">
-    <div><label for="{{ key_name }}">{{ 'AI provider API key' if key_name == 'llm_api_key' else key_name | replace('_',' ') | title }}</label><p>{{ 'Used only for your recommendation requests. Your provider bills API usage separately.' if key_name == 'llm_api_key' else description }}</p></div>
+    <div><label for="{{ key_name }}">{{ 'AI provider API key' if key_name == 'llm_api_key' else key_name | replace('_',' ') | title }}</label><p>{{ 'Used only for your recommendation requests. Your provider bills API usage separately.' if key_name == 'llm_api_key' else description }}</p>{{ saved_unreadable(key_name) }}</div>
     <div class="field-control">
       {{ credential_input(key_name, key_name, stored.get(key_name, '') != '') }}
       {% if stored.get(key_name, '') %}<button type="submit" name="delete_{{ key_name }}" value="1" formnovalidate class="text-action text-danger">Remove key</button>{% endif %}

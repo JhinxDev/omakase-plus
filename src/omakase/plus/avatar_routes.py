@@ -13,7 +13,7 @@ from omakase.plus import avatar
 from omakase.plus.deps import get_db
 from omakase.plus.middleware import require_user
 from omakase.plus.request_limits import bounded_form_route
-from omakase.plus.secrets import store_secret
+from omakase.plus.secrets import secret_is_unreadable, store_secret
 from omakase.plus.web_security import csrf_token, require_csrf
 
 _PRIVATE_HEADERS = {"Cache-Control": "private, no-store"}
@@ -21,6 +21,7 @@ _MAX_FORM_BYTES = avatar.MAX_INPUT_BYTES + 65536
 _NOTICES = {
     "saved": "Your profile picture was saved.",
     "name_saved": "Your display name was saved.",
+    "name_kept": "Your saved display name was kept. Enter a name to replace it.",
     "removed": "Your profile picture was removed.",
 }
 
@@ -131,6 +132,9 @@ def create_avatar_router(templates, context_factory=None) -> APIRouter:
         name = unicodedata.normalize("NFC", raw).strip()
         if len(name) > 80:
             raise HTTPException(422, "Use a display name of at most 80 characters")
+        if not name and secret_is_unreadable(db, user.id, "display_name"):
+            # The field was empty because the saved name could not be shown.
+            return redirect("name_kept")
         store_secret(db, user.id, "display_name", name)
         return redirect("name_saved")
 

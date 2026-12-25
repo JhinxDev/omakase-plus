@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_settings_nav.html" import settings_nav, settings_subtabs %}
+{% from "_saved_unreadable.html" import saved_unreadable with context %}
 {% block extra_head %}
   <link rel="stylesheet" href="/plus/static/avatar.css?v={{ asset_version }}">
   <script src="/plus/static/profile.js?v={{ asset_version }}" defer></script>
@@ -20,6 +21,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="profile-picture-field"><label for="profile-display-name">Your name <span>(optional)</span></label><input id="profile-display-name" name="display_name" type="text" maxlength="80" autocomplete="nickname" value="{{ display_name }}" aria-describedby="profile-name-help"></div>
     <p id="profile-name-help" class="profile-picture-help">Shown alongside your email in the account menu. Leave blank to remove it. This does not change your sign-in email or Google account.</p>
+    {{ saved_unreadable('display_name') }}
     <div class="profile-picture-submit"><button class="button button-primary" type="submit">Save name</button></div>
   </form>
 </section>

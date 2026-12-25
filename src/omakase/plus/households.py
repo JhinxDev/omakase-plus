@@ -909,7 +909,10 @@ def authorize_dispatch(db, *, event_id: str) -> dict[str, Any]:
 
 
 def connector_status(db, scope: LibraryScope) -> list[dict[str, str]]:
+    from omakase.plus.connections import unreadable_integrations
+
     revalidate_scope(db, scope)
+    unreadable = unreadable_integrations(db, scope.operational_owner_id)
     results = []
     for row in db.execute(
         "SELECT s.integration,h.health_json FROM library_settings s LEFT JOIN user_connection_health h ON h.user_id=s.owner_user_id AND h.integration=s.integration WHERE s.library_id=?",
@@ -930,6 +933,8 @@ def connector_status(db, scope: LibraryScope) -> list[dict[str, str]]:
             "not_checked",
         }:
             state = "not_checked"
+        if row["integration"] in unreadable:  # an earlier check says nothing about it now
+            state = "unreadable"
         results.append({"integration": row["integration"], "state": state})
     return results
 

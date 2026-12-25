@@ -17,7 +17,7 @@ from dataclasses import asdict, replace
 from functools import wraps
 
 from omakase.plus.mal import AniListBridgeClient, MALClient, TokenBundle, TrackerHTTPError
-from omakase.plus.secrets import decrypt, encrypt, read_secret
+from omakase.plus.secrets import SecretUnreadable, decrypt, encrypt, read_secret
 from omakase.plus.tracker_reconciliation import (
     Baseline,
     Entry,
@@ -34,6 +34,9 @@ from omakase.plus.tracker_reconciliation import (
     plan_reconciliation,
     preconditions_match,
 )
+
+# A connection is saved, but this server's master key cannot open it.
+UNREADABLE = "saved_connection_unreadable"
 
 
 class BridgeError(ValueError):
@@ -63,8 +66,18 @@ def _seal(value):
 def _open(value):
     try:
         return json.loads(decrypt(value))
+    except SecretUnreadable:
+        raise BridgeError(UNREADABLE) from None
     except (ValueError, TypeError, KeyError) as exc:
         raise BridgeError("invalid_saved_bridge_state") from exc
+
+
+def _anilist_token(db, user_id):
+    """The saved AniList token. An unreadable one never counts as "changed" or "gone"."""
+    try:
+        return read_secret(db, user_id, "anilist_oauth_token")
+    except SecretUnreadable:
+        raise BridgeError(UNREADABLE) from None
 
 
 def _identity(data):
@@ -156,7 +169,7 @@ def writer_lease(db, user_id, *, now=None, ttl=300):
 
 def anilist_credential_fingerprint(db, user_id):
     """Local-only credential generation guard; never returns the bearer token."""
-    value = read_secret(db, user_id, "anilist_oauth_token")
+    value = _anilist_token(db, user_id)
     return _hash(value) if value is not None else None
 
 
@@ -212,7 +225,7 @@ def configured_service(db, http=None, *, now=time.time):
         now=now,
         legacy_writers_ready=os.getenv("OMAKASE_TRACKER_BRIDGE_WRITERS_READY", "").casefold()
         == "true",
-        anilist_token_source=lambda uid: read_secret(db, uid, "anilist_oauth_token"),
+        anilist_token_source=lambda uid: _anilist_token(db, uid),
     )
 
 
@@ -231,9 +244,18 @@ class BridgeService:
         self.legacy_writers_ready = legacy_writers_ready
         self.anilist_token_source = anilist_token_source
 
+    def _never_sent(self, user, provider):
+        """Whether a saved sign-in cannot be opened, so an answer has to be about a newer one."""
+        saved = self.status(user)["connections"]
+        return any(
+            saved[tracker.value]["state"] == "unreadable"
+            for tracker in Provider
+            if provider in (None, tracker)
+        )
+
     def record_provider_error(self, user, error):
-        if error.code == "reconnect_required":
-            provider = getattr(error, "provider", None)
+        provider = getattr(error, "provider", None)
+        if error.code == "reconnect_required" and not self._never_sent(user, provider):
             with self.db:
                 self.db.execute(
                     "UPDATE tracker_bridge_connections SET state='reconnect',generation=generation+1,encrypted_bundle=NULL WHERE user_id=? AND (? IS NULL OR provider=?)",
@@ -259,12 +281,30 @@ class BridgeService:
             "invalid_owner",
         )
 
+    def _state(self, user, row):
+        """The saved state, or "unreadable" when the master key cannot open the connection."""
+        if row["state"] != "verified" or not row["encrypted_bundle"]:
+            return row["state"]
+        try:
+            _open(row["encrypted_bundle"])
+            if row["provider"] == Provider.ANILIST.value and self.anilist_token_source is not None:
+                self.anilist_token_source(user)
+        except BridgeError as error:
+            if str(error) == UNREADABLE:
+                return "unreadable"
+        return row["state"]
+
+    def _require_readable(self, user):
+        """Refuse before the first write while a saved connection cannot be opened."""
+        connections = self.status(user)["connections"].values()
+        _check(all(c["state"] != "unreadable" for c in connections), UNREADABLE)
+
     def status(self, user):
         self._owner(user)
         rows = {
             r["provider"]: r
             for r in self.db.execute(
-                "SELECT provider,display_name,state,verified_at,expires_at FROM tracker_bridge_connections WHERE user_id=?",
+                "SELECT provider,display_name,state,verified_at,expires_at,encrypted_bundle FROM tracker_bridge_connections WHERE user_id=?",
                 (user,),
             )
         }
@@ -272,7 +312,7 @@ class BridgeService:
         for provider in Provider:
             row = rows.get(provider.value)
             result[provider.value] = {
-                "state": row["state"] if row else "disconnected",
+                "state": self._state(user, row) if row else "disconnected",
                 "name": row["display_name"] if row and row["state"] != "disconnected" else None,
                 "verified_at": row["verified_at"] if row else None,
             }
@@ -419,7 +459,10 @@ class BridgeService:
                 "DELETE FROM tracker_mal_oauth_states WHERE state_hash=?", (_hash(state),)
             )
         _check(row["expires_at"] > int(self.now()), "expired_oauth_state")
-        return _open(row["encrypted_verifier"])
+        try:
+            return _open(row["encrypted_verifier"])
+        except BridgeError:  # started before the key changed: a new attempt works
+            raise BridgeError("expired_oauth_state") from None
 
     def _connection(self, user, provider):
         row = self.db.execute(
@@ -648,6 +691,7 @@ class BridgeService:
     @_provider_guard
     def preview(self, user, *, score_choices=()):
         with writer_lease(self.db, user, now=self.now()):
+            self._require_readable(user)
             self._prune(user)
             self.anilist.deadline = self.mal.deadline = self._provider_deadline()
             pair, tokens = self._context(user, verify=True)
@@ -967,6 +1011,7 @@ class BridgeService:
         _check(type(enabled) is bool, "invalid_preference")
         if enabled:
             _check(self.legacy_writers_ready, "writer_coordination_required")
+            self._require_readable(user)
             self._current_pair(user)
             _check(
                 self.db.execute(
