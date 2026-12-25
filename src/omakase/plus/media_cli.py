@@ -13,6 +13,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from cryptography.exceptions import InvalidTag
+
 from omakase.plus.db import get_db
 from omakase.plus.direct import resolve_direct_request
 from omakase.plus.local_import import (
@@ -121,6 +123,17 @@ def _provider_for_user(db, user_id: int):
     return RealDebridProvider(api_key, **cooldown_hooks(db, user_id))
 
 
+def _provider_for_plan(db, user_id: int):
+    """The provider apply would use, naming a saved key that cannot be decrypted."""
+    try:
+        return _provider_for_user(db, user_id)
+    except InvalidTag:
+        raise ValueError(
+            "The saved Real-Debrid key cannot be read with the current encryption key. "
+            "Check that OMAKASE_PLUS_MASTER_KEY matches the key used to save it."
+        ) from None
+
+
 def _request_rows(path: Path) -> list[dict[str, object]]:
     payload = _read_json_object(path, "adoption request")
     if (
@@ -226,7 +239,7 @@ def plan_existing_movies(
             db,
             user_id=user_id,
             requests=_request_rows(request_path),
-            rd=_provider_for_user(db, user_id),
+            rd=_provider_for_plan(db, user_id),
             identity_resolver=resolve_direct_request,
             created_at=_utc_now(),
         )
@@ -249,7 +262,7 @@ def plan_existing_series(
             db,
             user_id=user_id,
             requests=_series_request_rows(request_path),
-            rd=_provider_for_user(db, user_id),
+            rd=_provider_for_plan(db, user_id),
             created_at=_utc_now(),
         )
     )

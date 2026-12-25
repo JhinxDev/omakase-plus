@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from cryptography.exceptions import InvalidTag
 
 from omakase.plus import connections
 from omakase.plus.anilist import API_URL as _ANILIST_ENDPOINT
@@ -56,6 +57,8 @@ _CHIP_CLASSES = {
     "not_connected": "status-neutral",
     "disabled_by_host": "status-neutral",
 }
+# A value is stored, but this process has no key that can decrypt it.
+_UNREADABLE_LABEL = "Saved, unreadable"
 _UNLOCKS = {
     "realdebrid": "Direct cloud streaming and cached media lookup.",
     "tmdb": "Movie and TV search, metadata, and artwork with no media server.",
@@ -288,11 +291,42 @@ async def verify_anilist_username(
     )
 
 
+def _read_saved(db, user_id: int, key: str) -> tuple[str, bool]:
+    """Return ``(value, unreadable)`` so a saved secret is never reported as missing."""
+    try:
+        return read_secret(db, user_id, key) or "", False
+    except (InvalidTag, ValueError):
+        return "", True
+
+
 def saved_anilist_status(db, user_id: int) -> dict[str, Any]:
     """Read the user's current AniList state without making any network request."""
-    has_oauth = bool(read_secret(db, user_id, "anilist_oauth_token"))
-    username = (read_secret(db, user_id, "anilist_username") or "").strip()
-    if has_oauth:
+    oauth, oauth_unreadable = _read_saved(db, user_id, "anilist_oauth_token")
+    saved_name, name_unreadable = _read_saved(db, user_id, "anilist_username")
+    username = saved_name.strip()
+    if oauth_unreadable or (name_unreadable and not oauth):
+        item, again = (
+            ("sign-in", "sign in again") if oauth_unreadable else ("username", "save it again")
+        )
+        return {
+            "mode": "oauth" if oauth_unreadable else "username",
+            "state": "needs_attention",
+            "code": "unreadable",
+            "label": _UNREADABLE_LABEL,
+            "chip_class": _CHIP_CLASSES["needs_attention"],
+            "detail": (
+                f"Your AniList {item} is saved but cannot be read with the current encryption key. "
+                f"Check that OMAKASE_PLUS_MASTER_KEY matches the key used to save it, or {again}."
+            ),
+            "username": username,
+            "canonical_name": username,
+            "anime_count": None,
+            "checked_at": None,
+            "fix_url": "/plus/settings/tracking"
+            if oauth_unreadable
+            else "/plus/settings/preferences",
+        }
+    if oauth:
         return {
             "mode": "oauth",
             "state": "connected",
@@ -361,9 +395,23 @@ def saved_anilist_status(db, user_id: int) -> dict[str, Any]:
 
 def saved_ai_status(db, user_id: int) -> dict[str, Any]:
     """Return secret-free AI provider readiness for Recommendations."""
-    provider = read_secret(db, user_id, "llm_backend") or "openai"
-    has_key = bool(read_secret(db, user_id, "llm_api_key"))
-    if has_key:
+    backend, backend_unreadable = _read_saved(db, user_id, "llm_backend")
+    api_key, key_unreadable = _read_saved(db, user_id, "llm_api_key")
+    provider = backend or "openai"
+    if backend_unreadable or key_unreadable:
+        return {
+            "provider": "" if backend_unreadable else provider,
+            "state": "needs_attention",
+            "label": _UNREADABLE_LABEL,
+            "chip_class": _CHIP_CLASSES["needs_attention"],
+            "detail": (
+                "Your AI settings are saved but cannot be read with the current encryption key. "
+                "Check that OMAKASE_PLUS_MASTER_KEY matches the key used to save them, "
+                "or save them again."
+            ),
+            "fix_url": "/plus/settings/ai",
+        }
+    if api_key:
         return {
             "provider": provider,
             "state": "connected",

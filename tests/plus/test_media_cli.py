@@ -4,10 +4,12 @@ import json
 import sqlite3
 from unittest.mock import patch
 
+import pytest
 from click.testing import CliRunner
 
 from omakase.cli import cli
 from omakase.plus import db as plus_db
+from omakase.plus import secrets as plus_secrets
 from omakase.plus.media_cli import _create_backup
 from omakase.plus.media_sync import SchedulerReceipt
 
@@ -122,6 +124,55 @@ def test_plan_existing_series_cli_reports_hash_bound_plan(tmp_path):
 
     assert result.exit_code == 0
     assert "c" * 64 in result.output
+
+
+@pytest.mark.parametrize("reading_key", [None, "b" * 64], ids=["missing-key", "wrong-key"])
+@pytest.mark.parametrize(
+    "command,schema",
+    [
+        ("plan-existing-movies", "existing-movie-adoption-request-v1"),
+        ("plan-existing-series", "existing-series-adoption-request-v1"),
+    ],
+)
+def test_plan_cli_says_a_saved_key_cannot_be_read(
+    tmp_path, monkeypatch, command, schema, reading_key
+):
+    monkeypatch.delenv("OMAKASE_ENV", raising=False)
+    monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "a" * 64)
+    monkeypatch.setattr(plus_secrets, "_KEY", None)
+    db = sqlite3.connect(tmp_path / "omakase-plus.db")
+    plus_db.run_migrations(db)
+    db.execute("INSERT INTO users(id,email,password_hash) VALUES(1,'plan@example.invalid','hash')")
+    plus_secrets.store_secret(db, 1, "realdebrid_api_key", "syn-rd")
+    db.close()
+    if reading_key is None:
+        monkeypatch.delenv("OMAKASE_PLUS_MASTER_KEY")
+    else:
+        monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", reading_key)
+    monkeypatch.setattr(plus_secrets, "_KEY", None)
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps({"schema_version": schema, "requests": []}), encoding="utf-8")
+    plan_path = tmp_path / "plan.json"
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "plus",
+            command,
+            "--user-id",
+            "1",
+            "--request",
+            str(request),
+            "--plan",
+            str(plan_path),
+            "--data-dir",
+            str(tmp_path),
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "saved Real-Debrid key cannot be read" in result.output
+    assert not plan_path.exists()
 
 
 def test_apply_existing_series_cli_requires_out_of_band_plan_hash(tmp_path):

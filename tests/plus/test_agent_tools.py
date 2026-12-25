@@ -304,3 +304,79 @@ def test_mcp_domain_error_preserves_safe_code(account):
             assert "Other account" not in content and "Traceback" not in content
 
     asyncio.run(exercise())
+
+
+# An AniList name on its own, and an AniList sign-in, each beside one of the two AI settings.
+UNREADABLE_CASES = {
+    "username": {"anilist_username": "synthetic-viewer", "llm_api_key": "syn-llm"},
+    "oauth": {"anilist_oauth_token": "syn-oauth", "llm_backend": "anthropic"},
+}
+
+
+@pytest.fixture(params=[None, "b" * 64], ids=["missing-key", "wrong-key"])
+def reading_key(request):
+    return request.param
+
+
+@pytest.fixture(params=list(UNREADABLE_CASES))
+def unreadable_account(request, reading_key, account, monkeypatch):
+    """Settings saved under one key, then read by a process with another key or none."""
+    from omakase.plus import secrets as plus_secrets
+
+    monkeypatch.delenv("OMAKASE_ENV", raising=False)
+    monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "a" * 64)
+    monkeypatch.setattr(plus_secrets, "_KEY", None)
+    db = sqlite3.connect(account / "omakase-plus.db")
+    for name, value in UNREADABLE_CASES[request.param].items():
+        plus_secrets.store_secret(db, 1, name, value)
+    db.close()
+    if reading_key is None:
+        monkeypatch.delenv("OMAKASE_PLUS_MASTER_KEY")
+    else:
+        monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", reading_key)
+    monkeypatch.setattr(plus_secrets, "_KEY", None)
+    return account, request.param
+
+
+def _assert_saved_but_unreadable(status, mode):
+    anilist, ai = status["anilist"], status["ai"]
+    assert (anilist["mode"], anilist["state"], anilist["code"]) == (
+        mode,
+        "needs_attention",
+        "unreadable",
+    )
+    assert ai["state"] == "needs_attention"
+    # The provider is named only when that saved choice could itself be read.
+    assert ai["provider"] == ("openai" if mode == "username" else "")
+    assert anilist["label"] == ai["label"] == "Saved, unreadable"
+    checklist = {item["id"]: item["state"] for item in status["checklist"]}
+    assert checklist["anilist"] == checklist["ai"] == "needs_attention"
+    text = json.dumps(status)
+    assert not any(value in text for value in UNREADABLE_CASES[mode].values())
+
+
+def test_cli_setup_status_reports_unreadable_settings(unreadable_account):
+    account, mode = unreadable_account
+    result = CliRunner().invoke(
+        agent_cli, ["--data-dir", str(account), "--user-id", "1", "setup-status"]
+    )
+    assert result.exit_code == 0, repr(result.exception)
+    _assert_saved_but_unreadable(json.loads(result.output)["result"], mode)
+
+
+def test_mcp_setup_status_reports_unreadable_settings(unreadable_account):
+    pytest.importorskip("mcp")
+    from mcp import Client
+
+    from omakase.plus.agent_mcp import create_server
+
+    account, mode = unreadable_account
+
+    async def exercise():
+        server = create_server(AgentService(account, 1))
+        async with Client(server, read_timeout_seconds=10) as client:
+            response = await client.call_tool("omakase_setup_status", {})
+            assert not response.is_error, response.content
+            _assert_saved_but_unreadable(response.structured_content, mode)
+
+    asyncio.run(exercise())

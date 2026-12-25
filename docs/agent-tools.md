@@ -55,6 +55,16 @@ Example `setup-status` result:
 }
 ```
 
+Saved accounts and keys are encrypted with the app's `OMAKASE_PLUS_MASTER_KEY`,
+which `docker exec` inherits from the container. If this process has a different
+key, or none outside `OMAKASE_ENV=production`, `setup-status` still succeeds and
+marks the AniList and AI entries as saved but unreadable: `state` is
+`needs_attention` and `label` is `Saved, unreadable`. AniList also reports the
+code `unreadable`, and `ai.provider` is empty when the saved choice itself cannot
+be read. The `connections` and `playback` entries do not make this distinction
+and show those services as not connected, so check the key before treating them
+as missing. In production mode an unset key is still an error.
+
 The private-runtime variable must remain enabled for every invocation (export it
 in your operator environment, or use the existing container's environment).
 Valid commands return `{ "ok": true, "result": ... }`; operational/domain errors
