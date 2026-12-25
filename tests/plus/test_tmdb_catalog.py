@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import sqlite3
 from urllib.parse import parse_qs, urlsplit
@@ -33,6 +34,16 @@ def db(monkeypatch):
     conn.execute("INSERT INTO users(id, email, password_hash) VALUES(1, 'u@example.test', 'hash')")
     conn.commit()
     return conn
+
+
+@pytest.fixture(autouse=True)
+def offline_address(monkeypatch):
+    """A connection check looks up the address first. Answer that offline too."""
+
+    async def public_ips(hostname, port):
+        return (ipaddress.ip_address("93.184.216.34"),)
+
+    monkeypatch.setattr(connections, "_resolved_ips", public_ips)
 
 
 def _mock_transport(seen):
