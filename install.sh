@@ -45,7 +45,7 @@ Options:
   --auto-update           Enable nightly automatic container updates via Watchtower (default)
   --no-auto-update        Disable automatic container updates
   --image IMAGE           Container image reference (default: ghcr.io/jhinxdev/omakase-plus:latest)
-  --restore-master-key    Take a missing master key from the old container omakase-plus
+  --restore-master-key    Take a missing master key from the old container
   --new-master-key        Create a new master key because the old one is lost. Saved connections
                           must then be entered again. An existing key is never replaced.
   --non-interactive       Accept flags/defaults without prompting
@@ -224,7 +224,7 @@ env_value() {
     | tail -n 1)"
   case "$value" in
     \"*) value="${value#\"}"; value="${value%%\"*}" ;;
-    \'*) value="${value#\'}"; value="${value%%\'*}" ;;
+    \'*) value="$(printf '%s' "$value" | LC_ALL=C sed -E "s/^'(([^'\\\\]|\\\\.)*)'.*\$/\\1/; s/\\\\'/'/g")" ;;
     *) value="${value%% #*}"; value="${value%"${value##*[![:space:]]}"}" ;;
   esac
   printf '%s' "$value"
@@ -235,9 +235,9 @@ in_compose() {
   LC_ALL=C grep -q -E "^    container_name: $1[[:space:]]*$" "$INSTALL_DIR/compose.yaml" 2>/dev/null
 }
 
-# Ask Docker about the old container. Prints nothing when there is no Docker or no container.
+# Ask Docker about a container. Prints nothing when there is no Docker or no such container.
 ask_container() {
-  docker inspect omakase-plus --format "$1" 2>/dev/null || true
+  docker inspect "$1" --format "$2" 2>/dev/null || true
 }
 
 # Whether Docker is installed, but not running or not open to this user.
@@ -245,19 +245,44 @@ docker_is_silent() {
   command -v docker >/dev/null 2>&1 && ! docker ps >/dev/null 2>&1
 }
 
+# Whether this user may look into a folder. If it does not exist, the nearest one above it counts.
+may_enter() {
+  local folder="$1"
+  while [[ "$folder" == */* ]]; do
+    if [[ -e "$folder" ]]; then
+      [[ -x "$folder" ]]
+      return
+    fi
+    folder="${folder%/*}"
+  done
+}
+
+# Print the command that runs the installer again: again FOLDER [OPTION] [sudo]
+again() {
+  local shell="bash"
+  if [[ "${3:-}" == "sudo" ]] || ! may_enter "$1"; then
+    shell="sudo bash"
+  fi
+  printf 'curl -fsSL https://omakase-plus.jhinx.dev/install.sh | %s -s -- --dir %q%s' "$shell" "$1" "${2:+ $2}"
+}
+
 # Say how to get the key back. $1 is what shows that this is not a new installation: a file, or
 # "container" when the old container still has the key.
 stop_without_master_key() {
-  local found="$1" problem="is missing" folder="" here
-  local again="curl -fsSL https://omakase-plus.jhinx.dev/install.sh | bash -s -- --dir"
-  here="$again $(printf '%q' "$INSTALL_DIR")"
+  local found="$1" problem="is missing" settings="" folder
   if [[ -e "$SECRETS_FILE" ]]; then
     problem="has no OMAKASE_PLUS_MASTER_KEY"
   fi
+  if [[ ! -e "$ENV_FILE" ]]; then
+    settings="The hidden file .env.local with your settings is missing here too. Put it back first, or the
+port, address, media folder and data folder start from their defaults.
+
+"
+  fi
   if [[ "$found" == "container" ]]; then
-    folder="$(ask_container '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')"
+    folder="$(ask_container "$CONTAINER" '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')"
     cat <<EOF
-Error: The master key is missing here, but the container omakase-plus still has one. Nothing was changed.
+Error: The master key is missing here, but the container $CONTAINER still has one. Nothing was changed.
 
   Container : installed from ${folder:-an unknown folder}
   Key file  : $SECRETS_FILE ($problem)
@@ -266,17 +291,17 @@ EOF
     if [[ -n "$folder" && "$folder" != "$INSTALL_DIR" && ! "$folder" -ef "$INSTALL_DIR" ]]; then
       cat <<EOF
 If you meant that installation, run the installer again for its folder:
-  $again $(printf '%q' "$folder")
+  $(again "$folder")
 
 EOF
     fi
     cat <<EOF
-To use its key here, let the installer put it into the key file:
-  $here --restore-master-key
+${settings}To use its key here, let the installer put it into the key file:
+  $(again "$INSTALL_DIR" --restore-master-key)
 
 To start over with a new key, delete the old container first. Its copy of the key is then gone:
-  docker rm -f omakase-plus
-  $here --new-master-key
+  docker rm -f $CONTAINER
+  $(again "$INSTALL_DIR" --new-master-key)
 EOF
   else
     cat <<EOF
@@ -287,28 +312,40 @@ Error: The master key of this installation is missing. Nothing was changed.
 
 Omakase encrypted your saved connections with that key. A new key cannot read them.
 
-If you still have the old key, put its OMAKASE_PLUS_MASTER_KEY line back into the key file and
+${settings}If you still have the old key, put its OMAKASE_PLUS_MASTER_KEY line back into the key file and
 run the installer again. The line is in the hidden file .env.local.secrets of an earlier install
 folder or a backup.
 
 EOF
     if docker_is_silent; then
       cat <<EOF
-Docker does not answer. If the old container omakase-plus still exists, it also has the key. Start
-Docker or use sudo, and let the installer put the key back:
-  $here --restore-master-key
+Docker does not answer. If the old container $CONTAINER still exists, it also has the key. Start
+Docker and let the installer put the key back:
+  $(again "$INSTALL_DIR" --restore-master-key)
+If only root may use Docker here, write "sudo bash" instead of "bash" in that command.
 
 EOF
     fi
     cat <<EOF
 If the old key is lost, or nothing was ever saved here, create a new one:
-  $here --new-master-key
+  $(again "$INSTALL_DIR" --new-master-key)
 Your library, history and ratings stay. Afterwards every account opens Settings > Connections
 once, clears the settings that cannot be read, and enters its connections again.
 EOF
   fi
   exit 1
 } >&2
+
+stop_without_docker() {
+  fail "Docker does not answer. Nothing was changed. Start Docker and run the installer again.
+If only root may use Docker here, use this command and add your other options:
+  $(again "$INSTALL_DIR" "${1:-}" sudo)"
+}
+
+stop_without_access() {
+  fail "Cannot read $1. Run the installer as the user who installed Omakase Plus, or with sudo:
+  $(again "$INSTALL_DIR" "" sudo)"
+}
 
 extract_host_from_url() {
   local url="$1"
@@ -335,10 +372,9 @@ INSTALL_DIR="${INSTALL_DIR%/}"
 
 ENV_FILE="$INSTALL_DIR/.env.local"
 SECRETS_FILE="$INSTALL_DIR/.env.local.secrets"
+may_enter "$INSTALL_DIR" || stop_without_access "$INSTALL_DIR"
 for file in "$ENV_FILE" "$SECRETS_FILE"; do
-  if [[ -e "$file" && ! -r "$file" ]]; then
-    fail "Cannot read $file. Run the installer as the user who installed Omakase Plus, or with sudo."
-  fi
+  [[ ! -e "$file" || -r "$file" ]] || stop_without_access "$file"
 done
 
 # Print what .env.local says about a setting.
@@ -360,15 +396,36 @@ DATA_PATH="${DATA_PATH:-./data}"
 DATA_DIR="$(host_folder "$DATA_PATH")"
 DATABASE="$DATA_DIR/omakase-plus.db"
 
+# Whether a path from .env.local is inside the install folder. Folders elsewhere are left alone:
+# creating one could hide a missing drive.
+is_inside() {
+  case "$1" in *'$'* | *..*) return 1 ;; esac
+  [[ "$(host_folder "$1")" == "$INSTALL_DIR"/* ]]
+}
+
+# The container that Compose replaces, together with its copy of the key. Compose finds it by these
+# labels and not by its name. The source install in the README, for example, uses another name.
+PROJECT="$(saved COMPOSE_PROJECT_NAME)"
+CONTAINER="$(docker ps -a --format '{{.Names}}' \
+  --filter "label=com.docker.compose.project=${PROJECT:-omakase-plus}" \
+  --filter label=com.docker.compose.service=omakase-plus \
+  --filter label=com.docker.compose.oneoff=False 2>/dev/null | head -n 1 || true)"
+CONTAINER="${CONTAINER:-omakase-plus}"
+
 MASTER_KEY="$(env_value "$SECRETS_FILE" OMAKASE_PLUS_MASTER_KEY)"
-CONTAINER_KEY="$(ask_container '{{range .Config.Env}}{{println .}}{{end}}' \
+CONTAINER_KEY="$(ask_container "$CONTAINER" '{{range .Config.Env}}{{println .}}{{end}}' \
   | LC_ALL=C sed -n 's/^OMAKASE_PLUS_MASTER_KEY=//p' | tail -n 1)"
 
 # The installer writes the key before its other files, so one of them without a key means that the
 # key got lost. This also covers a database on a drive that is not connected right now.
-if [[ -z "$MASTER_KEY" && "$RESTORE_MASTER_KEY" == "true" ]]; then
-  [[ -n "$CONTAINER_KEY" ]] \
-    || fail "Found no container omakase-plus with a master key, or Docker does not answer. Nothing was changed."
+if [[ "$RESTORE_MASTER_KEY" == "true" ]]; then
+  if [[ -z "$CONTAINER_KEY" ]] && docker_is_silent; then
+    stop_without_docker --restore-master-key
+  elif [[ -z "$MASTER_KEY$CONTAINER_KEY" ]]; then
+    fail "Found no container $CONTAINER with a master key. Nothing was changed."
+  elif [[ -n "$MASTER_KEY" && -n "$CONTAINER_KEY" && "$MASTER_KEY" != "$CONTAINER_KEY" ]]; then
+    fail "$SECRETS_FILE already has another master key. Nothing was changed. To use the key of the container $CONTAINER, put # in front of the OMAKASE_PLUS_MASTER_KEY line in that file and run the same command again."
+  fi
 elif [[ -z "$MASTER_KEY" && -n "$CONTAINER_KEY" ]]; then
   stop_without_master_key container
 elif [[ -z "$MASTER_KEY" && "$NEW_MASTER_KEY" != "true" ]]; then
@@ -385,11 +442,14 @@ if [[ "$NO_START" != "true" && "$DRY_RUN" != "true" ]]; then
   command -v docker >/dev/null 2>&1 || fail "Docker is required. Install Docker Engine first: https://docs.docker.com/engine/install/"
   docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is required ('docker compose version' failed)."
   if docker_is_silent; then
-    fail "Docker does not answer. Start it, or run the installer with sudo and --dir $(printf '%q' "$INSTALL_DIR"). Nothing was changed."
+    stop_without_docker
   fi
 fi
 
 # Answers from an earlier run stay unless you give another one.
+if [[ ! -e "$ENV_FILE" ]] && { [[ -s "$DATABASE" ]] || in_compose omakase-plus; }; then
+  warn "The settings file $ENV_FILE is missing. Port, address, media folder and data folder start from their defaults."
+fi
 SAVED_IMAGE="$(saved OMAKASE_IMAGE)"
 IMAGE="${IMAGE:-${SAVED_IMAGE:-$DEFAULT_IMAGE}}"
 
@@ -442,7 +502,7 @@ if [[ -z "$BIND_ADDR" && -z "$PUBLIC_URL" ]]; then
       PUBLIC_URL="$(prompt_input 'LAN base URL (used for links & Apple TV/iOS pairing)' "$default_lan_url")"
       ;;
     3)
-      BIND_ADDR="127.0.0.1"
+      BIND_ADDR="$SAVED_BIND"
       PUBLIC_URL="$(prompt_input 'Public HTTPS URL (example: https://omakase.example.com)' 'https://omakase.example.com')"
       ;;
     4)
@@ -465,7 +525,7 @@ if [[ -z "$PUBLIC_URL" ]]; then
     lan_ip="$(detect_lan_ip)"
     PUBLIC_URL="http://${lan_ip:-127.0.0.1}:${PORT}"
   else
-    PUBLIC_URL="http://127.0.0.1:${PORT}"
+    PUBLIC_URL="http://${BIND_ADDR}:${PORT}"
   fi
 fi
 
@@ -534,17 +594,18 @@ if [[ "$HOST_UID" == "0" ]]; then
   PUID="1000"
   PGID="1000"
 fi
-# The data of an installation belongs to its first user. Early versions saved user 0 when run as
-# root, which cannot work with cap_drop: ALL.
+# The data of an installation belongs to its first user, so that user stays. Only user 0, which
+# early versions saved when run as root, becomes 1000 where the data folder gets its owner below.
 SAVED_PUID="$(saved OMAKASE_PUID)"
-if [[ "$SAVED_PUID" =~ ^[1-9][0-9]*$ ]] \
-  && { [[ "$HOST_UID" == "0" || -s "$DATABASE" ]] || in_compose omakase-plus; }; then
+if [[ "$SAVED_PUID" =~ ^[0-9]+$ ]] \
+  && { [[ "$HOST_UID" == "0" || -s "$DATABASE" ]] || in_compose omakase-plus; } \
+  && { [[ "$HOST_UID" != "0" || "$SAVED_PUID" != "0" ]] || ! is_inside "$DATA_PATH"; }; then
   PUID="$SAVED_PUID"
   PGID="$(saved OMAKASE_PGID)"
   PGID="${PGID:-$PUID}"
 fi
 if [[ "$HOST_UID" == "0" ]]; then
-  info "Running as root; configuring Omakase Plus container as UID/GID $PUID:$PGID (required with cap_drop: ALL)."
+  info "Running as root; configuring Omakase Plus container as UID/GID $PUID:$PGID."
 fi
 
 USE_MEDIA_MOUNTS="false"
@@ -578,18 +639,16 @@ if [[ -z "$MASTER_KEY" && -z "$CONTAINER_KEY" ]]; then
   if [[ ! "$NEW_KEY" =~ ^[0-9a-f]{64}$ ]]; then
     fail "Cannot create a master key (needs openssl, python3, or /dev/urandom). Nothing was changed."
   fi
-  if [[ "$NO_START" == "true" ]] && docker_is_silent; then
-    warn "Docker does not answer. If a container omakase-plus of an earlier installation exists, starting Omakase replaces it and the master key in it is gone."
-  fi
+fi
+if [[ "$NO_START" == "true" ]] && docker_is_silent; then
+  warn "Docker does not answer. If a container $CONTAINER of an earlier installation has another master key, starting Omakase replaces it and that key is gone."
 fi
 
-# Create a folder that the container uses, if it is inside the install folder. A folder elsewhere
-# is left alone: creating it here could hide a missing drive.
+# Create a folder that the container uses, if it is inside the install folder.
 prepare_folder() {
   local folder
-  case "$1" in *'$'* | *..*) return 0 ;; esac
+  is_inside "$1" || return 0
   folder="$(host_folder "$1")"
-  [[ "$folder" == "$INSTALL_DIR"/* ]] || return 0
   mkdir -p "$folder"
   if [[ "$HOST_UID" == "0" && "${2:-}" != "read-only" ]]; then
     chown -R "${PUID}:${PGID}" "$folder"
@@ -632,10 +691,10 @@ if [[ -n "$MASTER_KEY" ]]; then
   info "Preserving existing OMAKASE_PLUS_MASTER_KEY in $SECRETS_FILE"
   # Starting Omakase replaces the old container, which may have the only copy of another key.
   if [[ -n "$CONTAINER_KEY" && "$CONTAINER_KEY" != "$MASTER_KEY" \
-    && "$(cat "$SECRETS_FILE")" != *"$(container_key_line)"* ]]; then
-    add_secret "# The container omakase-plus used this key until $(date +%Y-%m-%d). To use it again, remove the # below."
+    && $'\n'"$(env_lines "$SECRETS_FILE")"$'\n' != *$'\n'"# $(container_key_line)"$'\n'* ]]; then
+    add_secret "# The container $CONTAINER used this key until $(date +%Y-%m-%d). To use it again, put # in front of the other key and remove the # below."
     add_secret "# $(container_key_line)"
-    warn "The container omakase-plus used another master key. It is saved as a comment in $SECRETS_FILE, in case your saved connections cannot be read now."
+    warn "The container $CONTAINER used another master key. It is saved as a comment in $SECRETS_FILE, in case your saved connections cannot be read now."
   fi
 else
   umask 077
@@ -822,7 +881,7 @@ fi
 
 if [[ "$NO_START" == "true" ]]; then
   info "Wrote $COMPOSE_FILE, $ENV_FILE, and $SECRETS_FILE (--no-start enabled)."
-  printf 'Start later with:\n  cd %s && docker compose --env-file .env.local up -d\n' "$INSTALL_DIR"
+  printf 'Start later with:\n  cd %q && docker compose --env-file .env.local up -d\n' "$INSTALL_DIR"
   exit 0
 fi
 
@@ -849,7 +908,7 @@ done
 
 if [[ "$healthy" != "true" ]]; then
   warn "Container did not become healthy within 60s (last status: ${status:-unknown})."
-  warn "Check logs with: cd $INSTALL_DIR && docker compose --env-file .env.local logs --tail=50"
+  warn "Check logs with: cd $(printf '%q' "$INSTALL_DIR") && docker compose --env-file .env.local logs --tail=50"
   exit 1
 fi
 
@@ -858,4 +917,4 @@ printf '  Web UI      : %s/plus\n' "${PUBLIC_URL%/}"
 printf '  Directory   : %s\n' "$INSTALL_DIR"
 printf '  Secrets     : %s (back up with %s)\n' "$SECRETS_FILE" "$DATA_DIR"
 printf '  Auto updates: %s\n' "$( [[ "$AUTO_UPDATE" == "true" ]] && printf 'enabled (nightly via Watchtower)' || printf 'disabled' )"
-printf '  Update      : cd %s && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d\n\n' "$INSTALL_DIR"
+printf '  Update      : cd %q && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d\n\n' "$INSTALL_DIR"

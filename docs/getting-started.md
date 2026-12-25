@@ -34,7 +34,7 @@ Follow the prompts to choose your install folder (`~/omakase-plus`), port (`8766
 
 You can run the installer again for the same folder to change an answer. It suggests your earlier answers, so pressing Enter keeps them, and it never replaces your master key. Your other lines in `.env.local` and `.env.local.secrets` stay as well, such as a moved `OMAKASE_DATA_PATH`. Only `compose.yaml` is written anew, so keep changes of your own out of that file. If you choose another address, its host joins the allowed hosts, and secure cookies follow `https` or `http`.
 
-If the master key of an installation is missing, for example after a move that left the hidden `.env.local.secrets` behind, the installer stops before it changes anything and tells you how to put the key back. If the old container still has the key, `--restore-master-key` takes it from there. Do not delete that container before you have the key.
+If you move the folder, take its two hidden files along. `.env.local` holds your port, address, media folder and data folder, and `.env.local.secrets` holds the master key. If the master key of an installation is missing, the installer stops before it changes anything and tells you how to put the key back. If the old container still has the key, `--restore-master-key` takes it from there. Do not delete that container before you have the key.
 
 Only if the key is lost for good, create a new one, with the folder you installed Omakase in. Your library, history and ratings stay. Afterwards every account opens **Settings → Connections** once, clears the settings that cannot be read, and enters its connections again:
 
