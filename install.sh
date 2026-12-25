@@ -245,22 +245,34 @@ docker_is_silent() {
   command -v docker >/dev/null 2>&1 && ! docker ps >/dev/null 2>&1
 }
 
-# Whether this user may look into a folder. If it does not exist, the nearest one above it counts.
-may_enter() {
-  local folder="$1"
+# Whether this user may enter (x) or change (w) a folder: may RIGHT FOLDER. If the folder does not
+# exist, the nearest one above it counts.
+may() {
+  local folder="$2"
   while [[ "$folder" == */* ]]; do
     if [[ -e "$folder" ]]; then
-      [[ -x "$folder" ]]
+      test "-$1" "$folder"
       return
     fi
     folder="${folder%/*}"
+    folder="${folder:-/}"
   done
+}
+
+# Whether the installer runs with sudo. The commands it prints need it then too.
+with_sudo() {
+  [[ -n "${SUDO_USER:-}" && "$(id -u 2>/dev/null)" == "0" ]]
+}
+
+# Whether the installer needs sudo for a folder.
+needs_sudo() {
+  with_sudo || ! may x "$1" || ! may w "$1"
 }
 
 # Print the command that runs the installer again: again FOLDER [OPTION] [sudo]
 again() {
   local shell="bash"
-  if [[ "${3:-}" == "sudo" ]] || ! may_enter "$1"; then
+  if [[ "${3:-}" == "sudo" ]] || needs_sudo "$1"; then
     shell="sudo bash"
   fi
   printf 'curl -fsSL https://omakase-plus.jhinx.dev/install.sh | %s -s -- --dir %q%s' "$shell" "$1" "${2:+ $2}"
@@ -303,7 +315,7 @@ ${settings}To use its key here, let the installer put it into the key file:
   $(again "$INSTALL_DIR" --restore-master-key)
 
 To start over with a new key, delete the old container first. Its copy of the key is then gone:
-  docker rm -f $CONTAINER
+  $(with_sudo && printf 'sudo ')docker rm -f $CONTAINER
   $(again "$INSTALL_DIR" --new-master-key)
 
 $OTHER_OPTIONS
@@ -327,9 +339,11 @@ EOF
 Docker does not answer. If the old container still exists, it also has the key. Start Docker and
 let the installer put the key back:
   $(again "$INSTALL_DIR" --restore-master-key)
-If only root may use Docker here, write "sudo bash" instead of "bash" in that command.
-
 EOF
+      if ! needs_sudo "$INSTALL_DIR"; then
+        printf 'If only root may use Docker here, write "sudo bash" instead of "bash" in that command.\n'
+      fi
+      printf '\n'
     fi
     cat <<EOF
 If the old key is lost, or nothing was ever saved here, create a new one:
@@ -381,7 +395,7 @@ INSTALL_DIR="${INSTALL_DIR%/}"
 
 ENV_FILE="$INSTALL_DIR/.env.local"
 SECRETS_FILE="$INSTALL_DIR/.env.local.secrets"
-may_enter "$INSTALL_DIR" || stop_without_access "$INSTALL_DIR"
+may x "$INSTALL_DIR" || stop_without_access "$INSTALL_DIR"
 for file in "$ENV_FILE" "$SECRETS_FILE"; do
   [[ ! -e "$file" || -r "$file" ]] || stop_without_access "$file"
 done

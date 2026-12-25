@@ -43,7 +43,7 @@ from tests.plus.test_master_key_mismatch import APP, link_app
 from tests.plus.test_master_key_mismatch import data as data
 from tests.plus.test_master_key_mismatch import start as start
 
-ANIME, WATCHED_ANIME = MONITOR[OWNER], MONITOR[OWNER] + 2
+ANIME, LEAVING_ANIME, WATCHED_ANIME = (MONITOR[OWNER] + number for number in range(3))
 RATED_REMOVAL = {"decision": "delete", "rating": "9"}
 
 # Every action that asks, fetches or deletes something with a saved connection.
@@ -70,6 +70,12 @@ REFUSED = {
         "completion_prompt": "1",
         "decision": "delete",
         "score_ten": "9",
+    },
+    # Its removal is already open. It waits too, so nothing has "started".
+    f"/plus/library/{LEAVING_ANIME}/remove": {"confirmation": "Synthetic Removed"},
+    "/plus/library/completed/cleanup/request": {
+        "monitor_id": str(LEAVING_ANIME),
+        "confirmation": "REMOVE 1 COMPLETED TITLES",
     },
     "/plus/settings/anilist/test": {},
     "/plus/tracker-bridge/verify-anilist": {},
@@ -204,17 +210,37 @@ def anilist(monkeypatch):
 PLAN = {"anilist_id": "151810", "title": "Synthetic Plan"}
 
 
+@pytest.mark.parametrize("way", ["page", "api"])
+@pytest.mark.parametrize("saved", [False, True], ids=["new-title", "saved-before"])
 @pytest.mark.parametrize("key", [NEW_KEY, None], ids=["other-key", "no-key"])
-def test_a_plan_that_could_not_be_sent_is_not_called_added(start, data, anilist, key):
+def test_a_plan_that_could_not_be_sent_is_not_called_added(start, data, anilist, key, saved, way):
+    if saved:  # planned in Omakase only, before AniList was connected
+        data.execute(
+            """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
+               VALUES (?, ?, ?, 'PLANNING')""",
+            (OWNER, PLAN["anilist_id"], PLAN["title"]),
+        )
+        data.commit()
+
+    def plan(browser):
+        if way == "page":
+            return unquote(browser.post("/plus/add/plan", PLAN).headers["location"])
+        title = {"anilist_id": int(PLAN["anilist_id"]), "title": PLAN["title"]}
+        return str(browser.client.post("/plus/api/plan", json=title).json())
+
     browser = start(key, production=key is None)
     before = contents(data)
-    answer = unquote(browser.post("/plus/add/plan", PLAN).headers["location"])
+    answer = plan(browser)
     assert "The saved AniList sign-in cannot be read with this server's master key." in answer
     assert "Your list was not changed." in answer and "Added" not in answer
     assert anilist == [] and changed_tables(before, contents(data)) == set()
 
-    answer = unquote(start(OLD_KEY).post("/plus/add/plan", PLAN).headers["location"])
-    assert "Added to your AniList plan." in answer and anilist == [151810]
+    answer = plan(start(OLD_KEY))
+    assert anilist == [151810] and "cannot be read" not in answer
+    if saved:
+        assert "This title is in your AniList plan." in answer
+    elif way == "page":
+        assert "Added to your AniList plan." in answer
 
 
 COPIES_MAY_STAY = "Copies still waiting to be removed from those services may stay there."

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
 
+from omakase.plus import connections
 from omakase.plus import db as plus_db
 from omakase.plus.manifest import build_library_manifest
 from omakase.plus.media_store import (
@@ -18,6 +19,7 @@ from omakase.plus.media_store import (
     upsert_monitor,
 )
 from omakase.plus.product_views import library_titles, title_detail
+from omakase.plus.providers import playback
 from omakase.plus.title_removal import (
     TitleRemovalError,
     confirm_plex_removals,
@@ -147,7 +149,7 @@ def _curator_receipt(*, include_title: bool) -> dict:
     }
 
 
-def _render_removal(preview):
+def _render(page, **context):
     templates = Path(__file__).resolve().parents[2] / "src/omakase/plus/templates"
     env = Environment(
         loader=ChoiceLoader(
@@ -162,7 +164,11 @@ def _render_removal(preview):
         ),
         autoescape=True,
     )
-    return env.get_template("title_remove.html").render(removal=preview, csrf_token="fixture")
+    return env.get_template(page).render(csrf_token="fixture", **context)
+
+
+def _render_removal(preview, **more):
+    return _render("title_remove.html", removal=preview, **more)
 
 
 def test_removal_review_names_only_eligible_deletion_destination_and_protects_history(db):
@@ -211,7 +217,7 @@ def test_removal_result_states_do_not_offer_duplicate_destructive_form(
     assert expected in html
     assert f'action="/plus/library/{monitor}/remove"' not in html
     assert "1 source item kept" in html
-    assert "AniList is unchanged" in html
+    assert "Removing media never changes AniList" in html
     assert "&lt;script&gt;" in html and "<script>" not in html
 
 
@@ -898,6 +904,663 @@ def test_cloud_only_title_removal_queues_provider_cleanup_and_template_exposes_r
     row = db.execute("SELECT status, curator_run_id FROM media_title_removals").fetchone()
     assert tuple(row) == ("complete", "cloud-only")
     assert "Quick delete copy" not in html
+
+
+class _RealDebrid:
+    """Stands in for the account and records what would be deleted there."""
+
+    def __init__(self):
+        self.asked, self.deleted = [], []
+
+    def __call__(self, token):
+        return self
+
+    async def get_torrent(self, torrent_id, *, require_definite_absence=False):
+        from types import SimpleNamespace
+
+        self.asked.append(torrent_id)
+        return SimpleNamespace(id=torrent_id, torrent_hash="A" * 40)
+
+    async def delete_torrent(self, torrent_id, *, require_exact_id=False):
+        self.deleted.append(torrent_id)
+        return True
+
+    # A removal by hand uses these names.
+    get_item, delete_item = get_torrent, delete_torrent
+
+
+def _automatic_cleanup(db, monkeypatch, *, plex: bool, expected: str = ""):
+    """Finish a title with both clean-ups on, up to the step that deletes at Real-Debrid."""
+    from omakase.plus import completion_cleanup, realdebrid
+    from omakase.plus.secrets import store_secret
+
+    monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+    monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "a" * 64)
+    account = _RealDebrid()
+    monkeypatch.setattr(realdebrid, "RealDebridClient", account)
+    owner, monitor, _ = _seed_title(db)
+    db.execute("UPDATE media_monitors SET keep_completed_in_plex=0 WHERE id=?", (monitor,))
+    db.execute(
+        """INSERT INTO watch_entries (user_id, monitor_id, anilist_id, season_number,
+               status, progress_episodes, episode_total, completed_at, last_source)
+           VALUES (?, ?, 151807, 1, 'completed', 12, 12, '2026-07-28T08:04:00Z', 'manual')""",
+        (owner, monitor),
+    )
+    store_secret(db, owner, "realdebrid_api_key", "synthetic-token")
+    if plex:
+        store_secret(db, owner, "plex_url", "http://plex.invalid:32400")
+        store_secret(db, owner, "plex_token", "synthetic-plex-token")
+    completion_cleanup.set_completion_cleanup_preference(db, user_id=owner, remove_from_plex=plex)
+    completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=owner, enabled=True)
+    queued = completion_cleanup.queue_completion_cleanup(
+        db, user_id=owner, monitor_id=monitor, requested_at="2026-07-28T08:05:00Z"
+    )
+    db.commit()
+    assert queued["status"] == (expected or ("awaiting_plex" if plex else "plex_removed")), queued
+    if plex:
+        assert confirm_plex_removals(db, _curator_receipt(include_title=False))
+    return owner, monitor, account
+
+
+def test_a_removal_by_hand_cancels_the_automatic_cleanup_that_still_waits(db, monkeypatch):
+    from omakase.plus import completion_cleanup
+
+    with monkeypatch.context() as playing:
+        playing.setattr(completion_cleanup, "has_active_playback_hold", lambda *_, **__: True)
+        owner, monitor, account = _automatic_cleanup(
+            db, monkeypatch, plex=False, expected="deferred"
+        )
+    request_title_removal(
+        db,
+        user_id=owner,
+        monitor_id=monitor,
+        confirmation="Solo Leveling",
+        requested_at="2026-07-28T08:06:00Z",
+    )
+    db.execute(
+        "UPDATE media_title_removals SET status='complete', completed_at='2026-07-28T08:06:30Z'"
+    )
+    # The same title is downloaded again before the next check for waiting clean-ups.
+    db.execute("UPDATE media_assets SET status='downloaded', provider_asset_id='downloaded-again'")
+    db.commit()
+
+    assert completion_cleanup.process_deferred_completion_cleanup(db) == []
+
+    _finish(db)
+    assert account.asked == account.deleted == []
+    assert db.execute("SELECT count(*) FROM media_title_removals").fetchone()[0] == 1
+    assert db.execute("SELECT status FROM media_assets").fetchone()[0] == "downloaded"
+
+
+def _finish(db):
+    def no_provider(_user_id):
+        raise AssertionError("An automatic clean-up checks the account itself")
+
+    asyncio.run(
+        process_provider_removals(
+            db, provider_factory=no_provider, completed_at="2026-07-28T08:07:00Z"
+        )
+    )
+
+
+@pytest.mark.parametrize("plex", [True, False])
+def test_automatic_cleanup_after_realdebrid_was_disconnected_says_the_copy_was_kept(
+    db, monkeypatch, plex
+):
+    owner, monitor, account = _automatic_cleanup(db, monkeypatch, plex=plex)
+    connections.disconnect_connection(db, owner, "realdebrid")
+
+    _finish(db)
+
+    assert account.asked == account.deleted == []
+    receipt = db.execute("SELECT status, detail FROM media_title_removals").fetchone()
+    assert receipt["status"] == "complete"
+    assert "1 source item kept at Real-Debrid." in receipt["detail"]
+    assert "deleted" not in receipt["detail"] and ("Plex" in receipt["detail"]) is plex
+    copy = db.execute("SELECT outcome, detail FROM media_title_removal_assets").fetchone()
+    assert copy["outcome"] == "retained" and "Kept" in copy["detail"]
+    run = db.execute("SELECT detail FROM media_sync_runs WHERE outcome='removal_complete'")
+    assert run.fetchone()["detail"] == receipt["detail"]
+    title = title_detail(db, user_id=owner, monitor_id=monitor)
+    label = "Removed from Plex" if plex else "Copy kept"
+    assert title["status_label"] == title["removal"]["status_label"] == label
+
+    html = _render_removal(title_removal_preview(db, user_id=owner, monitor_id=monitor))
+    assert "The source media was not deleted." in html
+    assert "<p>1 source item kept at Real-Debrid. Omakase only deletes copies" in html
+    assert "Removed from Real-Debrid" not in html and ("Removed from Plex" in html) is plex
+    assert "Shared, adopted" not in html
+
+
+@pytest.mark.parametrize("plex", [True, False])
+def test_automatic_cleanup_that_deleted_the_copy_says_so(db, monkeypatch, plex):
+    owner, monitor, account = _automatic_cleanup(db, monkeypatch, plex=plex)
+
+    _finish(db)
+
+    assert account.deleted == ["rd-solo-leveling"]
+    detail = db.execute("SELECT detail FROM media_title_removals").fetchone()[0]
+    assert detail == ("Removed from Plex. " if plex else "") + "1 source item deleted."
+    title = title_detail(db, user_id=owner, monitor_id=monitor)
+    assert title["status_label"] == title["removal"]["status_label"] == "Media removed"
+    html = _render_removal(title_removal_preview(db, user_id=owner, monitor_id=monitor))
+    assert "Real-Debrid item removed." in html
+    assert "was not deleted" not in html and "kept at" not in html
+
+
+def test_an_older_receipt_is_shown_as_what_was_recorded_for_its_copies(db, monkeypatch):
+    owner, monitor, _ = _automatic_cleanup(db, monkeypatch, plex=True)
+    connections.disconnect_connection(db, owner, "realdebrid")
+    _finish(db)
+    db.execute(
+        "UPDATE media_title_removals SET detail='Removed from Plex and eligible Real-Debrid media deleted'"
+    )
+
+    said = "Removed from Plex. 1 source item kept at Real-Debrid."
+    progress = title_removal_preview(db, user_id=owner, monitor_id=monitor)["progress"]
+    assert progress["detail"] == said
+    title = title_detail(db, user_id=owner, monitor_id=monitor)
+    assert title["last_result"] == title["removal"]["detail"] == said
+
+
+def test_a_removal_without_plex_never_mentions_plex(db, monkeypatch):
+    from omakase.plus.tv_collection_activity import inventory_history
+
+    owner, monitor, _ = _automatic_cleanup(db, monkeypatch, plex=False)
+    db.execute("DELETE FROM completion_realdebrid_removals")  # as if a person had asked for it
+
+    def disconnected(_user_id):
+        raise RuntimeError("no account")
+
+    asyncio.run(
+        process_provider_removals(
+            db, provider_factory=disconnected, completed_at="2026-07-28T08:07:00Z"
+        )
+    )
+
+    receipt = db.execute("SELECT status, detail FROM media_title_removals").fetchone()
+    assert tuple(receipt) == ("provider_failed", "1 source item still to delete.")
+    html = _render_removal(title_removal_preview(db, user_id=owner, monitor_id=monitor))
+    assert "Removed from Plex" not in html
+    assert [row["detail"] for row in inventory_history(db, user_id=owner)] == [
+        "Removed from your library"
+    ]
+
+
+REQUESTED = "2026-07-28T08:05:00Z"
+
+
+def _stored_removal(
+    db, *, written, status="complete", files=(), copies=(), files_deleted_at=REQUESTED
+):
+    """Store a removal without Plex, with the text that was written at the time."""
+    from omakase.plus import package_receipts
+
+    owner, monitor, first = _seed_title(db)
+    package_receipts.record_package_receipt(
+        db,
+        user_id=owner,
+        domain="anime",
+        canonical_id=str(monitor),
+        monitor_id=monitor,
+        title="Solo Leveling",
+        season_number=1,
+        files=[{"relative_path": path, "filename": path} for path in files],
+        status="deleted",
+        now=files_deleted_at,
+    )
+    removal = db.execute(
+        """INSERT INTO media_title_removals (user_id, monitor_id, anilist_id, season_number, title,
+               requested_at, status, curator_run_id, plex_removed_at, completed_at, detail, scope)
+           VALUES (?, ?, 151807, 1, 'Solo Leveling', ?, ?, ?, ?, ?, ?, 'plex_and_provider')""",
+        (
+            owner,
+            monitor,
+            REQUESTED,
+            status,
+            "" if status == "awaiting_plex" else "cloud-only",
+            None if status == "awaiting_plex" else REQUESTED,
+            REQUESTED if status == "complete" else None,
+            written,
+        ),
+    ).lastrowid
+    for number, (kind, name, outcome) in enumerate(copies):
+        asset = first
+        if number:
+            asset = db.execute(
+                "INSERT INTO media_assets (monitor_id, torrent_hash, source_title) VALUES (?, ?, ?)",
+                (monitor, f"{number:040x}", name),
+            ).lastrowid
+        db.execute(
+            """INSERT INTO media_title_removal_assets
+                   (removal_id, asset_id, provider_kind, provider_asset_id, outcome)
+               VALUES (?, ?, ?, ?, ?)""",
+            (removal, asset, kind, name, outcome),
+        )
+    db.commit()
+    return owner, monitor
+
+
+EARLIER_DONE = "Removed from Plex and eligible Real-Debrid media deleted"
+EARLIER_RETRY = "Plex removal is complete; Real-Debrid deletion will retry"
+LOCAL_DONE = "Local files removed with Package Receipt saved."
+
+
+@pytest.mark.parametrize("files", [("anime/1.mkv",), ()])
+@pytest.mark.parametrize(
+    "outcome,status,written,said,label",
+    [
+        ("retained", "complete", EARLIER_DONE, "1 source item kept at Real-Debrid.", "Copy kept"),
+        ("deleted", "complete", EARLIER_DONE, "1 source item deleted.", "Media removed"),
+        ("failed", "provider_failed", EARLIER_RETRY, "1 source item still to delete.", None),
+    ],
+)
+def test_an_older_receipt_without_plex_names_local_files_only_when_some_were_deleted(
+    db, files, outcome, status, written, said, label
+):
+    owner, monitor = _stored_removal(
+        db,
+        written=written,
+        status=status,
+        files=files,
+        copies=[("realdebrid", "rd-solo-leveling", outcome)],
+    )
+    if files:
+        said, label = f"{LOCAL_DONE} {said}", label and "Media removed"
+
+    preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)
+    assert preview["progress"]["detail"] == said
+    assert ("Removed from local storage." in _render_removal(preview)) is bool(files)
+    title = title_detail(db, user_id=owner, monitor_id=monitor)
+    assert title["last_result"] == title["removal"]["detail"] == said
+    assert label is None or title["status_label"] == title["removal"]["status_label"] == label
+
+
+@pytest.mark.parametrize("written", [EARLIER_DONE, "1 source item kept at Real-Debrid."])
+def test_a_later_removal_does_not_repeat_the_local_files_of_an_earlier_one(db, written):
+    owner, monitor = _stored_removal(
+        db,
+        written=written,
+        files=("anime/1.mkv",),
+        files_deleted_at="2026-06-01T08:05:00Z",
+        copies=[("realdebrid", "rd-solo-leveling", "retained")],
+    )
+
+    title = title_detail(db, user_id=owner, monitor_id=monitor)
+
+    assert title["status_label"] == "Copy kept"
+    assert title["last_result"] == "1 source item kept at Real-Debrid."
+
+
+@pytest.mark.parametrize("written", [EARLIER_DONE, LOCAL_DONE])
+def test_a_deleted_local_file_is_not_also_counted_as_kept(db, written):
+    owner, monitor = _stored_removal(
+        db,
+        written=written,
+        files=("anime/1.mkv", "anime/2.mkv"),
+        copies=[
+            ("local_import", "anime/1.mkv", "retained"),
+            ("local_import", "anime/2.mkv", "retained"),
+            ("local_import", "somewhere-else/3.mkv", "retained"),
+        ],
+    )
+
+    preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)
+
+    assert preview["progress"]["detail"] == f"{LOCAL_DONE} 1 source item kept."
+    assert "<p>1 source item kept." in _render_removal(preview)
+
+
+@pytest.mark.parametrize("plex", [True, False])
+@pytest.mark.parametrize(
+    "outcome,status",
+    [("deleted", "complete"), ("failed", "provider_failed"), ("pending", "plex_removed")],
+)
+@pytest.mark.parametrize("kind", ["realdebrid", "qbittorrent"])
+def test_a_receipt_names_real_debrid_only_for_copies_from_there(db, kind, outcome, status, plex):
+    owner, monitor = _stored_removal(
+        db, written="", status=status, copies=[(kind, "x", outcome), (kind, "y", "retained")]
+    )
+    if plex:
+        db.execute("UPDATE media_title_removals SET curator_run_id='run-1'")
+
+    html = _render_removal(title_removal_preview(db, user_id=owner, monitor_id=monitor))
+
+    receipt = html.split('class="removal-status"', 1)[1].split("</details>", 1)[0]
+    assert ("Real-Debrid" in receipt) is (kind == "realdebrid")
+    assert ("Plex" in receipt) is plex
+    if outcome == "deleted":
+        assert ("1 Real-Debrid item removed." in receipt) is (kind == "realdebrid")
+        assert ("1 source item removed." in receipt) is (kind == "qbittorrent")
+
+
+@pytest.mark.parametrize("kind", ["realdebrid", "qbittorrent"])
+@pytest.mark.parametrize("source", ["plex", "realdebrid"])
+def test_the_review_names_real_debrid_only_for_copies_from_there(db, monkeypatch, kind, source):
+    owner, monitor, _ = _seed_title(db)
+    db.execute("UPDATE media_providers SET kind=?", (kind,))
+    _watch_from(monkeypatch, source)
+    monkeypatch.setattr(playback, "plex_linked", lambda *_: source == "plex")
+
+    preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)
+    html = _render_removal(preview)
+
+    name = "Real-Debrid" if kind == "realdebrid" else "source"
+    assert preview["source"] == name and preview["eligible_provider_count"] == 1
+    assert ("Real-Debrid" in html) is (kind == "realdebrid")
+    assert f"1 Omakase-owned {name} item eligible." in html
+    assert f"Delete eligible {name} downloads" in html
+
+
+@pytest.mark.parametrize("owned", [True, False], ids=["added by Omakase", "adopted"])
+def test_the_review_of_a_local_title_names_every_copy_that_is_deleted(db, monkeypatch, owned):
+    owner, monitor, _ = _seed_title(db, provenance="omakase_created" if owned else "adopted")
+    _watch_from(monkeypatch, "local")
+    _one_local_file(monkeypatch)
+
+    preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)
+    html = _render_removal(preview, completion_review={"is_completed": True})
+
+    assert "1 local media file removed from NAS storage" in html
+    for sentence in (
+        "from local storage and eligible Real-Debrid downloads added by Omakase, and save",
+        "<strong>Delete eligible Real-Debrid downloads</strong>",
+        "1 Omakase-owned Real-Debrid item eligible. Shared and adopted items are kept.",
+        "Deleting Real-Debrid downloads cannot be undone.",
+    ):
+        assert (sentence in html) is owned, sentence
+    assert "A Package Receipt stays saved so you can re-download this copy anytime." in html
+    assert ("Real-Debrid" in html) is owned
+
+
+def _one_local_file(monkeypatch):
+    """Put one made-up episode into the local library, and let deleting it succeed."""
+    from omakase.plus import local_library
+
+    episode = local_library.LocalMediaFile(
+        uri="made-up", path=Path("1.mkv"), relpath="anime/1.mkv", category="anime",
+        size=1, mtime_ns=1, version="1", season=1, episode=1,
+    )  # fmt: skip
+    monkeypatch.setattr(local_library, "local_anime_episodes", lambda *_: {1: episode})
+    monkeypatch.setattr(local_library, "delete_local_title_files", lambda _: (["1.mkv"], []))
+
+
+def _watch_from(monkeypatch, source: str):
+    """Play from one source, without a linked Plex."""
+    selection = playback.Selection(playback.PROVIDERS[source], saved=source, source="setting")
+    monkeypatch.setattr(playback, "select", lambda *_: selection)
+    monkeypatch.setattr(playback, "plex_linked", lambda *_: False)
+
+
+def _receipt_pages(db, monkeypatch, owner, monitor):
+    """Show a receipt as it looks with each source: a later choice must not rewrite it."""
+    for source in ("realdebrid", "local"):
+        _watch_from(monkeypatch, source)
+        yield _render_removal(title_removal_preview(db, user_id=owner, monitor_id=monitor))
+
+
+@pytest.mark.parametrize(
+    "copy,status,said,heading",
+    [
+        (None, "complete", "", "Completed"),
+        ("retained", "complete", " 1 source item kept.", "Completed"),
+        ("failed", "provider_failed", " 1 source item still to delete.", "Partially completed"),
+    ],
+)
+def test_a_local_removal_keeps_its_own_receipt(db, monkeypatch, copy, status, said, heading):
+    owner, monitor = _stored_removal(
+        db,
+        written="Local files removed with Package Receipt saved",
+        status="plex_removed",
+        files=("anime/1.mkv",),
+        copies=[("qbittorrent", "x", copy)] if copy else [],
+    )
+
+    _finish(db)
+
+    receipt = db.execute("SELECT status, detail FROM media_title_removals").fetchone()
+    assert tuple(receipt) == (status, "Local files removed with Package Receipt saved." + said)
+    if status == "complete":
+        title = title_detail(db, user_id=owner, monitor_id=monitor)
+        assert title["status_label"] == "Media removed"
+    for html in _receipt_pages(db, monkeypatch, owner, monitor):
+        assert f"<h3>{heading}</h3><p>Removed from local storage." in html
+        assert "local storage item" not in html
+
+
+def _press_remove(db, monkeypatch, owner, monitor, **answers) -> str:
+    """Press the button on the removal page and return the message on the page that follows."""
+    from types import SimpleNamespace
+    from urllib.parse import unquote
+
+    from omakase.plus import routes
+
+    async def not_now(*_):
+        return None
+
+    monkeypatch.setattr(routes, "_require_csrf", lambda *_: None)
+    monkeypatch.setattr(routes, "_sync_manual_watch", not_now)
+    form = {
+        "confirmation": "Solo Leveling",
+        "quick_delete": "",
+        "completion_prompt": "",
+        "decision": "delete",
+        "score_ten": "",
+        "comment": None,
+        "csrf_token": "",
+    }
+    user = SimpleNamespace(id=owner)
+    answer = asyncio.run(
+        routes.remove_title_media(None, monitor, **form | answers, user=user, db=db)
+    )
+    return unquote(answer.headers["location"].split("message=", 1)[1])
+
+
+@pytest.mark.parametrize("source,files", [("realdebrid", 0), ("local", 0), ("local", 1)])
+@pytest.mark.parametrize(
+    "reachable,said", [(True, "1 source item deleted."), (False, "1 source item still to delete.")]
+)
+def test_the_message_after_a_removal_repeats_what_was_recorded(
+    db, monkeypatch, source, files, reachable, said
+):
+    from omakase.plus import routes
+
+    class Account:
+        async def get_item(self, external_id):
+            return object()
+
+        async def delete_item(self, external_id):
+            return reachable
+
+    owner, monitor, _ = _seed_title(db)
+    _watch_from(monkeypatch, source)
+    if files:
+        _one_local_file(monkeypatch)
+        said = f"{LOCAL_DONE} {said}"
+    monkeypatch.setattr(routes, "_removal_provider", lambda *_: Account())
+
+    message = _press_remove(db, monkeypatch, owner, monitor)
+
+    assert message == said + " Watch history, ratings, and AniList were not changed."
+    for html in _receipt_pages(db, monkeypatch, owner, monitor):
+        assert f"{int(reachable)} Real-Debrid item" in html
+        assert ("local storage" in html) is bool(files)
+
+
+@pytest.mark.parametrize("plex", [True, False])
+@pytest.mark.parametrize(
+    "answers,said",
+    [
+        ({"score_ten": "9"}, "Your rating was saved."),
+        ({"score_ten": "9", "comment": "Again some day"}, "Your rating was saved."),
+        ({"comment": "Again some day"}, "Your comment was saved."),
+        ({"comment": ""}, "Watch history, ratings, and AniList were not changed."),
+    ],
+)
+def test_the_message_after_rating_and_removing_in_one_step(db, monkeypatch, plex, answers, said):
+    from omakase.plus import routes
+
+    async def nothing_yet(*_, **__):
+        return 0
+
+    owner, monitor, _ = _seed_title(db)
+    db.execute(
+        """INSERT INTO watch_entries (user_id, monitor_id, anilist_id, season_number,
+               status, progress_episodes, episode_total, completed_at, last_source)
+           VALUES (?, ?, 151807, 1, 'completed', 12, 12, '2026-07-28T08:04:00Z', 'manual')""",
+        (owner, monitor),
+    )
+    db.commit()
+    _watch_from(monkeypatch, "plex" if plex else "realdebrid")
+    monkeypatch.setattr(playback, "plex_linked", lambda *_: plex)
+    monkeypatch.setattr(routes, "process_provider_removals", nothing_yet)
+
+    message = _press_remove(
+        db, monkeypatch, owner, monitor, confirmation="", completion_prompt="1", **answers
+    )
+
+    assert message.startswith("Removal started. ") and message.endswith(f" {said}")
+    assert ("Plex will unpublish this title first" in message) is plex
+    assert message.count("AniList") == said.count("AniList")
+
+
+@pytest.mark.parametrize("source", ["plex", "realdebrid"])
+@pytest.mark.parametrize(
+    "status,said",
+    [
+        ("awaiting_plex", "Removal started. Plex will unpublish this title first; "),
+        ("plex_removed", "Removal started. Watch history, "),
+    ],
+)
+def test_the_message_for_a_removal_that_is_still_open_is_a_sentence_of_its_own(
+    db, monkeypatch, source, status, said
+):
+    from omakase.plus import routes
+
+    async def nothing_yet(*_, **__):
+        return 0
+
+    owner, monitor = _stored_removal(db, written="Written for the technical details", status=status)
+    _watch_from(monkeypatch, source)
+    monkeypatch.setattr(playback, "plex_linked", lambda *_: source == "plex")
+    monkeypatch.setattr(routes, "process_provider_removals", nothing_yet)
+
+    message = _press_remove(db, monkeypatch, owner, monitor)
+
+    assert message.startswith(said) and "technical details" not in message
+
+
+def test_a_local_file_that_cannot_be_deleted_is_reported_and_not_recorded(db, monkeypatch):
+    from types import SimpleNamespace
+
+    from omakase.plus import local_library, package_receipts
+
+    owner, monitor, _ = _seed_title(db)
+    _watch_from(monkeypatch, "local")
+    episode = SimpleNamespace(path=Path("1.mkv"))
+    monkeypatch.setattr(local_library, "local_anime_episodes", lambda *_: {1: episode})
+    monkeypatch.setattr(
+        local_library, "delete_local_title_files", lambda _: ([], ["Failed deleting 1.mkv: in use"])
+    )
+    monkeypatch.setattr(package_receipts, "snapshot_before_delete", lambda *_, **__: None)
+
+    with pytest.raises(TitleRemovalError, match="Failed deleting 1.mkv: in use"):
+        request_title_removal(
+            db,
+            user_id=owner,
+            monitor_id=monitor,
+            confirmation="Solo Leveling",
+            requested_at="2026-07-28T08:05:00Z",
+        )
+
+    assert db.execute("SELECT count(*) FROM media_title_removals").fetchone()[0] == 0
+    assert db.execute("SELECT active FROM media_monitors").fetchone()[0] == 1
+    assert db.execute("SELECT status FROM media_assets").fetchone()[0] == "downloaded"
+
+
+@pytest.mark.parametrize("way", ["try again", "remove by hand"])
+def test_an_automatic_cleanup_that_a_local_file_blocked_can_be_made_up_for(
+    db, monkeypatch, tmp_path, way
+):
+    from types import SimpleNamespace
+    from urllib.parse import unquote
+
+    from markupsafe import escape
+
+    from omakase.plus import completion_cleanup, local_library, routes
+
+    def in_use(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    episode = tmp_path / "Plex media" / "1.mkv"
+    episode.parent.mkdir()
+    episode.write_bytes(b"made up")
+    with monkeypatch.context() as locked:
+        locked.setenv("OMAKASE_LIBRARY_ROOT", str(episode.parent))
+        locked.setattr(Path, "unlink", in_use)
+        failure = local_library.delete_local_title_files([episode])
+    stuck = escape(failure[1][0])
+    _watch_from(monkeypatch, "local")
+    _one_local_file(monkeypatch)
+    with monkeypatch.context() as locked:
+        locked.setattr(local_library, "delete_local_title_files", lambda _: failure)
+        owner, monitor, account = _automatic_cleanup(
+            db, monkeypatch, plex=False, expected="blocked"
+        )
+    said = routes._completion_message(SimpleNamespace(cleanup={"status": "blocked"}))
+    assert "Automatic cleanup needs attention" in said and "Plex" not in said
+
+    def page(direct_playback=True, **context):
+        title = title_detail(db, user_id=owner, monitor_id=monitor)
+        html = _render("title.html", title=title, direct_playback=direct_playback, **context)
+        return html if "needs attention" in html else ""
+
+    def press_try_again():
+        monkeypatch.setattr(routes, "_require_csrf", lambda *_: None)
+        user = SimpleNamespace(id=owner)
+        answer = asyncio.run(
+            routes.retry_completed_plex_cleanup(None, monitor, csrf_token="", user=user, db=db)
+        )
+        return unquote(answer.headers["location"].split("message=", 1)[1]).split("&")[0]
+
+    assert f"<strong>Automatic cleanup needs attention.</strong> {stuck}" in page()
+    assert "Try again</button>" in page() and "from Plex" not in page()
+    assert f"<strong>Plex removal needs attention.</strong> {stuck}" in page(direct_playback=False)
+    assert "Retry removal from Plex</button>" in page(direct_playback=False)
+    unknown = page(direct_playback=False, playback_unreadable=True)  # so Plex is a guess
+    assert f"<strong>Automatic cleanup needs attention.</strong> {stuck}" in unknown
+    assert "Try again</button>" in unknown and "from Plex" not in unknown
+
+    if way == "try again":
+        completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=owner, enabled=False)
+        assert press_try_again().startswith("Nothing was removed.")
+        assert page() and account.deleted == []
+        completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=owner, enabled=True)
+        assert press_try_again() == "Removal started."
+        _finish(db)
+    else:
+        monkeypatch.setattr(routes, "_removal_provider", lambda *_: account)
+        _press_remove(db, monkeypatch, owner, monitor)
+    assert page() == page(direct_playback=False) == ""
+    receipt = db.execute("SELECT status, detail FROM media_title_removals").fetchone()
+    assert tuple(receipt) == ("complete", f"{LOCAL_DONE} 1 source item deleted.")
+    assert account.deleted == ["rd-solo-leveling"]
+
+
+@pytest.mark.parametrize("reason", ["shared Plex title", "Shared media must stay available"])
+def test_a_blocked_cleanup_that_is_no_problem_without_plex_is_not_shown_there(
+    db, monkeypatch, reason
+):
+    owner, monitor, _ = _seed_title(db)
+    db.execute(
+        "INSERT INTO completion_plex_cleanup_blocks(monitor_id,user_id,requested_at,detail) "
+        "VALUES(?,?,'2026-07-28T08:05:00Z',?)",
+        (monitor, owner, reason),
+    )
+    title = title_detail(db, user_id=owner, monitor_id=monitor)
+
+    assert reason in _render("title.html", title=title, direct_playback=False)
+    assert reason not in _render("title.html", title=title, direct_playback=True)
 
 
 def test_local_only_title_removal_renders_single_clean_action_without_duplicate_form(db):

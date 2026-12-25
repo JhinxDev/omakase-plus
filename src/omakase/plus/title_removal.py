@@ -118,6 +118,105 @@ def _local_only_removal(db: sqlite3.Connection, user_id: int) -> bool:
     )
 
 
+_NO_PLEX = "cloud-only"  # stands where a removal from Plex keeps the run that proved it
+_LOCAL_RECEIPT = "Local files removed with Package Receipt saved"
+# Earlier versions stored these without checking whether there were local files or copies.
+_UNPROVEN_RECEIPTS = {
+    _LOCAL_RECEIPT,
+    "Removed from Plex and eligible Real-Debrid media deleted",
+    "Plex removal is complete; Real-Debrid deletion will retry",
+}
+
+
+def _source_name(kinds: set[str]) -> str:
+    """Name where copies come from, as far as one name fits all of them."""
+    return "Real-Debrid" if kinds <= {"realdebrid"} else "source"
+
+
+def _deleted_local_files(db: sqlite3.Connection, removal: sqlite3.Row) -> set[str]:
+    """Return the local files that the Package Receipt of one removal names."""
+    rows = db.execute(
+        """SELECT file.relative_path FROM package_receipts AS receipt
+           JOIN package_receipt_files AS file ON file.receipt_id = receipt.id
+           WHERE receipt.user_id = ? AND receipt.domain IN ('anime', 'anime_movie')
+             AND receipt.canonical_id = ? AND receipt.deleted_at = ?""",
+        (removal["user_id"], str(removal["monitor_id"]), removal["requested_at"]),
+    )
+    return {str(row[0]) for row in rows}
+
+
+def _recorded_outcome(db: sqlite3.Connection, removal: sqlite3.Row) -> dict[str, Any]:
+    """Collect what one removal really did, from what was recorded for each copy and file."""
+    rows = db.execute(
+        """SELECT outcome, provider_kind, provider_asset_id FROM media_title_removal_assets
+           WHERE removal_id = ?""",
+        (removal["id"],),
+    ).fetchall()
+    without_plex = removal["curator_run_id"] == _NO_PLEX
+    files = _deleted_local_files(db, removal) if without_plex else set()
+    if not without_plex:
+        local_files = False
+    elif not rows:  # only a removal from local storage can be requested without a copy
+        local_files = True
+    elif removal["detail"] in _UNPROVEN_RECEIPTS:
+        local_files = bool(files)
+    else:
+        local_files = str(removal["detail"]).startswith(_LOCAL_RECEIPT)
+    copies = dict.fromkeys(("deleted", "failed", "pending", "retained"), 0)
+    kept_by, handled_by = set(), set()
+    for row in rows:
+        outcome = "deleted" if row["outcome"] == "absent" else row["outcome"]
+        if (
+            local_files
+            and row["provider_kind"] == "local_import"
+            and row["provider_asset_id"] in files
+        ):
+            continue  # an imported copy that is one of the deleted files
+        copies[outcome] += 1
+        (kept_by if outcome == "retained" else handled_by).add(row["provider_kind"])
+    return {
+        **copies,
+        "without_plex": without_plex,
+        "local_files": local_files,
+        "kept_at": " at Real-Debrid" if kept_by == {"realdebrid"} else "",
+        "source": _source_name(handled_by),
+    }
+
+
+def _receipt(done: dict[str, Any]) -> str:
+    """Say what a removal did, never what it was meant to do."""
+    lines = [] if done["without_plex"] else ["Removed from Plex."]
+    if done["local_files"]:
+        lines.append(f"{_LOCAL_RECEIPT}.")
+    for total, what in (
+        (done["deleted"], "deleted"),
+        (done["retained"], "kept" + done["kept_at"]),
+        (done["failed"] + done["pending"], "still to delete"),
+    ):
+        if total:
+            lines.append(f"{total} source item{'s' if total != 1 else ''} {what}.")
+    return " ".join(lines)
+
+
+def removal_outcome(db: sqlite3.Connection, removal_id: int) -> dict[str, Any]:
+    """Describe a removal by what is really gone, whatever text was stored with it."""
+    removal = db.execute(
+        "SELECT * FROM media_title_removals WHERE id = ?", (removal_id,)
+    ).fetchone()
+    done = _recorded_outcome(db, removal)
+    nothing_deleted = done["retained"] and not (done["deleted"] or done["local_files"])
+    if removal["scope"] != "plex_only" and not nothing_deleted:
+        label = "Media removed"
+    else:
+        label = "Copy kept" if done["without_plex"] else "Removed from Plex"
+    # Receipts written by earlier versions claimed a deletion in every case.
+    ran = removal["scope"] == "plex_and_provider" and removal["status"] in {
+        "complete",
+        "provider_failed",
+    }
+    return {**done, "label": label, "detail": _receipt(done) if ran else str(removal["detail"])}
+
+
 def title_removal_preview(
     db: sqlite3.Connection,
     *,
@@ -131,35 +230,32 @@ def title_removal_preview(
         monitor_id=monitor_id,
     )
     household_guard = _household_removal_guard(db, monitor)
-    eligible_count = sum(_provider_deletion_eligible(asset) for asset in assets)
+    eligible = [asset for asset in assets if _provider_deletion_eligible(asset)]
     local_count = 0
     if _local_only_removal(db, user_id):
         from omakase.plus import local_library
 
         local_count = len(local_library.local_anime_episodes(db, user_id, monitor_id))
     existing = db.execute(
-        """SELECT id, status, scope, detail FROM media_title_removals
+        """SELECT id, status, scope FROM media_title_removals
            WHERE monitor_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1""",
         (monitor_id, user_id),
     ).fetchone()
     progress = None
     if existing is not None:
-        outcomes = {
-            str(row["outcome"]): int(row["total"])
-            for row in db.execute(
-                """SELECT outcome, COUNT(*) AS total FROM media_title_removal_assets
-                   WHERE removal_id = ? GROUP BY outcome""",
-                (existing["id"],),
-            )
-        }
+        done = removal_outcome(db, existing["id"])
         progress = {
             "status": str(existing["status"]),
             "scope": str(existing["scope"]),
-            "detail": str(existing["detail"] or ""),
-            "deleted_count": outcomes.get("deleted", 0) + outcomes.get("absent", 0),
-            "failed_count": outcomes.get("failed", 0),
-            "pending_count": outcomes.get("pending", 0),
-            "retained_count": outcomes.get("retained", 0),
+            "detail": done["detail"],
+            "without_plex": done["without_plex"],
+            "local_files": done["local_files"],
+            "deleted_count": done["deleted"],
+            "failed_count": done["failed"],
+            "pending_count": done["pending"],
+            "retained_count": done["retained"],
+            "kept_at": done["kept_at"],
+            "source": done["source"],
         }
     return {
         "monitor_id": int(monitor["id"]),
@@ -168,8 +264,9 @@ def title_removal_preview(
         "season_number": monitor["season_number"],
         "asset_count": max(len(assets), local_count),
         "local_file_count": local_count,
-        "eligible_provider_count": eligible_count,
-        "retained_asset_count": max(0, len(assets) - eligible_count),
+        "eligible_provider_count": len(eligible),
+        "retained_asset_count": len(assets) - len(eligible),
+        "source": _source_name({asset["provider_kind"] for asset in eligible}),
         "shared_plex_title": shared,
         "household_blocked": household_guard["has_shared_references"] or household_guard["blocked"],
         "local_only": _local_only_removal(db, user_id),
@@ -256,6 +353,11 @@ def bulk_title_removal_preview(
         "eligible_ids": eligible_ids,
         "eligible": tuple(eligible),
         "blocked": tuple(blocked),
+        "source": "source"
+        if any(item["source"] == "source" for item in eligible)
+        else "Real-Debrid",
+        "local_only": _local_only_removal(db, user_id),
+        "cloud_only": _cloud_only_removal(db, user_id) or _local_only_removal(db, user_id),
         "confirmation": f"REMOVE {len(eligible_ids)} COMPLETED TITLES",
     }
 
@@ -391,6 +493,8 @@ def _request_title_removal_impl(
         raise TitleRemovalError("Type the exact title to confirm removal")
     if shared and scope != "plex_only":
         raise TitleRemovalError("This is a shared Plex title and cannot be removed here")
+    # What is deleted, and where, follows from the saved playback source. An open removal waits too.
+    require_readable_connections(db, user_id)
     existing = db.execute(
         """SELECT id, status, scope FROM media_title_removals
            WHERE monitor_id = ? AND status <> 'complete'""",
@@ -401,8 +505,6 @@ def _request_title_removal_impl(
             raise TitleRemovalError("A removal with a different scope is already open")
         return {"id": int(existing["id"]), "status": existing["status"], "idempotent": True}
 
-    # What is deleted, and where, follows from the saved playback source.
-    require_readable_connections(db, user_id)
     local_only = _local_only_removal(db, user_id) and scope == "plex_and_provider"
     local_eps = {}
     if local_only:
@@ -429,23 +531,21 @@ def _request_title_removal_impl(
         commit=commit,
     )
     if local_eps:
-        local_library.delete_local_title_files(f.path for f in local_eps.values())
+        _, errors = local_library.delete_local_title_files(f.path for f in local_eps.values())
+        if errors:
+            raise TitleRemovalError("; ".join(errors))
 
     try:
         cloud_only = (
             _cloud_only_removal(db, user_id) or local_only
         ) and scope == "plex_and_provider"
         if cloud_only:
-            detail_msg = (
-                "Local files removed with Package Receipt saved"
-                if local_only
-                else "Real-Debrid media cleanup queued"
-            )
+            detail_msg = _LOCAL_RECEIPT if local_eps else "Real-Debrid media cleanup queued"
             cursor = db.execute(
                 """INSERT INTO media_title_removals
                    (user_id, monitor_id, anilist_id, season_number, title, requested_at,
                     status, curator_run_id, plex_removed_at, detail, scope)
-                   VALUES (?, ?, ?, ?, ?, ?, 'plex_removed', 'cloud-only', ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, 'plex_removed', ?, ?, ?, ?)""",
                 (
                     user_id,
                     monitor_id,
@@ -453,6 +553,7 @@ def _request_title_removal_impl(
                     monitor["season_number"],
                     title,
                     requested_at,
+                    _NO_PLEX,
                     requested_at,
                     detail_msg,
                     scope,
@@ -480,6 +581,10 @@ def _request_title_removal_impl(
                 ),
             )
         removal_id = int(cursor.lastrowid)
+        # An automatic cleanup that was blocked or still waits is settled now. Left in the queue,
+        # it would delete a copy that is downloaded again later.
+        db.execute("DELETE FROM completion_plex_cleanup_blocks WHERE monitor_id = ?", (monitor_id,))
+        db.execute("DELETE FROM deferred_completion_cleanup WHERE monitor_id = ?", (monitor_id,))
         for asset in assets:
             eligible = scope == "plex_and_provider" and _provider_deletion_eligible(asset)
             db.execute(
@@ -772,7 +877,7 @@ async def process_provider_removals(
                             continue
                         db.execute(
                             "UPDATE media_title_removal_assets SET outcome=?,detail=? WHERE id=?",
-                            (outcome, "Verified automatic completion cleanup", asset["id"]),
+                            (outcome, _AUTOMATIC_DETAIL[outcome], asset["id"]),
                         )
                         failed = failed or outcome == "failed"
                         continue
@@ -817,21 +922,19 @@ async def process_provider_removals(
                WHERE removal_id = ? AND outcome IN ('pending', 'failed')""",
             (removal["id"],),
         ).fetchone()[0]
+        receipt = _receipt(_recorded_outcome(db, removal))
         if failed or remaining:
             db.execute(
-                """UPDATE media_title_removals
-                   SET status = 'provider_failed',
-                       detail = 'Plex removal is complete; Real-Debrid deletion will retry'
+                """UPDATE media_title_removals SET status = 'provider_failed', detail = ?
                    WHERE id = ?""",
-                (removal["id"],),
+                (receipt, removal["id"]),
             )
         else:
             db.execute(
                 """UPDATE media_title_removals
-                   SET status = 'complete', completed_at = ?,
-                       detail = 'Removed from Plex and eligible Real-Debrid media deleted'
+                   SET status = 'complete', completed_at = ?, detail = ?
                    WHERE id = ?""",
-                (effective_completed_at, removal["id"]),
+                (effective_completed_at, receipt, removal["id"]),
             )
             db.execute(
                 """UPDATE media_monitors
@@ -843,12 +946,20 @@ async def process_provider_removals(
                 db,
                 monitor_id=int(removal["monitor_id"]),
                 outcome="removal_complete",
-                detail="Plex absence proved before eligible provider deletion",
+                detail=receipt,
                 completed_at=effective_completed_at,
             )
         db.commit()
         processed += 1
     return processed
+
+
+_AUTOMATIC_DETAIL = {
+    "deleted": "Verified automatic completion cleanup",
+    "absent": "Verified automatic completion cleanup",
+    "retained": "Kept: the automatic cleanup could not confirm that it may delete this copy",
+    "failed": "Real-Debrid deletion failed",
+}
 
 
 async def _remove_completed_realdebrid_asset(db, removal, asset, binding):

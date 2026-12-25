@@ -217,8 +217,11 @@ def test_quiet_episode_cards_preserve_fallback_upcoming_and_removed_warnings():
     assert "1080p found · publication unconfirmed" in html
     assert "Not yet verified" in html and "Upcoming" in html
     title["state"] = "archived"
+    title["status_label"] = "Copy kept"
+    assert '<span class="episode-readiness">Copy kept</span>' in render_title(title)
+    title["status_label"] = "Media removed"
     removed = render_title(title)
-    assert "Media removed" in removed
+    assert '<span class="episode-readiness">Media removed</span>' in removed
     assert "Removed media is not available for playback." in removed
 
 

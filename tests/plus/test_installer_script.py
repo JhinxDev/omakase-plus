@@ -60,6 +60,7 @@ def stubs(tmp_path, monkeypatch) -> Path:
     folder.mkdir()
     _stub(folder, "docker", DOCKER)
     monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ["PATH"]]))
+    monkeypatch.delenv("SUDO_USER", raising=False)
     return folder
 
 
@@ -708,6 +709,29 @@ def test_key_is_added_without_questions_when_nothing_was_saved(tmp_path, databas
     )
 
 
+@pytest.mark.parametrize("docker", ["old container", "no container", "stopped"])
+@pytest.mark.parametrize("way", ["sudo", "root", "user"])
+def test_a_printed_command_works_when_it_is_pasted(tmp_path, stubs, monkeypatch, way, docker):
+    """Only root may use a folder or Docker that needed sudo before. Not every root has sudo."""
+    if way != "user":
+        _stub(stubs, "id", "#!/usr/bin/env bash\necho 0\n")
+    if way == "sudo":
+        monkeypatch.setenv("SUDO_USER", "someone")
+    target = _installation(tmp_path / "omakase", secrets=None)
+    if docker == "old container":
+        _old_container(stubs, installed_from=str(target))
+    elif docker == "stopped":
+        (stubs / "stopped").touch()
+
+    res = _install(target)
+
+    assert res.returncode != 0
+    commands = re.findall(r"^  ((?:curl|docker|sudo) .+)", res.stderr, re.M)
+    assert len(commands) == {"old container": 3, "no container": 1, "stopped": 2}[docker]
+    assert ["sudo " in command for command in commands] == [way == "sudo"] * len(commands)
+    assert ('write "sudo bash"' in res.stderr) == (docker == "stopped" and way != "sudo")
+
+
 needs_a_locked_file = pytest.mark.skipif(
     os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0,
     reason="needs a file the current user cannot read",
@@ -737,6 +761,21 @@ def test_a_folder_of_another_user_is_not_taken_for_an_empty_one(tmp_path, stubs)
     assert _printed_with_sudo(other_folder) == [True, False, False]
     assert _files(target) == before
     assert not new.exists()
+
+
+@needs_a_locked_file
+def test_a_folder_that_only_root_may_change_needs_sudo(tmp_path, stubs):
+    target = _installation(tmp_path / "omakase", secrets=None)
+    _old_container(stubs, installed_from=str(tmp_path / "gone" / "omakase"))
+    target.chmod(0o555)
+    try:
+        res = _install(target)
+    finally:
+        target.chmod(0o755)
+
+    assert res.returncode != 0
+    assert _printed(res)[0] == ["--dir", str(tmp_path / "gone" / "omakase")]
+    assert _printed_with_sudo(res) == [False, True, True]
 
 
 @needs_a_locked_file

@@ -20,7 +20,6 @@
 {% set completed_seasons = completed_seasons | default([]) %}
 <div class="tv-page">
 {% if notice in ['saved','updated'] %}<p class="product-notice" role="status">{% if notice == 'saved' %}Your watch history and rating were saved.{% else %}Check finished. Review the current result below.{% endif %}</p>{% endif %}
-{% if message %}<p class="product-notice" role="status">{{ message }}</p>{% endif %}
 {% if tv_error %}<p class="product-notice notice-danger" role="status">{{ tv_error }}</p>{% endif %}
 {% if not watch_in_app and ((cloud_playback and cloud_episodes) or (local_playback and local_episodes) or card.in_plex_episodes) %}
 <p class="product-notice" role="status">In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles here.</p>

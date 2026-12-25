@@ -8,11 +8,25 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+### Changed
+
+- Planning a title on the Add page now says where it was really saved: on your AniList plan, in Omakase only (with a hint to connect AniList), or already on your AniList list with another state. If you connect AniList later, planning the title again also adds it there. The plan button on **For You** no longer says "Saved to watchlist" for a title that AniList already lists with another state.
+- Notices appear only once on **For You** and on TV show pages.
+- When Real-Debrid was disconnected before an automatic cleanup finished, the removal receipt and the title pages now say that the copy was kept there. Before, they claimed that it was deleted. Older receipts are corrected too. Nothing more is deleted than before.
+- Removal pages name Real-Debrid only for copies from there. Downloads in qBittorrent are called source items. If you play from local storage, the page now also names the Real-Debrid downloads that are deleted together with the local files.
+- If you rate a title and remove it in one step, the message afterwards says that your rating was saved. Before, it said that ratings and AniList were not changed.
+- Removing anime without Plex no longer mentions Plex, also when you remove several titles at once. That page now lists the local files it deletes, and says how many titles could not be removed.
+- If a local anime file cannot be deleted, Omakase says so and keeps the title, as it already did for movies and shows. Before, the page claimed that the media was removed. After an automatic cleanup, the title page says it and offers to try again, until the title is removed.
+- After **Request only** on the Requests page, Omakase now says that the downloaded files were kept. Before, it claimed that they were removed. It also says when some files may still be there, for example because Radarr or Sonarr did not answer.
+- The empty TV page no longer points to the **Library tools** menu when that menu is hidden because you play from local storage.
+- Choice menus no longer push the tracking settings past the edge of a phone screen, and long choices wrap instead of being cut.
+
 ### Fixed
 
 - Starting Omakase with a master key that does not match its saved settings no longer breaks most signed-in pages. Pages keep working, an affected account sees one notice that explains the cause, and Settings > Connections lists what cannot be read with the two ways to fix it: put the original key back, or clear the unreadable settings after confirming that the key is lost. Nothing is changed or deleted automatically, saved services are no longer shown as not connected, and saving an untouched form keeps the unreadable value.
 - While saved settings cannot be read, downloads and clean-up wait for that account, and so does tracker sync if a tracker sign-in is affected, instead of failing, dropping queued work or acting on incomplete settings. They carry on once the original key is back. Lists still show the saved titles with their availability unconfirmed, and open requests say that they wait and why. Playing a title, or any other action that needs an affected connection, is refused with the reason on the web and in the API, while an account that uses only local storage keeps playing. The iPhone, iPad and Apple TV apps say that a list could not be loaded instead of showing an empty library.
 - The server log warns once at startup, `omakase plus doctor` has a new `saved-settings` check, `setup-status` (CLI, API and MCP) reports `saved_settings`, and `sync-media` and `sync-trackers` say why an account waits. See [If saved settings can't be read](docs/plus-secrets-checklist.md#if-saved-settings-cant-be-read).
+- Removing a title by hand now also cancels an automatic cleanup that was still waiting, for example because a player was open. Before, that cleanup could later delete a copy you had downloaded again.
 - Message boxes on the Movies page and on a title that can't be opened have the same inner spacing as on the TV page.
 - Updated the optional MCP protocol test to expect the read-only `omakase_setup_status` tool added in 1.0.11, so CI on `main` passes again, and moved the README header to the shared public repository layout.
 - Movie suggestions work for accounts that use TMDB without Seerr. The movie part of For You and the movie filters failed every time, and "More like this" on a movie page never appeared. Answers from TMDB and from Seerr are now remembered separately, so they never mix.

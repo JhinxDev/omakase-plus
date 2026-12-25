@@ -1169,7 +1169,7 @@ class TestTitleRemovalRoutes:
             ) < dossier.text.index('<details class="title-technical-details"')
             assert "Type Solo Leveling to confirm" in confirmation.text
             assert "AniList" in confirmation.text
-            assert "AniList will not change" in confirmation.text
+            assert "Removing media never changes AniList" in confirmation.text
             assert confirmation.text.index("Remove from Plex") < confirmation.text.index(
                 "Delete eligible Real-Debrid downloads"
             )

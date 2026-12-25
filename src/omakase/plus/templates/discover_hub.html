@@ -18,7 +18,6 @@
 {% endblock %}
 {% block content %}
 <div class="discover-hub">
-  {% if message %}<p class="product-notice" role="status">{{ message }}</p>{% endif %}
   <p class="sr-only" role="status" tabindex="-1" data-hub-status></p>
   <nav class="hub-divisions" aria-label="For You categories">
     {% for key, label in [('anime', 'Anime'), ('movies', 'Movies'), ('tv', 'TV Shows')] %}

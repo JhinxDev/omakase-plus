@@ -3,16 +3,16 @@
   <link rel="stylesheet" href="/plus/static/removal.css?v={{ asset_version }}">
 {% endblock %}
 {% block title %}Cleanup · Omakase{% endblock %}
-{% block eyebrow %}Proof-ordered cleanup{% endblock %}
+{% block eyebrow %}{{ 'Library cleanup' if cleanup.cloud_only else 'Proof-ordered cleanup' }}{% endblock %}
 {% block page_title %}Review completed media{% endblock %}
-{% block page_intro %}<p class="page-intro">Remove finished titles from Plex and eligible Real-Debrid storage without touching your watch history.</p>{% endblock %}
+{% block page_intro %}<p class="page-intro">Remove finished titles from {% if cleanup.source == 'Real-Debrid' %}{{ 'local storage and Real-Debrid' if cleanup.local_only else 'Real-Debrid' if cleanup.cloud_only else 'Plex and eligible Real-Debrid storage' }}{% else %}{{ 'local storage' if cleanup.local_only else 'your downloads' if cleanup.cloud_only else 'Plex and your downloads' }}{% endif %} without touching your watch history.</p>{% endblock %}
 {% block page_actions %}<a class="button button-secondary" href="/plus/library?lifecycle=completed">Back to completed</a>{% endblock %}
 {% block content %}
 <section class="removal-confirmation bulk-cleanup" aria-labelledby="cleanup-heading">
   <header class="removal-heading">
     <span class="section-index">BATCH REVIEW / 01</span>
     <h2 id="cleanup-heading">Confirm exactly what leaves your media system</h2>
-    <p>Every title keeps the same safety order: unpublish from Plex, wait for fresh absence proof, then delete only unshared Omakase-owned Real-Debrid media.</p>
+    <p>{% if cleanup.cloud_only %}{% if cleanup.local_only %}Omakase deletes the local files of these titles. {% endif %}{{ 'At Real-Debrid' if cleanup.source == 'Real-Debrid' else 'Among your downloads' }}, only copies that Omakase added itself and that no one else uses are deleted.{% else %}Every title keeps the same safety order: unpublish from Plex, wait for fresh absence proof, then delete only unshared Omakase-owned {{ cleanup.source }} media.{% endif %}</p>
   </header>
 
   {% if error %}<div class="product-notice notice-danger removal-error" role="alert">{{ error }}</div>{% endif %}
@@ -22,13 +22,13 @@
     {% for item in cleanup.eligible %}
     <article>
       <div><strong>{{ item.title }}</strong>{% if item.season_number %}<span>Season {{ item.season_number }}</span>{% endif %}</div>
-      <p>{{ item.eligible_provider_count }} Real-Debrid item{% if item.eligible_provider_count != 1 %}s{% endif %} eligible · {{ item.retained_asset_count }} adopted, shared, or local item{% if item.retained_asset_count != 1 %}s{% endif %} retained</p>
-      {% if item.existing_removal_id %}<small>Cleanup already open · {{ item.existing_removal_status | replace('_', ' ') }}</small>{% endif %}
+      <p>{% if item.local_file_count %}{{ item.local_file_count }} local file{{ 's' if item.local_file_count != 1 else '' }} · {% endif %}{{ item.eligible_provider_count }} {{ item.source }} item{% if item.eligible_provider_count != 1 %}s{% endif %} eligible · {{ item.retained_asset_count }} adopted, shared, or local item{% if item.retained_asset_count != 1 %}s{% endif %} retained</p>
+      {% if item.existing_removal_id %}<small>Cleanup already open{% if not cleanup.cloud_only or item.existing_removal_status != 'plex_removed' %} · {{ item.existing_removal_status | replace('_', ' ') }}{% endif %}</small>{% endif %}
     </article>
     {% endfor %}
   </div>
   {% else %}
-  <div class="product-empty"><h2>No eligible media selected.</h2><p>Return to Completed and select at least one title with removable Real-Debrid media.</p></div>
+  <div class="product-empty"><h2>No eligible media selected.</h2><p>Return to Completed and select at least one title with media that can be deleted.</p></div>
   {% endif %}
 
   {% if cleanup.blocked %}
@@ -51,7 +51,7 @@
       <span>Type {{ cleanup.confirmation }} to confirm</span>
       <input id="confirmation" name="confirmation" type="text" autocomplete="off" spellcheck="false" required aria-describedby="confirmation-help">
     </label>
-    <p id="confirmation-help">Provider deletion remains locked until Plex first proves each title is absent.</p>
+    <p id="confirmation-help">{% if cleanup.cloud_only %}A Package Receipt is saved automatically before anything is deleted so you can re-download anytime.{% else %}Provider deletion remains locked until Plex first proves each title is absent.{% endif %}</p>
     <button class="button button-danger button-wide" type="submit" data-busy-label="Starting cleanups…">Remove selected media safely</button>
   </form>
   {% endif %}

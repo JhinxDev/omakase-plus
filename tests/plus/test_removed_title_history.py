@@ -84,7 +84,8 @@ def test_removed_monitor_detail_retains_history_without_current_media(scope):
     assert not title["publication_pending"]
     assert title["watch_timeline"][0]["episode"] == 12
     html = render("title.html", title=title)
-    assert "View episode history" in html and "Media removed" in html
+    assert "View episode history" in html
+    assert ("Media removed" in html) is (scope != "plex_only")
     assert "Removed media is not available for playback" in html
     assert "/retry" not in html and "Find missing episodes" not in html
     assert "Your rating <strong>9 / 10</strong>" in html
@@ -93,6 +94,45 @@ def test_removed_monitor_detail_retains_history_without_current_media(scope):
     assert title_detail(db, user_id=1, monitor_id=999) is None
     if scope == "plex_and_provider":
         assert library_titles(db, user_id=1, lifecycle="all") == []
+    db.close()
+
+
+@pytest.mark.parametrize(
+    "proof,label", [("cloud-only", "Copy kept"), ("fixture", "Removed from Plex")]
+)
+def test_pages_of_a_removed_title_do_not_claim_that_a_kept_copy_is_gone(proof, label):
+    db = seeded_db()
+    db.execute("UPDATE media_title_removals SET curator_run_id=?", (proof,))
+    db.execute(
+        "INSERT INTO media_assets(id,monitor_id,torrent_hash,source_title) VALUES(7,291,?,'x')",
+        ("a" * 40,),
+    )
+    db.execute(
+        "INSERT INTO media_title_removal_assets(removal_id,asset_id,provider_kind,provider_asset_id,"
+        "outcome) SELECT id,7,'realdebrid','x','retained' FROM media_title_removals"
+    )
+    title = title_detail(db, user_id=1, monitor_id=291)
+    assert title["status_label"] == title["removal"]["status_label"] == label
+    for direct_playback in (True, False):
+        html = render("title.html", title=title, direct_playback=direct_playback)
+        assert f"{label} · Your watch history" in html
+        assert f"<strong>{label}</strong>" in html  # the notice above the title
+        assert html.count(f'<span class="episode-readiness">{label}</span>') == 12
+        assert "Media removed" not in html and "Library removal completed" not in html
+    html = render("catalog_anime.html", card=catalog_card(db))
+    assert f"{label} · history saved" in html and "Media removed" not in html
+    db.close()
+
+
+@pytest.mark.parametrize("status", ["plex_removed", "provider_failed", "complete"])
+@pytest.mark.parametrize("proof", ["cloud-only", "fixture"])
+def test_the_title_page_names_plex_only_for_a_removal_that_went_through_plex(proof, status):
+    db = seeded_db(status=status)
+    db.execute("UPDATE media_title_removals SET curator_run_id=?", (proof,))
+    html = render("title.html", title=title_detail(db, user_id=1, monitor_id=291))
+    notice = html.split('<div class="product-notice', 1)[1].split("</div>", 1)[0]
+    assert ("Plex" in notice) is (proof == "fixture" and status != "complete")
+    assert "View removal status" in notice
     db.close()
 
 
