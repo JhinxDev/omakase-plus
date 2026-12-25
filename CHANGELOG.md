@@ -8,6 +8,10 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+### Fixed
+
+- Updated the optional MCP protocol test to expect the read-only `omakase_setup_status` tool added in 1.0.11, so CI on `main` passes again, and moved the README header to the shared public repository layout.
+
 ## 1.0.12 - 2026-12-24
 
 ### Fixed

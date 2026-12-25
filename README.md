@@ -1,21 +1,31 @@
-<div align="center">
+<p align="center">
+  <img src="src/omakase/plus/static/omakase-icon.svg" width="88" height="88" alt="Omakase Plus icon" />
+</p>
 
-<img src="src/omakase/plus/static/omakase-icon.svg" width="96" height="96" alt="Omakase Plus icon" />
+<h1 align="center">Omakase Plus</h1>
 
-# Omakase Plus
+<p align="center">
+  <strong>Your anime, movies, and TV, organized in one private media hub.</strong>
+</p>
 
-**Your anime, movies, and TV, organized in one private media hub.**
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-FF3B5C?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/JhinxDev/omakase-plus/releases/latest"><img src="https://img.shields.io/github/v/release/JhinxDev/omakase-plus?label=release&color=7C5CFF&style=flat-square" alt="Latest Release" /></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+" /></a>
+  <img src="https://img.shields.io/badge/Apple%20TV%20%26%20iOS-SwiftUI-7C5CFF?style=flat-square" alt="Apple TV &amp; iOS" />
+  <a href="https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml"><img src="https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/JhinxDev/omakase-plus/actions/workflows/docker-publish.yml"><img src="https://github.com/JhinxDev/omakase-plus/actions/workflows/docker-publish.yml/badge.svg" alt="Container Image" /></a>
+</p>
 
-[![MIT License](https://img.shields.io/badge/license-MIT-FF3B5C?style=flat-square)](LICENSE)
-[![Latest Release](https://img.shields.io/github/v/release/JhinxDev/omakase-plus?label=release&color=7C5CFF&style=flat-square)](https://github.com/JhinxDev/omakase-plus/releases/latest)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square)](https://www.python.org/)
-![Apple TV & iOS](https://img.shields.io/badge/Apple%20TV%20%26%20iOS-SwiftUI-7C5CFF?style=flat-square)
-[![CI](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/JhinxDev/omakase-plus/actions/workflows/ci.yml)
-[![Container Image](https://github.com/JhinxDev/omakase-plus/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/JhinxDev/omakase-plus/actions/workflows/docker-publish.yml)
-
-[Quick Start](#quick-start) · [How It Works](#how-it-works) · [Interface Tour](#interface-tour) · [Video Overview](#video-overview) · [Documentation](https://omakase-plus.jhinx.dev/docs) · [Apple TV & iOS](docs/apple-tv.md) · [Changelog](CHANGELOG.md)
-
-</div>
+<p align="center">
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#how-it-works">How It Works</a> ·
+  <a href="#interface-tour">Interface Tour</a> ·
+  <a href="#video-overview">Video Overview</a> ·
+  <a href="https://omakase-plus.jhinx.dev/docs">Documentation</a> ·
+  <a href="docs/apple-tv.md">Apple TV &amp; iOS</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
 **Omakase Plus (Early Public Release)** is self-hosted personal media management, discovery, watch tracking, and playback software for the browser, Apple TV, and iPhone. Like Plex, it follows a strict **Bring Your Own Media (BYOM)** model: it ships zero bundled or pre-downloaded media and connects only to folders, libraries, and accounts you own. Built by a solo developer; report edge cases or bugs on [GitHub Issues](https://github.com/JhinxDev/omakase-plus/issues).
 

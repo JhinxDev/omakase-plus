@@ -181,6 +181,7 @@ def test_real_mcp_subprocess(account):
             names = {t.name for t in tools}
             assert names == {
                 "omakase_status",
+                "omakase_setup_status",
                 "omakase_inventory",
                 "omakase_preferences",
                 "omakase_audit",
