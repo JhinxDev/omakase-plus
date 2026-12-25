@@ -902,7 +902,7 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 /* One trigger/surface pair for every app-owned listbox: the watch status control (W-05)
    and the TV season picker (owner decision #6) only differ in their label text and width. */
 .watch-status-field,
-.season-picker-field { position: relative; display: grid; gap: .35rem; min-width: 0; }
+.season-picker-field { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; min-width: 0; }
 .watch-status-label,
 .season-picker-label { color: var(--om-text-muted, #b8c0d1); font-size: .8125rem; font-weight: 550; }
 .watch-status-trigger,
@@ -1371,6 +1371,8 @@ body.product-body:is(.page-search, .page-requests, .page-activity) .stream-secti
 }
 
 .app-listbox { position: relative; width: 100%; }
+/* A saved setting stays readable on a narrow screen: its value wraps instead of being cut. */
+.settings-field .app-listbox-trigger [data-listbox-text] { white-space: normal; }
 .app-listbox:has([aria-expanded="true"]) { position: relative; z-index: 90; }
 :is(.editorial-panel, .settings-section, .connection-panel, .connection-form, .connection-field, .settings-field, .field-control, .household-panel):has(.app-listbox [aria-expanded="true"]) {
   position: relative;

@@ -34,7 +34,9 @@ def inventory_history(db, *, user_id: int) -> list[dict]:
            WHERE p.user_id=? AND p.checked_at IS NOT NULL
              AND json_array_length(p.snapshot_json,'$.library.episodes')>0
            UNION ALL
-           SELECT title, '/plus/library/' || monitor_id, plex_removed_at, 'Removed from Plex'
+           SELECT title, '/plus/library/' || monitor_id, plex_removed_at,
+                  CASE curator_run_id WHEN 'cloud-only' THEN 'Removed from your library'
+                    ELSE 'Removed from Plex' END
            FROM media_title_removals WHERE user_id=? AND plex_removed_at IS NOT NULL
            UNION ALL
            SELECT c.title, '/plus/movies/' || q.imdb_id, q.updated_at, 'Library copy removed'

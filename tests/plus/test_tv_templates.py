@@ -4,6 +4,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
+import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 
@@ -153,6 +154,28 @@ def test_empty_states_and_explicit_metadata_load():
     assert 'action="/plus/tv/321/season/2"' in html
     assert "Load season episodes" in html
     assert "Mark watched" not in html
+
+
+@pytest.mark.parametrize("source", ["plex", "realdebrid", "local"])
+@pytest.mark.parametrize("view", ["all", "available"])
+def test_empty_collection_names_library_tools_only_where_that_menu_is_shown(source, view):
+    html = render(
+        "tv.html",
+        cards=[],
+        view=view,
+        cloud_playback=source == "realdebrid",
+        local_playback=source == "local",
+        direct_playback=source != "plex",
+    )
+    _, hint = html.split('class="product-empty tv-empty"', 1)
+    assert ('id="tv-library-tools"' in html) is ("Library tools" in hint) is (source == "plex")
+    assert ("Search for a show." in hint) is (source != "plex" and view == "all")
+
+
+@pytest.mark.parametrize("template", ["tv_detail.html", "discover_hub.html"])
+def test_a_notice_is_shown_once(template):
+    html = render(template, card=show(), message="Saved in Omakase only.", discover_kind="anime")
+    assert html.count("Saved in Omakase only.") == 1
 
 
 def test_partial_plex_season_offers_explicit_full_listing():

@@ -117,6 +117,60 @@ def _local_only_removal(db: sqlite3.Connection, user_id: int) -> bool:
     )
 
 
+_NO_PLEX = "cloud-only"  # stands where a removal from Plex keeps the run that proved it
+_LOCAL_RECEIPT = "Local files removed with Package Receipt saved"
+
+
+def _recorded_outcome(db: sqlite3.Connection, removal: sqlite3.Row) -> dict[str, Any]:
+    """Collect what one removal really did, from the outcome recorded for each copy."""
+    copies = dict.fromkeys(("deleted", "failed", "pending", "retained"), 0)
+    kept_by = set()
+    for row in db.execute(
+        """SELECT outcome, provider_kind, COUNT(*) AS total FROM media_title_removal_assets
+           WHERE removal_id = ? GROUP BY outcome, provider_kind""",
+        (removal["id"],),
+    ):
+        copies["deleted" if row["outcome"] == "absent" else row["outcome"]] += int(row["total"])
+        if row["outcome"] == "retained":
+            kept_by.add(row["provider_kind"])
+    without_plex = removal["curator_run_id"] == _NO_PLEX
+    return {
+        **copies,
+        "without_plex": without_plex,
+        # Only a removal from local storage can be requested without a recorded copy.
+        "local_files": without_plex
+        and (str(removal["detail"]).startswith(_LOCAL_RECEIPT) or not any(copies.values())),
+        "kept_at": " at Real-Debrid" if kept_by == {"realdebrid"} else "",
+    }
+
+
+def _receipt(done: dict[str, Any]) -> str:
+    """Say what a removal did, never what it was meant to do."""
+    lines = [] if done["without_plex"] else ["Removed from Plex."]
+    if done["local_files"]:
+        lines.append(f"{_LOCAL_RECEIPT}.")
+    for total, what in (
+        (done["deleted"], "deleted"),
+        (done["retained"], "kept" + done["kept_at"]),
+        (done["failed"] + done["pending"], "still to delete"),
+    ):
+        if total:
+            lines.append(f"{total} source item{'s' if total != 1 else ''} {what}.")
+    return " ".join(lines)
+
+
+def finished_label(db: sqlite3.Connection, removal_id: int) -> str:
+    """Name a finished removal after what is really gone."""
+    removal = db.execute(
+        "SELECT * FROM media_title_removals WHERE id = ?", (removal_id,)
+    ).fetchone()
+    done = _recorded_outcome(db, removal)
+    nothing_deleted = done["retained"] and not (done["deleted"] or done["local_files"])
+    if removal["scope"] != "plex_only" and not nothing_deleted:
+        return "Media removed"
+    return "Copy kept" if done["without_plex"] else "Removed from Plex"
+
+
 def title_removal_preview(
     db: sqlite3.Connection,
     *,
@@ -137,28 +191,29 @@ def title_removal_preview(
 
         local_count = len(local_library.local_anime_episodes(db, user_id, monitor_id))
     existing = db.execute(
-        """SELECT id, status, scope, detail FROM media_title_removals
+        """SELECT id, status, scope, detail, curator_run_id FROM media_title_removals
            WHERE monitor_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1""",
         (monitor_id, user_id),
     ).fetchone()
     progress = None
     if existing is not None:
-        outcomes = {
-            str(row["outcome"]): int(row["total"])
-            for row in db.execute(
-                """SELECT outcome, COUNT(*) AS total FROM media_title_removal_assets
-                   WHERE removal_id = ? GROUP BY outcome""",
-                (existing["id"],),
-            )
+        done = _recorded_outcome(db, existing)
+        # Receipts written by earlier versions claimed a deletion in every case.
+        ran = existing["scope"] == "plex_and_provider" and existing["status"] in {
+            "complete",
+            "provider_failed",
         }
         progress = {
             "status": str(existing["status"]),
             "scope": str(existing["scope"]),
-            "detail": str(existing["detail"] or ""),
-            "deleted_count": outcomes.get("deleted", 0) + outcomes.get("absent", 0),
-            "failed_count": outcomes.get("failed", 0),
-            "pending_count": outcomes.get("pending", 0),
-            "retained_count": outcomes.get("retained", 0),
+            "detail": _receipt(done) if ran else str(existing["detail"] or ""),
+            "without_plex": done["without_plex"],
+            "local_files": done["local_files"],
+            "deleted_count": done["deleted"],
+            "failed_count": done["failed"],
+            "pending_count": done["pending"],
+            "retained_count": done["retained"],
+            "kept_at": done["kept_at"],
         }
     return {
         "monitor_id": int(monitor["id"]),
@@ -433,16 +488,12 @@ def _request_title_removal_impl(
             _cloud_only_removal(db, user_id) or local_only
         ) and scope == "plex_and_provider"
         if cloud_only:
-            detail_msg = (
-                "Local files removed with Package Receipt saved"
-                if local_only
-                else "Real-Debrid media cleanup queued"
-            )
+            detail_msg = _LOCAL_RECEIPT if local_eps else "Real-Debrid media cleanup queued"
             cursor = db.execute(
                 """INSERT INTO media_title_removals
                    (user_id, monitor_id, anilist_id, season_number, title, requested_at,
                     status, curator_run_id, plex_removed_at, detail, scope)
-                   VALUES (?, ?, ?, ?, ?, ?, 'plex_removed', 'cloud-only', ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, 'plex_removed', ?, ?, ?, ?)""",
                 (
                     user_id,
                     monitor_id,
@@ -450,6 +501,7 @@ def _request_title_removal_impl(
                     monitor["season_number"],
                     title,
                     requested_at,
+                    _NO_PLEX,
                     requested_at,
                     detail_msg,
                     scope,
@@ -763,7 +815,7 @@ async def process_provider_removals(
                             continue
                         db.execute(
                             "UPDATE media_title_removal_assets SET outcome=?,detail=? WHERE id=?",
-                            (outcome, "Verified automatic completion cleanup", asset["id"]),
+                            (outcome, _AUTOMATIC_DETAIL[outcome], asset["id"]),
                         )
                         failed = failed or outcome == "failed"
                         continue
@@ -808,21 +860,19 @@ async def process_provider_removals(
                WHERE removal_id = ? AND outcome IN ('pending', 'failed')""",
             (removal["id"],),
         ).fetchone()[0]
+        receipt = _receipt(_recorded_outcome(db, removal))
         if failed or remaining:
             db.execute(
-                """UPDATE media_title_removals
-                   SET status = 'provider_failed',
-                       detail = 'Plex removal is complete; Real-Debrid deletion will retry'
+                """UPDATE media_title_removals SET status = 'provider_failed', detail = ?
                    WHERE id = ?""",
-                (removal["id"],),
+                (receipt, removal["id"]),
             )
         else:
             db.execute(
                 """UPDATE media_title_removals
-                   SET status = 'complete', completed_at = ?,
-                       detail = 'Removed from Plex and eligible Real-Debrid media deleted'
+                   SET status = 'complete', completed_at = ?, detail = ?
                    WHERE id = ?""",
-                (effective_completed_at, removal["id"]),
+                (effective_completed_at, receipt, removal["id"]),
             )
             db.execute(
                 """UPDATE media_monitors
@@ -834,12 +884,20 @@ async def process_provider_removals(
                 db,
                 monitor_id=int(removal["monitor_id"]),
                 outcome="removal_complete",
-                detail="Plex absence proved before eligible provider deletion",
+                detail=receipt,
                 completed_at=effective_completed_at,
             )
         db.commit()
         processed += 1
     return processed
+
+
+_AUTOMATIC_DETAIL = {
+    "deleted": "Verified automatic completion cleanup",
+    "absent": "Verified automatic completion cleanup",
+    "retained": "Kept: the automatic cleanup could not confirm that it may delete this copy",
+    "failed": "Real-Debrid deletion failed",
+}
 
 
 async def _remove_completed_realdebrid_asset(db, removal, asset, binding):

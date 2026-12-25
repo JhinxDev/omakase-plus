@@ -75,7 +75,7 @@
     <dl class="series-facts">
       <div data-fact-tone="{{ 'ready' if card.library_id and card.library_status not in ['removed', 'removing'] else 'neutral' }}">
         <dt>Library status</dt>
-        <dd>{% if card.library_status == "removed" %}Media removed · history saved{% elif card.library_status == "removing" %}Media removal in progress{% elif card.library_id %}In your library{% else %}Not in your library{% endif %}</dd>
+        <dd>{% if card.library_status == "removed" %}{{ card.removal_label | default("Media removed") }} · history saved{% elif card.library_status == "removing" %}Media removal in progress{% elif card.library_id %}In your library{% else %}Not in your library{% endif %}</dd>
       </div>
       <div data-fact-tone="viewing">
         <dt>Watch progress</dt>

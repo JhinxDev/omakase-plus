@@ -914,6 +914,15 @@ def test_completion_delete_prompt_setting_defaults_on_and_toggles(client):
         assert get_completion_prompt_preference(db, user_id=1) is False
 
 
+def test_choice_menus_stay_inside_their_box_on_a_narrow_screen(client):
+    css = client.get("/plus/static/product-shell.css").text
+    box = css.split(".season-picker-field {", 1)[1].split("}", 1)[0]
+    assert "grid-template-columns: minmax(0, 1fr);" in box
+    assert (
+        ".settings-field .app-listbox-trigger [data-listbox-text] { white-space: normal; }" in css
+    )
+
+
 def test_product_shell_sidebar_prevents_credit_version_overlap(client):
     css = client.get("/plus/static/product-shell.css").text
     assert "padding: var(--om-space-3) 0 0;" in css

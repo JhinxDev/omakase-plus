@@ -22,6 +22,7 @@ from omakase.plus.library_search import collapse_repeated_letters, score_title_m
 from omakase.plus.movies_store import require_user
 from omakase.plus.outbound import OutboundError, pin_destination
 from omakase.plus.secrets import read_secret
+from omakase.plus.title_removal import finished_label
 from omakase.plus.trailers import extract_anilist_trailer
 
 _ENDPOINT = "https://graphql.anilist.co"
@@ -367,7 +368,7 @@ class AnimeCatalogSearch:
         ).fetchone()
         removal = (
             self.db.execute(
-                "SELECT status FROM media_title_removals WHERE monitor_id=? AND user_id=? ORDER BY id DESC LIMIT 1",
+                "SELECT id,status FROM media_title_removals WHERE monitor_id=? AND user_id=? ORDER BY id DESC LIMIT 1",
                 (monitor["id"], self.user_id),
             ).fetchone()
             if monitor
@@ -375,7 +376,10 @@ class AnimeCatalogSearch:
         )
         library_status = ("tracking" if monitor["active"] else "paused") if monitor else None
         if removal:
-            library_status = "removed" if removal["status"] == "complete" else "removing"
+            library_status = "removing"
+            if removal["status"] == "complete":
+                library_status = "removed"
+                card["removal_label"] = finished_label(self.db, removal["id"])
         card.update(
             library_id=monitor["id"] if monitor else None,
             library_status=library_status,

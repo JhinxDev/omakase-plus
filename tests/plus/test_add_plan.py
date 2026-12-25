@@ -1,0 +1,146 @@
+"""Planning a title on the Add page says where it was really saved."""
+
+from __future__ import annotations
+
+import sqlite3
+from types import SimpleNamespace
+from urllib.parse import unquote
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from omakase.plus import anilist, routes
+from omakase.plus.db import run_migrations
+from omakase.plus.deps import get_db
+from omakase.plus.media_types import MediaTarget
+from omakase.plus.secrets import store_secret
+
+ANIME = 151807
+
+
+@pytest.fixture()
+def viewer(tmp_path, monkeypatch):
+    monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+    monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "a" * 64)
+    monkeypatch.setenv("OMAKASE_PLUS_INVITE", "test123")
+    path = tmp_path / "omakase-plus.db"
+
+    def database():
+        connection = sqlite3.connect(path, check_same_thread=False)
+        connection.row_factory = sqlite3.Row
+        run_migrations(connection)
+        return connection
+
+    routes._login_attempts.clear()
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[get_db] = database
+    with TestClient(app) as client:
+        account = {"email": "viewer@example.test", "password": "secret123"}
+        client.post("/plus/signup", data={**account, "confirm_password": account["password"]})
+        client.db = database()
+        yield client
+        client.db.close()
+    routes._login_attempts.clear()
+
+
+def _sign_in_to_anilist(viewer, monkeypatch, answer):
+    """Save a sign-in and let AniList answer with a list entry, or fail."""
+    store_secret(viewer.db, 1, "anilist_oauth_token", "synthetic-token")
+    monkeypatch.setattr(anilist, "is_token_valid", lambda token: True)
+
+    def reply(token, anilist_id):
+        if isinstance(answer, Exception):
+            raise answer
+        return {"created": answer == "PLANNING", "entry": {"status": answer}}
+
+    monkeypatch.setattr(routes, "ensure_in_planning", reply)
+
+
+def _plan(viewer) -> str:
+    """Press "Plan for later" and return the notice on the page that follows."""
+    page = viewer.get("/plus/settings/preferences").text
+    token = page.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+    answer = viewer.post(
+        "/plus/add/plan",
+        data={"anilist_id": ANIME, "title": "Solo Leveling", "csrf_token": token},
+        follow_redirects=False,
+    )
+    return unquote(answer.headers["location"].split("message=", 1)[1])
+
+
+def _saved(viewer) -> list[str]:
+    return [row[0] for row in viewer.db.execute("SELECT status FROM anilist_plannings")]
+
+
+def test_planning_without_anilist_says_it_is_saved_in_omakase_only(viewer):
+    notice = _plan(viewer)
+
+    assert "Saved in Omakase only" in notice and "Connect AniList" in notice
+    assert "Added to your AniList plan" not in notice
+    assert _saved(viewer) == ["PLANNING"]
+    assert _plan(viewer) == "Already in your plan."
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("offline"),
+        httpx.ReadTimeout("slow"),
+        anilist.AniListWriteError("AniList refused the planning entry"),
+    ],
+)
+def test_planning_that_anilist_did_not_confirm_says_so(viewer, monkeypatch, failure):
+    _sign_in_to_anilist(viewer, monkeypatch, failure)
+
+    notice = _plan(viewer)
+
+    assert "Saved in Omakase" in notice and "AniList did not confirm" in notice
+    assert "Added to your AniList plan" not in notice
+    assert _saved(viewer) == ["PLANNING"]
+
+
+def test_planning_that_reached_anilist_says_so(viewer, monkeypatch):
+    _sign_in_to_anilist(viewer, monkeypatch, "PLANNING")
+
+    assert _plan(viewer) == "Added to your AniList plan."
+    assert _saved(viewer) == ["PLANNING"]
+
+
+@pytest.mark.parametrize(
+    "status,name",
+    [("COMPLETED", "Completed"), ("CURRENT", "Watching"), ("REPEATING", "Rewatching")],
+)
+def test_planning_a_title_with_another_state_on_anilist_names_that_state(
+    viewer, monkeypatch, status, name
+):
+    _sign_in_to_anilist(viewer, monkeypatch, status)
+
+    notice = _plan(viewer)
+
+    assert f"already on your AniList list as {name}" in notice
+    assert "Added to your AniList plan" not in notice
+    assert _saved(viewer) == [status]
+    assert _plan(viewer) == f"Already on your list as {name}."
+
+
+def test_requesting_a_title_does_not_need_anilist(viewer, monkeypatch):
+    target = MediaTarget(
+        anilist_id=ANIME,
+        title="Solo Leveling",
+        search_titles=("Solo Leveling",),
+        format="TV",
+        status="FINISHED",
+        episodes=12,
+        aired_episodes=12,
+        season_number=1,
+        season="WINTER",
+        season_year=2024,
+        genres=("Action",),
+        next_airing_at=None,
+    )
+
+    assert routes._enroll_media_target(viewer.db, SimpleNamespace(id=1), target) > 0
+    assert _saved(viewer) == ["PLANNING"]

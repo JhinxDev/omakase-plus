@@ -17,6 +17,7 @@ from omakase.plus.episode_quality import episode_qualities, read_publication_rec
 from omakase.plus.health import reason_label
 from omakase.plus.manifest import validate_curator_receipt
 from omakase.plus.media_store import covered_episodes, verified_asset_coverage
+from omakase.plus.title_removal import finished_label
 from omakase.plus.viewing_history import anime_viewing_recency
 from omakase.plus.views.watchlist_views import (
     remove_media_watchlist as remove_media_watchlist,
@@ -271,7 +272,7 @@ def library_titles(
         ).fetchall():
             assets_by_monitor.setdefault(int(asset["monitor_id"]), []).append(asset)
         for removal_row in db.execute(
-            f"""SELECT monitor_id, status, detail, scope
+            f"""SELECT id, monitor_id, status, detail, scope
                 FROM media_title_removals
                 WHERE monitor_id IN ({placeholders})
                 ORDER BY monitor_id, id DESC""",
@@ -387,9 +388,7 @@ def library_titles(
             }[removal_status]
             if removal_status == "complete":
                 readiness = "archived"
-                status_label = (
-                    "Removed from Plex" if removal_row["scope"] == "plex_only" else "Media removed"
-                )
+                status_label = finished_label(db, removal_row["id"])
                 plex_visible = usable = 0
                 qualities = []
                 fallback_episodes = []
@@ -806,7 +805,7 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
         {episode for asset in current_assets for episode in asset["usable_coverage"]}
     )
     removal_row = db.execute(
-        """SELECT status, requested_at, plex_removed_at, completed_at, detail, scope
+        """SELECT id, status, requested_at, plex_removed_at, completed_at, detail, scope
            FROM media_title_removals
            WHERE monitor_id = ?
            ORDER BY id DESC LIMIT 1""",
@@ -820,9 +819,7 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
                 "awaiting_plex": "Removing from Plex",
                 "plex_removed": "Removing provider media",
                 "provider_failed": "Provider cleanup will retry",
-                "complete": (
-                    "Removed from Plex" if removal_row["scope"] == "plex_only" else "Media removed"
-                ),
+                "complete": finished_label(db, removal_row["id"]),
             }.get(str(removal_row["status"]), "Removal in progress"),
             "requested_at": removal_row["requested_at"],
             "plex_removed_at": removal_row["plex_removed_at"],

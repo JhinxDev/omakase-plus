@@ -1697,6 +1697,26 @@ async def add_acquire(
     )
 
 
+_LIST_NAMES = {
+    "CURRENT": "Watching",
+    "COMPLETED": "Completed",
+    "PAUSED": "Paused",
+    "DROPPED": "Dropped",
+    "REPEATING": "Rewatching",
+}
+
+
+def _plan_notice(db, user_id: int, anilist_status: str) -> str:
+    """Say where a title that was just planned is really saved."""
+    if anilist_status == "PLANNING":
+        return "Added to your AniList plan."
+    if name := _LIST_NAMES.get(anilist_status):
+        return f"This title is already on your AniList list as {name}. Nothing was changed there."
+    if read_secret(db, user_id, "anilist_oauth_token"):
+        return "Saved in Omakase. AniList did not confirm it, so check your list there."
+    return "Saved in Omakase only. Connect AniList in Settings to plan titles there too."
+
+
 @router.post("/add/plan")
 async def add_plan(
     request: Request,
@@ -1708,18 +1728,22 @@ async def add_plan(
 ):
     _require_csrf(request, csrf_token)
     existing = db.execute(
-        "SELECT id FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
+        "SELECT status FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
         (user.id, anilist_id),
     ).fetchone()
     if existing is None:
-        tracker_status = _ensure_anilist_planning_best_effort(db, user.id, anilist_id)
+        anilist_status = _plan_on_anilist(db, user.id, anilist_id)
         db.execute(
             """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
                VALUES (?, ?, ?, ?)""",
-            (user.id, anilist_id, title, tracker_status),
+            (user.id, anilist_id, title, anilist_status or "PLANNING"),
         )
         db.commit()
-    message = "Already in your plan." if existing else "Added to your AniList plan."
+        message = _plan_notice(db, user.id, anilist_status)
+    elif name := _LIST_NAMES.get(existing["status"]):
+        message = f"Already on your list as {name}."
+    else:
+        message = "Already in your plan."
     return RedirectResponse(
         url=f"/plus/add?message={quote(message, safe='')}",
         status_code=302,
@@ -2430,16 +2454,14 @@ async def remove_title_media(
             error=str(exc),
             status_code=422,
         )
-    if preview.get("local_only"):
+    done = title_removal_preview(db, user_id=user.id, monitor_id=monitor_id)["progress"]
+    if done["local_files"] and done["status"] == "complete":
         message = (
             "Media removed from local storage. A Package Receipt was saved so you can "
             "re-download anytime. Watch history, ratings, and AniList were not changed."
         )
     elif preview.get("cloud_only"):
-        message = (
-            "Media removed from Real-Debrid where eligible. "
-            "Watch history, ratings, and AniList were not changed."
-        )
+        message = f"{done['detail']} Watch history, ratings, and AniList were not changed."
     else:
         message = (
             "Removal started. Plex will unpublish this title first; eligible "
@@ -3284,6 +3306,12 @@ async def api_run_status(
 
 
 def _ensure_anilist_planning_best_effort(db, user_id: int, anilist_id: int) -> str:
+    """Return the state to record for a title. Requesting one never depends on AniList."""
+    return _plan_on_anilist(db, user_id, anilist_id) or "PLANNING"
+
+
+def _plan_on_anilist(db, user_id: int, anilist_id: int) -> str:
+    """Plan a title on AniList. Return its state there, or "" if AniList confirmed nothing."""
     client_id = os.getenv("ANILIST_CLIENT_ID", "")
     client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
     base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
@@ -3299,12 +3327,10 @@ def _ensure_anilist_planning_best_effort(db, user_id: int, anilist_id: int) -> s
                 receipt = ensure_in_planning(token, anilist_id)
                 require_writer_lease(db, user_id, lease)
                 require_anilist_credential(db, user_id, credential)
-                status = str(receipt["entry"].get("status") or "").strip().upper()
-                if status:
-                    return status
+                return str(receipt["entry"].get("status") or "").strip().upper()
     except (AniListWriteError, KeyError, TypeError, ValueError, httpx.HTTPError):
         pass
-    return "PLANNING"
+    return ""
 
 
 def _shared_anime_response(request, user, db, targets, form):

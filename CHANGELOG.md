@@ -8,6 +8,13 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+### Changed
+
+- Planning a title on the Add page now says where it was really saved: on your AniList plan, in Omakase only (with a hint to connect AniList), or already on your AniList list with another state. This notice also appears only once on **For You** and on TV show pages.
+- Removal receipts now say what happened to each copy. When Real-Debrid was disconnected before an automatic cleanup finished, the receipt and the title pages say that the copy was kept there. Older receipts are corrected too, and removals without Plex no longer mention Plex. Nothing more is deleted than before.
+- The empty TV page no longer points to the **Library tools** menu when that menu is hidden because you play from local storage.
+- Choice menus no longer push the tracking settings past the edge of a phone screen, and long saved choices wrap instead of being cut.
+
 ### Fixed
 
 - Updated the optional MCP protocol test to expect the read-only `omakase_setup_status` tool added in 1.0.11, so CI on `main` passes again, and moved the README header to the shared public repository layout.

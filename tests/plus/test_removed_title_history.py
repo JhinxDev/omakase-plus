@@ -97,6 +97,32 @@ def test_removed_monitor_detail_retains_history_without_current_media(scope):
 
 
 @pytest.mark.parametrize(
+    "proof,label", [("cloud-only", "Copy kept"), ("fixture", "Removed from Plex")]
+)
+def test_pages_of_a_removed_title_do_not_claim_that_a_kept_copy_is_gone(proof, label):
+    db = seeded_db()
+    db.execute("UPDATE media_title_removals SET curator_run_id=?", (proof,))
+    db.execute(
+        "INSERT INTO media_assets(id,monitor_id,torrent_hash,source_title) VALUES(7,291,?,'x')",
+        ("a" * 40,),
+    )
+    db.execute(
+        "INSERT INTO media_title_removal_assets(removal_id,asset_id,provider_kind,provider_asset_id,"
+        "outcome) SELECT id,7,'realdebrid','x','retained' FROM media_title_removals"
+    )
+    title = title_detail(db, user_id=1, monitor_id=291)
+    assert title["status_label"] == title["removal"]["status_label"] == label
+    for direct_playback in (True, False):
+        html = render("title.html", title=title, direct_playback=direct_playback)
+        assert (f"{label} · Your watch history") in html
+        assert ("Media removed" in html) is (label != "Copy kept")
+        assert ("Library removal completed" in html) is (direct_playback and label != "Copy kept")
+    html = render("catalog_anime.html", card=catalog_card(db))
+    assert f"{label} · history saved" in html and "Media removed" not in html
+    db.close()
+
+
+@pytest.mark.parametrize(
     "status,expected",
     [("complete", "removed"), ("awaiting_plex", "removing"), ("provider_failed", "removing")],
 )
