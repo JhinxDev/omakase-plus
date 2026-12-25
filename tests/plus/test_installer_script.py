@@ -242,6 +242,8 @@ def _install(target: Path | str, *options: str, **how) -> subprocess.CompletedPr
 def _printed(res: subprocess.CompletedProcess) -> list[list[str]]:
     """The options of every installer command that a message suggests."""
     lines = [line for line in res.stderr.splitlines() if "install.sh | " in line]
+    # They hold only the folder and one option, so the message has to ask for the rest.
+    assert not lines or "If you used other options, such as --port" in res.stderr
     return [shlex.split(line.split("bash -s -- ")[1]) for line in lines]
 
 
@@ -277,6 +279,7 @@ def _files(folder: Path) -> dict[str, bytes]:
 
 
 SETTINGS_MISSING = "The hidden file .env.local with your settings is missing here too."
+DEFAULTS = ".env.local is missing. Port, address, media folder and data folder start from"
 
 
 @pytest.mark.parametrize(
@@ -425,6 +428,7 @@ def test_the_printed_option_puts_the_key_of_the_old_container_back(tmp_path, stu
 
     assert res.returncode == 0, res.stderr
     assert key not in res.stdout + res.stderr
+    assert (DEFAULTS in res.stderr) == (folder == "deleted")
     secrets = target / ".env.local.secrets"
     lines = secrets.read_text(encoding="utf-8").splitlines()
     value = key if key == KEY else r"'it\'s my $own key #1'"
@@ -524,6 +528,8 @@ def test_docker_that_does_not_answer_stops_a_new_key_before_any_change(tmp_path,
 
     missing = _run("--non-interactive", "--dir", str(target))
     assert "Docker does not answer" in missing.stderr
+    # Its name cannot be looked up now, so the message does not guess one.
+    assert "If the old container still exists" in missing.stderr
     here = ["--dir", str(target)]
     assert _printed(missing) == [[*here, "--restore-master-key"], [*here, "--new-master-key"]]
 
@@ -547,6 +553,7 @@ def test_docker_that_does_not_answer_may_hide_another_key(tmp_path, stubs):
     # Files alone need no Docker, but starting Omakase later would still replace the container.
     files_only = _install(target)
     assert files_only.returncode == 0, files_only.stderr
+    assert "If a container of an earlier installation has another" in files_only.stderr
     assert "starting Omakase replaces it and that key is gone" in files_only.stderr
 
 
@@ -574,23 +581,21 @@ def test_missing_key_is_noticed_for_a_moved_data_folder(tmp_path, data_path):
     assert "storage/app/omakase-plus.db" in res.stderr
 
 
-@pytest.mark.parametrize("left", ["database", "compose.yaml"])
+@pytest.mark.parametrize("left", ["data/omakase-plus.db", "compose.yaml", ".env.local.secrets"])
 def test_a_missing_settings_file_is_mentioned(tmp_path, left):
-    """Moving a folder with * leaves the hidden files behind."""
+    """Any single file of an earlier installation is enough. A folder moved with * has no hidden ones."""
+    old = _installation(tmp_path / "old", secrets=RESTORED.encode())
+    assert _install(old).returncode == 0
     target = tmp_path / "omakase"
-    if left == "database":
-        _installation(target, secrets=RESTORED.encode())
-    else:
-        assert _install(target).returncode == 0
-    (target / ".env.local").unlink()
-    message = ".env.local is missing. Port, address, media folder and data folder start from"
+    (target / left).parent.mkdir(parents=True)
+    shutil.copy(old / left, target / left)
 
-    res = _install(target)
+    res = _install(target, *(() if left == ".env.local.secrets" else ("--new-master-key",)))
 
     assert res.returncode == 0, res.stderr
-    assert message in res.stderr
-    assert message not in _install(target).stderr
-    assert message not in _install(tmp_path / "new").stderr
+    assert DEFAULTS in res.stderr
+    assert DEFAULTS not in _install(target).stderr
+    assert DEFAULTS not in _install(tmp_path / "new").stderr
 
 
 def test_dry_run_changes_nothing(tmp_path, stubs):

@@ -266,6 +266,9 @@ again() {
   printf 'curl -fsSL https://omakase-plus.jhinx.dev/install.sh | %s -s -- --dir %q%s' "$shell" "$1" "${2:+ $2}"
 }
 
+# A printed command holds only the folder and one option, so each message with one says this too.
+OTHER_OPTIONS="If you used other options, such as --port, add them to the command."
+
 # Say how to get the key back. $1 is what shows that this is not a new installation: a file, or
 # "container" when the old container still has the key.
 stop_without_master_key() {
@@ -302,6 +305,8 @@ ${settings}To use its key here, let the installer put it into the key file:
 To start over with a new key, delete the old container first. Its copy of the key is then gone:
   docker rm -f $CONTAINER
   $(again "$INSTALL_DIR" --new-master-key)
+
+$OTHER_OPTIONS
 EOF
   else
     cat <<EOF
@@ -319,8 +324,8 @@ folder or a backup.
 EOF
     if docker_is_silent; then
       cat <<EOF
-Docker does not answer. If the old container $CONTAINER still exists, it also has the key. Start
-Docker and let the installer put the key back:
+Docker does not answer. If the old container still exists, it also has the key. Start Docker and
+let the installer put the key back:
   $(again "$INSTALL_DIR" --restore-master-key)
 If only root may use Docker here, write "sudo bash" instead of "bash" in that command.
 
@@ -331,6 +336,8 @@ If the old key is lost, or nothing was ever saved here, create a new one:
   $(again "$INSTALL_DIR" --new-master-key)
 Your library, history and ratings stay. Afterwards every account opens Settings > Connections
 once, clears the settings that cannot be read, and enters its connections again.
+
+$OTHER_OPTIONS
 EOF
   fi
   exit 1
@@ -338,13 +345,15 @@ EOF
 
 stop_without_docker() {
   fail "Docker does not answer. Nothing was changed. Start Docker and run the installer again.
-If only root may use Docker here, use this command and add your other options:
-  $(again "$INSTALL_DIR" "${1:-}" sudo)"
+If only root may use Docker here, use this command:
+  $(again "$INSTALL_DIR" "${1:-}" sudo)
+$OTHER_OPTIONS"
 }
 
 stop_without_access() {
   fail "Cannot read $1. Run the installer as the user who installed Omakase Plus, or with sudo:
-  $(again "$INSTALL_DIR" "" sudo)"
+  $(again "$INSTALL_DIR" "" sudo)
+$OTHER_OPTIONS"
 }
 
 extract_host_from_url() {
@@ -447,7 +456,8 @@ if [[ "$NO_START" != "true" && "$DRY_RUN" != "true" ]]; then
 fi
 
 # Answers from an earlier run stay unless you give another one.
-if [[ ! -e "$ENV_FILE" ]] && { [[ -s "$DATABASE" ]] || in_compose omakase-plus; }; then
+if [[ ! -e "$ENV_FILE" ]] \
+  && { [[ -s "$DATABASE" || -n "$MASTER_KEY$CONTAINER_KEY" ]] || in_compose omakase-plus; }; then
   warn "The settings file $ENV_FILE is missing. Port, address, media folder and data folder start from their defaults."
 fi
 SAVED_IMAGE="$(saved OMAKASE_IMAGE)"
@@ -641,7 +651,7 @@ if [[ -z "$MASTER_KEY" && -z "$CONTAINER_KEY" ]]; then
   fi
 fi
 if [[ "$NO_START" == "true" ]] && docker_is_silent; then
-  warn "Docker does not answer. If a container $CONTAINER of an earlier installation has another master key, starting Omakase replaces it and that key is gone."
+  warn "Docker does not answer. If a container of an earlier installation has another master key, starting Omakase replaces it and that key is gone."
 fi
 
 # Create a folder that the container uses, if it is inside the install folder.
