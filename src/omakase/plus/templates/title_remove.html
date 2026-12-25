@@ -50,7 +50,7 @@
       {% else %}<h3>Removal needs attention</h3><p>Check the details below before taking another action.</p>{% endif %}
       {% if progress.retained_count %}<p>{{ progress.retained_count }} source item{{ 's' if progress.retained_count != 1 else '' }} kept{{ progress.kept_at }}.{% if progress.scope != 'plex_only' %} Omakase only deletes copies that it added itself, that no one else uses, and that your connections and cleanup settings still allow.{% endif %}</p>{% endif %}
     </div>
-    <p class="removal-boundary"><strong>Watch history, progress and ratings are kept. AniList is unchanged.</strong></p>
+    <p class="removal-boundary"><strong>Watch history, progress and ratings are kept. Removing media never changes AniList.</strong></p>
     <details class="removal-details"><summary>Technical details</summary><p>{{ progress.detail }}</p></details>
     <div class="removal-actions"><a class="button button-primary" href="/plus/library/{{ removal.monitor_id }}">Back to title</a><a class="button button-secondary" href="/plus/library">Your anime</a></div>
   </section>
@@ -66,7 +66,7 @@
   {% if removal.asset_count > 0 %}
   <section class="removal-card removal-card--danger" aria-labelledby="removal-media-heading">
     <h3 id="removal-media-heading" class="removal-media-heading">{{ 'Remove local media' if is_local else ('Remove ' ~ removal.source ~ ' media' if removal.cloud_only else 'Remove managed media') }}</h3>
-    <p class="removal-lead">{% if is_local %}Delete this title’s media files from local storage and save a Package Receipt so you can re-download anytime.{% elif removal.cloud_only %}Delete eligible {{ removal.source }} downloads added by Omakase and stop automatic monitoring.{% else %}Remove this anime’s managed media from Plex{% if removal.eligible_provider_count %} and delete eligible {{ removal.source }} downloads{% endif %}. Automatic monitoring will stop.{% endif %}</p>
+    <p class="removal-lead">{% if is_local %}Delete this title’s media files from local storage{% if removal.eligible_provider_count %} and eligible {{ removal.source }} downloads added by Omakase,{% endif %} and save a Package Receipt so you can re-download anytime.{% elif removal.cloud_only %}Delete eligible {{ removal.source }} downloads added by Omakase and stop automatic monitoring.{% else %}Remove this anime’s managed media from Plex{% if removal.eligible_provider_count %} and delete eligible {{ removal.source }} downloads{% endif %}. Automatic monitoring will stop.{% endif %}</p>
 
     <ol class="removal-sequence" aria-label="Removal order">
       {% if not removal.cloud_only %}
@@ -97,11 +97,20 @@
           <small>{% if is_local %}{{ removal.local_file_count | default(0) }} local media file{% if (removal.local_file_count | default(0)) != 1 %}s{% endif %} removed from NAS storage after recording torrent hashes and file maps.{% else %}{% if removal.eligible_provider_count %}{{ removal.eligible_provider_count }} Omakase-owned {{ removal.source }} item{% if removal.eligible_provider_count != 1 %}s{% endif %} eligible. {% endif %}{{ removal.retained_asset_count }} adopted, shared, or unsupported source item{% if removal.retained_asset_count != 1 %}s{% endif %} kept.{% endif %}</small>
         </div>
       </li>
+      {% if is_local and removal.eligible_provider_count %}
+      <li>
+        <span>03</span>
+        <div>
+          <strong>Delete eligible {{ removal.source }} downloads</strong>
+          <small>{{ removal.eligible_provider_count }} Omakase-owned {{ removal.source }} item{% if removal.eligible_provider_count != 1 %}s{% endif %} eligible. Shared and adopted items are kept.</small>
+        </div>
+      </li>
+      {% endif %}
       {% endif %}
     </ol>
 
     <div class="removal-boundary">
-      <strong>Watch history and ratings are kept. AniList will not change.</strong>
+      <strong>Watch history and ratings are kept. Removing media never changes AniList.</strong>
       <p>Your completion, episode progress, and scores stay saved. Nothing is deleted until you confirm below.</p>
     </div>
 
@@ -128,7 +137,7 @@
           </label>
         </div>
       </section>
-      <p id="confirmation-help">{% if is_local %}A Package Receipt stays saved so you can re-download this copy anytime.{% elif removal.eligible_provider_count %}Deleting {{ removal.source }} downloads cannot be undone.{% else %}Source files will be kept.{% if not removal.cloud_only %} This removes the managed Plex publication.{% endif %}{% endif %}</p>
+      <p id="confirmation-help">{% if is_local %}A Package Receipt stays saved so you can re-download this copy anytime. {% endif %}{% if removal.eligible_provider_count %}Deleting {{ removal.source }} downloads cannot be undone.{% elif not is_local %}Source files will be kept.{% if not removal.cloud_only %} This removes the managed Plex publication.{% endif %}{% endif %}</p>
       <div class="removal-actions">
         <button
           class="button button-danger"

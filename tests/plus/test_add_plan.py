@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from omakase.plus import anilist, routes
+from omakase.plus import secrets as plus_secrets
 from omakase.plus.db import run_migrations
 from omakase.plus.deps import get_db
 from omakase.plus.media_types import MediaTarget
@@ -61,7 +62,7 @@ def _sign_in_to_anilist(viewer, monkeypatch, answer):
 
 def _plan(viewer) -> str:
     """Press "Plan for later" and return the notice on the page that follows."""
-    page = viewer.get("/plus/settings/preferences").text
+    page = viewer.get("/plus/library").text
     token = page.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
     answer = viewer.post(
         "/plus/add/plan",
@@ -100,6 +101,21 @@ def test_planning_that_anilist_did_not_confirm_says_so(viewer, monkeypatch, fail
     assert "Saved in Omakase" in notice and "AniList did not confirm" in notice
     assert "Added to your AniList plan" not in notice
     assert _saved(viewer) == ["PLANNING"]
+
+
+@pytest.mark.parametrize("planned_before", [True, False])
+def test_planning_with_a_sign_in_that_cannot_be_opened_claims_nothing(
+    viewer, monkeypatch, planned_before
+):
+    _sign_in_to_anilist(viewer, monkeypatch, "PLANNING")
+    if planned_before:
+        assert _plan(viewer) == "Added to your AniList plan."
+    monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "b" * 64)
+    monkeypatch.setattr(plus_secrets, "_KEY", None)
+
+    notice = _plan(viewer)
+
+    assert notice and "your AniList plan" not in notice
 
 
 def test_planning_that_reached_anilist_says_so(viewer, monkeypatch):

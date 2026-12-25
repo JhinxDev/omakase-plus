@@ -1481,6 +1481,7 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
     scope = _scope(db, user_id)
     now_iso = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     removed_files = failed_files = 0
+    unanswered = False  # Radarr or Sonarr did not confirm that it deleted its files
 
     if kind == "tv":
         tmdb_id = int(title_id)
@@ -1517,7 +1518,7 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                 try:
                     await sonarr.delete_series_by_tmdb(tmdb_id, delete_files=True)
                 except (ArrError, httpx.HTTPError, OSError, TimeoutError):
-                    pass
+                    unanswered = True
             local_files = local_library.local_tv_files(db, scope.viewer_id, tmdb_id)
             if local_files:
                 removed, errors = local_library.delete_local_title_files(
@@ -1525,6 +1526,8 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                 )
                 removed_files += len(removed)
                 failed_files += len(errors)
+            elif unanswered:
+                failed_files += 1  # no file to be seen from here, but there may be some
             canonical_candidates = [str(tmdb_id)] + ([imdb_id] if imdb_id else [])
             placeholders = ",".join("?" for _ in canonical_candidates)
             if not failed_files:
@@ -1575,13 +1578,15 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                 try:
                     await radarr.delete_movie_by_imdb(imdb_id, delete_files=True)
                 except (ArrError, httpx.HTTPError, OSError, TimeoutError):
-                    pass
+                    unanswered = True
             if local_files:
                 removed, errors = local_library.delete_local_title_files(
                     f.path for f in local_files
                 )
                 removed_files += len(removed)
                 failed_files += len(errors)
+            elif unanswered:
+                failed_files += 1  # no file to be seen from here, but there may be some
             if not failed_files:
                 db.execute(
                     "UPDATE package_receipts SET status='deleted', "

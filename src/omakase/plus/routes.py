@@ -25,6 +25,7 @@ from typing import Literal
 from urllib.parse import quote, urlencode
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -1712,7 +1713,11 @@ def _plan_notice(db, user_id: int, anilist_status: str) -> str:
         return "Added to your AniList plan."
     if name := _LIST_NAMES.get(anilist_status):
         return f"This title is already on your AniList list as {name}. Nothing was changed there."
-    if read_secret(db, user_id, "anilist_oauth_token"):
+    signed_in = db.execute(
+        "SELECT 1 FROM user_secrets WHERE user_id = ? AND key_name = 'anilist_oauth_token'",
+        (user_id,),
+    ).fetchone()
+    if signed_in:
         return "Saved in Omakase. AniList did not confirm it, so check your list there."
     return "Saved in Omakase only. Connect AniList in Settings to plan titles there too."
 
@@ -2396,7 +2401,7 @@ async def remove_title_media(
             monitor_id=monitor_id,
         )
         effective_confirmation = str(preview["title"]) if quick_delete == "1" else confirmation
-        saved_rating = False
+        kept = "Watch history, ratings, and AniList were not changed."
         if completion_prompt == "1":
             if decision not in {"keep", "delete"}:
                 raise TitleRemovalError("Choose whether to keep or delete media")
@@ -2435,6 +2440,8 @@ async def remove_title_media(
             saved_rating = bool(
                 score is not None or (note is not None and note != review_state["comment"])
             )
+            if saved_rating:
+                kept = f"Your {'comment' if score is None else 'rating'} was saved."
             if decision == "keep":
                 dismiss_title_notifications(
                     db, user_id=user.id, media_type="anime", item_id=str(monitor_id)
@@ -2480,17 +2487,11 @@ async def remove_title_media(
     if done["status"] == "awaiting_plex":
         message = (
             "Removal started. Plex will unpublish this title first; eligible "
-            f"{preview['source']} media will be deleted only after that proof. "
-            "AniList was not changed."
-        )
-    elif done["local_files"] and done["status"] == "complete":
-        message = (
-            "Media removed from local storage. A Package Receipt was saved so you can "
-            "re-download anytime. Watch history, ratings, and AniList were not changed."
+            f"{preview['source']} media will be deleted only after that proof. {kept}"
         )
     else:
         so_far = "Removal started." if done["status"] == "plex_removed" else done["detail"]
-        message = f"{so_far} Watch history, ratings, and AniList were not changed."
+        message = f"{so_far} {kept}"
     return RedirectResponse(
         url=f"/plus/library/{monitor_id}?message={quote(message, safe='')}",
         status_code=302,
@@ -3352,8 +3353,8 @@ def _plan_on_anilist(db, user_id: int, anilist_id: int) -> str:
                 require_writer_lease(db, user_id, lease)
                 require_anilist_credential(db, user_id, credential)
                 return str(receipt["entry"].get("status") or "").strip().upper()
-    except (AniListWriteError, KeyError, TypeError, ValueError, httpx.HTTPError):
-        pass
+    except (AniListWriteError, InvalidTag, KeyError, TypeError, ValueError, httpx.HTTPError):
+        pass  # InvalidTag: this server's master key cannot open the saved sign-in
     return ""
 
 

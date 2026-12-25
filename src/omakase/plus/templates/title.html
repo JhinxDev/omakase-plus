@@ -46,13 +46,13 @@
 {% if title.removal %}
 <div class="product-notice {% if title.removal.status == 'provider_failed' %}notice-danger{% endif %}" role="status">
   <strong>{% if direct_playback or title.removal.without_plex %}{{ {'complete': 'Library removal completed' if title.status_label == 'Media removed' else title.status_label, 'provider_failed': 'Library cleanup needs attention'}.get(title.removal.status, 'Library removal in progress') }}{% elif title.removal.status == 'awaiting_plex' %}Queued · waiting for Plex{% elif title.removal.status == 'provider_failed' %}Removed from Plex · cleanup needs attention{% elif title.removal.status == 'plex_removed' %}In progress · removed from Plex{% else %}{{ title.removal.status_label }}{% endif %}</strong>
-  Your watch history and ratings are kept. AniList is unchanged.
+  Your watch history and ratings are kept. Removing media never changes AniList.
   <a href="/plus/library/{{ title.id }}/remove">View removal status</a>
 </div>
 {% endif %}
-{% if title.cleanup_block and not direct_playback %}
-<div class="product-notice notice-danger" role="status"><strong>Plex removal needs attention.</strong> {{ title.cleanup_block }}
-  <form method="post" action="/plus/library/{{ title.id }}/completion-cleanup/retry"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit">Retry removal from Plex</button></form>
+{% if title.cleanup_block and not (direct_playback and 'Plex' in title.cleanup_block) %}
+<div class="product-notice notice-danger" role="status"><strong>{{ 'Automatic cleanup' if direct_playback else 'Plex removal' }} needs attention.</strong> {{ title.cleanup_block }}
+  <form method="post" action="/plus/library/{{ title.id }}/completion-cleanup/retry"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit">{{ 'Try again' if direct_playback else 'Retry removal from Plex' }}</button></form>
 </div>
 {% endif %}
 {% if title.pending_confirmations %}

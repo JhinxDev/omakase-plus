@@ -28,7 +28,7 @@
   {% elif notice == 'kept' %}
   <p class="product-notice requests-notice" role="status">Request removed. Downloaded files were kept.</p>
   {% elif notice == 'failed' %}
-  <p class="product-notice requests-notice" role="status">Request removed, but some local files could not be deleted.</p>
+  <p class="product-notice requests-notice" role="status">Request removed, but some of its files may still be there. Check your storage, and Radarr or Sonarr if you use them.</p>
   {% endif %}
   <section class="transfers-dashboard" data-live-transfers data-transfers-url="/plus/api/transfers/live" aria-labelledby="live-transfers-heading">
     <div class="transfers-dashboard-header">
