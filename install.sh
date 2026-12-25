@@ -21,6 +21,7 @@ NON_INTERACTIVE="false"
 NO_START="false"
 DRY_RUN="false"
 NEW_MASTER_KEY="false"
+RESTORE_MASTER_KEY="false"
 
 usage() {
   cat <<'EOF'
@@ -29,7 +30,8 @@ Omakase Plus Installer
 Usage:
   install.sh [options]
 
-Run it again for the same directory to change a setting. Everything you do not mention stays.
+Run it again for the same directory to change a setting. Your other settings stay. Only
+compose.yaml is written anew.
 
 Options:
   --dir PATH              Target installation directory (default: ~/omakase-plus)
@@ -43,6 +45,7 @@ Options:
   --auto-update           Enable nightly automatic container updates via Watchtower (default)
   --no-auto-update        Disable automatic container updates
   --image IMAGE           Container image reference (default: ghcr.io/jhinxdev/omakase-plus:latest)
+  --restore-master-key    Take a missing master key from the old container omakase-plus
   --new-master-key        Create a new master key because the old one is lost. Saved connections
                           must then be entered again. An existing key is never replaced.
   --non-interactive       Accept flags/defaults without prompting
@@ -128,6 +131,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --new-master-key)
       NEW_MASTER_KEY="true"
+      shift
+      ;;
+    --restore-master-key)
+      RESTORE_MASTER_KEY="true"
       shift
       ;;
     -h|--help)
@@ -229,27 +236,26 @@ in_compose() {
 }
 
 # Ask Docker about the old container. Prints nothing when there is no Docker or no container.
-CONTAINER_ENV='{{range .Config.Env}}{{println .}}{{end}}'
-CONTAINER_FOLDER='{{index .Config.Labels "com.docker.compose.project.working_dir"}}'
 ask_container() {
   docker inspect omakase-plus --format "$1" 2>/dev/null || true
 }
 
-container_has_master_key() {
-  [[ "$(ask_container "$CONTAINER_ENV" | LC_ALL=C grep -c '^OMAKASE_PLUS_MASTER_KEY=.')" != 0 ]]
+# Whether Docker is installed, but not running or not open to this user.
+docker_is_silent() {
+  command -v docker >/dev/null 2>&1 && ! docker ps >/dev/null 2>&1
 }
 
 # Say how to get the key back. $1 is what shows that this is not a new installation: a file, or
 # "container" when the old container still has the key.
 stop_without_master_key() {
-  local found="$1" problem="is missing" folder=""
+  local found="$1" problem="is missing" folder="" here
   local again="curl -fsSL https://omakase-plus.jhinx.dev/install.sh | bash -s -- --dir"
-  local restore="(echo; docker inspect omakase-plus --format '$CONTAINER_ENV' | grep '^OMAKASE_PLUS_MASTER_KEY=') >> $(printf '%q' "$SECRETS_FILE")"
+  here="$again $(printf '%q' "$INSTALL_DIR")"
   if [[ -e "$SECRETS_FILE" ]]; then
     problem="has no OMAKASE_PLUS_MASTER_KEY"
   fi
   if [[ "$found" == "container" ]]; then
-    folder="$(ask_container "$CONTAINER_FOLDER")"
+    folder="$(ask_container '{{index .Config.Labels "com.docker.compose.project.working_dir"}}')"
     cat <<EOF
 Error: The master key is missing here, but the container omakase-plus still has one. Nothing was changed.
 
@@ -257,7 +263,7 @@ Error: The master key is missing here, but the container omakase-plus still has 
   Key file  : $SECRETS_FILE ($problem)
 
 EOF
-    if [[ -d "$folder" && ! "$folder" -ef "$INSTALL_DIR" ]]; then
+    if [[ -n "$folder" && "$folder" != "$INSTALL_DIR" && ! "$folder" -ef "$INSTALL_DIR" ]]; then
       cat <<EOF
 If you meant that installation, run the installer again for its folder:
   $again $(printf '%q' "$folder")
@@ -265,12 +271,12 @@ If you meant that installation, run the installer again for its folder:
 EOF
     fi
     cat <<EOF
-To use its key here, put it into the key file with this command and run the installer again:
-  $restore
+To use its key here, let the installer put it into the key file:
+  $here --restore-master-key
 
 To start over with a new key, delete the old container first. Its copy of the key is then gone:
   docker rm -f omakase-plus
-  $again $(printf '%q' "$INSTALL_DIR") --new-master-key
+  $here --new-master-key
 EOF
   else
     cat <<EOF
@@ -283,12 +289,22 @@ Omakase encrypted your saved connections with that key. A new key cannot read th
 
 If you still have the old key, put its OMAKASE_PLUS_MASTER_KEY line back into the key file and
 run the installer again. The line is in the hidden file .env.local.secrets of an earlier install
-folder or a backup. If the old container still exists, this command puts the line back:
-  $restore
+folder or a backup.
 
+EOF
+    if docker_is_silent; then
+      cat <<EOF
+Docker does not answer. If the old container omakase-plus still exists, it also has the key. Start
+Docker or use sudo, and let the installer put the key back:
+  $here --restore-master-key
+
+EOF
+    fi
+    cat <<EOF
 If the old key is lost, or nothing was ever saved here, create a new one:
-  $again $(printf '%q' "$INSTALL_DIR") --new-master-key
-Your library, history and ratings stay. You have to enter your saved connections again.
+  $here --new-master-key
+Your library, history and ratings stay. Afterwards every account opens Settings > Connections
+once, clears the settings that cannot be read, and enters its connections again.
 EOF
   fi
   exit 1
@@ -315,6 +331,7 @@ case "$INSTALL_DIR" in
   .) INSTALL_DIR="$PWD" ;;
   *) INSTALL_DIR="$PWD/${INSTALL_DIR#./}" ;;
 esac
+INSTALL_DIR="${INSTALL_DIR%/}"
 
 ENV_FILE="$INSTALL_DIR/.env.local"
 SECRETS_FILE="$INSTALL_DIR/.env.local.secrets"
@@ -323,45 +340,79 @@ for file in "$ENV_FILE" "$SECRETS_FILE"; do
     fail "Cannot read $file. Run the installer as the user who installed Omakase Plus, or with sudo."
   fi
 done
-MASTER_KEY="$(env_value "$SECRETS_FILE" OMAKASE_PLUS_MASTER_KEY)"
 
-# The database is in ./data unless .env.local names another folder.
-DATA_DIR="$(env_value "$ENV_FILE" OMAKASE_DATA_PATH)"
-DATA_DIR="${DATA_DIR:-./data}"
-case "$DATA_DIR" in
-  /*) ;;
-  '~/'* | '$HOME/'* | '${HOME}/'*) DATA_DIR="${HOME:-}/${DATA_DIR#*/}" ;;
-  *) DATA_DIR="$INSTALL_DIR/${DATA_DIR#./}" ;;
-esac
+# Print what .env.local says about a setting.
+saved() {
+  env_value "$ENV_FILE" "$1"
+}
+
+# Print the folder on this computer that a path in .env.local means.
+host_folder() {
+  case "$1" in
+    /* | [A-Za-z]:*) printf '%s' "$1" ;;
+    '~/'* | '$HOME/'* | '${HOME}/'*) printf '%s' "${HOME:-}/${1#*/}" ;;
+    *) printf '%s' "$INSTALL_DIR/${1#./}" ;;
+  esac
+}
+
+DATA_PATH="$(saved OMAKASE_DATA_PATH)"
+DATA_PATH="${DATA_PATH:-./data}"
+DATA_DIR="$(host_folder "$DATA_PATH")"
 DATABASE="$DATA_DIR/omakase-plus.db"
 
-# The installer writes the key before .env.local, so either file without a key means that the key
-# got lost. This also covers a database on a drive that is not connected right now.
-if [[ -z "$MASTER_KEY" ]]; then
-  if container_has_master_key; then
-    stop_without_master_key container
-  elif [[ "$NEW_MASTER_KEY" != "true" && -s "$DATABASE" ]]; then
+MASTER_KEY="$(env_value "$SECRETS_FILE" OMAKASE_PLUS_MASTER_KEY)"
+CONTAINER_KEY="$(ask_container '{{range .Config.Env}}{{println .}}{{end}}' \
+  | LC_ALL=C sed -n 's/^OMAKASE_PLUS_MASTER_KEY=//p' | tail -n 1)"
+
+# The installer writes the key before its other files, so one of them without a key means that the
+# key got lost. This also covers a database on a drive that is not connected right now.
+if [[ -z "$MASTER_KEY" && "$RESTORE_MASTER_KEY" == "true" ]]; then
+  [[ -n "$CONTAINER_KEY" ]] \
+    || fail "Found no container omakase-plus with a master key, or Docker does not answer. Nothing was changed."
+elif [[ -z "$MASTER_KEY" && -n "$CONTAINER_KEY" ]]; then
+  stop_without_master_key container
+elif [[ -z "$MASTER_KEY" && "$NEW_MASTER_KEY" != "true" ]]; then
+  if [[ -s "$DATABASE" ]]; then
     stop_without_master_key "$DATABASE"
-  elif [[ "$NEW_MASTER_KEY" != "true" && -s "$ENV_FILE" ]]; then
+  elif [[ -s "$ENV_FILE" ]]; then
     stop_without_master_key "$ENV_FILE"
+  elif in_compose omakase-plus; then
+    stop_without_master_key "$INSTALL_DIR/compose.yaml"
+  fi
+fi
+
+if [[ "$NO_START" != "true" && "$DRY_RUN" != "true" ]]; then
+  command -v docker >/dev/null 2>&1 || fail "Docker is required. Install Docker Engine first: https://docs.docker.com/engine/install/"
+  docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is required ('docker compose version' failed)."
+  if docker_is_silent; then
+    fail "Docker does not answer. Start it, or run the installer with sudo and --dir $(printf '%q' "$INSTALL_DIR"). Nothing was changed."
   fi
 fi
 
 # Answers from an earlier run stay unless you give another one.
-SAVED_PORT="$(env_value "$ENV_FILE" OMAKASE_PORT)"
-SAVED_URL="$(env_value "$ENV_FILE" OMAKASE_PLUS_URL)"
-SAVED_IMAGE="$(env_value "$ENV_FILE" OMAKASE_IMAGE)"
+SAVED_IMAGE="$(saved OMAKASE_IMAGE)"
 IMAGE="${IMAGE:-${SAVED_IMAGE:-$DEFAULT_IMAGE}}"
 
+SAVED_PORT="$(saved OMAKASE_PORT)"
 if [[ -z "$PORT" ]]; then
+  if [[ ! "$SAVED_PORT" =~ ^[0-9]*$ ]]; then
+    fail "Cannot use OMAKASE_PORT=$SAVED_PORT from $ENV_FILE. Give the port with --port."
+  fi
   PORT="$(prompt_input 'HTTP port' "${SAVED_PORT:-$DEFAULT_PORT}")"
 fi
 validate_port "$PORT"
-if [[ -n "$SAVED_PORT" ]]; then
-  SAVED_URL="${SAVED_URL/%:$SAVED_PORT/:$PORT}"
+
+# An http address with the port of this installation leads straight to it, so it follows that port.
+SAVED_BIND="$(saved OMAKASE_BIND_ADDRESS)"
+SAVED_BIND="${SAVED_BIND:-127.0.0.1}"
+SAVED_URL="$(saved OMAKASE_PLUS_URL)"
+STRAIGHT="false"
+url_pattern='^(http://[^/]*):([0-9]+)(/.*)?$'
+if [[ "$SAVED_URL" =~ $url_pattern && "${BASH_REMATCH[2]}" == "${SAVED_PORT:-$DEFAULT_PORT}" ]]; then
+  STRAIGHT="true"
+  SAVED_URL="${BASH_REMATCH[1]}:$PORT${BASH_REMATCH[3]:-}"
 fi
 
-SECURE_COOKIES=""
 if [[ -z "$BIND_ADDR" && -z "$PUBLIC_URL" ]]; then
   mode_choice="1"
   mode_range="1-3"
@@ -382,6 +433,7 @@ if [[ -z "$BIND_ADDR" && -z "$PUBLIC_URL" ]]; then
   case "$mode_choice" in
     1)
       BIND_ADDR="127.0.0.1"
+      PUBLIC_URL="http://127.0.0.1:${PORT}"
       ;;
     2)
       BIND_ADDR="0.0.0.0"
@@ -395,10 +447,8 @@ if [[ -z "$BIND_ADDR" && -z "$PUBLIC_URL" ]]; then
       ;;
     4)
       [[ -n "$SAVED_URL" ]] || fail "Invalid access choice: $mode_choice"
-      BIND_ADDR="$(env_value "$ENV_FILE" OMAKASE_BIND_ADDRESS)"
+      BIND_ADDR="$SAVED_BIND"
       PUBLIC_URL="$SAVED_URL"
-      ALLOWED_HOSTS="${ALLOWED_HOSTS:-$(env_value "$ENV_FILE" OMAKASE_ALLOWED_HOSTS)}"
-      SECURE_COOKIES="$(env_value "$ENV_FILE" OMAKASE_SESSION_COOKIE_SECURE)"
       ;;
     *)
       fail "Invalid access choice: $mode_choice"
@@ -406,12 +456,12 @@ if [[ -z "$BIND_ADDR" && -z "$PUBLIC_URL" ]]; then
   esac
 fi
 
-if [[ -z "$BIND_ADDR" ]]; then
-  BIND_ADDR="127.0.0.1"
-fi
-
+BIND_ADDR="${BIND_ADDR:-$SAVED_BIND}"
 if [[ -z "$PUBLIC_URL" ]]; then
-  if [[ "$BIND_ADDR" == "0.0.0.0" ]]; then
+  # Another bind address changes where a straight address leads. A domain stays the same.
+  if [[ -n "$SAVED_URL" && ( "$STRAIGHT" == "false" || "$BIND_ADDR" == "$SAVED_BIND" ) ]]; then
+    PUBLIC_URL="$SAVED_URL"
+  elif [[ "$BIND_ADDR" == "0.0.0.0" ]]; then
     lan_ip="$(detect_lan_ip)"
     PUBLIC_URL="http://${lan_ip:-127.0.0.1}:${PORT}"
   else
@@ -419,24 +469,29 @@ if [[ -z "$PUBLIC_URL" ]]; then
   fi
 fi
 
+SECURE_COOKIES=""
+SAVED_HOSTS="$(saved OMAKASE_ALLOWED_HOSTS)"
+if [[ "$PUBLIC_URL" == "$SAVED_URL" ]]; then
+  SECURE_COOKIES="$(saved OMAKASE_SESSION_COOKIE_SECURE)"
+  ALLOWED_HOSTS="${ALLOWED_HOSTS:-$SAVED_HOSTS}"
+fi
 if [[ -z "$SECURE_COOKIES" ]]; then
   SECURE_COOKIES="false"
   if [[ "$PUBLIC_URL" == https://* ]]; then
     SECURE_COOKIES="true"
   fi
 fi
-
 if [[ -z "$ALLOWED_HOSTS" ]]; then
+  ALLOWED_HOSTS="${SAVED_HOSTS:-localhost,127.0.0.1}"
   url_host="$(extract_host_from_url "$PUBLIC_URL")"
-  if [[ -n "$url_host" && "$url_host" != "localhost" && "$url_host" != "127.0.0.1" ]]; then
-    ALLOWED_HOSTS="localhost,127.0.0.1,${url_host}"
-  else
-    ALLOWED_HOSTS="localhost,127.0.0.1"
-  fi
+  case ",${ALLOWED_HOSTS// /}," in
+    *",$url_host,"*) ;;
+    *) ALLOWED_HOSTS="$ALLOWED_HOSTS,$url_host" ;;
+  esac
 fi
 
 if [[ -z "$MEDIA_PATH" ]]; then
-  SAVED_MEDIA="$(env_value "$ENV_FILE" OMAKASE_IMPORT_PATH)"
+  SAVED_MEDIA="$(saved OMAKASE_IMPORT_PATH)"
   if [[ -n "$SAVED_MEDIA" ]]; then
     MEDIA_PATH="$(prompt_input 'Existing media folder on this host ("none" for app-only or Plex/cloud)' "$SAVED_MEDIA")"
   else
@@ -471,26 +526,25 @@ if [[ -z "$AUTO_UPDATE" ]]; then
   esac
 fi
 
-if [[ "$NO_START" != "true" && "$DRY_RUN" != "true" ]]; then
-  command -v docker >/dev/null 2>&1 || fail "Docker is required. Install Docker Engine first: https://docs.docker.com/engine/install/"
-  docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is required ('docker compose version' failed)."
-fi
-
 HOST_UID="$(id -u 2>/dev/null || printf '1000')"
 HOST_GID="$(id -g 2>/dev/null || printf '1000')"
+PUID="$HOST_UID"
+PGID="$HOST_GID"
 if [[ "$HOST_UID" == "0" ]]; then
   PUID="1000"
   PGID="1000"
-  # The data belongs to the user of the first run.
-  if [[ -n "$(env_value "$ENV_FILE" OMAKASE_PUID)" ]]; then
-    PUID="$(env_value "$ENV_FILE" OMAKASE_PUID)"
-    PGID="$(env_value "$ENV_FILE" OMAKASE_PGID)"
-    PGID="${PGID:-$PUID}"
-  fi
+fi
+# The data of an installation belongs to its first user. Early versions saved user 0 when run as
+# root, which cannot work with cap_drop: ALL.
+SAVED_PUID="$(saved OMAKASE_PUID)"
+if [[ "$SAVED_PUID" =~ ^[1-9][0-9]*$ ]] \
+  && { [[ "$HOST_UID" == "0" || -s "$DATABASE" ]] || in_compose omakase-plus; }; then
+  PUID="$SAVED_PUID"
+  PGID="$(saved OMAKASE_PGID)"
+  PGID="${PGID:-$PUID}"
+fi
+if [[ "$HOST_UID" == "0" ]]; then
   info "Running as root; configuring Omakase Plus container as UID/GID $PUID:$PGID (required with cap_drop: ALL)."
-else
-  PUID="$HOST_UID"
-  PGID="$HOST_GID"
 fi
 
 USE_MEDIA_MOUNTS="false"
@@ -499,6 +553,12 @@ if [[ -n "$MEDIA_PATH" || "$WITH_PLEX" == "true" ]]; then
 fi
 
 if [[ "$DRY_RUN" == "true" ]]; then
+  master_key_plan="create a new one"
+  if [[ -n "$MASTER_KEY" ]]; then
+    master_key_plan="keep the existing one"
+  elif [[ -n "$CONTAINER_KEY" ]]; then
+    master_key_plan="take the one of the old container"
+  fi
   info "Dry run summary (no files written, no containers started):"
   printf '  Install directory : %s\n' "$INSTALL_DIR"
   printf '  Image             : %s\n' "$IMAGE"
@@ -508,52 +568,89 @@ if [[ "$DRY_RUN" == "true" ]]; then
   printf '  Media folder      : %s\n' "${MEDIA_PATH:-none (app-only)}"
   printf '  Bundled Plex      : %s\n' "$WITH_PLEX"
   printf '  Auto updates      : %s\n' "$AUTO_UPDATE"
-  printf '  Master key        : %s\n' "$( [[ -n "$MASTER_KEY" ]] && printf 'keep the existing one' || printf 'create a new one' )"
+  printf '  Master key        : %s\n' "$master_key_plan"
   exit 0
 fi
 
 NEW_KEY=""
-if [[ -z "$MASTER_KEY" ]]; then
+if [[ -z "$MASTER_KEY" && -z "$CONTAINER_KEY" ]]; then
   NEW_KEY="$(generate_master_key 2>/dev/null | tr -d '\r\n' || true)"
   if [[ ! "$NEW_KEY" =~ ^[0-9a-f]{64}$ ]]; then
     fail "Cannot create a master key (needs openssl, python3, or /dev/urandom). Nothing was changed."
   fi
+  if [[ "$NO_START" == "true" ]] && docker_is_silent; then
+    warn "Docker does not answer. If a container omakase-plus of an earlier installation exists, starting Omakase replaces it and the master key in it is gone."
+  fi
 fi
+
+# Create a folder that the container uses, if it is inside the install folder. A folder elsewhere
+# is left alone: creating it here could hide a missing drive.
+prepare_folder() {
+  local folder
+  case "$1" in *'$'* | *..*) return 0 ;; esac
+  folder="$(host_folder "$1")"
+  [[ "$folder" == "$INSTALL_DIR"/* ]] || return 0
+  mkdir -p "$folder"
+  if [[ "$HOST_UID" == "0" && "${2:-}" != "read-only" ]]; then
+    chown -R "${PUID}:${PGID}" "$folder"
+  fi
+}
 
 info "Preparing workspace in $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR"
-# A data folder you chose yourself is left alone: creating it here could hide a missing drive.
-if [[ "$DATA_DIR" == "$INSTALL_DIR/data" ]]; then
-  mkdir -p "$INSTALL_DIR/data"
-  if [[ "$HOST_UID" == "0" ]]; then
-    chown -R "${PUID}:${PGID}" "$INSTALL_DIR/data"
-  fi
-fi
+prepare_folder "$DATA_PATH"
+LIBRARY_PATH="$(saved OMAKASE_LIBRARY_PATH)"
 if [[ "$USE_MEDIA_MOUNTS" == "true" ]]; then
-  mkdir -p "$INSTALL_DIR/library"
-  if [[ "$HOST_UID" == "0" ]]; then
-    chown -R "${PUID}:${PGID}" "$INSTALL_DIR/library"
-  fi
+  prepare_folder "${LIBRARY_PATH:-./library}"
+  prepare_folder "${MEDIA_PATH:-./library}" read-only
   if [[ "$WITH_PLEX" == "true" ]]; then
-    mkdir -p "$INSTALL_DIR/plex/config" "$INSTALL_DIR/plex/transcode"
-    if [[ "$HOST_UID" == "0" ]]; then
-      chown -R "${PUID}:${PGID}" "$INSTALL_DIR/plex/config" "$INSTALL_DIR/plex/transcode"
-    fi
+    prepare_folder ./plex/config
+    prepare_folder ./plex/transcode
   fi
 fi
 
-if [[ -n "$MASTER_KEY" ]]; then
-  info "Preserving existing OMAKASE_PLUS_MASTER_KEY in $SECRETS_FILE"
-else
-  umask 077
-  # Only add a line, so that every other secret in the file stays.
+# Add a line to the key file, so that everything else in it stays.
+add_secret() {
   if [[ -s "$SECRETS_FILE" && -n "$(tail -c 1 "$SECRETS_FILE")" ]]; then
     printf '\n' >> "$SECRETS_FILE"
   fi
-  printf 'OMAKASE_PLUS_MASTER_KEY=%s\n' "$NEW_KEY" >> "$SECRETS_FILE"
-  info "Generated new OMAKASE_PLUS_MASTER_KEY in $SECRETS_FILE"
-  if [[ -s "$DATABASE" ]]; then
-    warn "Connections saved with the old key cannot be read. Open Settings > Connections and enter them again."
+  printf '%s\n' "$1" >> "$SECRETS_FILE"
+}
+
+# Print the line for the key of the container. Quotes keep Compose from changing a key of your own.
+container_key_line() {
+  case "$CONTAINER_KEY" in
+    *[!A-Za-z0-9._-]*)
+      printf "OMAKASE_PLUS_MASTER_KEY='%s'" \
+        "$(printf '%s' "$CONTAINER_KEY" | LC_ALL=C sed "s/'/\\\\'/g")"
+      ;;
+    *) printf 'OMAKASE_PLUS_MASTER_KEY=%s' "$CONTAINER_KEY" ;;
+  esac
+}
+
+if [[ -n "$MASTER_KEY" ]]; then
+  info "Preserving existing OMAKASE_PLUS_MASTER_KEY in $SECRETS_FILE"
+  # Starting Omakase replaces the old container, which may have the only copy of another key.
+  if [[ -n "$CONTAINER_KEY" && "$CONTAINER_KEY" != "$MASTER_KEY" \
+    && "$(cat "$SECRETS_FILE")" != *"$(container_key_line)"* ]]; then
+    add_secret "# The container omakase-plus used this key until $(date +%Y-%m-%d). To use it again, remove the # below."
+    add_secret "# $(container_key_line)"
+    warn "The container omakase-plus used another master key. It is saved as a comment in $SECRETS_FILE, in case your saved connections cannot be read now."
+  fi
+else
+  umask 077
+  if [[ -n "$CONTAINER_KEY" ]]; then
+    add_secret "$(container_key_line)"
+    info "Put the master key of the old container into $SECRETS_FILE"
+  else
+    add_secret "OMAKASE_PLUS_MASTER_KEY=$NEW_KEY"
+    info "Generated new OMAKASE_PLUS_MASTER_KEY in $SECRETS_FILE"
+  fi
+  if [[ -n "$NEW_KEY" && -s "$DATABASE" ]]; then
+    warn "Settings saved with the old key cannot be read. Every account opens Settings > Connections once, clears them and enters its connections again."
+    if [[ "$IMAGE" != "$DEFAULT_IMAGE" ]]; then
+      warn "Versions up to 1.0.12 cannot open that page with a new key. Your image is $IMAGE. If the page fails, run the installer again with --image $DEFAULT_IMAGE."
+    fi
   fi
 fi
 if ! chmod 600 "$SECRETS_FILE" 2>/dev/null; then
@@ -561,7 +658,8 @@ if ! chmod 600 "$SECRETS_FILE" 2>/dev/null; then
 fi
 
 # These lines are written anew with the answers above. Every other line stays, such as a moved
-# data folder or access to services on your own network.
+# data folder or access to services on your own network. They come first, because a setting can use
+# the ones before it.
 ENV_TITLE='# Omakase Plus configuration (keep secrets in .env.local.secrets)'
 MANAGED='OMAKASE_(IMAGE|PUID|PGID|BIND_ADDRESS|PORT|PLUS_URL|ALLOWED_HOSTS|SESSION_COOKIE_SECURE|IMPORT_PATH)'
 if [[ -f "$ENV_FILE" ]]; then
@@ -575,9 +673,14 @@ OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=false
 OMAKASE_DATA_PATH=./data
 TZ=${TZ:-Etc/UTC}"
 fi
+if [[ "$USE_MEDIA_MOUNTS" == "true" && -z "$LIBRARY_PATH" ]]; then
+  OTHER_SETTINGS="$OTHER_SETTINGS
+OMAKASE_LIBRARY_PATH=./library"
+fi
 
 cat > "$ENV_FILE" <<EOF
 $ENV_TITLE
+$OTHER_SETTINGS
 OMAKASE_IMAGE=$IMAGE
 OMAKASE_PUID=$PUID
 OMAKASE_PGID=$PGID
@@ -586,13 +689,9 @@ OMAKASE_PORT=$PORT
 OMAKASE_PLUS_URL=$PUBLIC_URL
 OMAKASE_ALLOWED_HOSTS=$ALLOWED_HOSTS
 OMAKASE_SESSION_COOKIE_SECURE=$SECURE_COOKIES
-$OTHER_SETTINGS
 EOF
 
 if [[ "$USE_MEDIA_MOUNTS" == "true" ]]; then
-  if [[ -z "$(env_value "$ENV_FILE" OMAKASE_LIBRARY_PATH)" ]]; then
-    printf 'OMAKASE_LIBRARY_PATH=./library\n' >> "$ENV_FILE"
-  fi
   printf 'OMAKASE_IMPORT_PATH=%s\n' "${MEDIA_PATH:-./library}" >> "$ENV_FILE"
 fi
 
