@@ -58,8 +58,8 @@ Clone the repository and configure your local environment files:
 ```sh
 git clone https://github.com/JhinxDev/omakase-plus.git
 cd omakase-plus
-cp .env.local.example .env.local
-cp .env.local.secrets.example .env.local.secrets
+[ -e .env.local ] || cp .env.local.example .env.local
+[ -e .env.local.secrets ] || cp .env.local.secrets.example .env.local.secrets
 chmod 0600 .env.local.secrets
 ```
 
