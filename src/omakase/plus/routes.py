@@ -88,7 +88,7 @@ from omakase.plus.connections_routes import create_connections_router
 from omakase.plus.db import in_worker_thread
 from omakase.plus.debrid_routes import create_debrid_router
 from omakase.plus.debrid_stream import DebridStreams
-from omakase.plus.deps import get_db
+from omakase.plus.deps import get_db, get_db_or_none
 from omakase.plus.discover_tracking import (
     coerce_optional_int as _coerce_optional_int,
 )
@@ -818,9 +818,21 @@ def _delete_session_cookie(response: Response) -> None:
 
 
 @router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request, error: str = "", signed_out: str = ""):
+async def login_page(
+    request: Request, error: str = "", signed_out: str = "", db=Depends(get_db_or_none)
+):
+    return _login_form(request, db, error=error, signed_out=bool(signed_out))
+
+
+def _login_form(
+    request: Request, db, *, error: str, signed_out: bool = False, status_code: int = 200
+):
+    signup_open = _signup_allowed(db) or (db is None and _private_plus_enabled())
     return templates.TemplateResponse(
-        request, "login.html", {"error": error, "signed_out": bool(signed_out)}
+        request,
+        "login.html",
+        {"error": error, "signed_out": signed_out, "signup_open": signup_open},
+        status_code=status_code,
     )
 
 
@@ -838,11 +850,8 @@ async def login_post(
 
     # Check rate limit before verifying credentials
     if len(_login_attempts[ip]) >= _RATE_LIMIT:
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": "Too many login attempts. Try again later."},
-            status_code=429,
+        return _login_form(
+            request, db, error="Too many login attempts. Try again later.", status_code=429
         )
 
     _login_attempts[ip].append(now)
@@ -853,11 +862,7 @@ async def login_post(
     ).fetchone()
 
     if row is None or not await asyncio.to_thread(verify_password, password, row["password_hash"]):
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": "Invalid email or password."},
-        )
+        return _login_form(request, db, error="Invalid email or password.")
 
     session_id = create_session(db, row["id"])
     response = RedirectResponse(url="/plus/home", status_code=302)

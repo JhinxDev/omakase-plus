@@ -6,6 +6,7 @@ import asyncio
 import sqlite3
 
 import httpx
+import pytest
 
 from omakase.plus import connections, local_publisher
 from omakase.plus.db import run_migrations
@@ -142,6 +143,40 @@ def test_local_publisher_hardlinks_and_writes_receipt(tmp_path, monkeypatch):
     finally:
         conn.close()
     assert len(connections._INTEGRATIONS) == 9
+
+
+@pytest.mark.parametrize("folder", ["omakase/Show", "Show"])
+def test_a_finished_download_is_found_in_the_category_folder(tmp_path, monkeypatch, folder):
+    """The Compose file mounts "<import>" as "/downloads", and Omakase saves in "/downloads/omakase"."""
+    from omakase.plus import media_sync
+
+    imports, library = tmp_path / "import", tmp_path / "library"
+    episode = imports / folder / "Show - 01.mkv"
+    episode.parent.mkdir(parents=True)
+    library.mkdir()
+    episode.write_bytes(b"video")
+    monkeypatch.setenv("OMAKASE_IMPORT_ROOT", str(imports))
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(library))
+    monkeypatch.setenv("OMAKASE_QBITTORRENT_SAVE_ROOT", "/downloads/omakase")
+    published = []
+    monkeypatch.setattr(
+        local_publisher, "publish_local_download", lambda db, **said: published.append(said)
+    )
+
+    media_sync._publish_local_downloaded_asset(
+        None,
+        {"id": 5, "user_id": 1},
+        storage_locator="Show",
+        torrent_hash="f" * 40,
+        source_title="Show - 01",
+        quality="1080p",
+        provider_kind="qbittorrent",
+        provider_asset_id="f" * 40,
+        usable={1},
+        now="2026-12-25T00:00:00Z",
+    )
+
+    assert [said["source_paths"] for said in published] == [[episode.resolve()]]
 
 
 def test_local_connections_save_and_test_with_households_enabled(tmp_path, monkeypatch):

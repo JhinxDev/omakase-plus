@@ -3,8 +3,8 @@
 The web player is opt-in and supports qualified anime series, anime films, movies,
 and TV episodes. Plex remains a media source and an external playback option.
 The in-app player uses authenticated reads from the connected Plex library,
-including titles backed by local files or Real-Debrid. Movie and TV playback
-currently uses the viewer's personal library. Combined episode files and
+or plays matched Real-Debrid copies and local files without Plex. Movie and TV
+playback currently uses the viewer's personal library. Combined episode files and
 ambiguous copies still use the external playback action.
 
 ## Viewing
@@ -16,15 +16,15 @@ the player can show cues around your starting position while the rest of the tra
 is still preparing.
 If your browser blocks autoplay, press Play in the player to continue.
 Subtitles start on for anime when a supported track is available. Under
-Playback options & credits, set the subtitle default for this browser to On for
+Playback options and credits, set the subtitle default for this browser to On for
 anime, Always on, or Off by default. Use Subtitles in the gear menu to change
 the current playback. Stream info in the gear menu shows the resolution, frame
 rate, bitrate, format and dropped frames when the browser reports them.
 The player supplies seek, pause, volume, speed from 0.25× to 2×,
 audio selection and container fullscreen. The fullscreen controls hide after
 inactivity and return on input. A genuinely played partial episode can
-appear in Continue watching without marking earlier episodes watched. Exact
-episode completion requires 85% server-accepted played coverage. Seeking alone,
+appear in Continue watching without marking earlier episodes watched. Anime
+episode completion from a Plex copy requires 85% server-accepted played coverage. Seeking alone,
 opening a page and paused pings do not complete an episode.
 
 Progress saved means the latest intended position has been acknowledged. A
@@ -37,9 +37,11 @@ version. A different encoding starts without the old offset. A later manual
 correction/reopen fences old completion evidence; a new explicit viewing can
 complete the episode again. Watching episode 5 does not imply episodes 1–4 were
 watched. The legacy aggregate advances only through contiguous known completion
-above existing explicit progress. Original events and tracker consent remain. For anime films, movies,
-and TV episodes, the player saves the resume position. Use the title's watch
-status controls to mark those titles watched.
+above existing explicit progress. Original events and tracker consent remain.
+Movies and TV episodes in your own library are marked watched when playback ends
+with 85% played. For anime films, and for anime played from Real-Debrid or local
+storage, the player saves only the resume position. Use the title's watch status
+controls to mark those watched.
 
 Compatible MP4 and WebM files use authenticated ranged delivery. With streaming
 disabled, eligible MKV files use copy-only static DASH preparation, bounded to

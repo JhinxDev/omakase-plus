@@ -14,9 +14,9 @@ In **Settings → Connections**, save and test the services you use:
 
 | Connection | Purpose | Needed for movies? |
 | --- | --- | --- |
-| Plex | Library metadata, owner-token playback checks and explicit watched import | Yes |
-| Riven | Existing movie request and acquisition backend | Yes |
-| Seerr | Movie catalog, genres and exact IMDb/TMDB metadata | Yes |
+| Plex | Library metadata, owner-token playback checks and explicit watched import | Only for Plex playback or Riven requests |
+| Riven | Existing movie request and acquisition backend | Only for Riven requests; Radarr works without it |
+| Seerr | Movie catalog, genres and exact IMDb/TMDB metadata | Only for Riven requests; search also works with a TMDB key |
 | Real-Debrid | Optional anime acquisition provider | No; configure Riven's own provider separately |
 | Prowlarr | Optional anime catalog aggregation and selected indexers | No |
 
@@ -58,13 +58,13 @@ invent an AI fit percentage. Completed movies are excluded by default.
 
 In **Movies**, requesting a title submits its exact identity to the configured
 backend. Duplicate and uncertain submissions are protected. Acknowledgement does
-not mean the movie is available. **Check request** checks the existing request;
+not mean the movie is available. **Check status** checks the existing request;
 it never submits another acquisition. While that check runs, its button shows
-**Checking request…**. The result distinguishes a changed report, no change,
+**Checking…**. The result distinguishes a changed report, no change,
 a skipped check and a failed connection. A skipped check can reuse a saved result.
 
 The movie page separates a fresh **Riven checked** observation from the older
-**Status saved** request record. An old saved search is labelled **Status out of
+**Saved request** record. An old saved search is labelled **Status out of
 date**; an unknown state does not claim an active search. **Check details** keeps
 the saved report and Plex verification separate. Use **Check in Plex** for bounded
 playback access checks.
@@ -89,8 +89,8 @@ Save a movie's watched status and optional rating from its details. Ratings use
 rating is explicit; omitting a field preserves it. A rating alone does not assert
 that the movie was completed.
 
-**Sync watched from Plex** reads the playback/rating fields visible to that
-account's configured Plex token. Use the actual viewer's token; an administrator's
+**Import Plex history** on the Movies page reads the playback/rating fields
+visible to that account's configured Plex token. Use the actual viewer's token; an administrator's
 token is not another household member's history. Batches are bounded and the next
 sync continues from a per-user, token-scoped cursor. New identity mappings are
 also bounded. The UI reports remaining/skipped items rather than claiming a full
@@ -113,12 +113,12 @@ episode watch dates.
 On a deployment with guarded movie removal enabled, open a watched movie and
 choose **Review removal**. Omakase checks that the exact copy came from your
 account's request and can be removed safely. The confirmation offers **Keep
-copy** or **Remove from Plex and Real-Debrid**. Shared, imported and externally
+copy** or **Delete from Plex and Real-Debrid**. Shared, imported and externally
 managed copies are protected.
 
 To opt in for future completions, go to **Settings → Watch history** and change
-**Remove watched and rated movies**. The default is **Keep movies after
-watching**. Opting in acts when you newly mark an eligible movie watched and
+**Watched and rated movies** to **Remove after rating**. The default is
+**Keep movies**. Opting in acts when you newly mark an eligible movie watched and
 give it a rating. Your viewing history and score stay saved after removal.
 
 Check the movie's detail page for the result. Removal can wait for playback to

@@ -41,16 +41,18 @@ separately. Test a restore to a disposable path before relying on it.
    scoped Plex scan, and representative HTTP 206 playback.
 8. Preserve the rollback receipt.
 
-The included PowerShell upgrade/rollback scripts implement this flow on
-PowerShell-capable Docker hosts. Do not update by editing tags and recreating
-containers manually.
+The older PowerShell upgrade and rollback scripts are disabled, so follow these
+steps yourself. Do not skip them by only editing a tag and recreating containers.
+See [current-data recovery](../current-data-recovery.md).
 
 ## Recovery order
 
 1. Stop mutation: disable the Omakase sync timer/client profile before changing
    files or databases.
 2. Capture the failing logs/config/revision without secrets.
-3. Restore Omakase data and exact code/image together.
+3. Keep the current database and fix forward. Restore data only as a deliberate
+   disaster restoration, together with the matching image. Version 1.0.13 and
+   older refuse a database that 1.1.0 has changed.
 4. Restore Plex config before rebuilding libraries.
 5. Verify mounts and media reads before starting Plex scans.
 6. Start import-only first; re-enable qBittorrent/VPN only after tunnel proof.

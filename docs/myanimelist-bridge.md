@@ -10,8 +10,8 @@ MyAnimeList write or automatic account connection is established by this guide.
 
 1. An administrator registers the separate MAL and AniList OAuth clients and
    configures the exact private HTTPS callbacks. Keep secrets out of chat/Git.
-2. Each person connects their own accounts in **Settings → Tracking → Personal
-   tracker sync**. Verify the returned identities; a household is not consent.
+2. Each person connects their own accounts in **Settings → Watch history →
+   MyAnimeList and tracker sync**. Verify the returned identities; a household is not consent.
 3. Read the complete first preview. Choose conflicts and any lossy score rounding;
    confirm only the selected changes. Missing entries are never deleted.
 4. After that review, opt in to ongoing checks if desired. The administrator must
@@ -129,11 +129,10 @@ the provider themselves. Missing client setup renders a truthful administrator
 message, never a fake Connected label. Existing AniList developer setup remains
 separate. Do not place real credentials in source/examples/receipts.
 
-The shared Plus router now includes `create_mal_router(templates, _product_context)`,
-registers `tracker-bridge.css` in the static allowlist and links the existing
-tracking settings to `/plus/settings/myanimelist`. `tracker_bridge.html` is a
-standalone page. `_settings_mal.html` contains forms and must not be nested in the
-existing Settings form.
+The Plus router includes `create_mal_router(templates, _product_context)`, and
+**Settings → Watch history** links to `/plus/settings/myanimelist`.
+`tracker_bridge.html` is a page of its own, because its forms must not sit inside
+the Settings form.
 
 **Keep `OMAKASE_TRACKER_BRIDGE_WRITERS_READY` off until native qualification.**
 Source integration serializes every existing AniList writer: completed-history

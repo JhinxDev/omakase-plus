@@ -404,14 +404,18 @@ def _publish_local_downloaded_asset(
     rel = storage_locator.replace("\\", "/").strip().lstrip("/")
     if not rel or rel in {".", ".."} or ".." in PurePosixPath(rel).parts:
         return
-    candidate = imp_root / rel
-    try:
-        if candidate.is_symlink():
-            return
-        resolved = candidate.resolve(strict=True)
-    except OSError:
-        return
-    if not resolved.is_relative_to(imp_root):
+    # qBittorrent saves in its category's folder. The Compose file mounts the folder above
+    # it for both containers, so a download is in "<import>/omakase", not in "<import>".
+    category = PurePosixPath(os.getenv("OMAKASE_QBITTORRENT_SAVE_ROOT", "omakase")).name
+    resolved = None
+    for candidate in (imp_root / category / rel, imp_root / rel):
+        try:
+            if not candidate.is_symlink():
+                resolved = candidate.resolve(strict=True)
+                break
+        except OSError:
+            continue
+    if resolved is None or not resolved.is_relative_to(imp_root):
         return
     if resolved.is_file():
         files = [resolved] if resolved.suffix.lower() in _MEDIA_SUFFIXES else []

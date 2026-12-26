@@ -9,7 +9,7 @@
 {% set advice = health_guidance(item, section) if health_guidance is defined else none %}
 <article class="check">
   <div class="check-head"><h3>{{ item.label }}</h3>{{ state(item.status_label, tone) }}</div>
-  <p>{{ item.reason_label }}</p>
+  <p>{{ 'The last check found no problem.' if item.reason_code == 'READY' else item.reason_label }}</p>
   {% if advice %}
   <div class="check-advice">
     <p>{{ advice.cause }}</p>

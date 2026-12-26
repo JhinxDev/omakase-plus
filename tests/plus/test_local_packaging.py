@@ -23,6 +23,13 @@ def test_local_compose_has_safe_storage_and_network_defaults():
     assert ":latest" not in compose
 
 
+def test_the_catalogue_key_is_in_the_file_that_reaches_the_app():
+    """Compose reads .env.local for itself and hands only .env.local.secrets to the app."""
+    key = "\nOMAKASE_TMDB_API_KEY=\n"
+    assert key in (ROOT / ".env.local.secrets.example").read_text(encoding="utf-8")
+    assert key not in (ROOT / ".env.local.example").read_text(encoding="utf-8")
+
+
 def test_local_secret_template_is_ignored_but_examples_are_tracked():
     ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     secret_example = (ROOT / ".env.local.secrets.example").read_text(encoding="utf-8")

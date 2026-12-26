@@ -124,7 +124,7 @@ Multi-arch container images are published at `ghcr.io/jhinxdev/omakase-plus:late
 
 Omakase Plus distributes **software only**:
 
-- Repository code and container images contain **zero media files, indexers, trackers, scrapers, or pre-downloaded content**.
+- Repository code and container images contain **no media files and no pre-downloaded content**. Anime search reads public catalogs such as Nyaa; nothing is downloaded until you ask for it or set a title to download new episodes.
 - Optional self-hosted connectors (local NAS mounts, qBittorrent/Radarr/Sonarr/Prowlarr, Seerr, AniList, MyAnimeList, Real-Debrid, and Plex) stay unconfigured and inactive unless explicitly connected by you.
 - You are solely responsible for supplying legally owned or authorized media, honoring provider terms of service, and complying with applicable laws.
 

@@ -92,7 +92,7 @@
 <div class="after-stage">
 {% include "_notices.html" %}
 {% if not watch_in_app and in_library %}
-  {% call note('warn', 'warn') %}In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles here.{% endcall %}
+  {% call note('warn', 'warn') %}Playing in the browser is switched off on this server. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker settings, then run <code>docker compose up -d</code> to turn it on.{% endcall %}
 {% endif %}
 {% if notice == 'saved' and history.status != 'completed' %}{% call note('good', 'check') %}Your viewing changes were saved.{% endcall %}
 {% elif notice == 'updated' %}{% call note('', 'info') %}Check finished. Review the current result below.{% endcall %}

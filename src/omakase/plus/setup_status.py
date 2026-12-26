@@ -549,7 +549,7 @@ def build_setup_status(db, user_id: int) -> dict[str, Any]:
             "state": "disabled_by_host",
             "label": _LABELS["disabled_by_host"],
             "chip_class": _CHIP_CLASSES["disabled_by_host"],
-            "detail": "Set OMAKASE_PLUS_WEB_PLAYER_ENABLED=true and restart to play in the browser.",
+            "detail": "Set OMAKASE_PLUS_WEB_PLAYER_ENABLED=true and run docker compose up -d to play in the browser.",
             "href": "/plus/settings/connections",
         }
     else:

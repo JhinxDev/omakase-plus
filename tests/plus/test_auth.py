@@ -214,6 +214,13 @@ class TestSignupAndLogin:
         resp = client.get("/plus/signup", follow_redirects=False)
         assert resp.status_code == 302
         assert resp.headers["location"] == "/plus/login"
+        assert "/plus/signup" not in client.get("/plus/login").text
+
+        os.environ["OMAKASE_PLUS_INVITE"] = "code"
+        try:
+            assert "/plus/signup" in client.get("/plus/login").text
+        finally:
+            os.environ.pop("OMAKASE_PLUS_INVITE", None)
 
     def test_login_bad_password(self, client):
         """Login with wrong credentials re-renders the form with error."""

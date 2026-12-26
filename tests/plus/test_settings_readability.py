@@ -92,7 +92,7 @@ def test_agent_examples_remain_exact_and_keyboard_reachable():
         in html
     )
     assert (
-        "docker exec -i omakase-local-app omakase plus agent --data-dir /home/omakase/data --user-id 42 status"
+        "docker exec -i omakase-plus omakase plus agent --data-dir /home/omakase/data --user-id 42 status"
         in html
     )
     assert html.count('aria-label="Agent command"') == 2

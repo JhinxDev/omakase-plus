@@ -68,7 +68,7 @@ plain BYOK/Lite deployment into the authenticated Plus product.
 | `OMAKASE_QBITTORRENT_USERNAME` | empty | qBittorrent username. |
 | `OMAKASE_QBITTORRENT_PASSWORD` | empty | qBittorrent password. |
 | `OMAKASE_QBITTORRENT_CATEGORY` | `omakase` | qBittorrent category used for Omakase downloads. |
-| `OMAKASE_QBITTORRENT_SAVE_ROOT` | `/downloads/omakase` | Expected qBittorrent save root for download checks. |
+| `OMAKASE_QBITTORRENT_SAVE_ROOT` | `/data/downloads/omakase` | Folder of the category inside qBittorrent. The Compose files set `/downloads/omakase`, and so does Doctor when it is empty. |
 | `OMAKASE_VPN_MODE` | `none` | Doctor acquisition network mode: `none`, `gluetun` or `external`. |
 | `OMAKASE_EXTERNAL_VPN_INTERFACE` | empty | Host interface name when `OMAKASE_VPN_MODE=external`. |
 | `OMAKASE_ACQUISITION_MODE` | `import-only` | Doctor acquisition mode: `import-only`, `real-debrid` or `qbittorrent`. |

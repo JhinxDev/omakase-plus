@@ -136,7 +136,7 @@
 
   <div class="setup-part">
     {% if onboarding_web_player_enabled is defined and not onboarding_web_player_enabled %}
-    <div class="note note--warn" role="status">{{ icon('warn') }}<div><p>Playing in the browser is turned off on this server. Set {{ env('OMAKASE_PLUS_WEB_PLAYER_ENABLED=true') }} in your Docker settings and restart.</p></div></div>
+    <div class="note note--warn" role="status">{{ icon('warn') }}<div><p>Playing in the browser is turned off on this server. Set {{ env('OMAKASE_PLUS_WEB_PLAYER_ENABLED=true') }} in your Docker settings, then run <code>docker compose up -d</code>.</p></div></div>
     {% endif %}
     {% if onboarding_setup_path == 'realdebrid_only' %}
     <div class="note">{{ icon('info') }}<div>

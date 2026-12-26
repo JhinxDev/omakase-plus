@@ -13,9 +13,9 @@
     <pre class="cmd cmd--wrap" aria-label="Agent command"><code>OMAKASE_PLUS_PRIVATE=true omakase plus agent --data-dir /path/to/app-data --user-id {{ agent_user_id }} status</code></pre>
     <details class="more"><summary>Docker or source install{{ icon('down') }}</summary>
       <div class="more-body">
-        <p>For the portable Compose setup, run it in the existing container:</p>
-        <pre class="cmd cmd--wrap" aria-label="Agent command"><code>docker exec -i omakase-local-app omakase plus agent --data-dir /home/omakase/data --user-id {{ agent_user_id }} status</code></pre>
-        <p>A private deployment may call its container <code>omakase-plus</code>; use your own container name. The source command above needs a POSIX shell, with {{ env('OMAKASE_PLUS_PRIVATE=true') }} set every time.</p>
+        <p>With the install script, run it in the container:</p>
+        <pre class="cmd cmd--wrap" aria-label="Agent command"><code>docker exec -i omakase-plus omakase plus agent --data-dir /home/omakase/data --user-id {{ agent_user_id }} status</code></pre>
+        <p>With the Compose files from the source code the container is called <code>omakase-local-app</code>. The source command above needs a POSIX shell, with {{ env('OMAKASE_PLUS_PRIVATE=true') }} set every time.</p>
       </div>
     </details>
     <details class="more"><summary>Connect an MCP client{{ icon('down') }}</summary>

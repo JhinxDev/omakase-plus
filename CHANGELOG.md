@@ -52,6 +52,10 @@ The web app has a new design, deleting files is safer, and a long list of faults
 - **iPhone:** the player stays open when the next episode starts, and **Track and rate** opens on the real status and keeps what you typed.
 - **Apple TV:** rating a title no longer marks the whole show as watched, Back works while a page is loading, Home and title pages refresh after watching, the Top Shelf no longer empties after six hours, and large pictures are sharp.
 - **iPhone and Apple TV:** series with more than 30 episodes can be played past episode 30, audio and subtitle languages match by their real codes, the apps wait long enough for a slow title, and they say so when your position cannot be saved. These app changes reach you with the next app update.
+- Anime that the bundled qBittorrent finished downloading now reaches the library. Omakase looked one folder too high for it.
+- A TMDB key in `.env.local.secrets` works for movie and TV search. The example file named the wrong place for it.
+- The sign-in page offers **Create an account** only when a new account can be made.
+- System health says what the last check found instead of "Ready" twice, and a title page tells you how to start the player when it is off.
 
 ## 1.0.13 - 2026-12-25
 

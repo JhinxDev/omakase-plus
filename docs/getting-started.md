@@ -8,14 +8,15 @@ Omakase is the discovery and orchestration app. Plex is a separate media server
 and player ecosystem. Real-Debrid, Riven, Seerr and Prowlarr are separate optional
 services; Omakase does not install them from the browser. With no saved integrations, you can create an account, finish Setup and search
 anime through the public AniList catalog (internet required). Movie and TV
-catalog search requires configured Seerr. Personal planning and existing records
-do not imply live catalog or playback access. Anime AI recommendations require your own AI connection. There is no
-native Omakase media player or automatic TV acquisition in app-only mode.
+catalog search needs a free TMDB API key or a configured Seerr connection. Personal planning and existing records
+do not imply live catalog or playback access. Anime AI recommendations require your own AI connection. With no
+services connected there is nothing to play, and app-only mode does not acquire TV
+automatically.
 
 | Start here | Deployment file | What you need |
 |---|---|---|
 | Explore with Omakase only | `compose.standalone.yaml` | Docker Compose, private app configuration and writable app data |
-| Connect an existing stack | Standalone for connections only; `compose.local.yaml` for local imports/publication | Your existing services; explicit media mounts only for import/publication |
+| Connect what you already run | Standalone for connections only; `compose.local.yaml` for local imports/publication | Your existing services; explicit media mounts only for import/publication |
 | Set up optional Plex | `compose.local.yaml --profile plex` | Prepared media directories and manual Plex sign-in/claim |
 
 These are deployment choices. Local/NAS versus cloud media is a separate
@@ -30,7 +31,7 @@ On a Linux host with Docker Engine and Docker Compose installed, run the interac
 curl -fsSL https://omakase-plus.jhinx.dev/install.sh | bash
 ```
 
-Follow the prompts to choose your install folder (`~/omakase-plus`), port (`8766`), network mode (localhost, LAN, or custom HTTPS domain), and optional media directory or Plex container. When the healthcheck passes, open the printed `/plus` URL in your browser to create the first admin account. To upgrade later, run `cd ~/omakase-plus && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d`.
+Follow the prompts to choose your install folder (`~/omakase-plus`), port (`8766`), network mode (localhost, LAN, or custom HTTPS domain), and optional media directory or Plex container. When the healthcheck passes, open the printed `/plus` URL in your browser to create the first admin account. To upgrade later, first back up your data folder and `.env.local.secrets`: version 1.1.0 changes the database, and 1.0.13 and older cannot open it afterwards. Then run `cd ~/omakase-plus && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d`.
 
 You can run the installer again for the same folder to change an answer. It suggests your earlier answers, so pressing Enter keeps them, and it never replaces your master key. Your other lines in `.env.local` and `.env.local.secrets` stay as well, such as a moved `OMAKASE_DATA_PATH`. Only `compose.yaml` is written anew, so keep changes of your own out of that file. If you choose another address, its host joins the allowed hosts, and secure cookies follow `https` or `http`.
 
@@ -82,8 +83,8 @@ UID/GID, optional Plex and VPN profiles, import planning and recovery. Stop the
 standalone service before switching files, preserve the same project name,
 `OMAKASE_DATA_PATH` and secret file, then validate/start the local file. Never
 run both files as competing app deployments against one database. No storage
-migration is needed when those app-data settings stay the same. The local
-upgrade helper targets `compose.local.yaml`; do not use it on an app-only install.
+migration is needed when those app-data settings stay the same. The old local
+upgrade helper is disabled; do not run it.
 For a clean Docker or Proxmox host, see the [operator guide](platform/README.md).
 
 The three paths have separate purposes:
@@ -118,19 +119,21 @@ replacement for protected deployment.
 
 ## Follow the four steps
 
-1. **Choose:** select Explore with Omakase only, Connect an existing stack, or
-   Set up optional Plex. Optionally choose Cloud downloads, Local or NAS library,
-   or Explore first as your separate media preference.
+1. **Choose a path:** select Local NAS and media stack, Real-Debrid only,
+   Connect what you already run, Explore with Omakase only, or Set up optional
+   Plex. Optionally choose Local or NAS library, Cloud playback and downloads, or
+   Explore first as your separate media preference.
    This stores only your account's preferred guidance. It does not switch the
    download adapter, buy anything, acquire media or alter server mounts.
-2. **Connect:** open the appropriate Settings connection, save the credentials,
-   and explicitly choose **Test connection**. Blank credential fields keep saved
-   values. Return to the guide through Setup when you are ready.
-3. **Review:** check saved connection results and their timestamps. The guide
+2. **Connect:** choose where playback comes from, open a service, enter its
+   details and choose **Save and test**. Blank credential fields keep saved
+   values. You can return through **Settings → Setup guide** at any time.
+3. **Track and pair:** optionally add your AniList name or sign in with AniList,
+   and link your iPhone or Apple TV.
+4. **Finish:** check saved connection results, then finish and go Home. The guide
    makes no automatic provider calls. Use System health for further diagnostics
    and ask the administrator to run `omakase plus doctor` for server readiness.
-4. **Enjoy:** finish and go Home. Missing optional services do not trap you in
-   setup. You can reopen the guide without clearing history or saved connections.
+   Missing optional services do not trap you in setup.
 
 ## Connect only what you use
 
