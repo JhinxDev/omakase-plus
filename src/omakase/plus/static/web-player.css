@@ -328,10 +328,16 @@ body.product-body .web-player input[data-player-timeline]:focus { outline: none;
 /* One cinema surface: the timeline and transport share an opaque lower scrim.
    The video/ASS geometry remains unchanged by opening menus or hiding chrome. */
 .web-player .web-player-stage { --player-controls-band: 0px; padding-bottom: 0; }
-.web-player .shaka-bottom-controls { container: player-transport / inline-size; width: 100%; margin: 0; padding: 44px 20px 10px; border-radius: 0; background: var(--bg); transition: opacity 180ms ease, visibility 0s linear 0s; }
+.web-player .shaka-bottom-controls { container: player-transport / inline-size; width: 100%; margin: 0; padding: 44px 20px 10px; border-radius: 0; background: none; transition: opacity 180ms ease, visibility 0s linear 0s; }
 .web-player .web-player-timeline { transition: opacity 180ms ease, visibility 0s linear 0s; }
 .web-player :is(.web-player-skip, .web-player-quiet-back) { transition: opacity 180ms ease, visibility 0s linear 0s; }
-.web-player .shaka-bottom-controls::before { content: ""; position: absolute; inset: -48px 0 auto; height: 48px; background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
+/* The backing belongs to the stage, under both the time bar and the buttons. On the
+   button row it covered the time bar whenever a tooltip or a menu was showing. */
+.web-player .web-player-stage::before {
+  content: ""; position: absolute; inset: auto 0 0; z-index: 1; height: calc(var(--player-inline-controls, 108px) + 48px);
+  background: linear-gradient(to top, var(--bg) calc(100% - 48px), transparent); pointer-events: none; transition: opacity 180ms ease;
+}
+.web-player .web-player-stage:is([data-cinema-idle]:not([data-keyboard-focus]), [data-playback-failed], :has(> .web-player-start:not([hidden]), > .web-player-loading.is-opening:not([hidden])))::before { opacity: 0; }
 .web-player .shaka-controls-button-panel { display: flex; gap: 4px; }
 .web-player .shaka-bottom-controls .shaka-controls-button-panel { min-height: 0; }
 .web-player .shaka-controls-button-panel > :is(button, a) { box-sizing: border-box; min-height: 44px; height: auto; }
