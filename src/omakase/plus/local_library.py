@@ -451,6 +451,7 @@ class _FileSays(NamedTuple):
     without_season: bool  # it is called "Show", the title "Show Season 2"
     last_episode: int
     signs: frozenset[str]  # the "!!" of "Show!!", wherever a name has such signs
+    own_signs: bool  # its own name has them, not only its folder
 
 
 def _what_it_says(
@@ -497,6 +498,7 @@ def _what_it_says(
         last_episode=last_episode,
         signs=frozenset(file_names.signs(part) for part in (*entry.relpath.split("/")[1:-1], stem))
         - {""},
+        own_signs=bool(file_names.signs(stem)),
     )
 
 
@@ -517,13 +519,13 @@ def _omakase_put_it_there(db, monitor, entry: LocalMediaFile, season: int | None
     )
 
 
-def _surely_this_anime(db, monitor, entry: LocalMediaFile, *, namesakes: bool) -> bool:
+def _surely_this_anime(db, monitor, entry: LocalMediaFile, *, namesakes: frozenset[str]) -> bool:
     """May this file be deleted with this entry, going by its tag or its names alone?
 
     A tag settles it, unless the file lies in a folder for something else. Without one,
     every name has to say this title and its season and nothing else. It looks at one file
     at a time: if it depended on what else is there, deleting season 1 twice would take
-    season 2. ``namesakes`` says that another anime goes by the same words.
+    season 2. ``namesakes`` holds the signs of each other anime with the same words.
     """
     anilist_id = int(monitor["anilist_id"])
     title = str(monitor["title"] or "")
@@ -567,10 +569,14 @@ def _surely_this_anime(db, monitor, entry: LocalMediaFile, *, namesakes: bool) -
         return False
     if is_movie:
         return entry.category == "anime-movies" and not says.seasons
-    if not says.seasons and not named and not says.signs:
-        # "Show!" and its second season "Show!!" are both "Show" once a release drops the signs.
-        if counted > 1 or (namesakes and (not release or entry.year != release)):
-            return False
+    told_apart = says.seasons or named
+    # "Show!" and its second season "Show!!" are both "Show" once a release drops the signs.
+    if counted > 1 and not told_apart and not says.own_signs:
+        return False
+    if told_apart or says.signs:  # then only an anime with the very same name is in doubt
+        namesakes &= {file_names.signs(title)}
+    if namesakes and (not release or entry.year != release):
+        return False
     last = monitor["expected_episodes"] or monitor["aired_episodes"] or 0
     return (
         bool(entry.episode)
@@ -676,9 +682,10 @@ def _match_anime_entries(
 
     doubtful: dict[str, LocalMediaFile] = {}
     if deleting:
-        namesakes = any(
-            r.anilist_id != anilist_id and r.format != wrong_kind and r.names & names
+        namesakes = frozenset(
+            file_names.signs(r.title)
             for r in library.rivals()
+            if r.anilist_id != anilist_id and r.format != wrong_kind and r.names & names
         )
         doubtful = {
             e.relpath: e

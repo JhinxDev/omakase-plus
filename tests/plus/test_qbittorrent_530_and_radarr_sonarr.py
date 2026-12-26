@@ -129,12 +129,14 @@ def test_local_publisher_hardlinks_and_writes_receipt(tmp_path, monkeypatch):
     )
     conn.commit()
     try:
-        res = local_publisher.publish_local_download(
-            conn,
-            user_id=1,
-            monitor_id=5,
-            source_paths=[ep1],
-            torrent_sources=[{"btih": "f" * 40, "torrent_name": "[SubsPlease] Frieren - 01"}],
+        res = asyncio.run(
+            local_publisher.publish_local_download(
+                conn,
+                user_id=1,
+                monitor_id=5,
+                source_paths=[ep1],
+                torrent_sources=[{"btih": "f" * 40, "torrent_name": "[SubsPlease] Frieren - 01"}],
+            )
         )
         assert res["published"] == 1
         assert res["receipt"]["status"] == "active"
@@ -159,21 +161,26 @@ def test_a_finished_download_is_found_in_the_category_folder(tmp_path, monkeypat
     monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(library))
     monkeypatch.setenv("OMAKASE_QBITTORRENT_SAVE_ROOT", "/downloads/omakase")
     published = []
-    monkeypatch.setattr(
-        local_publisher, "publish_local_download", lambda db, **said: published.append(said)
-    )
 
-    media_sync._publish_local_downloaded_asset(
-        None,
-        {"id": 5, "user_id": 1},
-        storage_locator="Show",
-        torrent_hash="f" * 40,
-        source_title="Show - 01",
-        quality="1080p",
-        provider_kind="qbittorrent",
-        provider_asset_id="f" * 40,
-        usable={1},
-        now="2026-12-25T00:00:00Z",
+    async def publish(db, **said):
+        published.append(said)
+
+    monkeypatch.setattr(local_publisher, "publish_local_download", publish)
+    monkeypatch.setattr(media_sync, "_monitor_withdrawn", lambda *_: False)
+
+    asyncio.run(
+        media_sync._publish_local_downloaded_asset(
+            None,
+            {"id": 5, "user_id": 1},
+            storage_locator="Show",
+            torrent_hash="f" * 40,
+            source_title="Show - 01",
+            quality="1080p",
+            provider_kind="qbittorrent",
+            provider_asset_id="f" * 40,
+            usable={1},
+            now="2026-12-25T00:00:00Z",
+        )
     )
 
     assert [said["source_paths"] for said in published] == [[episode.resolve()]]

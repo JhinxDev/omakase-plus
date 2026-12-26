@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import os
 import re
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +51,7 @@ def _copy_whole(src: Path, dest: Path) -> None:
         part.unlink(missing_ok=True)
 
 
-def publish_local_download(
+async def publish_local_download(
     db,
     *,
     user_id: int,
@@ -57,8 +59,15 @@ def publish_local_download(
     source_paths: list[Path] | tuple[Path, ...],
     torrent_sources: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
     now: str | None = None,
+    withdrawn: Callable[[], bool] = lambda: False,
+    heartbeat: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
-    """Hardlink downloaded anime files into ``OMAKASE_LIBRARY_ROOT`` and save Package Receipt."""
+    """Hardlink downloaded anime files into ``OMAKASE_LIBRARY_ROOT`` and save Package Receipt.
+
+    A copy to another disk can take minutes. It runs beside the web server, and nothing is
+    left uncommitted meanwhile, or nobody else could save anything. If the title was
+    ``withdrawn`` in between, what was put into the library goes again.
+    """
     monitor = db.execute(
         "SELECT id, anilist_id, title, season_number, format FROM media_monitors WHERE id=? AND user_id=?",
         (monitor_id, user_id),
@@ -77,7 +86,8 @@ def publish_local_download(
     if not is_movie:
         target_dir = target_dir / f"Season {season:02d}"
 
-    published = 0
+    db.commit()
+    published: list[Path] = []
     receipt_files: list[dict[str, Any]] = []
     for src in source_paths:
         if (
@@ -88,9 +98,15 @@ def publish_local_download(
         ):
             continue
         dest = target_dir / src.name
-        outcome = _link_or_copy(src, dest, lib_root)
+        outcome = await asyncio.to_thread(_link_or_copy, src, dest, lib_root)
         if outcome in {"hardlink", "copy"}:
-            published += 1
+            published.append(dest)
+        if withdrawn():
+            for path in published:
+                path.unlink(missing_ok=True)
+            local_library.invalidate_cache()
+            return {"published": 0, "receipt": None}
+        heartbeat()
         ep = 0 if is_movie else local_library.parse_anime_episode(src.name)
         receipt_files.append(
             {
@@ -120,4 +136,4 @@ def publish_local_download(
         source_provider=os.getenv("OMAKASE_ACQUISITION_MODE", "qbittorrent"),
         now=now,
     )
-    return {"published": published, "receipt": receipt}
+    return {"published": len(published), "receipt": receipt}

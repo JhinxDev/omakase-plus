@@ -216,6 +216,7 @@ input, textarea { caret-color: var(--lilac); }
 .search-suggestions a > span:last-child { min-width: 0; display: grid; gap: 2px; }
 .search-suggestions strong { font-weight: 600; overflow-wrap: anywhere; }
 .search-suggestions small { color: var(--text-3); font-size: var(--t-xs); }
+.search-suggestions :is(a:hover, [aria-selected="true"]) small { color: var(--text-2); }
 .search-suggestions li:not(:has(a)) { padding: 10px 12px; color: var(--text-3); font-size: var(--t-sm); }
 .search-status { padding: 14px 16px; color: var(--text-2); font-size: var(--t-sm); }
 

@@ -379,7 +379,7 @@ def _rd_source_folder(item: ProviderItem | object) -> str:
     return _provider_source_folder(item)
 
 
-def _publish_local_downloaded_asset(
+async def _publish_local_downloaded_asset(
     db: sqlite3.Connection,
     monitor: sqlite3.Row,
     *,
@@ -391,6 +391,7 @@ def _publish_local_downloaded_asset(
     provider_asset_id: str,
     usable: frozenset[int] | set[int],
     now: str,
+    heartbeat: Callable[[], None] | None = None,
 ) -> None:
     """Hardlink a completed local/qBittorrent download into ``OMAKASE_LIBRARY_ROOT``."""
     from omakase.plus import local_library, local_publisher
@@ -433,7 +434,7 @@ def _publish_local_downloaded_asset(
     if not files:
         return
     try:
-        local_publisher.publish_local_download(
+        await local_publisher.publish_local_download(
             db,
             user_id=int(monitor["user_id"]),
             monitor_id=int(monitor["id"]),
@@ -449,11 +450,14 @@ def _publish_local_downloaded_asset(
                 }
             ],
             now=now,
+            withdrawn=lambda: _monitor_withdrawn(db, int(monitor["id"])),
+            heartbeat=heartbeat or (lambda: None),
         )
     except (OSError, ValueError):
         logging.getLogger(__name__).warning(
             "Local download publication failed for monitor %s", monitor["id"]
         )
+    _guard_withdrawal(db, int(monitor["id"]))
 
 
 def _provider_context(
@@ -1084,7 +1088,7 @@ async def _attempt_candidate(
 
     if item.status == "downloaded" and usable:
         if storage_backend == "local":
-            _publish_local_downloaded_asset(
+            await _publish_local_downloaded_asset(
                 db,
                 monitor,
                 storage_locator=storage_locator,
@@ -1095,6 +1099,7 @@ async def _attempt_candidate(
                 provider_asset_id=provider_asset_id,
                 usable=usable,
                 now=now,
+                heartbeat=heartbeat,
             )
         reason = (
             "BURNED_IN_SUBTITLE_FALLBACK"
@@ -2136,7 +2141,7 @@ async def _refresh_existing_assets(
             if (
                 storage_backend == "local" or str(row["storage_backend"] or "") == "local"
             ) and usable:
-                _publish_local_downloaded_asset(
+                await _publish_local_downloaded_asset(
                     db,
                     monitor,
                     storage_locator=storage_locator,
@@ -2147,6 +2152,7 @@ async def _refresh_existing_assets(
                     provider_asset_id=str(rebound_id or external_id),
                     usable=usable,
                     now=now,
+                    heartbeat=heartbeat,
                 )
         else:
             upsert_asset(
@@ -2184,7 +2190,7 @@ async def _refresh_existing_assets(
             except (TypeError, ValueError, json.JSONDecodeError):
                 row_usable = set()
             if row_usable and not row_usable.issubset(local_eps):
-                _publish_local_downloaded_asset(
+                await _publish_local_downloaded_asset(
                     db,
                     monitor,
                     storage_locator=str(row["storage_locator"]),
@@ -2195,6 +2201,7 @@ async def _refresh_existing_assets(
                     provider_asset_id=str(row["provider_asset_id"] or row["rd_torrent_id"]),
                     usable=row_usable,
                     now=now,
+                    heartbeat=heartbeat,
                 )
                 local_eps = local_library.local_anime_episodes(
                     db, int(monitor["user_id"]), monitor_id

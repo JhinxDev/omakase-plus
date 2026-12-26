@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import time
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -637,8 +638,10 @@ def test_a_cut_off_copy_to_another_disk_is_not_a_finished_episode(house, tmp_pat
         raise OSError(errno.ENOSPC, "no space")
 
     def publish():
-        return local_publisher.publish_local_download(
-            db, user_id=OWNER, monitor_id=monitor, source_paths=[download]
+        return asyncio.run(
+            local_publisher.publish_local_download(
+                db, user_id=OWNER, monitor_id=monitor, source_paths=[download]
+            )
         )
 
     monkeypatch.setattr(os, "link", other_disk)
@@ -652,6 +655,41 @@ def test_a_cut_off_copy_to_another_disk_is_not_a_finished_episode(house, tmp_pat
 
     assert [p.name for p in target.iterdir()] == ["Show - 01.mkv"]
     assert (target / "Show - 01.mkv").read_bytes() == b"whole episode"
+
+
+@pytest.mark.parametrize("given_up", [False, True])
+def test_others_can_save_while_a_download_is_copied(house, tmp_path, monkeypatch, given_up):
+    """And a title that is removed during the copy does not come back through it."""
+    db, lib = house
+    monitor = add_anime(db, OWNER)
+    download = put(tmp_path / "downloads", "Show - 01.mkv", b"whole episode")
+    copy, database = shutil.copy2, db.execute("PRAGMA database_list").fetchone()[2]
+    db.execute("UPDATE media_monitors SET title = title")  # not committed yet
+
+    def other_disk(*_):
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    def slow(src, dest):
+        with closing(sqlite3.connect(database, timeout=0)) as other:
+            other.execute("UPDATE users SET email = email")
+            other.commit()
+        copy(src, dest)
+
+    monkeypatch.setattr(os, "link", other_disk)
+    monkeypatch.setattr(shutil, "copy2", slow)
+    result = asyncio.run(
+        local_publisher.publish_local_download(
+            db,
+            user_id=OWNER,
+            monitor_id=monitor,
+            source_paths=[download],
+            withdrawn=lambda: given_up,
+        )
+    )
+
+    assert result["published"] == (0 if given_up else 1)
+    assert names_left(lib) == ([] if given_up else ["Show - 01.mkv"])
+    assert download.exists()
 
 
 # -- the pages ---------------------------------------------------------------------
@@ -1088,8 +1126,10 @@ def test_omakase_can_delete_what_it_downloaded_itself(house, tmp_path, name, tit
         put(tmp_path / "dl", f"{name.format(number + 12, number)}.mkv", bytes([number]))
         for number in (1, 2, 3)
     ]
-    local_publisher.publish_local_download(
-        db, user_id=OWNER, monitor_id=monitor, source_paths=downloads
+    asyncio.run(
+        local_publisher.publish_local_download(
+            db, user_id=OWNER, monitor_id=monitor, source_paths=downloads
+        )
     )
     folder = next((lib / "anime").iterdir()).name
     put(lib, f"anime/{folder}/Season 03/Show - 01.mkv")
@@ -1104,8 +1144,10 @@ def test_omakase_can_delete_its_download_after_the_season_was_counted_again(hous
     monitor = follow(db, 2, "Show Final Arc", season=1)
     names = ["Show Final Arc - 01.mkv", "Show NCOP.mkv", "S1-02.mkv"]
     downloads = [put(tmp_path / "dl", name, name.encode()) for name in names]
-    local_publisher.publish_local_download(
-        db, user_id=OWNER, monitor_id=monitor, source_paths=downloads
+    asyncio.run(
+        local_publisher.publish_local_download(
+            db, user_id=OWNER, monitor_id=monitor, source_paths=downloads
+        )
     )
     db.execute("UPDATE media_monitors SET season_number = 2 WHERE id = ?", (monitor,))
     db.commit()
@@ -1161,6 +1203,48 @@ def test_signs_of_a_season_nobody_follows(house, name, other, stays):
 
     delete_twice(db, 1)
     assert names_left(lib) == [f"{stays} - 01.mkv"]
+
+
+@pytest.mark.parametrize(
+    ("name", "season", "file"),
+    [
+        ("Show♡", 2, "Show♡/Show - 01"),
+        ("Show!!", 2, "Show!!/Show - 01"),
+        ("Show!!", 1, "Show!!/Show!!# - 01"),
+        ("Show!!", 1, "Show!!/Show!!♯ - 01"),
+    ],
+)
+def test_a_sign_on_the_folder_does_not_vouch_for_the_file(house, name, season, file):
+    db, lib = house
+    path = put(lib, f"anime/{file}.mkv")
+    follow(db, 1, name, season=season)
+
+    delete_twice(db, 1)
+    assert names_left(lib) == [path.name]
+
+
+@pytest.mark.parametrize("title", ["Show", "Show♡", "Show Season 2"])
+@pytest.mark.parametrize("episode", ["- 05", "S01E05"])
+def test_two_anime_of_one_name_keep_what_may_be_the_others(house, title, episode):
+    """A recorded file makes the folder one anime's, but not each file in it."""
+    db, lib = house
+    episode = episode.replace("S01", "S02") if "2" in title else episode
+    own = put(lib, f"anime/{title}/{title.removesuffix(' Season 2')} {episode[:-1]}4.mkv")
+    other = put(lib, f"anime/{title}/{title.removesuffix(' Season 2')} {episode}.mkv")
+    season = 2 if "2" in title else 1
+    monitor = follow(db, 1, title, season=season)
+    follow(db, 2, title, season=season)
+    title_matching.record_release_year(db, 1, 2003)
+    title_matching.record_release_year(db, 2, 2024)
+    db.execute(
+        """INSERT INTO media_assets (monitor_id, torrent_hash, source_title, storage_backend,
+               storage_locator) VALUES (?, ?, 'x', 'local', ?)""",
+        (monitor, "a" * 40, own.relative_to(lib).as_posix()),
+    )
+    db.commit()
+
+    delete_twice(db, 1)
+    assert names_left(lib) == [other.name]
 
 
 @pytest.mark.parametrize(

@@ -119,6 +119,7 @@ def split_by_name(
 @dataclass(frozen=True, slots=True)
 class AnimeRival:
     anilist_id: int
+    title: str
     names: frozenset[tuple[str, ...]]
     year: int | None
     format: str
@@ -161,6 +162,7 @@ def anime_rivals(db) -> list[AnimeRival]:
         rivals.append(
             AnimeRival(
                 anilist_id,
+                title,
                 title_names(title),
                 row["release_year"] or title_year(title),
                 kind,
