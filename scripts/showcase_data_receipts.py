@@ -1,4 +1,4 @@
-"""Sample download receipts for the next web design preview.
+"""Sample download receipts for the web app preview.
 
 Eight receipts from the sample catalog: two deleted and one being downloaded again. Set
 ``DESIGN_PREVIEW_RECEIPTS=empty`` to see the page with none.
@@ -14,14 +14,14 @@ GB = 1024**3
 
 # kind, title id, season, status, days ago, quality, release group, indexer, total GB
 SAMPLES = (
-    ("movie", "tt15239678", 0, "active", 1, "2160p", "FLUX", "TorrentLeech", 24.6),
-    ("tv", 1396, 1, "active", 2, "1080p", "NTb", "TorrentLeech", 22.4),
-    ("anime", 104276, 1, "active", 3, "1080p", "SubsPlease", "Nyaa", 34.2),
-    ("movie", "tt1375666", 0, "redownloading", 0, "2160p", "TERMiNAL", "TorrentLeech", 61.8),
-    ("tv", 95396, 1, "deleted", 13, "2160p", "FLUX", "TorrentLeech", 58.1),
-    ("anime_movie", 8888, 1, "deleted", 20, "1080p", "Beatrice-Raws", "Nyaa", 6.4),
-    ("anime", 166613, 1, "active", 24, "1080p", "Erai-raws", "Nyaa", 16.3),
-    ("movie", "tt0482571", 0, "active", 38, "1080p", "FraMeSToR", "TorrentLeech", 31.7),
+    ("movie", "tt15239678", 0, "active", 1, "2160p", "Sample", "Sample source", 24.6),
+    ("tv", 1396, 1, "active", 2, "1080p", "Sample", "Sample source", 22.4),
+    ("anime", 104276, 1, "active", 3, "1080p", "Sample", "Sample source", 34.2),
+    ("movie", "tt1375666", 0, "redownloading", 0, "2160p", "Sample", "Sample source", 61.8),
+    ("tv", 95396, 1, "deleted", 13, "2160p", "Sample", "Sample source", 58.1),
+    ("anime_movie", 8888, 1, "deleted", 20, "1080p", "Sample", "Sample source", 6.4),
+    ("anime", 166613, 1, "active", 24, "1080p", "Sample", "Sample source", 16.3),
+    ("movie", "tt0482571", 0, "active", 38, "1080p", "Sample", "Sample source", 31.7),
 )
 
 
