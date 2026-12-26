@@ -52,6 +52,7 @@ struct PhoneTitleDetailView: View {
                 initialProgress: trackedProgress ?? entry.progressEpisodes,
                 episodeTotal: entry.episodeTotal,
                 initialRating: trackedRating ?? entry.rating,
+                lookUp: { [client, kind, entry] in try await client.currentEntry(kind: kind, like: entry) },
                 allowDismiss: false
             ) { result in
                 trackedStatus = result.watchStatus

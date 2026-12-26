@@ -9,19 +9,18 @@ struct PhoneTrackSheet: View {
     let mediaID: Int?
     let imdbID: String?
     let title: String
-    let initialStatus: String?
-    let initialProgress: Int?
     let episodeTotal: Int?
-    let initialRating: Double?
+    /// The library's record as it is now, which can be newer than what the screen holds.
+    let lookUp: @Sendable () async throws -> LiveLibraryEntry?
     let allowDismiss: Bool
     let onSaved: (LiveTrackResult) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var status: LiveTrackStatus
-    @State private var progress: Int
-    @State private var hasRating: Bool
-    @State private var rating: Double
+    @State private var draft: LiveTrackDraft
+    /// The values the sheet opened with, to tell what the person changed.
+    @State private var opened: LiveTrackDraft
+    @State private var checking = true
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var savedCount = 0
@@ -37,6 +36,7 @@ struct PhoneTrackSheet: View {
         initialProgress: Int? = nil,
         episodeTotal: Int? = nil,
         initialRating: Double? = nil,
+        lookUp: @escaping @Sendable () async throws -> LiveLibraryEntry?,
         allowDismiss: Bool = true,
         onSaved: @escaping (LiveTrackResult) -> Void
     ) {
@@ -46,55 +46,59 @@ struct PhoneTrackSheet: View {
         self.mediaID = mediaID
         self.imdbID = imdbID
         self.title = title
-        self.initialStatus = initialStatus
-        self.initialProgress = initialProgress
         self.episodeTotal = episodeTotal
-        self.initialRating = initialRating
+        self.lookUp = lookUp
         self.allowDismiss = allowDismiss
         self.onSaved = onSaved
 
-        let validOptions = LiveTrackStatus.options(for: kind)
-        let mappedInitial = initialStatus.flatMap(LiveTrackStatus.init(rawValue:))
-        let chosen = (mappedInitial != nil && validOptions.contains(mappedInitial!))
-            ? mappedInitial!
-            : (validOptions.contains(.completed) ? .completed : validOptions[0])
-        _status = State(initialValue: chosen)
-        let defaultProg = initialProgress ?? ((chosen == .completed ? episodeTotal : nil) ?? 0)
-        _progress = State(initialValue: max(0, defaultProg))
-        _hasRating = State(initialValue: initialRating != nil)
-        _rating = State(initialValue: initialRating ?? 8.0)
+        let start = LiveTrackDraft(
+            kind: kind,
+            state: LiveWatchState(watchStatus: initialStatus, progress: initialProgress),
+            rating: initialRating
+        )
+        _draft = State(initialValue: start)
+        _opened = State(initialValue: start)
+    }
+
+    private var blocker: String? { draft.blocker(kind: kind, episodeTotal: episodeTotal) }
+
+    private var statusChoice: Binding<LiveTrackStatus?> {
+        Binding(get: { draft.status }, set: { draft.choose($0, episodeTotal: episodeTotal) })
+    }
+
+    private var episodeCount: Binding<Int> {
+        Binding(get: { draft.progress ?? 0 }, set: { draft.progress = $0 })
+    }
+
+    private var episodeLabel: String {
+        let count = draft.progress.map(String.init) ?? "not set"
+        if let episodeTotal { return "Episodes watched: \(count) / \(episodeTotal)" }
+        return "Episodes watched: \(count)"
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Watch status", selection: $status) {
-                        ForEach(LiveTrackStatus.options(for: kind)) { option in
-                            Text(option.label).tag(option)
+                    Picker("Watch status", selection: statusChoice) {
+                        if draft.status == nil {
+                            Text("Choose…").tag(LiveTrackStatus?.none)
                         }
-                    }
-                    .onChange(of: status) { _, next in
-                        if next == .completed, let episodeTotal, progress < episodeTotal {
-                            progress = episodeTotal
+                        ForEach(LiveTrackStatus.options(for: kind)) { option in
+                            Text(option.label).tag(Optional(option))
                         }
                     }
 
-                    if kind == "anime" || kind == "tv" {
+                    // The server keeps an episode count for anime only.
+                    if kind == "anime" {
                         VStack(alignment: .leading, spacing: 8) {
-                            Stepper(value: $progress, in: 0...(episodeTotal ?? 9999)) {
-                                if let episodeTotal {
-                                    Text("Episodes watched: \(progress) / \(episodeTotal)")
-                                        .contentTransition(.numericText())
-                                        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: progress)
-                                } else {
-                                    Text("Episodes watched: \(progress)")
-                                        .contentTransition(.numericText())
-                                        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: progress)
-                                }
+                            Stepper(value: episodeCount, in: 0...(episodeTotal ?? 9999)) {
+                                Text(episodeLabel)
+                                    .contentTransition(.numericText())
+                                    .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: draft.progress)
                             }
-                            if let episodeTotal, progress != episodeTotal {
-                                Button("Mark all \(episodeTotal) watched") { progress = episodeTotal }
+                            if let episodeTotal, draft.progress != episodeTotal {
+                                Button("Mark all \(episodeTotal) watched") { draft.progress = episodeTotal }
                                     .font(.caption.weight(.semibold))
                                     .buttonStyle(.bordered)
                                     .tint(Color.appAccent)
@@ -104,25 +108,30 @@ struct PhoneTrackSheet: View {
                 } header: {
                     Text(kind == "anime" ? "Omakase & AniList" : "Watch history")
                 } footer: {
-                    Text(
-                        kind == "anime"
-                            ? "Updates your Omakase history and syncs directly to AniList when connected."
-                            : "Saves directly to your Omakase watchlist and watch history."
-                    )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(
+                            kind == "anime"
+                                ? "Updates your Omakase history and syncs directly to AniList when connected."
+                                : "Saves directly to your Omakase watchlist and watch history."
+                        )
+                        if !checking, let blocker {
+                            Text(blocker)
+                        }
+                    }
                 }
 
                 Section("Rating") {
-                    Toggle("Include rating", isOn: $hasRating)
+                    Toggle("Include rating", isOn: $draft.hasRating)
                         .tint(Color.appAccent)
-                    if hasRating {
+                    if draft.hasRating {
                         HStack {
-                            Text(String(format: "%.1f / 10", rating))
+                            Text(String(format: "%.1f / 10", draft.rating))
                                 .font(.headline.monospacedDigit())
                                 .contentTransition(.numericText())
-                                .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: rating)
+                                .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: draft.rating)
                                 .foregroundStyle(Color.appAccent)
                             Spacer()
-                            Stepper("", value: $rating, in: 1.0...10.0, step: 0.5)
+                            Stepper("", value: $draft.rating, in: 1.0...10.0, step: 0.5)
                                 .labelsHidden()
                         }
                     }
@@ -162,21 +171,32 @@ struct PhoneTrackSheet: View {
                     Button(saving ? "Saving…" : "Save") {
                         Task { await submit(statusOverride: nil) }
                     }
-                    .disabled(saving)
+                    .disabled(saving || checking || blocker != nil)
                     .fontWeight(.semibold)
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        // A swipe must not throw away what was entered; Cancel and Save still close the sheet.
+        .interactiveDismissDisabled(saving || draft != opened)
         .sensoryFeedback(.success, trigger: savedCount)
+        .task {
+            if let current = try? await lookUp() {
+                let before = opened
+                let fresh = LiveTrackDraft(kind: kind, state: LiveWatchState(current), rating: current.rating)
+                draft.refresh(from: fresh, opened: before)
+                opened.refresh(from: fresh, opened: before)
+            }
+            checking = false
+        }
     }
 
     private func submit(statusOverride: LiveTrackStatus?) async {
+        guard let targetStatus = statusOverride ?? draft.status else { return }
         saving = true
         errorMessage = nil
         defer { saving = false }
-        let targetStatus = statusOverride ?? status
         do {
             let result = try await client.trackTitle(
                 kind: kind,
@@ -184,9 +204,9 @@ struct PhoneTrackSheet: View {
                 imdbID: imdbID,
                 title: title,
                 status: targetStatus.rawValue,
-                progress: (kind == "anime" && targetStatus != .notForMe) ? progress : nil,
+                progress: (kind == "anime" && targetStatus != .notForMe) ? draft.progress : nil,
                 episodeTotal: (kind == "anime" && targetStatus != .notForMe) ? episodeTotal : nil,
-                score: (hasRating && targetStatus != .notForMe) ? rating : nil
+                score: targetStatus != .notForMe ? draft.score : nil
             )
             savedCount += 1
             onSaved(result)

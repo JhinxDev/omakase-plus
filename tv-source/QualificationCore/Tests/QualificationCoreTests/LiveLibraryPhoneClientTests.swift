@@ -493,6 +493,16 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertGreaterThan(sent.timeout, 72, "the server may take 60 seconds and then 12")
     }
 
+    func testADiscoverCardIsMatchedToItsLibraryRecordByMediaID() async throws {
+        let session = StubProtocol.session(host: "lookup") { _ in
+            .init(status: 200, body: #"{"items":[{"id":"3","title":"Show","note":"","anilist_id":99,"progress_episodes":2},{"id":"7","title":"Show","note":"","anilist_id":101,"progress_episodes":5,"watch_status":"watching"}]}"#)
+        }
+        let card = LiveRecommendation(id: "101", kind: "anime", title: "Show")
+        let found = try await client(host: "lookup", session: session, lifetime: 100).currentEntry(for: card)
+        XCTAssertEqual(found?.id, "7")
+        XCTAssertEqual(found?.progressEpisodes, 5)
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))

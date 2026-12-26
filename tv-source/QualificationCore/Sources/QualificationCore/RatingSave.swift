@@ -67,11 +67,24 @@ extension LiveLibraryClient {
     /// list shows it. Screens keep entries for a long time, and what was watched since then
     /// is only known to the server.
     public func currentEntry(kind: LiveLibraryKind, like entry: LiveLibraryEntry) async throws -> LiveLibraryEntry? {
+        try await currentEntry(kind: kind, titled: entry.title) { $0.id == entry.id }
+    }
+
+    /// The library's record of a title found in Discover or For You, when it has one.
+    public func currentEntry(for card: LiveRecommendation) async throws -> LiveLibraryEntry? {
+        guard let kind = LiveLibraryKind(rawValue: card.kind), let mediaID = card.trackMediaID else { return nil }
+        return try await currentEntry(kind: kind, titled: card.title) {
+            (kind == .anime ? $0.anilistID : $0.tmdbID) == mediaID
+        }
+    }
+
+    private func currentEntry(kind: LiveLibraryKind, titled title: String,
+                              matching: (LiveLibraryEntry) -> Bool) async throws -> LiveLibraryEntry? {
         // The server takes up to 100 characters of search text.
-        let search = String(entry.title.unicodeScalars.prefix(100))
+        let search = String(title.unicodeScalars.prefix(100))
         for view in [LiveLibraryViewFilter.collection, .watched] {
             let found = try await page(kind: kind, title: nil, offset: 0, query: search, view: view)
-            if let match = found.items.first(where: { $0.id == entry.id }) { return match }
+            if let match = found.items.first(where: matching) { return match }
         }
         return nil
     }
