@@ -50,7 +50,7 @@
       {{ csrf(csrf_token) }}
       {% for monitor_id in cleanup.eligible_ids %}<input type="hidden" name="monitor_id" value="{{ monitor_id }}">{% endfor %}
       <label class="field" for="confirmation"><span>Type {{ cleanup.confirmation }} to confirm</span><input id="confirmation" name="confirmation" type="text" autocomplete="off" spellcheck="false" required aria-describedby="confirmation-help"></label>
-      <p id="confirmation-help">{% if cleanup.cloud_only %}A Package Receipt is saved automatically before anything is deleted so you can re-download anytime.{% else %}Provider deletion remains locked until Plex first proves each title is absent.{% endif %}</p>
+      <p id="confirmation-help">{% if cleanup.cloud_only %}A receipt is saved before anything is deleted, so you can download it again.{% else %}Provider deletion remains locked until Plex first proves each title is absent.{% endif %}</p>
       <div class="show-actions-row">
         <button class="btn show-delete" type="submit" data-busy-label="Starting cleanups…">Remove selected media safely</button>
         <a class="btn btn--quiet" href="/plus/library?lifecycle=completed">Cancel</a>

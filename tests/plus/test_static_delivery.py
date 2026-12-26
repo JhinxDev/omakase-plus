@@ -104,7 +104,7 @@ def test_static_routes_answer_304_and_keep_versioned_links():
     client = TestClient(app)
     version = routes.templates.env.globals["asset_version"]
 
-    for url in (f"/plus/static/dashboard.css?v={version}", "/plus/static/services/plex.png"):
+    for url in (f"/plus/static/core.css?v={version}", "/plus/static/services/plex.png"):
         first = client.get(url)
         again = client.get(url, headers={"If-None-Match": first.headers["etag"]})
         assert (first.status_code, again.status_code) == (200, 304)

@@ -86,7 +86,7 @@
 </div>
 
 {% if notice == 'saved' %}{% call note('good', 'check') %}Your watch history and rating were saved.{% endcall %}
-{% elif notice == 'cleaned' %}{% call note('good', 'check') %}Selected TV show copies were removed from {{ 'local storage' if local_playback else 'Real-Debrid' }}.{% if local_playback %} A Package Receipt stays saved so you can re-download anytime.{% endif %} Your watch history and ratings stay saved.{% endcall %}
+{% elif notice == 'cleaned' %}{% call note('good', 'check') %}Selected TV show copies were removed from {{ 'local storage' if local_playback else 'Real-Debrid' }}.{% if local_playback %} A receipt stays saved, so you can download it again.{% endif %} Your watch history and ratings stay saved.{% endcall %}
 {% elif notice == 'synced' %}{% call note() %}Library sync finished. Review your collection below.{% endcall %}
 {% elif notice == 'updated' %}{% call note() %}Check finished. Review the current result below.{% endcall %}{% endif %}
 {% if sync_result and not direct_playback %}

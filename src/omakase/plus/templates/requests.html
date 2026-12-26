@@ -212,6 +212,9 @@
       {% set unchecked = ['qBittorrent', 'Radarr', 'Sonarr'] | select('in', unreadable_settings.items) | list if unreadable_settings else [] %}
       {% if unchecked %}{% call note('warn', 'warn') %}These figures leave out {{ unchecked | join(', ') }} until your saved settings can be read.{% endcall %}{% endif %}
 
+      {% set unreachable = transfers.unreachable_message | default('') %}
+      <div class="note note--warn" role="status" data-transfers-unreachable{% if not unreachable %} hidden{% endif %}>{{ icon('warn') }}<div><span data-transfers-unreachable-text>{{ unreachable }}</span> Downloads from there are missing here.</div></div>
+
       <dl class="req-stats">
         <div><dt>Download</dt><dd data-transfers-dl-speed>{{ summary.download_label | default('0 B/s') }}</dd></div>
         <div><dt>Upload</dt><dd data-transfers-ul-speed>{{ summary.upload_label | default('0 B/s') }}</dd></div>
@@ -267,7 +270,7 @@
         {% endfor %}
       </ul>
 
-      <p class="req-none" data-transfers-idle{% if tx_items or mig.active %} hidden{% endif %}>Nothing is downloading or queued. Requests sent to qBittorrent, Radarr or Sonarr show up here while they run.</p>
+      <p class="req-none" data-transfers-idle{% if tx_items or mig.active or unreachable %} hidden{% endif %}>Nothing is downloading or queued. Requests sent to qBittorrent, Radarr or Sonarr show up here while they run.</p>
     </div>
   </div>
 </div>

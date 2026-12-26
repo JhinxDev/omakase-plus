@@ -41,6 +41,18 @@ const closeEnough = (actual, expected, tolerance = .05) => Math.abs(actual-expec
     });
     return {context,page};
   }
+  /* The stage is the picture: the largest 16:9 box under the top bar, centred, with
+     nothing below the fold. */
+  async function fillsTheSpace(page, stage) {
+    const box = await stage.boundingBox();
+    const size = page.viewportSize();
+    const bar = await page.locator('header.top').boundingBox();
+    const height = Math.min(size.height - bar.height - 16, size.width * 9 / 16);
+    const width = height * 16 / 9;
+    const fits = closeEnough(box.height, height, 1.5) && closeEnough(box.width, width, 2) &&
+      closeEnough(box.x, (size.width - width) / 2, 1.5) && box.y >= bar.height - 1 && box.y + box.height <= size.height;
+    return {fits, box};
+  }
   async function enter(page, touch = false) {
     await page.goto(base+'/review/sign-in');
     await page.waitForFunction(()=>!document.querySelector('[data-player-start]')?.disabled);
@@ -68,8 +80,8 @@ const closeEnough = (actual, expected, tolerance = .05) => Math.abs(actual-expec
     await enter(page);
     const stage = page.locator('[data-player-container]');
     const back = page.getByRole('link',{name:'Back to title',exact:true});
-    const cinema = await stage.boundingBox();
-    assert(cinema.x===0&&cinema.y===0&&cinema.width===1280&&cinema.height===900,'Desktop playback fills the window');
+    const {fits, box: cinema} = await fillsTheSpace(page, stage);
+    assert(fits,'Desktop playback gets the largest 16:9 picture that fits under the top bar');
     await page.mouse.move(540,350);
     await page.waitForFunction(()=>document.querySelector('[data-player-container]').hasAttribute('data-cinema-idle'));
     assert(await back.isHidden()&&await page.locator('.shaka-bottom-controls').isHidden(),'Idle playback clears title and transport overlays');
@@ -78,6 +90,8 @@ const closeEnough = (actual, expected, tolerance = .05) => Math.abs(actual-expec
     await back.waitFor({state:'visible'});
     const backBox = await back.boundingBox();
     assert(backBox.y>=0&&backBox.y+backBox.height<=900,'Pointer wakes Back to title inside the viewport');
+    const transportBox = await page.locator('.shaka-bottom-controls').boundingBox();
+    assert(transportBox.y>=cinema.y&&transportBox.y+transportBox.height<=900,'Transport is inside the picture without scrolling');
     await page.screenshot({path:path.join(output,'cinema-desktop-controls.png')});
     await page.waitForFunction(()=>document.querySelector('[data-player-container]').hasAttribute('data-cinema-idle'));
     await page.keyboard.press('Tab');
@@ -138,8 +152,10 @@ const closeEnough = (actual, expected, tolerance = .05) => Math.abs(actual-expec
     report.desktop.pausedFullscreenVisible = true;
     await page.setViewportSize({width:2560,height:1080});
     await page.evaluate(()=>scrollTo(0,0));
-    report.desktop.ultrawide = await stage.boundingBox();
-    assert(report.desktop.ultrawide.width===2560&&report.desktop.ultrawide.height===1080,'Cinema stage fills an ultrawide window');
+    await page.waitForFunction(()=>document.querySelector('[data-player-container]').getBoundingClientRect().width>1500);
+    const ultrawide = await fillsTheSpace(page, stage);
+    report.desktop.ultrawide = ultrawide.box;
+    assert(ultrawide.fits,'Cinema stage takes the whole height of an ultrawide window');
     await active.context.close();active = null;
 
     active = await pageFor('touch',{viewport:{width:390,height:844},hasTouch:true,isMobile:true});

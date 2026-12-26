@@ -112,7 +112,7 @@
         {{ csrf(csrf_token) }}
         <h3>{{ 'Your rating' if finished else 'Finish and rate' }}</h3>
         {% if not direct_playback and not availability_unknown and remove_completed_from_plex and not finished %}<input type="hidden" name="completion_policy_present" value="1"><label class="switch"><span>Keep it in Plex for rewatching</span><input type="checkbox" name="keep_completed_in_plex" value="1"{% if title.keep_completed_in_plex %} checked{% endif %}></label>{% endif %}
-        <div class="rating-field-group"><span class="rating-field-label">Score out of 10</span>{{ rating_picker('score_ten', '', 'title-score-' ~ title.id, allow_half=false, placeholder=('Keep ' ~ title.score_ten ~ ' / 10' if title.score_ten else 'Optional')) }}</div>
+        <div class="rating-field-group"><span class="rating-field-label">Score out of 10</span>{{ rating_picker('score_ten', '', 'title-score-' ~ title.id, allow_half=true, placeholder=('Keep ' ~ title.score_ten ~ ' / 10' if title.score_ten else 'Optional')) }}</div>
         <label class="field"><span>Private note</span><textarea name="comment" maxlength="500" rows="2" placeholder="Only you can see this">{{ review_comment | default('') }}</textarea></label>
         <button class="btn btn--play" type="submit" data-busy-label="Saving…">{{ 'Save rating' if finished else 'Mark everything watched' }}</button>
         <p class="field-hint">{% if availability_unknown %}Clean-up waits until your saved settings can be read.{% elif not direct_playback and remove_completed_from_plex and not finished %}It leaves Plex unless you keep it. Your history, rating and source files stay.{% else %}Nothing is deleted. If AniList is connected, your score goes there too.{% endif %}</p>

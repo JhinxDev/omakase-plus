@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import os
 import re
@@ -450,6 +451,23 @@ def test_an_app_that_does_not_answer_is_not_reported_as_idle(client, answer, mes
     assert data["items"] == []
     assert data["unreachable_message"] == message
     assert bool(data["unreachable"]) == bool(message)
+
+
+@pytest.mark.parametrize("message", ["", "Can't reach qBittorrent right now."])
+def test_the_downloads_page_says_when_an_app_cannot_be_reached(client, monkeypatch, message):
+    _signup_local(client)
+
+    async def answer(db, user_id, **_):
+        return {"items": [], "summary": {}, "unreachable_message": message}
+
+    monkeypatch.setattr(transfer_activity, "collect_live_transfers", answer)
+    page = html.unescape(client.get("/plus/requests").text)
+
+    warning = re.search(r"<div [^>]*data-transfers-unreachable( hidden)?>", page)
+    idle = re.search(r"<p [^>]*data-transfers-idle( hidden)?>", page)
+    assert (warning[1] is None) == bool(message)
+    assert (idle[1] is None) == (not message)
+    assert message in page
 
 
 def test_library_titles_hides_user_removed_inactive_monitors_from_home(client):

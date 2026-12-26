@@ -42,11 +42,11 @@
         {% if progress.without_plex | default(removal.cloud_only) %}
           {% if progress.status == 'plex_removed' %}
           <h2>In progress · removing {{ 'from local storage' if local_files else 'from Real-Debrid' if from_source == 'Real-Debrid' else 'source media' }}</h2>
-          <p>{% if local_files %}Deleting managed local media files after saving a Package Receipt.{% else %}Deleting eligible Omakase-added {{ from_source }} items. Shared and adopted items are kept.{% endif %}</p>
+          <p>{% if local_files %}Deleting managed local media files after saving a receipt.{% else %}Deleting eligible Omakase-added {{ from_source }} items. Shared and adopted items are kept.{% endif %}</p>
           {% elif progress.status == 'provider_failed' %}
           <h2>{{ 'Partially completed' if progress.deleted_count or local_files else 'Cleanup failed' }}</h2><p>{% if local_files %}Removed from local storage. {% endif %}{{ copies_removed }}; {{ progress.failed_count + progress.pending_count }} still {{ 'need' if progress.failed_count + progress.pending_count != 1 else 'needs' }} cleanup. Omakase will retry unfinished items automatically.</p>
           {% elif progress.status == 'complete' %}
-            {% if local_files %}<h2>Completed</h2><p>Removed from local storage. A Package Receipt stays saved so you can re-download anytime.{% if progress.deleted_count %} {{ copies_removed }}.{% endif %}</p>
+            {% if local_files %}<h2>Completed</h2><p>Removed from local storage. A receipt stays saved, so you can download it again.{% if progress.deleted_count %} {{ copies_removed }}.{% endif %}</p>
             {% elif progress.deleted_count %}<h2>Completed</h2><p>{% if from_source == 'Real-Debrid' %}Removed from Real-Debrid. {% endif %}{{ copies_removed }}.</p>
             {% else %}<h2>Copy kept</h2><p>The source media was not deleted.</p>{% endif %}
           {% else %}<h2>Removal needs attention</h2><p>Check the details below before taking another action.</p>{% endif %}
@@ -92,7 +92,7 @@
     {% if removal.asset_count > 0 %}
     <section class="panel show-block" aria-labelledby="removal-media-heading">
       <h2 id="removal-media-heading">{{ 'Remove local media' if is_local else ('Remove ' ~ source ~ ' media' if removal.cloud_only else 'Remove managed media') }}</h2>
-      <p>{% if is_local %}Delete this title’s media files from local storage{% if removal.eligible_provider_count %} and eligible {{ source }} downloads added by Omakase,{% endif %} and save a Package Receipt so you can re-download anytime.{% elif removal.cloud_only %}Delete eligible {{ source }} downloads added by Omakase and stop automatic monitoring.{% else %}Remove this anime’s managed media from Plex{% if removal.eligible_provider_count %} and delete eligible {{ source }} downloads{% endif %}. Automatic monitoring will stop.{% endif %}</p>
+      <p>{% if is_local %}Delete this title’s media files from local storage{% if removal.eligible_provider_count %} and eligible {{ source }} downloads added by Omakase,{% endif %} and save a receipt, so you can download it again.{% elif removal.cloud_only %}Delete eligible {{ source }} downloads added by Omakase and stop automatic monitoring.{% else %}Remove this anime’s managed media from Plex{% if removal.eligible_provider_count %} and delete eligible {{ source }} downloads{% endif %}. Automatic monitoring will stop.{% endif %}</p>
       <ol class="show-list" aria-label="Removal order">
         {% if not removal.cloud_only %}
         <li><strong>Remove from Plex</strong><small>This title and season leave the managed library after a sync. Automatic monitoring stops.</small></li>
@@ -120,11 +120,11 @@
         <label class="field"><span>Your score (optional)</span>
           <select name="score_ten">
             <option value="">{{ 'Keep existing rating (' ~ completion_review.score_ten ~ ' / 10)' if completion_review.score_ten else 'Skip rating' }}</option>
-            {% for score in range(10, 0, -1) %}<option value="{{ score }}"{% if completion_review.score_ten == score %} selected{% endif %}>{{ score }} / 10</option>{% endfor %}
+            {% for half in range(20, 1, -1) %}{% set score = half // 2 if half % 2 == 0 else half / 2 %}<option value="{{ score }}"{% if completion_review.score_ten == score %} selected{% endif %}>{{ score }} / 10</option>{% endfor %}
           </select>
         </label>
         <label class="field"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ completion_review.comment | default('') }}</textarea></label>
-        <p id="confirmation-help">{% if is_local %}A Package Receipt stays saved so you can re-download this copy anytime. {% endif %}{% if removal.eligible_provider_count %}Deleting {{ source }} downloads cannot be undone.{% elif not is_local %}Source files will be kept.{% if not removal.cloud_only %} This removes the managed Plex publication.{% endif %}{% endif %}</p>
+        <p id="confirmation-help">{% if is_local %}A receipt stays saved, so you can download this copy again. {% endif %}{% if removal.eligible_provider_count %}Deleting {{ source }} downloads cannot be undone.{% elif not is_local %}Source files will be kept.{% if not removal.cloud_only %} This removes the managed Plex publication.{% endif %}{% endif %}</p>
         <div class="show-actions-row">
           <button class="btn show-delete" type="submit" name="decision" value="delete" data-busy-label="Deleting media…" aria-describedby="confirmation-help" {% if not can_delete %}disabled{% endif %}>OK, delete media</button>
           <button class="btn" type="submit" name="decision" value="keep" data-busy-label="Saving…">Save rating &amp; keep media</button>
@@ -142,7 +142,7 @@
       <form class="show-form" method="post" action="{{ title_href }}/remove" data-busy-form>
         {{ csrf(csrf_token) }}
         <label class="field" for="confirmation"><span>Type {{ removal.title }} to confirm</span><input id="confirmation" name="confirmation" type="text" autocomplete="off" spellcheck="false" required aria-describedby="confirmation-help"></label>
-        <p id="confirmation-help">{% if removal.cloud_only %}A Package Receipt is saved automatically before downloads are deleted so you can re-download anytime.{% elif removal.eligible_provider_count %}Deleting downloads cannot be undone.{% else %}Source files will be kept. This removes the managed Plex publication.{% endif %}</p>
+        <p id="confirmation-help">{% if removal.cloud_only %}A receipt is saved before downloads are deleted, so you can download them again.{% elif removal.eligible_provider_count %}Deleting downloads cannot be undone.{% else %}Source files will be kept. This removes the managed Plex publication.{% endif %}</p>
         <div class="show-actions-row">
           <button class="btn show-delete" type="submit" data-busy-label="Starting removal…" {% if not can_delete %}disabled{% endif %}>{% if removal.cloud_only %}{{ 'Remove from Real-Debrid' if source == 'Real-Debrid' else 'Remove source media' }}{% else %}Remove from Plex{% if removal.eligible_provider_count %} and provider{% endif %}{% endif %}</button>
           <a class="btn btn--quiet" href="{{ title_href }}">Back to title</a>

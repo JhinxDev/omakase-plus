@@ -12,7 +12,7 @@ The web app has a new design, deleting files is safer, and a long list of faults
 
 ### Before you update
 
-- **Back up your app data and your encryption key first.** This version changes the database when it starts (migrations 078 to 080).
+- **Back up your app data and your encryption key first.** This version changes the database when it starts (migrations 078 to 080), and older versions do not open it afterwards. To go back to 1.0.13 you need that backup.
 - **Only the server owner can delete files from the server's own storage now.** The owner is the oldest account on the server. Everyone else can still remove titles from their own list and delete their own requests.
 - **An invitation code is really asked for now.** If you set `OMAKASE_PLUS_INVITE`, new people need that code to create an account. They can type it on the sign-up page or open `/plus/signup?invite=THE-CODE`. Before, setting it opened registration for everyone who could reach the server.
 
@@ -28,7 +28,8 @@ The web app has a new design, deleting files is safer, and a long list of faults
 
 - **About & updates** reads the latest release from GitHub and compares it with the version you run. Before, it compared two old date numbers, so nobody was told about a new version.
 - Requests that are too large are refused before the server reads them. The limit is 1 MB, and 8 MB for a profile picture.
-- The server stays responsive while it waits for AniList or reads a large media folder.
+- Home, Library and the anime pages of the apps ask the database a fixed number of questions instead of several for each title, and browsers keep pictures, styles and scripts until the next version. The server also stays responsive while it waits for AniList or reads a large media folder.
+- On phones, buttons and links are easier to hit, and small text has more contrast.
 - Repeating the same "passed over" note for a release no longer fills the database.
 
 ### Fixed
@@ -40,6 +41,9 @@ The web app has a new design, deleting files is safer, and a long list of faults
 - One failing clean-up step no longer stops every episode check, and the reason is written to the log.
 - Subtitles that were cut off half way are no longer kept.
 - Updating a title without a progress keeps the progress that was saved.
+- Titles you removed no longer come back to the list after a later removal, and **Mark as watched** on a watchlist card marks the right title.
+- When qBittorrent, Radarr or Sonarr cannot be reached, the Downloads page says so instead of claiming that nothing is downloading.
+- The commands that `install.sh` prints at the end include `sudo` when your setup needs it.
 - "Remove from Continue Watching" also counts in the apps, and playback saves its position again after another device was ahead.
 - **iPhone:** the player stays open when the next episode starts, and **Track and rate** opens on the real status and keeps what you typed.
 - **Apple TV:** rating a title no longer marks the whole show as watched, Back works while a page is loading, Home and title pages refresh after watching, the Top Shelf no longer empties after six hours, and large pictures are sharp.

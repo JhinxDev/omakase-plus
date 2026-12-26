@@ -46,7 +46,7 @@ def _is_error_page(response, status: int) -> bool:
     return (
         response.status_code == status
         and response.headers["content-type"].startswith("text/html")
-        and 'id="error-heading"' in response.text
+        and 'class="door"' in response.text
     )
 
 
@@ -141,5 +141,5 @@ def test_a_busy_server_does_not_blame_the_master_key():
 
     assert _is_error_page(page, 503)
     assert "Sign-in is busy. Try again shortly" in page.text
-    assert "First, <i>a key.</i>" not in page.text
+    assert "They need the key that locked them." not in page.text
     assert page.headers["retry-after"] == "5"

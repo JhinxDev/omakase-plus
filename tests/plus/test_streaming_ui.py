@@ -642,7 +642,7 @@ def test_a_half_point_score_is_saved_shown_and_queued(client, monkeypatch):
     )
 
     assert response.status_code == 200
-    assert "Your rating <strong>8.5 / 10</strong>" in response.text
+    assert "rated 8.5 out of 10" in response.text
     with _connect(client) as db:
         for table in ("watch_events", "tracker_sync_outbox"):
             saved = db.execute(f"SELECT score_ten FROM {table} ORDER BY id DESC").fetchone()

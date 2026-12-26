@@ -1271,7 +1271,7 @@ def test_the_review_of_a_local_title_names_every_copy_that_is_deleted(
         "Deleting Real-Debrid downloads cannot be undone.",
     ):
         assert (sentence in html) is owned, sentence
-    assert "A Package Receipt stays saved so you can re-download this copy anytime." in html
+    assert "A receipt stays saved, so you can download this copy again." in html
     assert ("Real-Debrid" in html) is owned
 
 
