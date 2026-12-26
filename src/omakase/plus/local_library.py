@@ -447,9 +447,10 @@ class _FileSays(NamedTuple):
     fits: bool  # its folders and its name say only this title
     season_folder: int | None
     seasons: frozenset[int]  # every season it names anywhere
-    other_folder: bool  # it lies in a folder for specials, a part and the like
+    other_folder: bool  # it lies in a folder for specials, a part, another title
     without_season: bool  # it is called "Show", the title "Show Season 2"
     last_episode: int
+    signs: frozenset[str]  # the "!!" of "Show!!", wherever a name has such signs
 
 
 def _what_it_says(
@@ -491,9 +492,11 @@ def _what_it_says(
         fits=all(reading.fits for reading in readings),
         season_folder=in_folders[-1] if in_folders else None,
         seasons=frozenset(seasons).union(*(reading.seasons for reading in readings)),
-        other_folder=any(folder.something_else for folder in folders),
+        other_folder=any(not folder.fits or folder.something_else for folder in folders),
         without_season=own.without_season,
         last_episode=last_episode,
+        signs=frozenset(file_names.signs(part) for part in (*entry.relpath.split("/")[1:-1], stem))
+        - {""},
     )
 
 
@@ -514,13 +517,13 @@ def _omakase_put_it_there(db, monitor, entry: LocalMediaFile, season: int | None
     )
 
 
-def _surely_this_anime(db, monitor, entry: LocalMediaFile) -> bool:
+def _surely_this_anime(db, monitor, entry: LocalMediaFile, *, namesakes: bool) -> bool:
     """May this file be deleted with this entry, going by its tag or its names alone?
 
     A tag settles it, unless the file lies in a folder for something else. Without one,
     every name has to say this title and its season and nothing else. It looks at one file
     at a time: if it depended on what else is there, deleting season 1 twice would take
-    season 2.
+    season 2. ``namesakes`` says that another anime goes by the same words.
     """
     anilist_id = int(monitor["anilist_id"])
     title = str(monitor["title"] or "")
@@ -551,10 +554,14 @@ def _surely_this_anime(db, monitor, entry: LocalMediaFile) -> bool:
             and not says.other_folder
             and bool(entry.episode or monitor["expected_episodes"] == 1 or says.fits)
         ) or _omakase_put_it_there(db, monitor, entry, says.season_folder)
-    if not says.fits:
+    if not says.fits or says.signs - {file_names.signs(name) for name in (title, *others)}:
         return False
     if is_movie:
         return entry.category == "anime-movies" and not says.seasons
+    if not says.seasons and not named and not says.signs:
+        # "Show!" and its second season "Show!!" are both "Show" once a release drops the signs.
+        if counted > 1 or (namesakes and (not release or entry.year != release)):
+            return False
     last = monitor["expected_episodes"] or monitor["aired_episodes"] or 0
     return (
         bool(entry.episode)
@@ -660,10 +667,15 @@ def _match_anime_entries(
 
     doubtful: dict[str, LocalMediaFile] = {}
     if deleting:
+        namesakes = any(
+            r.anilist_id != anilist_id and r.format != wrong_kind and r.names & names
+            for r in library.rivals()
+        )
         doubtful = {
             e.relpath: e
             for e in (*sure, *named)
-            if owners(e) != {anilist_id} and not _surely_this_anime(db, monitor, e)
+            if owners(e) != {anilist_id}
+            and not _surely_this_anime(db, monitor, e, namesakes=namesakes)
         }
 
     episodes: dict[int, LocalMediaFile] = {}
