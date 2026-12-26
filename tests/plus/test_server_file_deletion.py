@@ -692,6 +692,35 @@ def test_others_can_save_while_a_download_is_copied(house, tmp_path, monkeypatch
     assert download.exists()
 
 
+def test_a_full_disk_leaves_nothing_of_a_title_that_was_removed_meanwhile(
+    house, tmp_path, monkeypatch
+):
+    db, lib = house
+    monitor = add_anime(db, OWNER)
+    downloads = [put(tmp_path / "dl", f"Show - 0{number}.mkv") for number in (1, 2)]
+    link, removed = os.link, []
+
+    def second_fails(src, dest):
+        if "02" in str(src):
+            removed.append(True)
+            raise OSError(errno.ENOSPC, "no space")
+        link(src, dest)
+
+    monkeypatch.setattr(os, "link", second_fails)
+    with pytest.raises(OSError, match="no space"):
+        asyncio.run(
+            local_publisher.publish_local_download(
+                db,
+                user_id=OWNER,
+                monitor_id=monitor,
+                source_paths=downloads,
+                withdrawn=lambda: bool(removed),
+            )
+        )
+
+    assert names_left(lib) == [] and all(path.exists() for path in downloads)
+
+
 # -- the pages ---------------------------------------------------------------------
 
 

@@ -1940,8 +1940,12 @@ async def _refresh_existing_assets(
     }
     run_id = record_sync_run(db, monitor_id=monitor_id, outcome="refreshing_assets")
     observations: list[tuple[int, str, int, float]] = []
-    for row in rows:
+    for stale in rows:
         _guard_withdrawal(db, monitor_id)
+        # An earlier download can take minutes to copy, and this one may have changed meanwhile.
+        row = db.execute("SELECT * FROM media_assets WHERE id = ?", (stale["id"],)).fetchone()
+        if row is None:
+            continue
         # Provider inventory proves that a file exists, not that Plex can read it.
         # Keep curator failures out of coverage until explicitly reprobed; otherwise
         # every refresh revives broken media and rejects replacements as covered.
@@ -2184,6 +2188,11 @@ async def _refresh_existing_assets(
                 or not row["inventory_verified_at"]
                 or not row["storage_locator"]
             ):
+                continue
+            now_is = db.execute(
+                "SELECT status FROM media_assets WHERE id = ?", (row["id"],)
+            ).fetchone()
+            if now_is is None or now_is["status"] != "downloaded":
                 continue
             try:
                 row_usable = {int(ep) for ep in json.loads(row["usable_coverage_json"] or "[]")}

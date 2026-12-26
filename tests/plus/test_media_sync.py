@@ -191,6 +191,46 @@ def test_quarantined_probe_reclassification_never_revives_asset(db, monitor_id, 
     rd.delete_torrent.assert_not_awaited()
 
 
+def test_a_copy_blocked_while_another_is_checked_stays_blocked(db, monitor_id):
+    from omakase.plus.media_sync import _refresh_existing_assets
+
+    first, second = (
+        upsert_asset(
+            db,
+            monitor_id=monitor_id,
+            torrent_hash=letter * 40,
+            source_title=f"Show S01E0{number} [1080p]",
+            rd_torrent_id=f"rd-{number}",
+            status=status,
+        )
+        for number, letter, status in ((1, "A", "downloading"), (2, "B", "downloaded"))
+    )
+
+    async def verify(_):
+        db.execute(
+            """UPDATE media_assets SET status = 'quarantined',
+                   last_error = 'PLEX_MEDIA_PROBE_FAILED' WHERE id = ?""",
+            (second,),
+        )
+        return True
+
+    rd = _rd()
+    rd.get_torrent = AsyncMock(
+        side_effect=lambda external_id: _downloaded(
+            external_id, RDFile(1, f"Show S01E0{external_id[-1]}.mkv", 100, True)
+        )
+    )
+    rd.verify_download = AsyncMock(side_effect=verify)
+    asyncio.run(
+        _refresh_existing_assets(db, _monitor(db, monitor_id), rd=rd, now="2026-09-19T08:00:00Z")
+    )
+
+    assert [
+        db.execute("SELECT status FROM media_assets WHERE id = ?", (asset,)).fetchone()[0]
+        for asset in (first, second)
+    ] == ["downloaded", "quarantined"]
+
+
 def _blocked_asset_receipt(
     *,
     anilist_id: int,

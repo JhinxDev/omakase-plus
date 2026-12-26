@@ -98,13 +98,17 @@ async def publish_local_download(
         ):
             continue
         dest = target_dir / src.name
-        outcome = await asyncio.to_thread(_link_or_copy, src, dest, lib_root)
-        if outcome in {"hardlink", "copy"}:
-            published.append(dest)
-        if withdrawn():
-            for path in published:
-                path.unlink(missing_ok=True)
-            local_library.invalidate_cache()
+        try:
+            outcome = await asyncio.to_thread(_link_or_copy, src, dest, lib_root)
+            if outcome in {"hardlink", "copy"}:
+                published.append(dest)
+        finally:
+            given_up = withdrawn()
+            if given_up:
+                for path in published:
+                    path.unlink(missing_ok=True)
+                local_library.invalidate_cache()
+        if given_up:
             return {"published": 0, "receipt": None}
         heartbeat()
         ep = 0 if is_movie else local_library.parse_anime_episode(src.name)

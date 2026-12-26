@@ -265,7 +265,7 @@ h2 .count { font-size: 0.82em; margin-left: 4px; }
 
 /* Tabs pick what the page shows. */
 .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 13px; background: var(--fill); overflow-x: auto; scrollbar-width: none; max-width: 100%; }
-.tab { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--r-md); color: var(--text-2); font-size: var(--t-md); font-weight: 560; white-space: nowrap;
+.tab { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--r-md); color: var(--text-2); font-size: var(--t-md); font-weight: 560; white-space: nowrap;
   transition: background-color var(--fast) linear, color var(--fast) linear; }
 @media (hover: hover) { .tab:hover { color: var(--text); background: var(--fill); } }
 .tab[aria-current="page"], .tab[aria-selected="true"], .tab[aria-pressed="true"], .tab.is-active { background: var(--violet); color: #fff; }
@@ -541,7 +541,7 @@ progress::-moz-progress-bar { background: currentColor; border-radius: 99px; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .side { display: none; }
   .top { gap: 4px; padding-right: calc(var(--gutter) - 8px); background: linear-gradient(180deg, oklch(0.13 0.012 292 / 0.74) 40%, transparent); }
-  .top-brand { display: flex; align-items: center; gap: 9px; font-size: var(--t-lg); font-weight: 700; font-stretch: 106%; letter-spacing: -0.012em; }
+  .top-brand { display: flex; align-items: center; gap: 9px; font-size: clamp(0.9375rem, 4.4vw, 1.0625rem); white-space: nowrap; font-weight: 700; font-stretch: 106%; letter-spacing: -0.012em; }
   .top-brand img { width: 26px; height: 26px; }
   /* A finger needs 44px, whatever the control looks like with a mouse. */
   .top-brand, .tab, .btn--small, .notification-primary, .notification-secondary, .notification-retry { min-height: 44px; }
