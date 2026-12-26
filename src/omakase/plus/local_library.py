@@ -19,6 +19,7 @@ from pathlib import Path
 from omakase.plus import title_matching
 from omakase.plus.btih import normalize_btih
 from omakase.plus.debrid_library import CloudSource
+from omakase.plus.language_source import digest
 from omakase.plus.storage import MEDIA_SUFFIXES
 
 _LOCAL_URI_PREFIX = "local://v1/"
@@ -105,6 +106,7 @@ def invalidate_cache() -> None:
     _INDEX_CACHE["expires"] = 0.0
     _INDEX_CACHE["entries"] = ()
     _INDEX_CACHE["by_uri"] = {}
+    _ANIME_LIBRARY.clear()
 
 
 def _clean_title_tokens(folder_name: str) -> tuple[tuple[str, ...], int | None]:
@@ -151,8 +153,17 @@ def safe_local_media_path(path: str | Path, *, allow_import: bool = False) -> Pa
 
 
 def local_uri_for_relpath(relpath: str) -> str:
-    digest = hashlib.sha256(relpath.encode("utf-8")).hexdigest()
-    return f"{_LOCAL_URI_PREFIX}{digest}"
+    hashed = hashlib.sha256(relpath.encode("utf-8")).hexdigest()
+    return f"{_LOCAL_URI_PREFIX}{hashed}"
+
+
+def _play_identity(relpath: str) -> str:
+    return hashlib.sha256(f"local:{relpath}".encode()).hexdigest()
+
+
+def player_versions(relpath: str, version: str) -> tuple[str, str]:
+    """What players record for a file here: the web its version, the apps a digest of it."""
+    return version, digest([_play_identity(relpath), version])
 
 
 def _scan_library() -> tuple[LocalMediaFile, ...]:
@@ -390,84 +401,156 @@ def _stored_claims(db) -> dict[str, set[int]]:
     return claims
 
 
+@dataclass(frozen=True, slots=True)
+class _AnimeLibrary:
+    """What matching any anime needs, worked out once for one scan and one set of claims."""
+
+    owners: dict[str, set[int]]  # relative path to the AniList ids that recorded it
+    claimed: dict[int, list[LocalMediaFile]]
+    tagged: dict[int, list[LocalMediaFile]]
+    named: dict[tuple[str, ...], list[LocalMediaFile]]
+    folders: dict[str, list[LocalMediaFile]]
+    folder_owners: dict[str, set[int]]
+    rivals: Callable[[], list]
+
+
+_ANIME_LIBRARY: dict[str, tuple] = {}
+
+
+def _anime_library(db, entries: tuple[LocalMediaFile, ...]) -> _AnimeLibrary:
+    # A library page asks once per show. total_changes covers this connection's writes
+    # and data_version everyone else's.
+    state = (db.total_changes, db.execute("PRAGMA data_version").fetchone()[0], db.in_transaction)
+    last = _ANIME_LIBRARY.get("last")
+    if last and last[0] is db and last[1] is entries and last[2] == state:
+        return last[3]
+    claims = _stored_claims(db)
+    library = _AnimeLibrary({}, {}, {}, {}, {}, {}, cache(partial(title_matching.anime_rivals, db)))
+    for entry in entries:
+        folder = title_matching.top_folder(entry)
+        library.folders.setdefault(folder, []).append(entry)
+        library.named.setdefault(entry.title_tokens, []).append(entry)
+        if entry.anilist_id is not None:
+            library.tagged.setdefault(entry.anilist_id, []).append(entry)
+        if owners := claims.get(_path_key(entry.path)):
+            library.owners[entry.relpath] = owners
+            library.folder_owners.setdefault(folder, set()).update(owners)
+            for anilist_id in owners:
+                library.claimed.setdefault(anilist_id, []).append(entry)
+    _ANIME_LIBRARY["last"] = (db, entries, state, library)
+    return library
+
+
+def _outside_season(files: list[LocalMediaFile], season: int, last_episode: int) -> set[str]:
+    """Paths in one folder that cannot surely be counted to the entry of ``season``.
+
+    Of several seasons only its own is sure. When the numbers run on from season to
+    season, the entry of the first one also owns those up to its last episode.
+    """
+    numbers: dict[int, list[int]] = {}
+    for entry in files:
+        if entry.season is not None and entry.episode:
+            numbers.setdefault(entry.season, []).append(entry.episode)
+    if len(numbers) < 2:
+        return set()
+    seasons = sorted(number for number in numbers if number > 0)
+    runs_on = seasons[:1] == [season] and all(
+        max(numbers[first]) < min(numbers[then]) for first, then in zip(seasons, seasons[1:])
+    )
+    return {
+        entry.relpath
+        for entry in files
+        if entry.season != season
+        and not (runs_on and entry.season and entry.episode and entry.episode <= last_episode)
+    }
+
+
 def _match_anime_entries(
     db,
     entries: tuple[LocalMediaFile, ...],
     monitor: dict | object,
+    *,
+    deleting: bool = False,
 ) -> tuple[dict[int, LocalMediaFile], list[LocalMediaFile]]:
     """Return this entry's episodes and the same-named files nobody can tell apart.
 
     A recorded exact path or an {anilist-N} tag settles it. A folder found only by
     name has to agree on the year too when another entry goes by that name.
+    ``deleting`` is stricter: in a folder of several seasons, another season is unclear.
     """
     anilist_id = int(monitor["anilist_id"])
     is_movie = str(monitor["format"] or "").upper() == "MOVIE"
     title = str(monitor["title"] or "")
     names = title_matching.title_names(title)
-    claims = _stored_claims(db)
+    library = _anime_library(db, entries)
 
     def owners(entry: LocalMediaFile) -> set[int]:
-        return claims.get(_path_key(entry.path), set())
+        return library.owners.get(entry.relpath, set())
 
+    # Only files that go by one of this title's names, or carry its tag, can be matched.
+    found = {e.relpath: e for name in names for e in library.named.get(name, ())}
+    found.update((e.relpath, e) for e in library.tagged.get(anilist_id, ()))
     categories = ("anime-movies", "anime") if is_movie else ("anime",)
-    pool = [e for e in entries if e.category in categories]
-    stored = [e for e in entries if owners(e) == {anilist_id}]
+    pool = [found[path] for path in sorted(found) if found[path].category in categories]
+    recorded = library.claimed.get(anilist_id, [])
+    stored = [e for e in recorded if owners(e) == {anilist_id}]
     # Claimed by two entries, so it is nobody's to delete or to pick.
-    disputed = [
-        e
-        for e in entries
-        if owners(e) - {anilist_id}
-        and (anilist_id in owners(e) or (e in pool and e.anilist_id == anilist_id))
-    ]
-    # A folder with recorded files of one entry only is that entry's folder.
-    mine = {title_matching.top_folder(e) for e in entries if anilist_id in owners(e)}
-    others = {title_matching.top_folder(e) for e in entries if owners(e) - {anilist_id}}
-    own_folders, their_folders = mine - others, others - mine
+    disputed = {e.relpath: e for e in recorded if owners(e) - {anilist_id}}
+    disputed.update(
+        (e.relpath, e) for e in pool if e.anilist_id == anilist_id and owners(e) - {anilist_id}
+    )
 
+    def folder_owners(entry: LocalMediaFile) -> set[int]:
+        return library.folder_owners.get(title_matching.top_folder(entry), set())
+
+    # A folder with recorded files of one entry only is that entry's folder.
     def settled(entry: LocalMediaFile) -> bool:
         return (
             entry.anilist_id == anilist_id
             or anilist_id in owners(entry)
-            or (entry.anilist_id is None and title_matching.top_folder(entry) in own_folders)
+            or (entry.anilist_id is None and folder_owners(entry) == {anilist_id})
         )
 
     # A numbered file in the anime folder is a series episode, not this movie.
-    candidates = [
-        e for e in pool if not (is_movie and e.category == "anime" and e.episode is not None)
-    ]
+    def fits(entry: LocalMediaFile) -> bool:
+        return not (is_movie and entry.category == "anime" and entry.episode is not None)
+
     sure = [
         e
         for e in pool
         if not owners(e) - {anilist_id}
-        and (e.anilist_id == anilist_id or (e in candidates and settled(e)))
+        and (e.anilist_id == anilist_id or (fits(e) and settled(e)))
         and (e.anilist_id == anilist_id or e.title_tokens in names)
     ]
 
-    rivals = cache(partial(title_matching.anime_rivals, db))
     wrong_kind = "TV" if is_movie else "MOVIE"
     named, unclear = title_matching.split_by_name(
-        candidates,
+        [e for e in pool if fits(e)],
         titles=(title,),
         year=title_matching.release_year(db, anilist_id, title),
         rival_years=lambda: [
             r.year
-            for r in rivals()
+            for r in library.rivals()
             if r.anilist_id != anilist_id and r.format != wrong_kind and r.names & names
         ],
         ours=settled,
         theirs=lambda e: (
             (e.anilist_id is not None and e.anilist_id != anilist_id)
             or bool(owners(e) and anilist_id not in owners(e))
-            or (e.anilist_id is None and title_matching.top_folder(e) in their_folders)
+            or (
+                e.anilist_id is None
+                and bool(folder_owners(e))
+                and anilist_id not in folder_owners(e)
+            )
         ),
         tolerance=1,
     )
+    season = monitor["season_number"] or 1
     if not is_movie and (named or unclear):
         # "Show Season 2" is its own entry, so that season in the "Show" folder is not ours.
-        season = monitor["season_number"] or 1
         taken = {
             r.season[1]
-            for r in rivals()
+            for r in library.rivals()
             if r.anilist_id != anilist_id
             and r.season
             and r.season[0] in names
@@ -476,15 +559,35 @@ def _match_anime_entries(
         named = [e for e in named if e.season not in taken]
         unclear = [e for e in unclear if e.season not in taken]
 
+    doubtful: dict[str, LocalMediaFile] = {}
+    if deleting and not is_movie:
+        last_episode = monitor["expected_episodes"] or monitor["aired_episodes"] or 0
+        outside = cache(
+            lambda folder: _outside_season(
+                [e for e in library.folders[folder] if e.category == "anime"], season, last_episode
+            )
+        )
+        for entry in (*sure, *named):
+            tag = _ANILIST_TAG.search(entry.path.stem)
+            if (
+                entry.episode
+                and owners(entry) != {anilist_id}
+                and not (tag and int(tag[1]) == anilist_id)
+                and entry.relpath in outside(title_matching.top_folder(entry))
+            ):
+                doubtful[entry.relpath] = entry
+
     episodes: dict[int, LocalMediaFile] = {}
     for entry in stored:
         episodes.setdefault(0 if is_movie else (entry.episode or 1), entry)
     for entry in (*sure, *named):
+        if entry.relpath in doubtful:
+            continue
         if is_movie:
             episodes.setdefault(0, entry)
         elif entry.episode is not None and entry.episode > 0:
             episodes.setdefault(entry.episode, entry)
-    return episodes, [*unclear, *disputed]
+    return episodes, [*unclear, *disputed.values(), *doubtful.values()]
 
 
 def local_movie_ids(db, user_id: int) -> set[str]:
@@ -534,9 +637,35 @@ def local_movie_files(db, user_id: int, imdb_id: str) -> list[LocalMediaFile]:
     return _movie_matches(db, user_id, imdb_id)[0]
 
 
+def _hold_back_guesses(
+    db, domain: str, titles: tuple[object, ...], files: list, unclear: list
+) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
+    """For deleting, a folder with no year and no id is only a guess between namesakes."""
+
+    def guess(entry: LocalMediaFile) -> bool:
+        return entry.year is None and entry.imdb_id is None and entry.tmdb_id is None
+
+    if not any(map(guess, files)) or not title_matching.several_share_a_name(
+        db, domain, title_matching.title_names(*titles)
+    ):
+        return files, unclear
+    return [f for f in files if not guess(f)], [*unclear, *filter(guess, files)]
+
+
+def local_movie_deletion(
+    db, user_id: int, imdb_id: str
+) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
+    """The files deleting this movie would remove, and the unclear ones that stay."""
+    files, unclear = _movie_matches(db, user_id, imdb_id)
+    row = db.execute(
+        "SELECT title FROM movie_catalog WHERE user_id=? AND imdb_id=?", (user_id, imdb_id)
+    ).fetchone()
+    return _hold_back_guesses(db, "movie", (row["title"] if row else "",), files, unclear)
+
+
 def local_movie_unclear(db, user_id: int, imdb_id: str) -> list[LocalMediaFile]:
     """Files that may be this movie or another of the same name."""
-    return _movie_matches(db, user_id, imdb_id)[1]
+    return local_movie_deletion(db, user_id, imdb_id)[1]
 
 
 def local_tv_ids(db, user_id: int) -> set[int]:
@@ -593,9 +722,23 @@ def local_tv_files(db, user_id: int, tmdb_id: int) -> list[LocalMediaFile]:
     return _tv_matches(db, user_id, tmdb_id)[0]
 
 
+def local_tv_deletion(
+    db, user_id: int, tmdb_id: int
+) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
+    """The files deleting this show would remove, and the unclear ones that stay."""
+    files, unclear = _tv_matches(db, user_id, tmdb_id)
+    row = db.execute(
+        """SELECT json_extract(metadata_json, '$.title'),
+                  json_extract(metadata_json, '$.original_title')
+           FROM tv_catalog WHERE user_id=? AND tmdb_id=? AND json_valid(metadata_json)""",
+        (user_id, tmdb_id),
+    ).fetchone()
+    return _hold_back_guesses(db, "tv", tuple(row) if row else (), files, unclear)
+
+
 def local_tv_unclear(db, user_id: int, tmdb_id: int) -> list[LocalMediaFile]:
     """Files that may be this show or another of the same name."""
-    return _tv_matches(db, user_id, tmdb_id)[1]
+    return local_tv_deletion(db, user_id, tmdb_id)[1]
 
 
 def local_tv_episode_ids(db, user_id: int, tmdb_id: int) -> set[tuple[int, int]]:
@@ -607,7 +750,7 @@ def local_tv_episode_ids(db, user_id: int, tmdb_id: int) -> set[tuple[int, int]]
 
 
 def _anime_matches(
-    db, user_id: int, monitor_id: int
+    db, user_id: int, monitor_id: int, *, deleting: bool = False
 ) -> tuple[dict[int, LocalMediaFile], list[LocalMediaFile]]:
     monitor = db.execute(
         "SELECT * FROM media_monitors WHERE user_id=? AND id=?",
@@ -618,16 +761,24 @@ def _anime_matches(
     entries = _scan_library()
     if not entries:
         return {}, []
-    return _match_anime_entries(db, entries, monitor)
+    return _match_anime_entries(db, entries, monitor, deleting=deleting)
 
 
 def local_anime_episodes(db, user_id: int, monitor_id: int) -> dict[int, LocalMediaFile]:
     return _anime_matches(db, user_id, monitor_id)[0]
 
 
+def local_anime_deletion(
+    db, user_id: int, monitor_id: int
+) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
+    """The files deleting this anime would remove, and the unclear ones that stay."""
+    episodes, unclear = _anime_matches(db, user_id, monitor_id, deleting=True)
+    return list(episodes.values()), unclear
+
+
 def local_anime_unclear(db, user_id: int, monitor_id: int) -> list[LocalMediaFile]:
-    """Files that may be this anime or another of the same name."""
-    return _anime_matches(db, user_id, monitor_id)[1]
+    """Files that may be this anime, but not surely enough to delete them."""
+    return local_anime_deletion(db, user_id, monitor_id)[1]
 
 
 def resolve_local_title(
@@ -672,7 +823,7 @@ def resolve_local_title(
         return None
     # An invented short length would mark a film watched early and refuse later positions.
     duration = probe_local_duration(selected.path, default=_UNKNOWN_DURATION)
-    identity = hashlib.sha256(f"local:{selected.relpath}".encode()).hexdigest()
+    identity = _play_identity(selected.relpath)
     return (
         CloudSource(
             title=title[:120],

@@ -47,6 +47,14 @@ _REQUEST_MESSAGES = {
     "busy": server_files.IN_USE,
     "unclear": server_files.UNCLEAR,
     "silent": "Your request was kept because the download service did not answer. Try again.",
+    "downloads": (
+        "Your request was kept, but qBittorrent had already deleted its downloads for this "
+        "title, files included. Try again."
+    ),
+    "partial": (
+        "Request removed. Some files stay on the server because Omakase can't tell that "
+        "they belong to this title."
+    ),
 }
 
 
@@ -902,7 +910,9 @@ def create_movies_router(
                 )
             if isinstance(error, for_you.DeletionRefused):
                 return RedirectResponse(
-                    f"/plus/requests?notice={error.code}", status_code=303, headers=_no_store()
+                    f"/plus/requests?notice={'downloads' if error.removed else error.code}",
+                    status_code=303,
+                    headers=_no_store(),
                 )
             raise HTTPException(error.status, error.detail, headers=_no_store()) from None
         request_status_reads.pop(user.id, None)
@@ -913,8 +923,10 @@ def create_movies_router(
             notice = "owner"
         elif delete_files == "0":
             notice = "kept"
+        elif result["failed_files"]:
+            notice = "failed"
         else:
-            notice = "failed" if result["failed_files"] else "deleted"
+            notice = "partial" if result["unclear_files"] else "deleted"
         return RedirectResponse(
             f"/plus/requests?notice={notice}", status_code=303, headers=_no_store()
         )
@@ -1180,7 +1192,7 @@ def create_movies_router(
             except MediaCleanupBulkError as exc:
                 blocked_reason = str(exc)
         elif local_playback:
-            local_files = local_library.local_movie_files(db, user.id, imdb_id)
+            local_files, unclear = local_library.local_movie_deletion(db, user.id, imdb_id)
             files = [
                 {
                     "filename": f.path.name,
@@ -1196,7 +1208,7 @@ def create_movies_router(
             elif not files:
                 blocked_reason = (
                     server_files.UNCLEAR
-                    if local_library.local_movie_unclear(db, user.id, imdb_id)
+                    if unclear
                     else "No matching local movie file was found to remove."
                 )
         elif movie_cleanup_enabled():
@@ -1319,13 +1331,14 @@ def create_movies_router(
             require_readable_connections(db, user.id)
             selected = playback_providers.select(db, user.id)
             if selected.local_route and not selected.cloud_route:
+                files, unclear = local_library.local_movie_deletion(db, user.id, imdb_id)
                 reason = server_files.refusal(
                     db,
                     user.id,
                     domain="movie",
                     canonical_id=imdb_id,
-                    files=local_library.local_movie_files(db, user.id, imdb_id),
-                    unclear=local_library.local_movie_unclear(db, user.id, imdb_id),
+                    files=files,
+                    unclear=unclear,
                 )
                 if reason:
                     return await _render_movie_completion_review(
@@ -1355,7 +1368,7 @@ def create_movies_router(
                 )
             if decision == "delete":
                 sel = playback_providers.select(db, user.id)
-                local_files = local_library.local_movie_files(db, user.id, imdb_id)
+                local_files = local_library.local_movie_deletion(db, user.id, imdb_id)[0]
                 package_receipts.snapshot_before_delete(
                     db,
                     user_id=user.id,
@@ -1383,33 +1396,42 @@ def create_movies_router(
                     from omakase.plus import for_you
 
                     radarr = connections.radarr_client_for_user(db, user.id)
-                    radarr_removed = False
+                    server_files.record(
+                        db,
+                        user_id=user.id,
+                        domain="movie",
+                        canonical_id=imdb_id,
+                        files=local_files,
+                    )
+                    db.commit()
                     try:
-                        qb_removed = await for_you.delete_arr_and_qb_torrents(
+                        qb_removed, radarr_removed = await for_you.remove_through_services(
                             db,
                             user.id,
-                            kind="movie",
+                            "movie",
+                            imdb_id,
                             title=movie["title"],
-                            imdb_id=imdb_id,
-                            radarr=radarr,
+                            files=local_files,
+                            arr=radarr,
                         )
-                        if radarr is not None:
-                            radarr_removed = bool(
-                                await radarr.delete_movie_by_imdb(imdb_id, delete_files=True)
-                            )
-                    except (for_you.DeletionRefused, ArrError, httpx.HTTPError, OSError):
+                    except for_you.DeletionRefused as exc:
+                        reason = (
+                            server_files.SILENT_REMOVAL + for_you.already_removed(exc.removed)
+                            if exc.code == "silent"
+                            else str(exc)
+                        )
+                        raise MediaCleanupBulkError(reason) from None
+                    except (ArrError, httpx.HTTPError, OSError):
                         raise MediaCleanupBulkError(server_files.SILENT_REMOVAL) from None
                     if not local_files and qb_removed == 0 and not radarr_removed:
                         raise MediaCleanupBulkError(
                             "No matching local movie file was found to remove."
                         )
                     if local_files:
-                        _, errors = local_library.delete_local_title_files(
-                            f.path for f in local_files
-                        )
+                        _, errors = server_files.finish(db, titles=[("movie", imdb_id)])
                         if errors:
-                            raise MediaCleanupBulkError("; ".join(errors))
-                    removed = True
+                            raise MediaCleanupBulkError(" ".join(dict.fromkeys(errors)))
+                    removed = not local_files  # finish() marks the receipt for files
                 else:
                     confirm_movie_cleanup(svc, user.id, imdb_id, confirmation)
                 if removed:

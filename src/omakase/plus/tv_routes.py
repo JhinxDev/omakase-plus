@@ -884,7 +884,7 @@ def create_tv_router(
             except MediaCleanupBulkError as exc:
                 blocked_reason = str(exc)
         elif local_playback:
-            local_files = local_library.local_tv_files(db, user.id, tmdb_id)
+            local_files, unclear = local_library.local_tv_deletion(db, user.id, tmdb_id)
             files = [
                 {
                     "filename": f.relpath,
@@ -900,7 +900,7 @@ def create_tv_router(
             elif not files:
                 blocked_reason = (
                     server_files.UNCLEAR
-                    if local_library.local_tv_unclear(db, user.id, tmdb_id)
+                    if unclear
                     else "No matching local episodes were found to remove."
                 )
         else:
@@ -994,13 +994,14 @@ def create_tv_router(
             require_readable_connections(db, user.id)
             selected = playback_providers.select(db, user.id)
             if selected.local_route and not selected.cloud_route:
+                files, unclear = local_library.local_tv_deletion(db, user.id, tmdb_id)
                 reason = server_files.refusal(
                     db,
                     user.id,
                     domain="tv",
                     canonical_id=tmdb_id,
-                    files=local_library.local_tv_files(db, user.id, tmdb_id),
-                    unclear=local_library.local_tv_unclear(db, user.id, tmdb_id),
+                    files=files,
+                    unclear=unclear,
                 )
                 if reason:
                     return await _render_tv_completion_review(
@@ -1029,7 +1030,7 @@ def create_tv_router(
                 )
             if decision == "delete":
                 sel = playback_providers.select(db, user.id)
-                local_files = local_library.local_tv_files(db, user.id, tmdb_id)
+                local_files = local_library.local_tv_deletion(db, user.id, tmdb_id)[0]
                 package_receipts.snapshot_before_delete(
                     db,
                     user_id=user.id,
@@ -1057,33 +1058,42 @@ def create_tv_router(
                     from omakase.plus import for_you
 
                     sonarr = connections.sonarr_client_for_user(db, user.id)
-                    sonarr_removed = False
+                    server_files.record(
+                        db,
+                        user_id=user.id,
+                        domain="tv",
+                        canonical_id=tmdb_id,
+                        files=local_files,
+                    )
+                    db.commit()
                     try:
-                        qb_removed = await for_you.delete_arr_and_qb_torrents(
+                        qb_removed, sonarr_removed = await for_you.remove_through_services(
                             db,
                             user.id,
-                            kind="tv",
+                            "tv",
+                            tmdb_id,
                             title=card["title"],
-                            tmdb_id=tmdb_id,
-                            sonarr=sonarr,
+                            files=local_files,
+                            arr=sonarr,
                         )
-                        if sonarr is not None:
-                            sonarr_removed = bool(
-                                await sonarr.delete_series_by_tmdb(tmdb_id, delete_files=True)
-                            )
-                    except (for_you.DeletionRefused, ArrError, httpx.HTTPError, OSError):
+                    except for_you.DeletionRefused as exc:
+                        reason = (
+                            server_files.SILENT_REMOVAL + for_you.already_removed(exc.removed)
+                            if exc.code == "silent"
+                            else str(exc)
+                        )
+                        raise MediaCleanupBulkError(reason) from None
+                    except (ArrError, httpx.HTTPError, OSError):
                         raise MediaCleanupBulkError(server_files.SILENT_REMOVAL) from None
                     if not local_files and qb_removed == 0 and not sonarr_removed:
                         raise MediaCleanupBulkError(
                             "No matching local episodes were found to remove."
                         )
                     if local_files:
-                        _, errors = local_library.delete_local_title_files(
-                            f.path for f in local_files
-                        )
+                        _, errors = server_files.finish(db, titles=[("tv", tmdb_id)])
                         if errors:
-                            raise MediaCleanupBulkError("; ".join(errors))
-                    removed = True
+                            raise MediaCleanupBulkError(" ".join(dict.fromkeys(errors)))
+                    removed = not local_files  # finish() marks the receipt for files
                 else:
                     raise HTTPException(
                         409, "Copy deletion requires local storage or cloud playback mode."

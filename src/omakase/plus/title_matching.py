@@ -190,6 +190,18 @@ def tv_rivals(db) -> list[tuple[int, frozenset, int | None]]:
     return rivals
 
 
+def several_share_a_name(db, domain: str, names: frozenset) -> bool:
+    """Does the catalogue, browsed titles included, know two movies (or shows) of one name?"""
+    rows = db.execute(
+        "SELECT imdb_id, title, original_title FROM movie_catalog"
+        if domain == "movie"
+        else """SELECT tmdb_id, json_extract(metadata_json, '$.title'),
+                       json_extract(metadata_json, '$.original_title')
+                FROM tv_catalog WHERE json_valid(metadata_json)"""
+    )
+    return len({row[0] for row in rows if title_names(row[1], row[2]) & names}) > 1
+
+
 def release_year(db, anilist_id: int, title: object) -> int | None:
     row = db.execute(
         "SELECT release_year FROM anime_release_years WHERE anilist_id = ?", (anilist_id,)

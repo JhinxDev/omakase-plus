@@ -162,8 +162,8 @@ def _recorded_outcome(db: sqlite3.Connection, removal: sqlite3.Row) -> dict[str,
         (removal["id"],),
     ).fetchall()
     local = dict.fromkeys(("deleted", "failed", "pending", "retained"), 0)
-    for row in recorded:
-        local[row["outcome"]] += 1
+    for row in recorded:  # an unclear file is one that stays
+        local["retained" if row["outcome"] == "unclear" else row["outcome"]] += 1
     waiting = local["failed"] + local["pending"]
     if recorded:
         files = {str(r["relative_path"]) for r in recorded if r["outcome"] == "deleted"}
@@ -266,8 +266,8 @@ def title_removal_preview(
     if _local_only_removal(db, user_id):
         from omakase.plus import local_library
 
-        server_count = len(local_library.local_anime_episodes(db, user_id, monitor_id))
-        unclear_count = len(local_library.local_anime_unclear(db, user_id, monitor_id))
+        files, unclear = local_library.local_anime_deletion(db, user_id, monitor_id)
+        server_count, unclear_count = len(files), len(unclear)
     local_count = server_count if owner else 0
     existing = db.execute(
         """SELECT id, status, scope FROM media_title_removals
@@ -563,12 +563,11 @@ def _request_title_removal_impl(
 
     owner = server_files.may_delete(db, user_id)
     local_only = _local_only_removal(db, user_id) and scope == "plex_and_provider"
-    found: dict = {}
+    found: list = []
     unclear: list = []
     if local_only:
-        found = local_library.local_anime_episodes(db, user_id, monitor_id)
-        unclear = local_library.local_anime_unclear(db, user_id, monitor_id)
-    local_eps = found if owner else {}
+        found, unclear = local_library.local_anime_deletion(db, user_id, monitor_id)
+    local_eps = found if owner else []
     if owner and unclear and not found and commit:
         raise TitleRemovalError(
             "Omakase can't tell which files belong to this show, so nothing was deleted. "
@@ -590,7 +589,7 @@ def _request_title_removal_impl(
         if server_files.watched_by_another(
             db,
             user_id,
-            versions=[f.version for f in local_eps.values()],
+            files=[(f.relpath, f.version) for f in local_eps],
             domain="anime",
             canonical_id=monitor["anilist_id"],
         ):
@@ -606,7 +605,7 @@ def _request_title_removal_impl(
         monitor_id=monitor_id,
         title=title,
         season_number=int(monitor["season_number"] or 0),
-        local_files=tuple(local_eps.values()),
+        local_files=tuple(local_eps),
         now=requested_at,
         commit=commit,
     )
@@ -662,15 +661,17 @@ def _request_title_removal_impl(
             )
         removal_id = int(cursor.lastrowid)
         # Written with the removal and committed with it, before any file is touched.
-        server_files.record(
-            db,
-            user_id=user_id,
-            monitor_id=monitor_id,
-            removal_id=removal_id,
-            domain=domain,
-            files=local_eps.values(),
-            requested_at=requested_at,
-        )
+        for files, outcome in ((local_eps, "pending"), (unclear if owner else [], "unclear")):
+            server_files.record(
+                db,
+                user_id=user_id,
+                domain=domain,
+                canonical_id=monitor_id,
+                removal_id=removal_id,
+                files=files,
+                requested_at=requested_at,
+                outcome=outcome,
+            )
         # An automatic cleanup that was blocked or still waits is settled now. Left in the queue,
         # it would delete a copy that is downloaded again later.
         db.execute("DELETE FROM completion_plex_cleanup_blocks WHERE monitor_id = ?", (monitor_id,))
@@ -1011,16 +1012,22 @@ async def process_provider_removals(
                         )
                         failed = failed or outcome == "failed"
                         continue
-                    if asset["provider_kind"] == "qbittorrent":
-                        item = await provider.get_item(str(asset["provider_asset_id"]))
-                        deleted = item is None or await provider.delete_item(
-                            str(asset["provider_asset_id"]), delete_files=True
+                    item = await provider.get_item(str(asset["provider_asset_id"]))
+                    if (
+                        item is not None
+                        and asset["provider_kind"] in _SERVER_PROVIDERS
+                        and server_files.watched_by_another(
+                            db, user_id, domain="anime", canonical_id=monitor["anilist_id"]
                         )
-                    else:
-                        item = await provider.get_item(str(asset["provider_asset_id"]))
-                        deleted = item is None or await provider.delete_item(
-                            str(asset["provider_asset_id"])
-                        )
+                    ):
+                        failed = True
+                        continue
+                    options = (
+                        {"delete_files": True} if asset["provider_kind"] == "qbittorrent" else {}
+                    )
+                    deleted = item is None or await provider.delete_item(
+                        str(asset["provider_asset_id"]), **options
+                    )
                 except Exception:
                     deleted = False
                     item = object()
