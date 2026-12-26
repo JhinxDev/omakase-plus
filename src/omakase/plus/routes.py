@@ -1320,6 +1320,7 @@ async def mark_home_continue_watched(
 ):
     """Mark one Home Continue Watching item as watched and remove it from Continue Watching."""
     from omakase.plus.discover_tracking import save_discover_track
+    from omakase.plus.home_shell import watchlist_item
 
     if not domain and request.headers.get("content-type", "").startswith("application/json"):
         try:
@@ -1384,6 +1385,8 @@ async def mark_home_continue_watched(
                 "title": str(meta.get("title") or f"TV {cleaned_key}"),
                 "status": "completed",
             }
+    if track_body is None and cleaned_domain in {"anime", "movie", "tv"}:
+        track_body = watchlist_item(db, user_id=user.id, domain=cleaned_domain, key=cleaned_key)
     if track_body is None:
         raise HTTPException(422, "Choose a valid Continue Watching item")
     status_code, payload = await save_discover_track(db, user.id, track_body)

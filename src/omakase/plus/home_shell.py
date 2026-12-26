@@ -1072,6 +1072,42 @@ def projection(
     }
 
 
+# A watchlist anime has no library number, so its card key says which number it carries.
+# A bare number is a library number, and would complete whatever show has that one.
+_ANILIST_KEY = "anilist:"
+
+
+def watchlist_item(db, *, user_id: int, domain: str, key: str) -> dict[str, Any] | None:
+    """What "Mark as watched" saves for a title that is only on the watchlist."""
+    if domain == "anime":
+        number = key.removeprefix(_ANILIST_KEY)
+        if number == key or not (number.isascii() and number.isdigit() and len(number) <= 10):
+            return None
+        row = db.execute(
+            "SELECT title FROM anilist_plannings WHERE user_id=? AND anilist_id=? "
+            "ORDER BY id DESC LIMIT 1",
+            (user_id, int(number)),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "kind": "anime",
+            "media_id": int(number),
+            "title": row["title"],
+            "status": "completed",
+        }
+    row = db.execute(
+        "SELECT media_id, title FROM media_watchlist WHERE user_id=? AND kind=? AND canonical_id=?",
+        (user_id, domain, key),
+    ).fetchone()
+    if row is None:
+        return None
+    item = {"kind": domain, "media_id": row["media_id"], "title": row["title"]}
+    if domain == "movie":
+        item["imdb_id"] = key
+    return {**item, "status": "completed"}
+
+
 def _watchlist_cards(db, *, user_id: int) -> list[dict[str, Any]]:
     from omakase.plus.product_views import saved_media_watchlist, saved_watchlist
 
@@ -1085,7 +1121,8 @@ def _watchlist_cards(db, *, user_id: int) -> list[dict[str, Any]]:
                     "id": f"watchlist-{anilist_id}",
                     "sort_key": f"watchlist:{anilist_id}",
                     "domain": "anime",
-                    "key": str(anilist_id),
+                    "key": f"{_ANILIST_KEY}{anilist_id}",
+                    "anilist_id": anilist_id,
                     "title": _clean_title(item["title"]),
                     "title_id": str(anilist_id),
                     "subtitle": "On your watchlist",
