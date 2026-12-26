@@ -8,7 +8,7 @@ starts at [Where it stands](#where-it-stands).
 
 | Step | What it gives | State |
 | --- | --- | --- |
-| 0. Groundwork | Project, build on GitHub, server knows Android devices, the app interface written down, sign in with a code | Started December 25, 2026 |
+| 0. Groundwork | Project, build on GitHub, server knows Android devices, the app interface written down, sign in with a code | Done December 25, 2026. Built and tested on GitHub, never run on a device |
 | 1. Home and library | Home shelves, Anime, Movies, TV, title pages, search, pictures | Not started |
 | 2. Player | Original files with all audio tracks and subtitles, position saved on the server, Skip Intro, Next Episode | Not started |
 | 3. Everything else the Apple apps do | Watchlist, tracking and ratings, For You, Edit Home, several profiles, Demo Mode | Not started |

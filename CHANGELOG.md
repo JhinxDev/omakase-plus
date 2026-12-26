@@ -8,6 +8,7 @@ GitHub Release.
 
 - **Android, first step (not ready to use):** The repository now holds the start of one app for Android TV and Android phones. It links to a server with a code and shows who is signed in. It has no library and no player yet. The server accepts and names Android devices. [The plan](docs/android-app.md) and the [app interface](docs/native-app-api.md) are written down.
 - **Database:** Migration 081 rebuilds the table of linked devices. Linked Apple TVs and iPhones stay linked. Back up before you update, because older versions refuse the database afterwards.
+- **Web app:** Build numbers, paths and setting names inside a sentence use the normal font. Only commands keep the code font.
 - **iPhone and Apple TV:** A code that is approved in its last seconds, or while the app is in the background, now links the device. This reaches people with the next app update.
 
 ## 1.1.0 - 2026-12-25

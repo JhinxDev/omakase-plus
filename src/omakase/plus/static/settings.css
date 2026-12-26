@@ -138,6 +138,7 @@ a.line { transition: background-color var(--fast) linear; }
 
 /* Literal code and commands */
 .main code { padding: 1px 5px; border-radius: var(--r-sm); background: var(--fill); font-size: var(--t-xs); overflow-wrap: anywhere; }
+.main :not(pre) > code { font-family: inherit; font-variant-numeric: tabular-nums; }
 .main code.env { overflow-wrap: normal; word-break: keep-all; }
 .main .cmd { min-width: 0; max-width: 100%; overflow-x: auto; padding: 12px 14px; border-radius: var(--r-md); background: var(--fill); }
 .main .cmd code { padding: 0; background: none; white-space: pre; overflow-wrap: normal; }
