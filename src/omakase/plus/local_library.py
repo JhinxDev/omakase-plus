@@ -11,12 +11,13 @@ import shutil
 import subprocess
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import cache, partial
 from pathlib import Path
 
+from omakase.plus import title_matching
 from omakase.plus.btih import normalize_btih
-from omakase.plus.debrid_catalog import _tokens
 from omakase.plus.debrid_library import CloudSource
 from omakase.plus.storage import MEDIA_SUFFIXES
 
@@ -51,6 +52,7 @@ def parse_anime_episode(filename: str) -> int | None:
 
 _SCAN_TTL = 30.0
 _PROBE_CACHE_MAX = 2048
+_UNKNOWN_DURATION = 43_200.0  # the longest the player accepts
 _PROBE_CACHE: OrderedDict[tuple[str, int, int], float] = OrderedDict()
 _INDEX_CACHE: dict[str, object] = {"root": "", "expires": 0.0, "entries": (), "by_uri": {}}
 
@@ -109,7 +111,7 @@ def _clean_title_tokens(folder_name: str) -> tuple[tuple[str, ...], int | None]:
     year_match = re.search(r"\((\d{4})\)", folder_name)
     year = int(year_match[1]) if year_match else None
     cleaned = _TITLE_CLEAN_RE.sub(" ", folder_name).strip()
-    return _tokens(cleaned), year
+    return title_matching.name_tokens(cleaned), year
 
 
 def _extract_season_episode(path: Path, category: str) -> tuple[int | None, int | None]:
@@ -250,6 +252,7 @@ def read_local_range(path: Path, start: int, end_inclusive: int) -> bytes:
 
 
 def probe_local_duration(path: Path, *, default: float = 1440.0) -> float:
+    """Return the length ffprobe reports, or ``default``. A failure is tried again."""
     try:
         stat = path.stat()
     except OSError:
@@ -258,7 +261,6 @@ def probe_local_duration(path: Path, *, default: float = 1440.0) -> float:
     if cache_key in _PROBE_CACHE:
         _PROBE_CACHE.move_to_end(cache_key)
         return _PROBE_CACHE[cache_key]
-    duration = default
     try:
         proc = subprocess.run(
             [
@@ -276,11 +278,11 @@ def probe_local_duration(path: Path, *, default: float = 1440.0) -> float:
             timeout=6,
             check=False,
         )
-        parsed = float((proc.stdout or "").strip())
-        if 1.0 <= parsed <= 43_200.0:
-            duration = parsed
+        duration = float((proc.stdout or "").strip())
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        pass
+        return default
+    if not 1.0 <= duration <= 43_200.0:
+        return default
     _PROBE_CACHE[cache_key] = duration
     _PROBE_CACHE.move_to_end(cache_key)
     while len(_PROBE_CACHE) > _PROBE_CACHE_MAX:
@@ -303,29 +305,31 @@ def _match_movie_entries(
     tmdb_id: int | None,
     title: str,
     year: int | None,
-) -> list[LocalMediaFile]:
+    rivals: Callable[[], list],
+) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
+    """Return this movie's files and the same-named ones nobody can tell apart."""
     imdb_clean = imdb_id.casefold()
-    by_tag = [
-        e for e in entries if e.category == "movies" and e.imdb_id and e.imdb_id == imdb_clean
-    ]
+    movies = [e for e in entries if e.category == "movies"]
+    by_tag = [e for e in movies if e.imdb_id and e.imdb_id == imdb_clean]
     if by_tag:
-        return by_tag
+        return by_tag, []
     if tmdb_id is not None:
-        by_tmdb = [e for e in entries if e.category == "movies" and e.tmdb_id == tmdb_id]
+        by_tmdb = [e for e in movies if e.tmdb_id == tmdb_id]
         if by_tmdb:
-            return by_tmdb
-    wanted = _tokens(title)
-    if not wanted:
-        return []
-    matched = []
-    for entry in entries:
-        if entry.category != "movies":
-            continue
-        if entry.title_tokens == wanted and (
-            year is None or entry.year is None or entry.year == year
-        ):
-            matched.append(entry)
-    return matched
+            return by_tmdb, []
+    names = title_matching.title_names(title)
+    return title_matching.split_by_name(
+        movies,
+        titles=(title,),
+        year=title_matching.whole_year(year),
+        rival_years=lambda: [y for key, other, y in rivals() if key != imdb_id and other & names],
+        ours=lambda e: False,
+        theirs=lambda e: (
+            (e.imdb_id is not None and e.imdb_id != imdb_clean)
+            or (tmdb_id is not None and e.tmdb_id is not None and e.tmdb_id != tmdb_id)
+        ),
+        tolerance=0,
+    )
 
 
 def _match_tv_entries(
@@ -336,82 +340,151 @@ def _match_tv_entries(
     title: str,
     original_title: str | None = None,
     year: int | None = None,
-) -> list[LocalMediaFile]:
-    by_tmdb = [e for e in entries if e.category == "tv" and e.tmdb_id == tmdb_id]
+    rivals: Callable[[], list],
+) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
+    """Return this show's files and the same-named ones nobody can tell apart."""
+    shows = [e for e in entries if e.category == "tv"]
+    by_tmdb = [e for e in shows if e.tmdb_id == tmdb_id]
     if by_tmdb:
-        return by_tmdb
-    if imdb_id:
-        imdb_clean = imdb_id.casefold()
-        by_imdb = [e for e in entries if e.category == "tv" and e.imdb_id == imdb_clean]
+        return by_tmdb, []
+    imdb_clean = imdb_id.casefold() if imdb_id else None
+    if imdb_clean:
+        by_imdb = [e for e in shows if e.imdb_id == imdb_clean]
         if by_imdb:
-            return by_imdb
-    targets = {tok for tok in (_tokens(title), _tokens(original_title or "")) if tok}
-    if not targets:
-        return []
-    return [
-        entry
-        for entry in entries
-        if entry.category == "tv"
-        and entry.title_tokens in targets
-        and (year is None or entry.year is None or abs(entry.year - year) <= 1)
-    ]
+            return by_imdb, []
+    names = title_matching.title_names(title, original_title)
+    return title_matching.split_by_name(
+        shows,
+        titles=(title, original_title),
+        year=title_matching.whole_year(year),
+        rival_years=lambda: [y for key, other, y in rivals() if key != tmdb_id and other & names],
+        ours=lambda e: False,
+        theirs=lambda e: (
+            (e.tmdb_id is not None and e.tmdb_id != tmdb_id)
+            or (imdb_clean is not None and e.imdb_id is not None and e.imdb_id != imdb_clean)
+        ),
+        tolerance=1,
+    )
+
+
+def _path_key(path: str | Path) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _stored_claims(db) -> dict[str, set[int]]:
+    """Map every exact local path a monitor recorded to the AniList ids that recorded it."""
+    root = library_root()
+    rows = db.execute(
+        """SELECT m.anilist_id, a.storage_locator, p.file_locator
+           FROM media_assets a
+           JOIN media_monitors m ON m.id = a.monitor_id
+           LEFT JOIN media_file_probes p ON p.asset_id = a.id
+           WHERE a.storage_backend = 'local'
+             AND (a.storage_locator <> '' OR p.file_locator <> '')"""
+    ).fetchall()
+    claims: dict[str, set[int]] = {}
+    for row in rows:
+        for locator in (row["file_locator"], row["storage_locator"]):
+            if locator and root is not None:
+                claims.setdefault(_path_key(root / locator), set()).add(int(row["anilist_id"]))
+    return claims
 
 
 def _match_anime_entries(
     db,
-    user_id: int,
     entries: tuple[LocalMediaFile, ...],
     monitor: dict | object,
-) -> dict[int, LocalMediaFile]:
-    monitor_id = int(monitor["id"])
+) -> tuple[dict[int, LocalMediaFile], list[LocalMediaFile]]:
+    """Return this entry's episodes and the same-named files nobody can tell apart.
+
+    A recorded exact path or an {anilist-N} tag settles it. A folder found only by
+    name has to agree on the year too when another entry goes by that name.
+    """
     anilist_id = int(monitor["anilist_id"])
     is_movie = str(monitor["format"] or "").upper() == "MOVIE"
-    aliases = [str(monitor["title"] or "")]
-    try:
-        rows = db.execute(
-            "SELECT search_alias FROM monitor_aliases WHERE monitor_id=?", (monitor_id,)
-        ).fetchall()
-        aliases.extend(str(row[0]) for row in rows if row[0])
-    except Exception:
-        pass
-    alias_tokens = {tok for name in aliases if (tok := _tokens(name))}
+    title = str(monitor["title"] or "")
+    names = title_matching.title_names(title)
+    claims = _stored_claims(db)
 
-    # Direct DB local_import locators first.
-    episodes: dict[int, LocalMediaFile] = {}
-    asset_rows = db.execute(
-        """SELECT a.storage_locator, p.file_locator
-           FROM media_assets a
-           LEFT JOIN media_file_probes p ON p.asset_id = a.id
-           WHERE a.monitor_id=? AND a.storage_backend='local'
-             AND (a.storage_locator <> '' OR p.file_locator <> '')""",
-        (monitor_id,),
-    ).fetchall()
-    for row in asset_rows:
-        for locator in (row["file_locator"], row["storage_locator"]):
-            if not locator:
-                continue
-            safe = safe_local_media_path(locator)
-            if safe is None:
-                continue
-            for entry in entries:
-                if entry.path == safe:
-                    ep_num = 0 if is_movie else (entry.episode or 1)
-                    episodes.setdefault(int(ep_num), entry)
+    def owners(entry: LocalMediaFile) -> set[int]:
+        return claims.get(_path_key(entry.path), set())
 
     categories = ("anime-movies", "anime") if is_movie else ("anime",)
-    for entry in entries:
-        if entry.category not in categories:
-            continue
-        matched = entry.anilist_id == anilist_id or (
-            bool(alias_tokens) and entry.title_tokens in alias_tokens
+    pool = [e for e in entries if e.category in categories]
+    stored = [e for e in entries if owners(e) == {anilist_id}]
+    # Claimed by two entries, so it is nobody's to delete or to pick.
+    disputed = [
+        e
+        for e in entries
+        if owners(e) - {anilist_id}
+        and (anilist_id in owners(e) or (e in pool and e.anilist_id == anilist_id))
+    ]
+    # A folder with recorded files of one entry only is that entry's folder.
+    mine = {title_matching.top_folder(e) for e in entries if anilist_id in owners(e)}
+    others = {title_matching.top_folder(e) for e in entries if owners(e) - {anilist_id}}
+    own_folders, their_folders = mine - others, others - mine
+
+    def settled(entry: LocalMediaFile) -> bool:
+        return (
+            entry.anilist_id == anilist_id
+            or anilist_id in owners(entry)
+            or (entry.anilist_id is None and title_matching.top_folder(entry) in own_folders)
         )
-        if not matched:
-            continue
+
+    # A numbered file in the anime folder is a series episode, not this movie.
+    candidates = [
+        e for e in pool if not (is_movie and e.category == "anime" and e.episode is not None)
+    ]
+    sure = [
+        e
+        for e in pool
+        if not owners(e) - {anilist_id}
+        and (e.anilist_id == anilist_id or (e in candidates and settled(e)))
+        and (e.anilist_id == anilist_id or e.title_tokens in names)
+    ]
+
+    rivals = cache(partial(title_matching.anime_rivals, db))
+    wrong_kind = "TV" if is_movie else "MOVIE"
+    named, unclear = title_matching.split_by_name(
+        candidates,
+        titles=(title,),
+        year=title_matching.release_year(db, anilist_id, title),
+        rival_years=lambda: [
+            r.year
+            for r in rivals()
+            if r.anilist_id != anilist_id and r.format != wrong_kind and r.names & names
+        ],
+        ours=settled,
+        theirs=lambda e: (
+            (e.anilist_id is not None and e.anilist_id != anilist_id)
+            or bool(owners(e) and anilist_id not in owners(e))
+            or (e.anilist_id is None and title_matching.top_folder(e) in their_folders)
+        ),
+        tolerance=1,
+    )
+    if not is_movie and (named or unclear):
+        # "Show Season 2" is its own entry, so that season in the "Show" folder is not ours.
+        season = monitor["season_number"] or 1
+        taken = {
+            r.season[1]
+            for r in rivals()
+            if r.anilist_id != anilist_id
+            and r.season
+            and r.season[0] in names
+            and r.season[1] != season
+        }
+        named = [e for e in named if e.season not in taken]
+        unclear = [e for e in unclear if e.season not in taken]
+
+    episodes: dict[int, LocalMediaFile] = {}
+    for entry in stored:
+        episodes.setdefault(0 if is_movie else (entry.episode or 1), entry)
+    for entry in (*sure, *named):
         if is_movie:
             episodes.setdefault(0, entry)
         elif entry.episode is not None and entry.episode > 0:
             episodes.setdefault(entry.episode, entry)
-    return episodes
+    return episodes, [*unclear, *disputed]
 
 
 def local_movie_ids(db, user_id: int) -> set[str]:
@@ -422,33 +495,48 @@ def local_movie_ids(db, user_id: int) -> set[str]:
         "SELECT imdb_id, tmdb_id, title, year FROM movie_catalog WHERE user_id=?",
         (user_id,),
     ).fetchall()
+    rivals = cache(partial(title_matching.movie_rivals, db))
     ready: set[str] = set()
     for row in rows:
-        if _match_movie_entries(
+        matched, _ = _match_movie_entries(
             entries,
             imdb_id=row["imdb_id"],
             tmdb_id=row["tmdb_id"],
             title=row["title"],
             year=row["year"],
-        ):
+            rivals=rivals,
+        )
+        if matched:
             ready.add(str(row["imdb_id"]))
     return ready
 
 
-def local_movie_files(db, user_id: int, imdb_id: str) -> list[LocalMediaFile]:
+def _movie_matches(
+    db, user_id: int, imdb_id: str
+) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
     row = db.execute(
         "SELECT imdb_id, tmdb_id, title, year FROM movie_catalog WHERE user_id=? AND imdb_id=?",
         (user_id, imdb_id),
     ).fetchone()
     if row is None:
-        return []
+        return [], []
     return _match_movie_entries(
         _scan_library(),
         imdb_id=row["imdb_id"],
         tmdb_id=row["tmdb_id"],
         title=row["title"],
         year=row["year"],
+        rivals=cache(partial(title_matching.movie_rivals, db)),
     )
+
+
+def local_movie_files(db, user_id: int, imdb_id: str) -> list[LocalMediaFile]:
+    return _movie_matches(db, user_id, imdb_id)[0]
+
+
+def local_movie_unclear(db, user_id: int, imdb_id: str) -> list[LocalMediaFile]:
+    """Files that may be this movie or another of the same name."""
+    return _movie_matches(db, user_id, imdb_id)[1]
 
 
 def local_tv_ids(db, user_id: int) -> set[int]:
@@ -456,35 +544,40 @@ def local_tv_ids(db, user_id: int) -> set[int]:
     if not entries:
         return set()
     rows = db.execute("SELECT tmdb_id, metadata_json FROM tv_catalog WHERE user_id=?", (user_id,))
+    rivals = cache(partial(title_matching.tv_rivals, db))
     ready: set[int] = set()
-    for row in rows:
+    for row in rows.fetchall():
         try:
             meta = json.loads(row["metadata_json"])
         except (TypeError, ValueError):
             continue
-        if _match_tv_entries(
+        matched, _ = _match_tv_entries(
             entries,
             tmdb_id=int(row["tmdb_id"]),
             imdb_id=meta.get("imdb_id"),
             title=str(meta.get("title") or ""),
             original_title=meta.get("original_title"),
             year=meta.get("year"),
-        ):
+            rivals=rivals,
+        )
+        if matched:
             ready.add(int(row["tmdb_id"]))
     return ready
 
 
-def local_tv_files(db, user_id: int, tmdb_id: int) -> list[LocalMediaFile]:
+def _tv_matches(
+    db, user_id: int, tmdb_id: int
+) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
     row = db.execute(
         "SELECT metadata_json FROM tv_catalog WHERE user_id=? AND tmdb_id=?",
         (user_id, tmdb_id),
     ).fetchone()
     if row is None:
-        return []
+        return [], []
     try:
         meta = json.loads(row["metadata_json"])
     except (TypeError, ValueError):
-        return []
+        return [], []
     return _match_tv_entries(
         _scan_library(),
         tmdb_id=tmdb_id,
@@ -492,7 +585,17 @@ def local_tv_files(db, user_id: int, tmdb_id: int) -> list[LocalMediaFile]:
         title=str(meta.get("title") or ""),
         original_title=meta.get("original_title"),
         year=meta.get("year"),
+        rivals=cache(partial(title_matching.tv_rivals, db)),
     )
+
+
+def local_tv_files(db, user_id: int, tmdb_id: int) -> list[LocalMediaFile]:
+    return _tv_matches(db, user_id, tmdb_id)[0]
+
+
+def local_tv_unclear(db, user_id: int, tmdb_id: int) -> list[LocalMediaFile]:
+    """Files that may be this show or another of the same name."""
+    return _tv_matches(db, user_id, tmdb_id)[1]
 
 
 def local_tv_episode_ids(db, user_id: int, tmdb_id: int) -> set[tuple[int, int]]:
@@ -503,17 +606,28 @@ def local_tv_episode_ids(db, user_id: int, tmdb_id: int) -> set[tuple[int, int]]
     }
 
 
-def local_anime_episodes(db, user_id: int, monitor_id: int) -> dict[int, LocalMediaFile]:
+def _anime_matches(
+    db, user_id: int, monitor_id: int
+) -> tuple[dict[int, LocalMediaFile], list[LocalMediaFile]]:
     monitor = db.execute(
         "SELECT * FROM media_monitors WHERE user_id=? AND id=?",
         (user_id, monitor_id),
     ).fetchone()
     if monitor is None:
-        return {}
+        return {}, []
     entries = _scan_library()
     if not entries:
-        return {}
-    return _match_anime_entries(db, user_id, entries, monitor)
+        return {}, []
+    return _match_anime_entries(db, entries, monitor)
+
+
+def local_anime_episodes(db, user_id: int, monitor_id: int) -> dict[int, LocalMediaFile]:
+    return _anime_matches(db, user_id, monitor_id)[0]
+
+
+def local_anime_unclear(db, user_id: int, monitor_id: int) -> list[LocalMediaFile]:
+    """Files that may be this anime or another of the same name."""
+    return _anime_matches(db, user_id, monitor_id)[1]
 
 
 def resolve_local_title(
@@ -556,7 +670,8 @@ def resolve_local_title(
 
     if selected is None:
         return None
-    duration = probe_local_duration(selected.path)
+    # An invented short length would mark a film watched early and refuse later positions.
+    duration = probe_local_duration(selected.path, default=_UNKNOWN_DURATION)
     identity = hashlib.sha256(f"local:{selected.relpath}".encode()).hexdigest()
     return (
         CloudSource(
