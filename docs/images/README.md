@@ -1,16 +1,33 @@
-# Interface captures
+# Interface pictures
 
-These WebP files are single-viewport captures (`1440x900`) from a `v1.0.2` Omakase Plus instance with private account, server URL, and connection details redacted:
+These pictures show Omakase Plus 1.1.0 with the sample account from
+[Showcase](../showcase.md). Its history, ratings, downloads and connected services
+are examples. No real account, server address or key is visible.
 
-- `omakase-plus-home-v6.webp`: Home view with sidebar navigation, featured title banner, and Continue Watching row.
-- `omakase-plus-library-v6.webp`: Anime collection view with live search, filters, and episode progress badges.
-- `omakase-plus-movies-v6.webp`: Movies collection view with personal ratings.
-- `omakase-plus-tv-v6.webp`: TV Shows collection with episode progress and personal ratings.
-- `omakase-plus-requests-v6.webp`: Requests pipeline view with live download telemetry, NAS storage stats, and episode readiness.
-- `omakase-plus-receipts-v6.webp`: Package Receipts view for downloaded torrent hashes, mapped files, and one-click recovery.
-- `omakase-plus-settings-v6.webp`: Settings & Connections view for local storage or NAS, downloaders, playback, and optional services.
-- `omakase-plus-onboarding-v7.webp`: Guided 4-step onboarding setup flow for storage, downloaders, playback, and tracking.
-- `omakase-plus-health-v7.webp`: System & Health overview showing search, storage, and automatic check status cards.
-- `omakase-plus-setup-v5.png`: Omakase Plus workflow and Bring Your Own Storage architecture diagram across Web, Apple TV, and iPhone.
+Desktop pictures are 1600x1000. Phone pictures show a 390x844 screen at double
+resolution (780x1688).
 
-Artwork and third-party vendor branding belong to their respective owners (see `THIRD-PARTY-NOTICES.md`). Captures are product interface examples, confer no license to underlying titles or artwork, and are not proof of bundled or downloaded media.
+| File | Shows |
+| --- | --- |
+| `omakase-plus-home-v7.webp` | Home with the title being watched and Continue watching |
+| `omakase-plus-library-v7.webp` | Anime |
+| `omakase-plus-movies-v7.webp` | Movies |
+| `omakase-plus-tv-v7.webp` | TV Shows |
+| `omakase-plus-title-v7.webp` | A show with its progress and episodes |
+| `omakase-plus-player-v7.webp` | The web player, playing a still picture |
+| `omakase-plus-discover-v7.webp` | For You |
+| `omakase-plus-requests-v7.webp` | Requests |
+| `omakase-plus-receipts-v7.webp` | Receipts |
+| `omakase-plus-settings-v7.webp` | Settings, Connections |
+| `omakase-plus-health-v7.webp` | Settings, System health |
+| `omakase-plus-onboarding-v7.webp` | The first step of the setup guide |
+| `omakase-plus-phone-home-v7.webp` | Home on a phone |
+| `omakase-plus-phone-title-v7.webp` | A title page on a phone |
+| `omakase-plus-how-it-works-v7.webp` | How the parts fit together |
+
+To redraw the last one, open `how-it-works.html` at 1600x858 and take a picture. It
+uses the Home picture, so replace that one first.
+
+Artwork and third-party branding belong to their owners (see
+[THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)). The pictures give no license
+to the titles or their artwork, and they do not mean that any media is included.
