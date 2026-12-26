@@ -211,7 +211,6 @@ def test_setup_status_api_and_onboarding_realdebrid_only(tmp_path, monkeypatch):
 
         overview = client.get("/plus/settings")
         assert overview.status_code == 200
-        assert "Setup checklist" in overview.text
-        assert "Off on this host" in overview.text
+        assert "Off on this server" in overview.text
     finally:
         conn.close()

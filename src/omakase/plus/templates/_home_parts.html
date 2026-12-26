@@ -9,6 +9,12 @@
 {%- if card.anime and card.anime.episode_total %}{{ card.anime.progress_episodes }} of {{ card.anime.episode_total }} watched{% endif -%}
 {%- endmacro %}
 
+{# Without a copy to play, "View episodes" opens the title at the episode you are on. #}
+{% macro open_url(card) -%}
+{%- set number = (card.episode.next_episode or card.episode.episode) if card.domain == 'anime' and card.episode else none -%}
+{{ card.play_url or (card.detail_url.split('#')[0] ~ '#episode-' ~ number if number and card.detail_url else card.detail_url) }}
+{%- endmacro %}
+
 {# One title on the stage. The first is drawn by the server, the rest wait in templates. #}
 {% macro stage_panel(card, eager=false) -%}
 {% set art = card.artwork %}
@@ -28,7 +34,7 @@
     <p class="stage-place"><progress max="{{ card.anime.episode_total }}" value="{{ card.anime.progress_episodes }}" aria-hidden="true"></progress><span>{{ series_count(card) }}</span></p>
     {% endif %}
     <div class="stage-actions">
-      <a class="btn btn--play btn--big" href="{{ card.play_url or card.detail_url }}">{% if card.play_url %}{{ icon('play') }}{% endif %}{{ card.play_label }}</a>
+      <a class="btn btn--play btn--big" href="{{ open_url(card) }}">{% if card.play_url %}{{ icon('play') }}{% endif %}{{ card.play_label }}</a>
       <a class="btn btn--big" href="{{ card.detail_url }}">Details</a>
     </div>
   </div>

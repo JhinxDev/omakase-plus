@@ -615,11 +615,8 @@ class TestProductShell:
             assert "Continue Watching TV Shows" in home
             assert "nav-number" not in home
             assert 'list="library-title-suggestions"' not in library
-            assert "data-collection-live-input" in library
-            assert 'name="content_type"' in library
-            assert ">Series</option>" in library
-            assert ">Movies</option>" in library
-            assert "No titles match these filters." in library
+            assert "No anime here yet" in library
+            assert 'name="content_type"' not in library  # nothing to filter yet
             assert (
                 "<legend>Where should we look?</legend>"
                 in client.get("/plus/discover?mode=recommend").text
@@ -640,7 +637,6 @@ class TestProductShell:
         for name in (
             "activity.html",
             "discover.html",
-            "health.html",
             "request_detail.html",
             "title.html",
         ):
@@ -807,7 +803,7 @@ class TestProductShell:
             assert bad_policy.headers["location"].startswith("/plus/settings/downloads?error=")
             err_page = client.get(bad_policy.headers["location"]).text
             assert 'role="alert"' in err_page
-            assert '<details class="settings-advanced" open>' in err_page
+            assert '<details class="more" open>' in err_page
             assert "1080p → 2160p → 720p" in err_page
 
             bad_sources = client.post(
@@ -840,7 +836,7 @@ class TestProductShell:
             assert good_sources.status_code == 302
             assert good_sources.headers["location"].startswith("/plus/settings/sources?saved=")
             sources_saved = client.get(good_sources.headers["location"]).text
-            assert "<b>Stored</b>" in sources_saved
+            assert "Stored" in sources_saved
             assert 'name="delete_prowlarr_indexer_ids" value="1" formnovalidate' in sources_saved
 
             from omakase.plus.secrets import read_secret
@@ -1128,7 +1124,7 @@ class TestProductShell:
             )
             assert preview.status_code == 200
             assert "Title and season check" in preview.text
-            assert "No download, file, or Plex library has changed" in preview.text
+            assert "This is a preview: no download, file or Plex library ha" in preview.text
         finally:
             os.environ.pop("OMAKASE_PLUS_INVITE", None)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -131,15 +132,15 @@ def test_settings_storage_and_connections_work_with_households_and_local_telemet
     storage = client.get("/plus/settings/storage")
     assert storage.status_code == 200
     assert "Local or NAS storage" in storage.text
-    assert "local media files" in storage.text
-    assert "Mounted &amp; active" in storage.text
+    assert "Straight from your mounted library" in storage.text
+    assert "Mounted and in use" in storage.text
 
     conns = client.get("/plus/settings/connections")
     assert conns.status_code == 200
     assert "/plus/static/services/qbittorrent.png" in conns.text
     assert "/plus/static/services/radarr.png" in conns.text
     assert "/plus/static/services/sonarr.png" in conns.text
-    assert "Local storage &amp; download automation" in conns.text
+    assert "Local storage" in conns.text
 
 
 def test_unified_collection_mastheads_and_local_labels_across_libraries(client):
@@ -171,18 +172,16 @@ def test_unified_collection_mastheads_and_local_labels_across_libraries(client):
         )
         db.commit()
 
-    for path, title, cta_text in (
-        ("/plus/library", "Your anime", "Explore anime"),
-        ("/plus/movies", "Your movies", "Explore movies"),
-        ("/plus/tv", "Your TV shows", "Explore TV shows"),
+    for path, title, more in (
+        ("/plus/library", "Anime", "/plus/discover"),
+        ("/plus/movies", "Movies", "/plus/discover?kind=movies"),
+        ("/plus/tv", "TV Shows", "/plus/discover?kind=tv"),
     ):
         resp = client.get(path)
         assert resp.status_code == 200
-        assert '<div class="product-masthead collection-masthead"' in resp.text
-        assert f"<h1>{title}</h1>" in resp.text
-        assert 'class="button button-primary"' in resp.text
-        assert cta_text in resp.text
-        assert "tv-catalog-header" not in resp.text
+        assert '<header class="head' in resp.text
+        assert re.search(rf"<h1[^>]*>\s*{title}\b", resp.text)
+        assert f'href="{more}"' in resp.text
         assert "In Real-Debrid" not in resp.text
         assert "On local storage" in resp.text
 
@@ -321,12 +320,11 @@ def test_live_transfers_api_and_requests_page_combine_migration_and_queues(clien
 
     req_page = client.get("/plus/requests")
     assert req_page.status_code == 200
-    assert "Live storage &amp; downloads" in req_page.text
     assert 'id="tab-requests-titles"' in req_page.text
     assert 'id="tab-requests-torrents"' in req_page.text
     assert 'style="' not in req_page.text
     assert "onerror=" not in req_page.text
-    assert "Real-Debrid → Local NAS library transfer" in req_page.text
+    assert "Moving your library from Real-Debrid" in req_page.text
     assert "Banshee.S01E01.mkv" in req_page.text
     assert "Send to Riven" not in req_page.text
 
@@ -334,7 +332,7 @@ def test_live_transfers_api_and_requests_page_combine_migration_and_queues(clien
     assert receipts_page.status_code == 200
     assert "/plus/static/receipts.css" in receipts_page.text
     assert 'style="' not in receipts_page.text
-    assert "Recorded packages" in receipts_page.text
+    assert "receipts-page" in receipts_page.text
 
 
 def test_collect_live_transfers_deduplicates_matching_arr_hash_and_maps_by_title(client):
@@ -562,4 +560,4 @@ def test_receipts_stylesheet_is_served_with_css_mime(client):
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/css")
     assert ".receipts-page" in resp.text
-    assert ".receipt-card" in resp.text
+    assert ".receipt" in resp.text

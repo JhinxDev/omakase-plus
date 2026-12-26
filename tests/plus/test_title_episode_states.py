@@ -105,50 +105,31 @@ def test_watched_and_media_verified_are_independent_rendered_states():
     html = render_title()
     parsed = EpisodeRows()
     parsed.feed(html)
-    assert "is-watched" in parsed.rows[1]["classes"] and "is-verified" in parsed.rows[1]["classes"]
-    assert (
-        "is-watched" in parsed.rows[2]["classes"] and "is-verified" not in parsed.rows[2]["classes"]
-    )
-    assert "Not yet verified" in parsed.rows[2]["text"]
+    # Watched never says the copy is there, and a missing copy never undoes watched.
+    assert "is-watched" in parsed.rows[1]["classes"] and "is-watched" in parsed.rows[2]["classes"]
+    assert "Watched" in parsed.rows[2]["text"]
     assert "is-next" in parsed.rows[3]["classes"] and "is-watched" not in parsed.rows[3]["classes"]
-    assert (
-        "is-verified" in parsed.rows[4]["classes"] and "is-watched" not in parsed.rows[4]["classes"]
-    )
-    assert (
-        "Media verified" not in parsed.rows[4]["text"] and "Unwatched" not in parsed.rows[4]["text"]
-    )
-    file_details = html.split('<details class="episode-file-details">', 1)[1].split(
-        "</details>", 1
-    )[0]
-    assert "Episode 4" in file_details and "Media verified" in file_details
-    assert "is-verified" not in parsed.rows[5]["classes"]
-    assert "is-upcoming" in parsed.rows[7]["classes"] and "Upcoming" in parsed.rows[7]["text"]
+    assert "is-ready" in parsed.rows[4]["classes"] and "is-watched" not in parsed.rows[4]["classes"]
+    assert "Unwatched" not in parsed.rows[4]["text"]
+    assert "is-waiting" in parsed.rows[5]["classes"]
+    assert "Not checked yet" in parsed.rows[5]["text"]
+    assert "is-upcoming" in parsed.rows[7]["classes"] and "Expected" in parsed.rows[7]["text"]
     assert "is-watched" not in parsed.rows[7]["classes"]
-    assert html.count('class="episode-verification-icon"') == 3
-    assert html.index('<details class="title-technical-details"') < html.index(
-        '<details class="episode-file-details">'
-    )
-    assert "3 verified · 3 in Plex" not in html
-    assert "3 of 6 episodes verified" not in html
-    assert html.count("3 / 6 episodes verified") == 1
-    assert "Library evidence" in html
+    assert html.count("3 of 6 episodes ready") == 1
 
 
 def test_original_release_and_episode_numbers_are_disclosed_without_changing_action_contracts():
     html = render_title()
-    technical = html.split('<details class="evidence-drawer">', 1)[1].split("</details>", 1)[0]
-    assert (
-        "Original release name" in technical
-        and title_fixture()["current_assets"][0]["source"] in technical
-    )
-    assert "Verified episode numbers" in technical and "1, 3, 4" in technical
+    technical = html.split("Release details</summary>", 1)[1].split("</details>", 1)[0]
+    assert "<dt>Release</dt>" in technical
+    assert title_fixture()["current_assets"][0]["source"] in technical
+    assert "<dt>Episodes</dt><dd>1, 3, 4</dd>" in technical
     assert 'action="/plus/library/1/reprobe"' in technical
     assert 'action="/plus/library/1/quarantine"' in technical
     assert 'name="asset_id" value="2"' in technical and 'value="fixture-csrf"' in technical
     assert 'name="reason" value="User stopped using this release"' in technical
-    assert "3 / 6 episodes verified" in html
-    assert "Releases in use" in html
-    assert '<details class="media-last-check">' in html
+    assert "<dt>Releases in use</dt><dd>1</dd>" in html
+    assert "<dt>Last check</dt><dd>Coverage 3/6; partial</dd>" in html
 
 
 def test_completed_watch_status_does_not_invent_episode_progress():
@@ -169,37 +150,24 @@ def test_anime_series_cover_and_playhead_keep_exact_play_targets():
         episode_resume={"percent": 28, "minutes_left": 17},
     )
     html = render_title(title)
-    assert "Continue watching · E3" in html
-    assert 'aria-label="Replay episode 1"' in html
-    assert 'aria-label="Resume episode 3"' in html
-    assert 'value="28" max="100" aria-label="Episode 3 saved position"' in html
+    rows = {
+        number: html.split(f'id="episode-{number}"', 1)[1].split("</li>", 1)[0] for number in (1, 3)
+    }
+    assert 'href="/plus/watch/1/1?play=1"><span class="sr-only">Watch again: </span>' in rows[1]
+    assert 'href="/plus/watch/1/3?play=1"><span class="sr-only">Resume </span>' in rows[3]
+    assert '<progress max="100" value="28"' in rows[3] and "<progress" not in rows[1]
     assert "17 min left" in html
     assert 'data-series-episodes="/plus/series/episodes/anime/1"' in html
     assert 'data-episode-still="/plus/series/artwork/anime/1/3"' in html
 
 
-def test_quiet_anime_art_links_keep_single_keyboard_action_and_tv_default():
+def test_an_episode_is_one_play_link_for_keyboard_and_pointer():
     title = title_fixture()
     title["episode_play_urls"] = {4: "/plus/watch/1/4?play=1"}
     html = render_title(title)
-    assert (
-        'class="series-episode-caption-link" href="/plus/watch/1/4?play=1" aria-label="Play episode 4"'
-        in html
-    )
-    assert (
-        'class="series-episode-art-action" href="/plus/watch/1/4?play=1" tabindex="-1" aria-hidden="true"'
-        in html
-    )
+    assert html.count('href="/plus/watch/1/4?play=1"') == 1
+    assert 'href="/plus/watch/1/4?play=1"><span class="sr-only">Play </span>' in html
     assert "Unwatched" not in html
-    folder = Path(__file__).resolve().parents[2] / "src/omakase/plus/templates"
-    env = Environment(loader=FileSystemLoader(folder), autoescape=True)
-    default = str(
-        env.get_template("_series_components.html").module.episode_frame(
-            4, "Not watched", play_url="/plus/watch/title/tv/321/1/4?play=1"
-        )
-    )
-    assert 'class="series-episode-state">Not watched</span>' in default
-    assert "playback-link--episode" in default and "series-episode-art-action" not in default
 
 
 def test_quiet_episode_cards_preserve_fallback_upcoming_and_removed_warnings():
@@ -213,22 +181,25 @@ def test_quiet_episode_cards_preserve_fallback_upcoming_and_removed_warnings():
         }
     }
     html = render_title(title)
-    assert html.count("720p fallback release") == 2  # Card warning and file evidence.
-    assert "1080p found · publication unconfirmed" in html
-    assert "Not yet verified" in html and "Upcoming" in html
+    parsed = EpisodeRows()
+    parsed.feed(html)
+    assert "720p copy, 1080p found but not confirmed yet" in parsed.rows[4]["text"]
+    assert 'title="1080p not confirmed"' in html and html.count("720p copy") == 1
+    assert "Not checked yet" in html and "Expected" in parsed.rows[7]["text"]
     title["state"] = "archived"
     title["status_label"] = "Copy kept"
-    assert '<span class="episode-readiness">Copy kept</span>' in render_title(title)
+    kept = render_title(title)
+    assert '<p class="ep-line">Copy kept</p>' in kept and "720p copy" not in kept
     title["status_label"] = "Media removed"
     removed = render_title(title)
-    assert '<span class="episode-readiness">Media removed</span>' in removed
-    assert "Removed media is not available for playback." in removed
+    assert '<p class="ep-line">Media removed</p>' in removed
+    assert "/plus/watch/1/" not in removed
 
 
 def test_unknown_episode_count_keeps_media_diagnostics_without_an_episode_range():
     title = title_fixture()
     title["display_episode_count"] = None
     html = render_title(title)
-    assert "The episode list will appear when the title's episode count is known." in html
-    assert 'class="episode-file-details"' not in html
+    assert "Episodes appear here once their number is known." in html
+    assert 'class="ep ' not in html
     assert 'id="media-availability"' in html

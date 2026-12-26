@@ -391,10 +391,10 @@ def test_local_mode_replaces_stale_cloud_copy_and_deletes_incomplete_requests(
     # Render /plus/receipts and verify color coding for active/deleted and domains.
     rec_resp = client.get("/plus/receipts")
     assert rec_resp.status_code == 200
-    assert 'receipt-status-pill" data-status-tone="recoverable"' in rec_resp.text
-    assert 'receipt-status-pill" data-status-tone="ready"' in rec_resp.text
-    assert 'data-domain="movie"' in rec_resp.text
-    assert 'data-domain="tv"' in rec_resp.text
+    assert 'data-receipt-status="deleted"' in rec_resp.text and "Deleted" in rec_resp.text
+    assert 'data-receipt-status="active"' in rec_resp.text
+    assert 'data-receipt-domain="movie"' in rec_resp.text
+    assert 'data-receipt-domain="tv"' in rec_resp.text
 
     # Reject delete without CSRF.
     no_csrf = client.post(

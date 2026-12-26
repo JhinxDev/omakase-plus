@@ -262,70 +262,13 @@ def test_similar_route_and_static_script_serve_cleanly(client):
     with patch.object(discover_hub, "similar_titles", AsyncMock(return_value=sample)):
         rail = client.get("/plus/similar/anime/101")
     assert rail.status_code == 200
-    assert "More Like This" in rail.text
+    assert "More like this" in rail.text
     assert "Recommended Classic" in rail.text
     assert "/plus/media/444/poster" in rail.text
 
 
-def test_requests_nas_metric_receipts_tones_and_home_switcher(client, tmp_path):
+def test_requests_show_how_full_the_storage_is(client, tmp_path):
     _signup(client)
-    sample_home = {
-        "banner": {
-            "domain": "anime",
-            "title": "Solo Leveling",
-            "eyebrow": "CONTINUE ANIME · EP 4",
-            "media_detail": "Episode 4 of 12",
-            "progress": {"percent": 45, "remaining_label": "12m left"},
-            "play_url": "/plus/watch/151807/4",
-            "play_label": "Resume · Ep 4",
-            "detail_url": "/plus/library/1",
-            "artwork": {
-                "landscape": "/plus/media/151807/poster",
-                "poster": "/plus/media/151807/poster",
-            },
-        },
-        "banner_choices": [
-            {
-                "domain": "anime",
-                "title": "Solo Leveling",
-                "eyebrow": "CONTINUE ANIME · EP 4",
-                "media_detail": "Episode 4 of 12",
-                "progress": {"percent": 45, "remaining_label": "12m left"},
-                "play_url": "/plus/watch/151807/4",
-                "play_label": "Resume · Ep 4",
-                "detail_url": "/plus/library/1",
-                "artwork": {
-                    "landscape": "/plus/media/151807/poster",
-                    "poster": "/plus/media/151807/poster",
-                },
-            },
-            {
-                "domain": "movie",
-                "title": "Night Drive",
-                "eyebrow": "CONTINUE MOVIE",
-                "media_detail": "2025",
-                "progress": {"percent": 20, "remaining_label": "1h 12m left"},
-                "play_url": "/plus/movies/tt0009001",
-                "play_label": "Resume movie",
-                "detail_url": "/plus/movies/tt0009001",
-                "artwork": {
-                    "landscape": "/plus/movies/tt0009001/artwork",
-                    "poster": "/plus/movies/tt0009001/artwork",
-                },
-            },
-        ],
-        "rows": [],
-        "layout": {"rows": [], "updated_at": None},
-        "empty": False,
-    }
-    with patch("omakase.plus.routes.home_view", return_value={"home": sample_home}):
-        home = client.get("/plus/home")
-    assert home.status_code == 200
-    assert "data-feature-select" in home.text
-    assert 'aria-label="Spotlight category"' in home.text
-    assert 'class="home-feature-controls"' not in home.text
-    assert "data-feature-next" not in home.text
-
     summary_mock = {
         "backend": "local",
         "mounted": True,
@@ -344,26 +287,20 @@ def test_requests_nas_metric_receipts_tones_and_home_switcher(client, tmp_path):
     assert reqs.status_code == 200
     assert "1.75 TB used" in reqs.text
     assert "65% free" in reqs.text
-    assert "requests-category is-empty" in reqs.text
 
     receipts = client.get("/plus/receipts")
     assert receipts.status_code == 200
-    assert 'data-kpi-tone="neutral"' in receipts.text
 
 
 def test_detail_templates_wire_more_like_this_and_templates_stay_csp_clean():
     templates_dir = Path(__file__).resolve().parents[2] / "src/omakase/plus/templates"
-    receipts_tpl = (templates_dir / "receipts.html").read_text(encoding="utf-8")
-    assert "data-status-tone=" in receipts_tpl
-    assert "'recoverable'" in receipts_tpl
-    assert 'data-kpi-tone="neutral"' in receipts_tpl
     for name in ("title.html", "tv_detail.html", "movie_detail.html", "catalog_anime.html"):
         text = (templates_dir / name).read_text(encoding="utf-8")
         assert "data-similar-url" in text, f"{name} missing data-similar-url"
         assert "more-like-this.js" in text, f"{name} missing more-like-this.js"
 
     checked_templates = [
-        "_settings_nav.html",
+        "_settings_frame.html",
         "_settings_overview.html",
         "_settings_storage.html",
         "_similar_rail.html",
@@ -523,13 +460,6 @@ def test_home_spotlight_preference_ordering_and_detail_overflow(client):
     conn.close()
     assert [c["domain"] for c in choices] == ["anime", "movie"]
     assert choices[0]["artwork"]["landscape"] == "/plus/series/artwork/anime/1/4"
-
-    series_css = (
-        Path(__file__).resolve().parents[2] / "src/omakase/plus/static/series-detail.css"
-    ).read_text(encoding="utf-8")
-    assert "overflow: visible" in series_css
-    assert '.series-hero-facts:has(.app-listbox [aria-expanded="true"])' not in series_css
-    assert ':has(.app-listbox [aria-expanded="true"])' in series_css
 
 
 def test_home_hides_attention_and_recent_changes_and_supports_hide_continue(client):

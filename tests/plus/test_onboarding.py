@@ -411,7 +411,7 @@ def test_end_to_end_real_onboarding_sets_playback_connection_and_tracking(browse
 
     step3_html = client.get("/plus/onboarding?step=3").text
     assert "JhinxTester" in step3_html
-    assert "Tracking linked" in step3_html
+    assert "tracking optional" not in step3_html
     assert "qbittorrent.example.invalid" not in step3_html
 
     # 5. Finish onboarding

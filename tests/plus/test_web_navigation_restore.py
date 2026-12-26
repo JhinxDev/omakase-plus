@@ -5,6 +5,7 @@ script contract and the markup that routes every title-detail Back control
 through it, including the plain URL kept for direct links and no-JS use.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -40,15 +41,15 @@ def test_restore_script_is_registered_for_static_delivery():
 def test_detail_templates_route_back_through_the_shared_restore(template, fallback):
     html = (TEMPLATES / template).read_text(encoding="utf-8")
     controls = [line for line in html.splitlines() if "data-nav-back" in line]
-    macro_calls = [line for line in html.splitlines() if "detail_back(" in line]
+    macro_calls = re.findall(r"\{% call[^\n]*title_stage\((.*?)\) %\}", html, re.S)
     assert controls or macro_calls, f"{template} has no shared restore Back control"
     for line in controls:
         assert f'href="{fallback}' in line, line
     for line in macro_calls:
-        assert f"detail_back('{fallback}'" in line, line
+        assert f"'{fallback}" in line, line
     if macro_calls:
-        macro = (TEMPLATES / "_title_detail.html").read_text(encoding="utf-8")
-        assert 'href="{{ href }}"' in macro and "data-nav-back" in macro
+        macro = (TEMPLATES / "_title_parts.html").read_text(encoding="utf-8")
+        assert 'href="{{ back_href }}" data-nav-back' in macro
 
 
 def test_record_captures_the_context_needed_to_return():
