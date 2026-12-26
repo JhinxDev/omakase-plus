@@ -61,7 +61,7 @@ def test_recommendation_details_are_owned_escaped_and_link_to_exact_intake(clien
         db.commit()
     response = client.get(f"/plus/discover/title/42?run={run}")
     assert response.status_code == 200
-    assert "Why it made your menu" in response.text and "Patient storytelling" in response.text
+    assert "Why it was picked" in response.text and "Patient storytelling" in response.text
     assert "&lt;script&gt;bad()&lt;/script&gt;" in response.text
     assert 'action="/plus/add/acquire"' in response.text
     assert 'name="anilist_id" value="42"' in response.text
@@ -79,7 +79,7 @@ def test_saved_watchlist_removal_requires_csrf_and_preserves_media_monitors(clie
             (user_id,),
         )
         db.commit()
-    page = client.get("/plus/library")
+    page = client.get("/plus/watchlist")
     assert "Saved pick" in page.text and "Watchlist" in page.text
     assert client.post("/plus/watchlist/42/remove", data={}).status_code == 403
     response = client.post(
@@ -88,7 +88,7 @@ def test_saved_watchlist_removal_requires_csrf_and_preserves_media_monitors(clie
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert "Saved pick" not in client.get("/plus/library").text
+    assert "Saved pick" not in client.get("/plus/watchlist").text
 
 
 @pytest.fixture(autouse=True)
@@ -280,8 +280,8 @@ def test_saved_run_is_user_scoped_and_library_readiness_is_not_model_claim(clien
     page = client.get(f"/plus/discover?run={run_id}")
     assert page.status_code == 200
     assert f'href="/plus/library/{monitor_id}"' in page.text
-    assert "0/12 verified" in page.text
-    assert "availability-ready" not in page.text
+    assert "0 of 12 episodes" in page.text
+    assert ">Episodes</a>" not in page.text  # only a ready title says so
     assert client.get("/plus/discover?run=999999").status_code == 404
     with _connect_client_db(client) as db:
         db.execute(
@@ -332,9 +332,9 @@ def test_for_you_shell_defers_catalog_and_ai_work(client):
     ):
         page = client.get("/plus/discover")
     assert page.status_code == 200
-    assert "Top Picks for You" in page.text
+    assert "Top picks for you" in page.text
     assert "Edit For You" in page.text
-    assert "AI Picks" in page.text
+    assert "AI picks" in page.text
     assert "Find anime" not in page.text
     assert "Ask for a menu" not in page.text
     assert 'data-hub-rows="anime"' in page.text
@@ -342,7 +342,7 @@ def test_for_you_shell_defers_catalog_and_ai_work(client):
     legacy_menu.assert_not_called()
     catalog.assert_not_called()
     worker.assert_not_called()
-    for name in ("discover-hub.js", "discover-hub.css"):
+    for name in ("discover-hub.js", "foryou.css"):
         assert client.get(f"/plus/static/{name}").status_code == 200
 
 
@@ -366,16 +366,13 @@ def test_for_you_rows_apply_account_feedback_and_render_one_recommendation_shelf
         response = client.get("/plus/discover/rows?kind=anime")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"
-    assert response.text.count('<section class="hub-shelf"') == 1
-    assert "Top Picks for You" in response.text
+    assert response.text.count('<section class="shelf') == 1
+    assert "Top picks for you" in response.text
     assert "Current show" in response.text and "Animated film" in response.text
     assert "Dismissed title" not in response.text
     assert "Add to library" not in response.text
     assert "Save to watchlist" in response.text
-    assert "<summary>Already watched</summary>" in response.text
-    assert "data-feedback-score" in response.text
-    assert 'data-rating-option="8"' in response.text
-    assert 'data-feedback="already_watched">Save watched</button>' in response.text
+    assert "data-track-open" in response.text and "Seen it, or rate it…" in response.text
 
 
 def test_library_builds_rich_projection_once(client):
@@ -441,7 +438,7 @@ def test_for_you_tabs_render_and_fetch_only_the_selected_media_type(client):
     _signup_and_login(client)
     movies = hub._shelf("movies", "Movies for You", [{"title": "Sample movie"}])
     tv = hub._shelf("tv", "TV Shows for You", [{"title": "Sample TV show"}])
-    for kind, label in [("movies", "Movies"), ("tv", "TV Shows")]:
+    for kind, label in [("movies", "Movies"), ("tv", "TV shows")]:
         html = client.get(f"/plus/discover?kind={kind}").text
         assert f'data-hub-rows="{kind}"' in html
         assert html.count("data-hub-rows=") == 1
@@ -482,7 +479,7 @@ def test_tracker_and_unlinked_watch_history_are_excluded_from_every_anime_shelf(
         patch.object(hub, "tracker_watched_ids", return_value=None),
     ):
         unavailable = client.get("/plus/discover/rows").text
-    assert "Your AniList history is temporarily unavailable" in unavailable
+    assert "Your AniList history can't be read right now" in unavailable
     assert "Unseen title" not in unavailable
 
 

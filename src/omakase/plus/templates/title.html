@@ -17,7 +17,7 @@
 {% set finished = title.watch_status == 'completed' %}
 {% set archived = title.state == 'archived' %}
 {% set plex_removal = not direct_playback and title.removal and title.removal.scope == 'plex_only' %}
-{% set ready = title.episode_play_urls | default({}, true) | length if direct_playback else title.usable %}
+{% set ready = title.episode_play_urls | default({}, true) | length if direct_playback else [title.usable or 0, title.plex_visible | default(title.usable) or 0] | min %}
 {% set ready = 1 if is_film and title.play_url and not ready else ready %}
 {% set where = 'Real-Debrid' if cloud_playback else 'local storage' if local_playback else 'Plex' %}
 {# Without its saved source, "missing" would be a guess. Copies verified in Plex still count. #}
@@ -122,7 +122,7 @@
 
   {% if not archived and not plex_removal %}
   {% set stock %}{% if availability_unknown %}Unconfirmed until your saved settings can be read{% elif is_film %}{{ 'Ready' if ready else 'Not here yet' }}{% elif title.required %}{{ ready }} of {{ title.required }} episodes ready{% elif ready %}{{ ready }} episodes ready{% else %}Not known yet{% endif %}{% endset %}
-  {% call strip('media-availability', 'Availability' if availability_unknown else 'On ' ~ where, stock ~ ('' if availability_unknown else ', still downloading' if title.state == 'acquiring' else ', needs attention' if title.state == 'attention' else ''), 'disk') %}
+  {% call strip('media-availability', 'Availability' if availability_unknown else 'On ' ~ where, stock ~ ('' if availability_unknown else ', being removed' if title.removal and not archived else ', still downloading' if title.state == 'acquiring' else ', needs attention' if title.state == 'attention' else ''), 'disk') %}
     {{ facts([
       ('Audio', known_audio | join(', ')),
       ('Subtitles', known_subtitles | join(', ')),

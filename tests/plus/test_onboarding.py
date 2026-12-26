@@ -151,7 +151,7 @@ def test_local_guidance_and_finish_do_not_require_movie_services(browser):
         == 303
     )
     page = client.get("/plus/onboarding?step=2").text
-    assert "mounted on the server" in page
+    assert "mounts the folder on the server" in page
     assert "connection-plex" in page
     response = client.post("/plus/onboarding/finish", data={"csrf_token": token})
     assert response.status_code == 303
@@ -174,12 +174,12 @@ def test_review_receipts_are_user_scoped_and_never_expose_addresses(browser):
     assert own.status_code == 200
     assert "private-plex.example.invalid" not in own.text
     assert "secret-fixture-plex-token" not in own.text
-    assert "Reviewing your setup" not in own.text
-    assert "Explore first" in client.get("/plus/onboarding?step=2").text
+    assert "looking over your setup again" not in own.text
+    assert "Local and NAS storage" not in client.get("/plus/onboarding?step=2").text
     login(client, db, 2)
     other = client.get("/plus/onboarding?step=2")
-    assert "Local or NAS library" in other.text
-    assert "Reviewing your setup" in other.text
+    assert "Local and NAS storage" in other.text
+    assert "looking over your setup again" in other.text
     assert connections.connection_cards(db, 2)[0]["key_saved"] is False
 
 
@@ -205,16 +205,16 @@ def test_setup_paths_are_optional_scoped_guidance(browser, setup_path):
     page = client.get("/plus/onboarding?step=2")
     assert page.status_code == 200
     if setup_path == "local_nas":
-        assert "Recommended local NAS workflow" in page.text
+        assert "Local NAS setup" in page.text
         assert "/plus/settings/storage" in page.text
     elif setup_path == "standalone":
         assert "compose.standalone.yaml" in page.text
-        assert "no required media mounts" in page.text
+        assert "with no media folders" in page.text
     elif setup_path == "fresh_plex":
         assert "--profile plex config --quiet" in page.text
-        assert "claims no account" in page.text
+        assert "claim your server yourself" in page.text
     else:
-        assert "Connecting does not install software or move media" in page.text
+        assert "Connecting installs nothing and moves no media." in page.text
 
 
 def test_old_forms_preserve_saved_setup_path(browser):
@@ -398,7 +398,7 @@ def test_end_to_end_real_onboarding_sets_playback_connection_and_tracking(browse
     assert "qbittorrent.example.invalid" not in step2_html
     assert "fixturepass" not in step2_html
     assert "Connected" in step2_html
-    assert "Playback ready" in step2_html
+    assert "playback ready" in step2_html
 
     # 4. Configure AniList tracking in Step 3
     track_resp = client.post(
@@ -419,14 +419,3 @@ def test_end_to_end_real_onboarding_sets_playback_connection_and_tracking(browse
     assert finish_resp.status_code == 303
     assert finish_resp.headers["location"] == "/plus/home"
     assert read_secret(db, 1, "onboarding_completed") == "true"
-
-
-def test_onboarding_css_scopes_subtitle_and_centers_nas_glyph():
-    css = (Path(__file__).parents[2] / "src/omakase/plus/static/onboarding.css").read_text(
-        encoding="utf-8"
-    )
-    assert ".onboarding-service-id > div span" in css
-    assert ".onboarding-service-id .onboarding-nas-glyph" in css
-    assert "justify-content: center;" in css
-    assert "min-height: 88px;" in css
-    assert "min-height: 86px;" in css

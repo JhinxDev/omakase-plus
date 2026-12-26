@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -383,8 +384,8 @@ def test_local_mode_replaces_stale_cloud_copy_and_deletes_incomplete_requests(
     assert req_resp.status_code == 200
     assert "Downloaded to cloud storage" not in req_resp.text
     assert "Cloud transfer active" not in req_resp.text
-    assert 'class="requests-type-pill"' in req_resp.text
-    assert "Delete request &amp; files" in req_resp.text
+    assert "Movie · 1998" in " ".join(req_resp.text.split())
+    assert "Delete the files too" in req_resp.text and "Keep the files" in req_resp.text
     assert "onclick=" not in req_resp.text
 
     # Render /plus/receipts and verify color coding for active/deleted and domains.
@@ -548,9 +549,8 @@ def test_the_notice_after_deleting_a_request_says_what_happened_to_its_files(
     )
 
     assert page.status_code == 200
-    assert [line for line in page.text.splitlines() if "requests-notice" in line] == [
-        f'  <p class="product-notice requests-notice" role="status">{notice}</p>'
-    ]
+    said = re.findall(r'<div class="note[^>]*role="status">.*?</svg><div>(.*?)</div>', page.text)
+    assert said == [notice]
     with sqlite3.connect(client.db_path) as db:
         states = [row[0] for row in db.execute("SELECT status FROM package_receipts")]
     assert states == ([] if kind == "anime" else [receipt])

@@ -94,7 +94,8 @@
 
       <main id="main-content" class="main" tabindex="-1">
         {% block lead %}{% endblock %}
-        {% if households_enabled and library_choices | length > 1 %}{% include "_library_context.html" %}{% endif %}
+        {% if households_enabled and library_choices | length > 1 %}{% include "_library_context.html" %}
+        {% elif households_enabled and household_navigation and not household_navigation.available %}<div class="note note--warn" role="status">{{ icon('warn') }}<div>Your shared libraries can't be read right now, so you can't switch between them. <a class="link" href="/plus/settings/household">Library settings</a></div></div>{% endif %}
         {% block notices %}{% include "_notices.html" %}{% endblock %}
         {% block content %}{% endblock %}
       </main>

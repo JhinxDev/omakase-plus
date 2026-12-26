@@ -121,17 +121,12 @@ def test_home_prioritizes_continue_watching_and_uses_viewer_navigation(client):
     response = client.get("/plus/home")
 
     assert response.status_code == 200
-    # The three Continue Watching shelves lead, in this order, and the opt-in
-    # Ready to Watch shelf is not part of the shipped default layout.
-    assert response.text.index("Continue Watching Anime") < response.text.index(
-        "Continue Watching Movies"
-    )
-    assert response.text.index("Continue Watching Movies") < response.text.index(
-        "Continue Watching TV Shows"
-    )
-    assert "Ready to Watch" not in response.text.split('class="edit-home"', 1)[0]
+    # What is in progress leads, and the opt-in shelves are not part of the default layout.
+    page = response.text.split('id="edit-home"', 1)[0]
+    assert page.index('class="stage"') < page.index("Continue watching")
+    assert page.index("Continue watching") < page.index("Recently watched")
+    assert "Ready to start" not in page and "Your watchlist" not in page
     assert 'aria-label="Primary navigation"' in response.text
-    assert 'class="app-sidebar"' in response.text
     assert 'aria-current="page"' in response.text
     assert "nav-number" not in response.text
     assert "product-sidebar" not in response.text
@@ -141,25 +136,26 @@ def test_home_prioritizes_continue_watching_and_uses_viewer_navigation(client):
     assert "data-edit-home-open" in response.text
 
 
-def test_home_keeps_continue_watching_in_a_compact_scannable_rail(client):
+def test_home_lists_what_is_in_progress_and_opens_the_title(client):
     _signup(client)
-    _seed_continue_title(client)
+    monitor_id = _seed_continue_title(client)
 
     html = client.get("/plus/home").text
 
-    assert 'data-home-row="continue-anime"' in html
-    assert 'class="om-rail" id="rail-continue-anime" data-nav-scroll' in html
-    assert "continue-feature" not in html
-    assert "featured_media" not in html
-    # Clicking a Home card opens Title Info, while quick-play preserves direct playback.
-    card_block = html.split('data-home-row="continue-anime"', 1)[1].split("</article>", 1)[0]
-    assert 'class="om-card-link" href="/plus/library/' in card_block
-    assert 'class="om-card-title" href="/plus/library/' in card_block
-    if 'class="om-card-quick-play"' in card_block:
-        assert 'class="om-card-quick-play" href="/plus/watch/' in card_block
-    # Edit Home is a top-bar control on Home and nowhere else.
+    row = html.split('<li class="queue-row"', 1)[1].split("</li>", 1)[0]
+    assert f'<a class="om-card-link" href="/plus/library/{monitor_id}' in row
+    # Nothing can play yet, so no control may promise it.
+    assert "queue-play" not in row and "/plus/watch/" not in row
+    # Edit Home belongs to Home and nowhere else.
     library = client.get("/plus/library").text
     assert "data-edit-home-open" not in library
+
+
+def _home_rows(html):
+    """The order Edit Home saved (its first four rows) and which rows it hides."""
+    dialog = html.split('id="edit-home"', 1)[1].split("</dialog>", 1)[0]
+    order = re.search(r'name="rows" value="([^"]+)"', dialog).group(1).split(",")
+    return order[:4], set(re.findall(r'name="hidden" value="([^"]+)"', dialog))
 
 
 def test_edit_home_accepts_its_rendered_form_and_resets(client):
@@ -178,19 +174,17 @@ def test_edit_home_accepts_its_rendered_form_and_resets(client):
         },
     )
     assert saved.status_code == 200
-    assert re.findall(r'data-home-row="([^"]+)"', saved.text) == [
-        "continue-tv",
-        "continue-anime",
-        "watchlist",
-    ]
+    assert _home_rows(saved.text) == (
+        ["continue-tv", "continue-anime", "continue-movies", "watchlist"],
+        {"continue-movies", "ready-to-watch", "recently-watched"},
+    )
 
     reset = client.post("/plus/home/layout?action=reset", data={"csrf_token": csrf})
     assert reset.status_code == 200
-    assert re.findall(r'data-home-row="([^"]+)"', reset.text) == [
-        "continue-anime",
-        "continue-movies",
-        "continue-tv",
-    ]
+    assert _home_rows(reset.text) == (
+        ["continue-anime", "continue-movies", "continue-tv", "watchlist"],
+        {"watchlist", "ready-to-watch", "recently-watched"},
+    )
 
 
 def test_review_mode_is_unmistakable_and_discloses_disconnected_external_actions(
@@ -202,9 +196,8 @@ def test_review_mode_is_unmistakable_and_discloses_disconnected_external_actions
 
     html = client.get("/plus/home").text
 
-    assert 'class="review-mode-banner"' in html
-    assert "Real production snapshot" in html
-    assert "external actions are disconnected" in html
+    assert "<strong>Staging copy.</strong>" in html
+    assert "nothing outside this page can change" in html
 
 
 def test_library_reports_the_latest_real_plex_inventory_count(client):
@@ -255,10 +248,12 @@ def test_mobile_navigation_exposes_search_history_and_available_media_destinatio
     _signup(client)
 
     html = client.get("/plus/home").text
-    match = re.search(r'<nav class="mobile-primary-nav"[^>]*>(.*?)</nav>', html, re.DOTALL)
+    match = re.search(r'<nav class="dock mobile-primary-nav"[^>]*>(.*?)</nav>', html, re.DOTALL)
 
     assert match is not None
-    links = re.findall(r'<a href="([^"]+)"([^>]*)>(.*?)</a>', match.group(1), re.DOTALL)
+    links = re.findall(
+        r'<a class="[^"]+" href="([^"]+)"([^>]*)>(.*?)</a>', match.group(1), re.DOTALL
+    )
     destinations = [
         (href, unescape(re.sub(r"<[^>]+>", "", content)).strip()) for href, _, content in links
     ]
@@ -270,32 +265,30 @@ def test_mobile_navigation_exposes_search_history_and_available_media_destinatio
             ("/plus/watchlist", "Watchlist"),
             ("/plus/discover", "For You"),
             ("/plus/requests", "Requests"),
-            # Extra destinations are reachable from More inside the same bar.
-            ("/plus/search", "Search"),
+            # The rest is one tap away, in More inside the same bar.
             ("/plus/activity", "History"),
+            ("/plus/receipts", "Receipts"),
+            ("/plus/settings", "Settings"),
+            ("/plus/search", "Search"),
         ]
     )
     assert destinations == expected
-    assert re.search(r'<div class="account-popover">.*?href="/plus/settings"', html, re.DOTALL)
-    assert html.count('class="mobile-more"') == 2
-    assert "data-mobile-more" in html
+    assert re.search(r'<div class="account-panel">.*?href="/plus/settings"', html, re.DOTALL)
+    assert "data-mobile-browse" in match.group(1) and "data-mobile-more" in match.group(1)
     assert [href for href, attrs, _ in links if 'aria-current="page"' in attrs] == ["/plus/home"]
     assert not {"/plus/health/overview", "/plus/setup", "/plus/add"} & {
         href for href, _ in destinations
     }
 
 
-def test_personal_library_and_settings_stay_in_the_account_menu(client, monkeypatch):
+def test_personal_library_stays_in_the_account_menu(client, monkeypatch):
     monkeypatch.setenv("OMAKASE_PLUS_HOUSEHOLDS_ENABLED", "true")
     _signup(client)
     html = client.get("/plus/home").text
-    sidebar = html.split('<aside class="app-sidebar">', 1)[1].split("</aside>", 1)[0]
-    account = html.split('<div class="account-popover">', 1)[1].split("</div>", 1)[0]
+    sidebar = html.split('<aside class="side"', 1)[1].split("</aside>", 1)[0]
+    account = html.split('<div class="account-panel">', 1)[1].split("</details>", 1)[0]
     assert "Personal library" not in sidebar
-    assert 'href="/plus/settings"' not in sidebar
-    assert (
-        '<a class="account-library" href="/plus/settings/household">Personal library</a>' in account
-    )
+    assert re.search(r'href="/plus/settings/household".*?Personal library', account, re.S)
     assert 'href="/plus/settings"' in account
 
 
@@ -306,14 +299,11 @@ def test_continue_card_exposes_progress_source_and_artwork_fallback(client):
     html = client.get("/plus/home").text
 
     assert f'href="/plus/library/{monitor_id}#overview"' in html
-    assert '<progress max="100" value="33"' in html
-    assert '<span class="om-card-context">Watched <b>4/12</b></span>' in html
-    assert 'aria-label="Solo Leveling: 4 of 12 episodes watched"' in html
-    assert (
-        '<span class="om-card-source" data-watch-source="manual">Updated by Manual</span>' in html
-    )
-    assert "media-art-fallback" in html
-    assert 'data-fallback-title="Solo Leveling"' in html
+    assert '<progress max="12" value="4"' in html
+    row = html.split('<li class="queue-row"', 1)[1].split("</li>", 1)[0]
+    assert "<b>Episode 5</b>" in row and "4 of 12 watched" in row
+    # The name sits behind the picture, so a missing picture still names the title.
+    assert '<span class="art-name" aria-hidden="true">Solo Leveling</span>' in row
 
 
 def test_library_cards_keep_a_visible_title_fallback_when_artwork_is_unavailable(
@@ -332,31 +322,15 @@ def test_library_cards_keep_a_visible_title_fallback_when_artwork_is_unavailable
 
     html = client.get("/plus/library").text
 
-    assert 'class="library-poster poster-frame" data-fallback-title="Solo Leveling"' in html
-    assert '<span class="media-art-fallback" aria-hidden="true">SO</span>' in html
+    assert '<span class="art-name" aria-hidden="true">Solo Leveling</span>' in html
 
 
-def test_library_posters_stack_real_artwork_above_the_title_fallback(client):
-    css = client.get("/plus/static/dashboard.css").text
-    rules = re.findall(r"\.library-poster img\s*\{([^}]+)\}", css)
+def test_posters_stack_real_artwork_above_the_title_fallback(client):
+    css = client.get("/plus/static/core.css").text
+    rules = re.findall(r"\.art img\s*\{([^}]+)\}", css)
 
     assert rules
-    assert any("position: relative" in rule and "z-index: 2" in rule for rule in rules)
-
-
-def test_discover_recommendation_grid_keeps_order_copy_and_score_in_their_columns(client):
-    css = client.get("/plus/static/dashboard.css").text
-    product_css = css.split("Omakase Plus product shell", maxsplit=1)[1]
-
-    lane_index_rules = re.findall(
-        r"\.lane-selector\s+label\s*>\s*span\s+b\s*\{([^}]+)\}", product_css
-    )
-    order_rules = re.findall(r"\.tasting-order\s*\{([^}]+)\}", product_css)
-    copy_rules = re.findall(r"\.tasting-list\s*>\s*article\s*>\s*div\s*\{([^}]+)\}", product_css)
-
-    assert any("display: block" in rule for rule in lane_index_rules)
-    assert any("display: block" in rule for rule in order_rules)
-    assert any("min-width: 0" in rule for rule in copy_rules)
+    assert any("position: absolute" in rule or "position: relative" in rule for rule in rules)
 
 
 def test_legacy_dashboard_redirects_to_home_and_is_not_linked(client):
@@ -374,11 +348,11 @@ def test_legacy_dashboard_redirects_to_home_and_is_not_linked(client):
 
 
 def test_streaming_tokens_and_reduced_motion_contract(client):
-    css = client.get("/plus/static/dashboard.css").text
+    css = client.get("/plus/static/core.css").text
 
-    assert "--stream-background: #080d1a" in css
-    assert "--stream-surface: #121c30" in css
-    assert "--stream-accent: #c3b1ff" in css
+    for token in ("--bg:", "--bg-1:", "--violet:", "--text:", "--line:"):
+        assert token in css, token
+    assert "monospace" not in re.sub(r"(?s)(?:pre|code)[^{]*\{[^}]*\}", "", css)
     assert "min-height: 44px" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
 
@@ -427,13 +401,12 @@ def test_settings_sections_are_independent_pages(client, section, field, absent)
 def test_account_menu_contains_only_settings_and_sign_out(client):
     _signup(client)
     html = client.get("/plus/home").text
-    # The popover ends where the logout form ends; the only non-account links inside it
-    # are the mobile-only project credit nav, so scope the check to in-app destinations.
-    menu = re.search(
-        r'<div class="account-popover">(.*?)</div>\s*</details>', html, re.DOTALL
-    ).group(1)
-    assert "mobile-project-links" in menu
-    assert re.findall(r'href="(/plus/[^"]*)"', menu) == ["/plus/settings"]
+    menu = html.split('<div class="account-panel">', 1)[1].split("</details>", 1)[0]
+    # Besides Settings, the only place inside the app is the version, which opens Updates.
+    assert re.findall(r'href="(/plus/[^"]*)"', menu) == [
+        "/plus/settings",
+        "/plus/settings/updates",
+    ]
     assert 'action="/plus/logout"' in menu
 
 
@@ -453,9 +426,8 @@ def test_settings_section_save_returns_to_its_own_page(client):
 def test_health_leads_with_concise_status_and_disclosed_diagnostics(client):
     _signup(client)
     html = client.get("/plus/health/overview").text
-    assert 'class="health-orb"' in html
-    assert 'aria-label="Status colors"' in html
-    assert 'class="health-check-details"' in html or "No checks yet" in html
+    assert "Connect your media services or local storage to get started." in html
+    assert "<summary>Check details" in html and "No checks yet" in html
 
 
 def test_add_get_redirects_to_discover_while_post_contract_stays_reachable(client):
@@ -481,14 +453,12 @@ def test_title_page_leads_with_artwork_progress_and_separates_technical_details(
 
     html = client.get(f"/plus/library/{monitor_id}").text
 
-    assert 'class="title-view-hero streaming-title-hero series-hero"' in html
-    assert '<h1 id="series-title">Solo Leveling</h1>' in html
-    assert 'data-series-backdrop="/plus/media/151807/poster"' in html
-    assert '<span class="watched-count">Watched <b>4/12</b></span>' in html
-    assert 'aria-label="Solo Leveling: 4 of 12 episodes watched"' in html
-    assert '<progress max="100" value="33"' in html
-    assert '<details class="title-technical-details" id="media-availability">' in html
-    assert "<summary>Title options</summary>" in html
+    assert '<section class="stage stage--title"' in html
+    assert '<h1 id="title-name">Solo Leveling</h1>' in html
+    assert 'data-sources="/plus/media/151807/poster"' in html
+    assert '<progress max="12" value="4" aria-label="4 of 12 watched"></progress>' in html
+    assert '<details class="strip" id="media-availability">' in html
+    assert html.index('class="stage-place"') < html.index('id="media-availability"')
 
 
 def test_activity_defaults_to_visual_viewing_history_and_keeps_system_work_separate(client):
@@ -503,21 +473,18 @@ def test_activity_defaults_to_visual_viewing_history_and_keeps_system_work_separ
     assert response.status_code == 200
     assert 'href="/plus/activity?view=watch" aria-current="page"' in html
     assert 'href="/plus/activity?view=system"' in html
-    assert '<div class="history-grid">' in html
-    card = re.search(r'<article class="history-card">(.*?)</article>', html, re.DOTALL)
+    assert '<ul class="watched-list">' in html
+    card = re.search(r'<li class="watched">(.*?)</li>', html, re.DOTALL)
     assert card is not None
     assert f'href="/plus/library/{monitor_id}#overview"' in card.group(1)
     assert 'src="/plus/media/151807/poster"' not in card.group(1)
     assert 'aria-label="Episode 4 image unavailable"' in card.group(1)
     assert "data-history-placeholder" in card.group(1)
-    assert "Image unavailable" in card.group(1)
-    assert 'aria-label="Solo Leveling, episode 4"' in card.group(1)
-    assert '<h3 class="history-title" title="Solo Leveling">Solo Leveling</h3>' in card.group(1)
-    assert '<span class="history-kind">E4</span>' in card.group(1)
-    assert "Progress saved" in card.group(1)
+    assert "<strong>Solo Leveling</strong>" in card.group(1)
+    assert '<span class="watched-what">Episode 4</span>' in card.group(1)
     assert '<time datetime="2026-08-27T12:00:00Z"' in card.group(1)
-    assert '<span class="history-date">Logged ' in card.group(1)
-    assert "Added manually" in card.group(1)
+    # Marked by hand is not the same claim as watched at that time.
+    assert '<span class="sr-only">Marked </span>' in card.group(1)
     assert "Library activity log" not in html
     assert 'class="activity-table"' not in html
 
@@ -526,7 +493,7 @@ def test_activity_defaults_to_visual_viewing_history_and_keeps_system_work_separ
     assert 'href="/plus/activity?view=system" aria-current="page"' in system.text
     assert 'aria-label="Activity outcome"' in system.text
     assert 'href="/plus/activity?view=system&outcome=attention"' in system.text
-    assert 'class="history-grid"' not in system.text
+    assert 'class="watched-list"' not in system.text
     with _connect(client) as connection:
         assert [tuple(row) for row in connection.execute("SELECT * FROM watch_entries")] == before
 
@@ -537,26 +504,22 @@ def test_title_exposes_episode_availability_without_confusing_watched_with_ready
 
     html = client.get(f"/plus/library/{monitor_id}").text
 
-    episodes = re.search(
-        r'<ol class="viewer-episode-grid series-episode-grid"[^>]*>(.*?)</ol>', html, re.DOTALL
-    )
+    episodes = re.search(r'<ol class="eps"[^>]*>(.*?)</ol>', html, re.DOTALL)
     assert episodes is not None
-    assert (
-        len(re.findall(r'<li\b[^>]*\bclass="series-episode(?:\s[^"]*)?"', episodes.group(1))) == 12
-    )
+    assert len(re.findall(r'<li class="ep is-', episodes.group(1))) == 12
     assert re.findall(r'id="episode-(\d+)"', episodes.group(1)) == [str(n) for n in range(1, 13)]
-    assert episodes.group(1).count("Not yet verified") == 12
-    assert episodes.group(1).count(">Watched</span>") == 4
-    assert episodes.group(1).count(">Up next</span>") == 1
+    # Watched says nothing about a copy, and a missing check is never called ready.
+    assert episodes.group(1).count('<p class="ep-line">Watched</p>') == 4
+    assert episodes.group(1).count('<p class="ep-line">Not checked yet</p>') == 8
+    assert episodes.group(1).count('class="ep is-next"') == 1
+    assert "/plus/watch/" not in episodes.group(1)
     # Availability stays outside the collapsed technical panel: by the time the episode
     # section begins, every <details> the page opened has been closed again.
-    episode_section = html.index('class="viewer-episodes"')
+    episode_section = html.index('<section class="episodes"')
     assert html.count("<details", 0, episode_section) == html.count(
         "</details>", 0, episode_section
     )
-    # Availability means files matched the inventory, not that playback is confirmed:
-    # every episode above is labelled "Not yet verified".
-    assert "Verified episodes were matched to the available file inventory." in html
+    assert "0 of 12 episodes ready" in html
     assert 'href="#episode-heading"' in html
     assert 'id="watch-tracking"' in html
 
@@ -578,9 +541,11 @@ def test_title_includes_future_slots_without_counting_them_as_missing_files(clie
     for number in (9, 10):
         future = re.search(rf'<li[^>]*data-episode="{number}".*?</li>', html, re.S)
         assert future is not None
-        assert ("Upcoming" if scheduled else "Release status unknown") in future.group(0)
-        assert "Not yet verified" not in future.group(0)
-    assert html.count("Not yet verified") == 8
+        said = ("Expected", "Not aired yet") if scheduled else ("Release date unknown",)
+        assert any(words in future.group(0) for words in said)
+        assert "Not checked yet" not in future.group(0)
+    # Four are watched, so four aired episodes are still without a check.
+    assert html.count('<p class="ep-line">Not checked yet</p>') == 4
     assert 'data-episode="11"' not in html and 'data-episode="12"' not in html
 
 
@@ -597,20 +562,18 @@ def test_title_exposes_missing_episode_search_and_removal_in_library_actions(cli
             depth += 1 if tag.group(0) == "<details" else -1
         return depth
 
-    # The panel has its own repair form on the same endpoint, so match the episode search
-    # by its own class rather than by the action: the first /retry in the document is
-    # "Retry now", a playback repair control that belongs inside Title options.
+    # The availability panel has its own repair form on the same endpoint, so the episode
+    # search is told apart by its intent.
     repair_start = html.index(f'action="/plus/library/{monitor_id}/retry"')
-    search_start = html.index('class="episode-recheck"')
+    search_start = html.index('name="intent" value="missing"')
     removal_start = html.index(f'href="/plus/library/{monitor_id}/remove"')
     # Negative case: the probe must separate a control that is inside the panel from
-    # controls that belong on the page, or the two assertions below prove nothing.
+    # controls that belong on the page, or the assertion below proves nothing.
     assert open_disclosures(repair_start) == 1
-    # Removal and the missing episode search are page actions: neither may hide behind a
-    # disclosure the owner has to open first.
-    assert open_disclosures(removal_start) == 0
+    # The missing episode search is beside the episodes, and removal is one step away in
+    # the title's own menu, never on the page by itself.
     assert open_disclosures(search_start) == 0
-    assert "Library actions" in html
+    assert open_disclosures(removal_start) == 1
     assert "Find missing episodes" in html
 
 
@@ -677,13 +640,13 @@ def test_completion_offers_score_and_cleanup_without_deleting_media(client, monk
         data={"csrf_token": token, "score_ten": "8"},
     )
     assert response.status_code == 200
-    assert "Keep in library" in response.text
-    assert "Review media removal" in response.text
-    sync_status = '<p class="title-progress-source" role="status">Queued for AniList.'
+    assert "Finished. Keep it or free up space?" in response.text
+    assert "review what can be deleted" in response.text
+    sync_status = "rated 8 out of 10, waiting for AniList"
     assert response.text.index('id="watch-tracking"') < response.text.index(sync_status)
     # The queue notice belongs to the watch-progress disclosure: that panel has to be
     # closed before the episode grid starts, so the grid is never nested inside it.
-    episodes = response.text.index('class="viewer-episodes"')
+    episodes = response.text.index('<section class="episodes"')
     assert response.text.index(sync_status) < episodes
     assert response.text.index("</details>", response.text.index(sync_status)) < episodes
     with _connect(client) as db:
@@ -719,7 +682,7 @@ def test_completion_settings_save_and_reopen_native_preference(client):
         },
     )
     assert response.status_code == 200
-    assert '<option value="1" selected>Remove from Plex when finished</option>' in response.text
+    assert '<option value="1" selected>Remove from Plex</option>' in response.text
     response = client.post(
         "/plus/settings",
         data={
@@ -730,7 +693,7 @@ def test_completion_settings_save_and_reopen_native_preference(client):
         },
     )
     assert response.status_code == 200
-    assert '<option value="0" selected>Keep in Plex when finished</option>' in response.text
+    assert '<option value="0" selected>Keep in Plex</option>' in response.text
 
 
 def test_movie_cleanup_opt_in_is_private_and_defaults_to_keep(client, monkeypatch):
@@ -739,7 +702,7 @@ def test_movie_cleanup_opt_in_is_private_and_defaults_to_keep(client, monkeypatc
     assert 'name="remove_completed_movies"' not in client.get(path).text
     monkeypatch.setenv("OMAKASE_PLUS_MOVIE_CLEANUP_ENABLED", "1")
     page = client.get(path).text
-    assert '<option value="0" selected>Keep movies after watching</option>' in page
+    assert '<option value="0" selected>Keep movies</option>' in page
     token = re.search(r'name="csrf_token" value="([0-9a-f]{64})"', page).group(1)
     form = {
         "settings_section": "tracking",
@@ -749,7 +712,7 @@ def test_movie_cleanup_opt_in_is_private_and_defaults_to_keep(client, monkeypatc
     assert client.post("/plus/settings", data=form).status_code == 403
     response = client.post("/plus/settings", data={**form, "csrf_token": token})
     assert response.status_code == 200
-    assert '<option value="1" selected>Remove after watching and rating</option>' in response.text
+    assert '<option value="1" selected>Remove after rating</option>' in response.text
     with _connect(client) as db:
         assert db.execute("SELECT enabled FROM movie_cleanup_preferences").fetchone()[0] == 1
         assert db.execute("SELECT count(*) FROM movie_cleanup_jobs").fetchone()[0] == 0
@@ -769,7 +732,7 @@ def test_native_completion_queues_plex_only_or_honors_keep_exception(client, mon
         data["keep_completed_in_plex"] = "1"
     response = client.post(f"/plus/library/{monitor_id}/watch/complete", data=data)
     assert response.status_code == 200
-    assert "Your rating <strong>8 / 10</strong>" in response.text
+    assert "rated 8 out of 10" in response.text
     with _connect(client) as db:
         assert (
             db.execute(
@@ -890,10 +853,7 @@ def test_completion_delete_prompt_setting_defaults_on_and_toggles(client):
     _signup(client)
     html = client.get("/plus/settings/tracking").text
     assert 'id="prompt_delete_on_completion"' in html
-    assert (
-        '<option value="1" selected>Notify me to rate and confirm deletion (Default)</option>'
-        in html
-    )
+    assert '<option value="1" selected>Ask me</option>' in html
     token = re.search(r'name="csrf_token" value="([0-9a-f]{64})"', html).group(1)
 
     with _connect(client) as db:
@@ -909,19 +869,23 @@ def test_completion_delete_prompt_setting_defaults_on_and_toggles(client):
         },
     )
     assert off.status_code == 200
-    assert '<option value="0" selected>Do not prompt to delete</option>' in off.text
+    assert '<option value="0" selected>Don\'t ask</option>' in off.text
     with _connect(client) as db:
         assert get_completion_prompt_preference(db, user_id=1) is False
 
 
 def test_choice_menus_stay_inside_their_box_on_a_narrow_screen(client):
-    css = client.get("/plus/static/product-shell.css").text
-    box = css.split(".season-picker-field {", 1)[1].split("}", 1)[0]
-    assert "grid-template-columns: minmax(0, 1fr);" in box
-    assert "\n.app-listbox-trigger [data-listbox-text] { white-space: normal; }" in css
+    css = client.get("/plus/static/core.css").text
+    trigger = css.split(".app-listbox-list {", 1)[1].split("}", 1)[0]
+    assert "88vw" in trigger  # an open list never runs off a phone
 
 
-def test_product_shell_sidebar_prevents_credit_version_overlap(client):
-    css = client.get("/plus/static/product-shell.css").text
-    assert "padding: var(--om-space-3) 0 0;" in css
-    assert ".project-links .project-credit { flex: 0 0 auto; font-size: 0.75rem; }" in css
+def test_the_installed_version_is_always_in_sight(client):
+    from omakase import __version__
+
+    _signup(client)
+    html = client.get("/plus/home").text
+    foot = html.split('<div class="side-foot">', 1)[1].split("</aside>", 1)[0]
+    account = html.split('<div class="account-panel">', 1)[1].split("</details>", 1)[0]
+    assert f"Version {__version__}, open Updates" in foot
+    assert f">Version {__version__}</a>" in account  # phones have no side menu

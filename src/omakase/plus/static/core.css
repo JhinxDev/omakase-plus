@@ -422,6 +422,12 @@ progress::-moz-progress-bar { background: currentColor; border-radius: 99px; }
 }
 .menu-item .icon { width: 18px; height: 18px; color: var(--text-3); }
 @media (hover: hover) { .menu-item:hover, .om-card-menu-panel > a:hover, .om-card-menu-panel button:hover { background: var(--fill-2); } }
+.library-switch { display: flex; margin-bottom: 12px; }
+.library-switch .menu > summary { width: auto; max-width: min(100%, 360px); }
+.library-switch summary > span:not(.sr-only) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-switch .om-card-menu-panel { inset-inline: 0 auto; }
+.library-switch [aria-current] { background: var(--fill-2); }
+.library-switch [aria-current] .icon { color: var(--violet-up); }
 .menu-item--danger, .menu-item--danger .icon { color: oklch(0.8 0.115 24); }
 .menu-rule { height: 1px; margin: 6px 8px; background: var(--line); }
 
