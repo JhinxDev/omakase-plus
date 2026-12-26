@@ -730,7 +730,34 @@ def test_a_printed_command_works_when_it_is_pasted(tmp_path, stubs, monkeypatch,
     commands = re.findall(r"^  ((?:curl|docker|sudo) .+)", res.stderr, re.M)
     assert len(commands) == {"old container": 3, "no container": 1, "stopped": 2}[docker]
     assert ["sudo " in command for command in commands] == [way == "sudo"] * len(commands)
-    assert ('write "sudo bash"' in res.stderr) == (docker == "stopped" and way != "sudo")
+    # Root is told nothing about sudo: it already may do everything, and may not even have it.
+    assert ('write "sudo bash"' in res.stderr) == (docker == "stopped" and way == "user")
+
+
+@pytest.mark.parametrize("way", ["sudo", "root", "user"])
+def test_the_commands_after_installing_use_sudo_when_the_installer_did(
+    tmp_path, stubs, monkeypatch, way
+):
+    if way != "user":
+        _stub(stubs, "id", "#!/usr/bin/env bash\necho 0\n")
+    if way == "sudo":
+        monkeypatch.setenv("SUDO_USER", "someone")
+
+    res = _install(tmp_path / "omakase")
+
+    assert res.returncode == 0, res.stderr
+    started = res.stdout.split("Start later with:\n")[1].splitlines()[0]
+    prefix = "sudo " if way == "sudo" else ""
+    assert started.endswith(f"&& {prefix}docker compose --env-file .env.local up -d")
+
+
+def test_every_printed_docker_command_uses_the_same_sudo_rule():
+    """The update and log lines are only printed after a real start, so they are read here."""
+    script = INSTALL_SCRIPT.read_text(encoding="utf-8")
+    ending = script[script.index('if [[ "$NO_START" == "true" ]]; then\n  info') :]
+    printed = [line for line in ending.splitlines() if re.match(r"\s*(printf|warn) ", line)]
+    assert not [line for line in printed if "docker compose" in line]
+    assert sum("docker_command" in line for line in printed) == 3
 
 
 needs_a_locked_file = pytest.mark.skipif(
