@@ -159,8 +159,10 @@ input, textarea { caret-color: var(--lilac); }
 .side-brand:focus-visible { outline-offset: -4px; }
 .side-brand img { width: 28px; height: 28px; flex: none; }
 .side-brand em { font-style: normal; color: var(--lilac); }
-.side-nav { display: grid; gap: 22px; padding-top: 14px; }
+.side-nav { display: grid; gap: 10px; padding-top: 14px; }
 .side-nav ul { display: grid; gap: 2px; }
+/* One hairline between groups, as wide as the words above and below it. */
+.side-nav ul + ul::before, .side-foot::before { content: ""; height: 1px; margin: 0 12px 10px; background: var(--line); }
 .side-item {
   display: flex; align-items: center; gap: 13px; min-height: 44px; padding: 0 12px; border-radius: var(--r-md);
   color: var(--text-2); font-size: var(--t-md); font-weight: 520; white-space: nowrap;
@@ -173,6 +175,9 @@ input, textarea { caret-color: var(--lilac); }
 .side-item span { overflow: hidden; text-overflow: clip; }
 .side-count { margin-left: auto; min-width: 22px; padding: 1px 6px; border-radius: 99px; background: var(--fill-2); color: var(--text-2); font-size: var(--t-xs); text-align: center; }
 .side-foot { margin-top: auto; padding-top: 20px; display: grid; gap: 2px; }
+.side-version { justify-self: start; margin: 6px 0 0 12px; padding: 4px 0; color: var(--text-3); font-size: var(--t-xs); font-variant-numeric: tabular-nums; transition: color var(--fast) linear; }
+@media (hover: hover) { .side-version:hover { color: var(--text); } }
+[data-side="mini"] .side-version { justify-self: center; margin-left: 0; }
 .side-toggle { width: 100%; text-align: left; }
 [data-side="mini"] .side-item { justify-content: center; padding: 0; }
 [data-side="mini"] .side-item > span:not(.icon), [data-side="mini"] .side-brand > span, [data-side="mini"] .side-count { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }

@@ -50,6 +50,7 @@
       <div class="side-foot">
         {{ nav_item(('settings', '/plus/settings', 'Settings', 'settings')) }}
         <button class="side-item side-toggle" type="button" data-side-toggle aria-pressed="false">{{ icon('side') }}<span>Collapse menu</span></button>
+        {% if app_version | default('') %}<a class="side-version" href="/plus/settings/updates" title="What is new and updates" aria-label="Version {{ app_version }}, open Updates"><span aria-hidden="true">v</span>{{ app_version }}</a>{% endif %}
       </div>
     </aside>
 
