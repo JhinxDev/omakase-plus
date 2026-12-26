@@ -130,6 +130,17 @@ Omakase Plus distributes **software only**:
 
 ## Development & licensing
 
+The server and all apps live in this one repository, so a change that needs both arrives together:
+
+| Folder | What it holds |
+| --- | --- |
+| `src/omakase/` | The server and the web app |
+| `ios-source/` | The iPhone app |
+| `tv-source/` | The Apple TV app and the code it shares with the iPhone app |
+| `android-source/` | The start of an Android TV and phone app, not ready to use ([plan](docs/android-app.md)) |
+| `contracts/native-app/` | Sample answers that the server tests and the app tests both check ([interface](docs/native-app-api.md)) |
+| `docs/` | Guides |
+
 Python 3.11+ and `uv` power local development and verification:
 
 ```sh
