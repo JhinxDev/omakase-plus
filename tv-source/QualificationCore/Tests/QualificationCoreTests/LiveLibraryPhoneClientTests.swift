@@ -460,6 +460,28 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests(host: "norate").map(\.method), ["GET"])
     }
 
+    @MainActor
+    func testEpisodesAfterTheFirstThirtyAreReadAndPlayFindsTheNextOne() async throws {
+        let session = StubProtocol.session(host: "episodes") { request in
+            let offset = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "offset" }?.value.flatMap(Int.init) ?? 0
+            let numbers = Array((offset + 1)...min(offset + 30, 62))
+            let items = numbers.map { number in
+                #"{"id":"\#(number)","title":"Episode \#(number)","note":"","watch_path":"/plus/watch/7/\#(number)","watched":\#(number <= 40)}"#
+            }.joined(separator: ",")
+            let next = offset + 30 < 62 ? String(offset + 30) : "null"
+            return .init(status: 200, body: #"{"items":[\#(items)],"next_offset":\#(next)}"#)
+        }
+        let live = try client(host: "episodes", session: session, lifetime: 100)
+        let title = LiveLibraryEntry(homeTitleID: "7", title: "Long Show", note: "", watchPath: nil)
+        let first = try await live.page(kind: .anime, title: title, offset: 0)
+        XCTAssertNil(LiveEpisodeList.unfinished(in: first.items))
+        let all = try await live.allEpisodes(kind: .anime, title: title, season: nil, after: first)
+        XCTAssertEqual(all.map(\.id), (1...62).map(String.init))
+        XCTAssertEqual(LiveEpisodeList.unfinished(in: all)?.id, "41")
+        XCTAssertEqual(StubProtocol.requests(host: "episodes").count, 3)
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))

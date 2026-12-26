@@ -50,6 +50,9 @@ struct LiveLibraryScreen: View {
     @State private var catalogOffset = 0
     @State private var episodeOffset = 0
     @State private var selectedSeason: Int?
+    /// Every episode of the open title and season, for Play. The grid shows one page of them.
+    @State private var playList: PlayList?
+    @State private var playListRevision = 0
     @State private var checkingEpisodes = false
     @State private var synopsisOpen = false
     @State private var detailsEntry: LiveLibraryEntry?
@@ -62,6 +65,12 @@ struct LiveLibraryScreen: View {
     @State private var searchOpen = false
     @State private var catalogSearchQuery: String?
     @State private var lastCatalogFocusKey = "for-you"
+
+    private struct PlayList {
+        let titleID: String
+        let season: Int?
+        let episodes: [LiveLibraryEntry]
+    }
 
     private struct CatalogPresentation: Identifiable {
         let mode: TVCatalogMode
@@ -181,6 +190,7 @@ struct LiveLibraryScreen: View {
             if !showingHome { await load(0) }
             libraryOptions = await options ?? []
         }
+        .task(id: playListRevision) { await loadPlayList() }
         .onChange(of: isPresented) { _, visible in
             guard visible, !expired else { return }
             Task {
@@ -1454,13 +1464,15 @@ struct LiveLibraryScreen: View {
 
     private func resolvedHeroPlayTarget(for entry: LiveLibraryEntry) -> (entry: LiveLibraryEntry, featured: Bool)? {
         if kind != .movie, let items = episodes?.items, !items.isEmpty {
-            if let inProgress = items.first(where: { $0.watchPath != nil && $0.watched != true && ($0.progress ?? 0) > 0 }) {
-                return (inProgress, false)
+            let whole = playList.flatMap {
+                $0.titleID == entry.id && $0.season == selectedSeason ? $0.episodes : nil
             }
-            if let unwatched = items.first(where: { $0.watchPath != nil && $0.watched != true }) {
-                return (unwatched, false)
+            if let next = LiveEpisodeList.unfinished(in: whole ?? items) {
+                return (next, false)
             }
-            if let firstPlayable = items.first(where: { $0.watchPath != nil }) {
+            // Only the whole list can say that there is nothing left to watch.
+            if whole != nil || (episodeOffset == 0 && episodes?.nextOffset == nil),
+               let firstPlayable = (whole ?? items).first(where: { $0.watchPath != nil }) {
                 return (firstPlayable, false)
             }
         }
@@ -1830,6 +1842,7 @@ struct LiveLibraryScreen: View {
                 } else {
                     episodes = page
                 }
+                playListRevision += 1
                 lastRefresh = Date()
             } catch FixtureConnectionError.unauthorized {
                 linkExpired()
@@ -1949,6 +1962,10 @@ struct LiveLibraryScreen: View {
                 }
                 episodes = resolvedPage
                 episodeOffset = offset
+                // Turning to another page of the same list does not change the list.
+                if offset == 0 || playList?.titleID != title?.id || playList?.season != selectedSeason {
+                    playListRevision += 1
+                }
             }
             lastRefresh = Date()
         } catch FixtureConnectionError.unauthorized {
@@ -1961,6 +1978,27 @@ struct LiveLibraryScreen: View {
             return
         } catch {
             self.error = "Couldn’t load this section. Select a category or Refresh to try again."
+        }
+    }
+
+    private func loadPlayList() async {
+        guard let selected = title, kind == .anime || kind == .tv, let shown = episodes else { return }
+        let currentKind = kind
+        let season = selectedSeason
+        do {
+            var first = shown
+            if episodeOffset != 0 {
+                first = try await client.page(kind: currentKind, title: selected, offset: 0, season: season)
+            }
+            let all = try await client.allEpisodes(kind: currentKind, title: selected,
+                                                   season: season, after: first)
+            guard !Task.isCancelled, title?.id == selected.id else { return }
+            playList = PlayList(titleID: selected.id, season: season, episodes: all)
+        } catch FixtureConnectionError.unauthorized {
+            linkExpired()
+        } catch {
+            // Play then goes by the page on screen and the server's own suggestion.
+            if !Task.isCancelled { playList = nil }
         }
     }
 
