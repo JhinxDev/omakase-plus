@@ -557,6 +557,60 @@ def _refresh_shared_references(db: sqlite3.Connection, torrent_hash: str) -> Non
     )
 
 
+# A release that is another title or season.
+_IDENTITY_REASONS = (
+    "AMBIGUOUS_TARGET_IDENTITY",
+    "CONFLICTING_SEASON",
+    "TARGET_TITLE_MISMATCH",
+    "WRONG_SEASON",
+)
+# Decisions that only say why a release was passed over. No reader looks them up by date or
+# needs a fresh copy, so an unchanged one is not written again. Without this the log grows by
+# megabytes a day for an airing show, and its rows cannot be deleted.
+_PASSED_OVER = frozenset(
+    {"INELIGIBLE", "NOT_INSTANT", "SEARCH_CAP_REACHED", "SKIPPED_PREVIOUS_PROVIDER_BLOCK"}
+)
+
+
+def _unchanged_attempt(
+    db: sqlite3.Connection,
+    *,
+    monitor_id: int,
+    candidate: MediaCandidate,
+    search_alias: str,
+    decision: str,
+    reason: str,
+    rd_outcome: str,
+    asset_id: int | None,
+) -> int | None:
+    """Return the last row for this release if it already says the same.
+
+    Seeder counts and rank move on every search and are left out of the comparison.
+    """
+    row = db.execute(
+        """SELECT id, decision, reason, rd_outcome, asset_id, quality, source_title,
+                  catalog_kind, proposed_coverage_json
+           FROM media_candidate_attempts
+           WHERE monitor_id = ? AND torrent_hash = ? AND search_alias = ?
+           ORDER BY id DESC LIMIT 1""",
+        (monitor_id, candidate.torrent_hash.strip().upper(), search_alias),
+    ).fetchone()
+    said = (
+        decision,
+        reason,
+        rd_outcome,
+        asset_id,
+        candidate.quality,
+        candidate.source_title,
+        candidate.catalog_kind,
+    )
+    if row is None or tuple(row)[1:8] != said:
+        return None
+    if json.loads(row["proposed_coverage_json"]) != sorted(set(candidate.coverage)):
+        return None
+    return int(row["id"])
+
+
 def _record_attempt(
     db: sqlite3.Connection,
     *,
@@ -572,13 +626,30 @@ def _record_attempt(
     instant_checked: bool = False,
     instant_available: bool = False,
     asset_id: int | None = None,
+    repeated: list[str] | None = None,
 ) -> int:
+    search_alias = _candidate_alias(candidate, searched_aliases)
+    if decision in _PASSED_OVER:
+        earlier = _unchanged_attempt(
+            db,
+            monitor_id=monitor_id,
+            candidate=candidate,
+            search_alias=search_alias,
+            decision=decision,
+            reason=reason,
+            rd_outcome=rd_outcome,
+            asset_id=asset_id,
+        )
+        if earlier is not None:
+            if repeated is not None:
+                repeated.append(reason)
+            return earlier
     return record_candidate_attempt(
         db,
         monitor_id=monitor_id,
         sync_run_id=run_id,
         asset_id=asset_id,
-        search_alias=_candidate_alias(candidate, searched_aliases),
+        search_alias=search_alias,
         source_title=candidate.source_title,
         torrent_hash=candidate.torrent_hash,
         candidate_rank=rank,
@@ -1224,6 +1295,8 @@ async def _reconcile_candidates_active(
         return remaining
 
     ranked = rank_candidates(tuple(candidates), policy=policy)
+    # Rejections that were logged by an earlier check, still counted for this one.
+    passed_over: list[str] = []
     eligible: list[MediaCandidate] = []
     hardsub_fallbacks: list[MediaCandidate] = []
 
@@ -1257,6 +1330,7 @@ async def _reconcile_candidates_active(
                 decision="INELIGIBLE",
                 reason=rejection,
                 rd_outcome="not_attempted",
+                repeated=passed_over,
                 now=now,
             )
         else:
@@ -1526,14 +1600,9 @@ async def _reconcile_candidates_active(
         ).fetchone()[0]
         identity_rejections = db.execute(
             """SELECT COUNT(*) FROM media_candidate_attempts
-               WHERE sync_run_id = ? AND reason IN (
-                   'AMBIGUOUS_TARGET_IDENTITY',
-                   'CONFLICTING_SEASON',
-                   'TARGET_TITLE_MISMATCH',
-                   'WRONG_SEASON'
-               )""",
-            (run_id,),
-        ).fetchone()[0]
+               WHERE sync_run_id = ? AND reason IN (SELECT value FROM json_each(?))""",
+            (run_id, json.dumps(_IDENTITY_REASONS)),
+        ).fetchone()[0] + sum(reason in _IDENTITY_REASONS for reason in passed_over)
         if provider_blocks:
             detail += f"; provider blocked {provider_blocks} candidate(s)"
         if identity_rejections:

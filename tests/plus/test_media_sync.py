@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from omakase.plus import db as plus_db
+from omakase.plus import media_sync
 from omakase.plus.catalog import AliasCatalogWindow, CatalogSearchReceipt
 from omakase.plus.media_store import (
     exclude_asset_episodes,
@@ -2655,3 +2656,53 @@ def test_the_anilist_title_check_does_not_hold_up_the_web_server(db, monitor_id)
     )
 
     assert asked == ["in a thread"]
+
+
+def test_a_release_passed_over_again_is_not_logged_again(db, monitor_id):
+    """The log cannot be cleaned, so a check that finds nothing new must not grow it."""
+
+    def check(hour, seeders, title="Show S02E01 [1080p][Multi-Subs]"):
+        candidate = replace(_candidate("E", {1}, seeders=seeders), source_title=title)
+        return asyncio.run(
+            reconcile_candidates(
+                db,
+                _monitor(db, monitor_id),
+                [candidate],
+                rd=_rd(),
+                searched_aliases=("Show",),
+                now=f"2026-07-15T{hour:02d}:00:00Z",
+            )
+        )
+
+    def logged():
+        return [
+            tuple(row)
+            for row in db.execute(
+                "SELECT source_title, decision, reason FROM media_candidate_attempts ORDER BY id"
+            )
+        ]
+
+    first = check(8, seeders=10)
+    later = check(9, seeders=3)
+
+    wrong_season = ("Show S02E01 [1080p][Multi-Subs]", "INELIGIBLE", "WRONG_SEASON")
+    assert logged() == [wrong_season]
+    # The run still says what it rejected.
+    assert "rejected 1 identity mismatch(es)" in later.detail
+    assert later.detail == first.detail
+
+    # Something changed, so it is written down, and so is the change back.
+    check(10, seeders=3, title="Show S03E01 [1080p][Multi-Subs]")
+    check(11, seeders=3)
+    assert [row[0] for row in logged()] == [
+        "Show S02E01 [1080p][Multi-Subs]",
+        "Show S03E01 [1080p][Multi-Subs]",
+        "Show S02E01 [1080p][Multi-Subs]",
+    ]
+
+
+def test_every_provider_block_is_still_logged(db, monitor_id):
+    """The seven day pause is read from these rows by date."""
+    assert media_sync._PASSED_OVER.isdisjoint(
+        {"PROVIDER_BLOCK", "ACCEPTED", "ADOPTED", "PUBLICATION_WITHHELD", "QUARANTINED"}
+    )

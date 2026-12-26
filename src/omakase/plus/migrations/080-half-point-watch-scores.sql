@@ -39,3 +39,7 @@ CREATE INDEX idx_notification_anime_score
 CREATE INDEX idx_watch_events_user_rating
     ON watch_events(user_id, disposition, observed_at DESC, id DESC)
     WHERE score_ten IS NOT NULL;
+
+-- The scheduler asks for the last row about one release before it writes another.
+CREATE INDEX IF NOT EXISTS idx_media_candidate_attempts_release
+    ON media_candidate_attempts(monitor_id, torrent_hash, search_alias);
