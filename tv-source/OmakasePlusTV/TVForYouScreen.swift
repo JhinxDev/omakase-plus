@@ -20,6 +20,8 @@ struct TVForYouScreen: View {
     @State private var tracking = false
     @State private var showRatePicker = false
     @State private var trackNotice: String?
+    /// What the server answered after a save; newer than the card it belongs to.
+    @State private var watchStates: [String: LiveWatchState] = [:]
     @State private var error: String?
     @FocusState private var focus: String?
 
@@ -284,7 +286,7 @@ struct TVForYouScreen: View {
                             ForEach(firstHalf + secondHalf, id: \.self) { value in
                                 let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
                                 action("\(text)/10", key: "rate-\(text)") {
-                                    Task { await track(card, status: "completed", score: value) }
+                                    Task { await rate(card, score: value) }
                                 }
                                 .disabled(tracking)
                             }
@@ -294,7 +296,7 @@ struct TVForYouScreen: View {
                                 ForEach(firstHalf, id: \.self) { value in
                                     let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
                                     action("\(text)/10", key: "rate-\(text)") {
-                                        Task { await track(card, status: "completed", score: value) }
+                                        Task { await rate(card, score: value) }
                                     }
                                     .disabled(tracking)
                                 }
@@ -303,7 +305,7 @@ struct TVForYouScreen: View {
                                 ForEach(secondHalf, id: \.self) { value in
                                     let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
                                     action("\(text)/10", key: "rate-\(text)") {
-                                        Task { await track(card, status: "completed", score: value) }
+                                        Task { await rate(card, score: value) }
                                     }
                                     .disabled(tracking)
                                 }
@@ -392,6 +394,7 @@ struct TVForYouScreen: View {
             try await client.removeFromWatchlist(kind: card.kind, id: card.id)
             savedWatchlistKeys.remove(card.key)
             removedWatchlistKeys.insert(card.key)
+            watchStates[card.key] = LiveWatchState(status: nil)
             if mode == .watchlist {
                 closeDetails()
                 return
@@ -404,7 +407,25 @@ struct TVForYouScreen: View {
         }
     }
 
-    private func track(_ card: LiveRecommendation, status: String, score: Double?) async {
+    private func watchState(_ card: LiveRecommendation) -> LiveWatchState {
+        watchStates[card.key] ?? LiveWatchState(watchStatus: card.watchStatus)
+    }
+
+    /// A rating leaves the watch status and progress as they are.
+    private func rate(_ card: LiveRecommendation, score: Double) async {
+        switch LiveRatingPlan.keeping(watchState(card), kind: card.kind, episodeTotal: card.episodes) {
+        case .refuse(let reason):
+            showRatePicker = false
+            error = nil
+            trackNotice = reason
+            focus = "title-back"
+        case .send(let status, let progress):
+            await track(card, status: status.rawValue, progress: progress, score: score)
+        }
+    }
+
+    private func track(_ card: LiveRecommendation, status: String, progress: Int? = nil,
+                       score: Double?) async {
         guard !tracking else { return }
         tracking = true
         error = nil
@@ -417,9 +438,11 @@ struct TVForYouScreen: View {
                 imdbID: card.kind == "movie" ? card.id : nil,
                 title: card.title,
                 status: status,
+                progress: progress,
                 episodeTotal: card.episodes,
                 score: score
             )
+            watchStates[card.key] = watchState(card).updated(by: result)
             if status == "planned" || result.savedToWatchlist == true {
                 removedWatchlistKeys.remove(card.key)
                 savedWatchlistKeys.insert(card.key)

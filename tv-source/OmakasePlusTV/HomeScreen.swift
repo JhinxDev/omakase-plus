@@ -133,7 +133,7 @@ struct HomeScreen: View {
         return ZStack(alignment: .bottomLeading) {
             LinearGradient(colors: [.tvRaised, .tvBackground], startPoint: .topTrailing, endPoint: .bottomLeading)
             NativeHomeArtwork(paths: [selected?.artwork.landscape ?? projection.banner.artwork.landscape],
-                              client: client)
+                              client: client, maxPixelSize: 1920, tmdbWidth: "w1280")
                 .id("backdrop-\(selected?.id ?? projection.banner.title)")
                 .transition(.opacity)
             LinearGradient(colors: [Color.tvBackground.opacity(0.92), Color.tvBackground.opacity(0.45), .clear],

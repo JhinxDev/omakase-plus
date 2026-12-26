@@ -50,6 +50,9 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        // The controller outlives an episode, so these must follow the one now on show.
+        context.coordinator.onEnded = onEnded
+        context.coordinator.onDismiss = onDismiss
         guard let player = controller.player else { return }
         if context.coordinator.installedMediaID != pass.mediaID || context.coordinator.installedReloadToken != reloadToken {
             context.coordinator.install(
@@ -86,8 +89,8 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
         private var position: Binding<Double>
         private var duration: Binding<Double>
         private var playbackError: Binding<String?>
-        private let onEnded: () -> Void
-        private let onDismiss: () -> Void
+        var onEnded: () -> Void
+        var onDismiss: () -> Void
         private(set) var installedMediaID: String?
         private(set) var installedReloadToken = 0
         private var timeObserver: Any?
@@ -244,6 +247,16 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
             return items
         }
 
+        private static func option(for language: String,
+                                   in group: AVMediaSelectionGroup) -> AVMediaSelectionOption? {
+            let options = group.options
+            let match = LanguageMatch.bestIndex(for: language, in: options.map {
+                LanguageMatch.Option(tag: $0.extendedLanguageTag ?? $0.locale?.identifier,
+                                     name: $0.displayName)
+            })
+            return match.map { options[$0] }
+        }
+
         private func applyTrackDefaults(
             to item: AVPlayerItem,
             audioLanguage: String,
@@ -252,17 +265,13 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
         ) async {
             if audioLanguage != "auto",
                let audioGroup = try? await item.asset.loadMediaSelectionGroup(for: .audible),
-               let match = audioGroup.options.first(where: {
-                   $0.extendedLanguageTag?.lowercased().hasPrefix(audioLanguage) == true
-               }) {
+               let match = Self.option(for: audioLanguage, in: audioGroup) {
                 item.select(match, in: audioGroup)
             }
             if let subGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
                 if subtitlesAlways {
                     let lang = subtitleLanguage == "auto" ? "en" : subtitleLanguage
-                    if let match = subGroup.options.first(where: {
-                        $0.extendedLanguageTag?.lowercased().hasPrefix(lang) == true
-                    }) ?? subGroup.options.first {
+                    if let match = Self.option(for: lang, in: subGroup) ?? subGroup.options.first {
                         item.select(match, in: subGroup)
                     }
                 } else if subGroup.allowsEmptySelection {

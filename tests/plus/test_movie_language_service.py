@@ -10,7 +10,7 @@ from omakase.plus import connections, households
 from omakase.plus.movies import MovieService
 from omakase.plus.secrets import delete_secret, store_secret
 from tests.plus import test_playback_proof as proof_fixtures
-from tests.plus.master_key_fixture import OLD_KEY, use_key
+from tests.plus.master_key_fixture import NEW_KEY, OLD_KEY, use_key
 from tests.plus.test_playback_proof import request, transport
 
 
@@ -22,6 +22,8 @@ def data(tmp_path):
 @pytest.fixture(autouse=True)
 def private_mode(monkeypatch):
     monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+    # Never the key a test in the same process left behind: that one can be OLD_KEY.
+    use_key(monkeypatch, NEW_KEY)
 
 
 def service(data, **options):

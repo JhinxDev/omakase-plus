@@ -96,7 +96,6 @@ public struct TrackSelector: Sendable {
 
     private struct LanguageQuery {
         let full: String
-        let primary: String
 
         init?(_ tag: String) {
             let normalized = tag
@@ -105,20 +104,17 @@ public struct TrackSelector: Sendable {
                 .replacingOccurrences(of: "_", with: "-")
             guard !normalized.isEmpty, normalized != "und", normalized != "auto" else { return nil }
             full = normalized
-            primary = normalized.split(separator: "-").first.map(String.init) ?? normalized
         }
 
-        /// 3 exact tag, 2 same primary language, 1 display-name mention.
+        /// 3 exact tag, 2 same language, 1 a track without a language whose name says so.
         func rank(_ track: EngineTrack) -> Int? {
+            guard let code = LanguageMatch.code(full) else { return nil }
             if let language = track.language?.lowercased().replacingOccurrences(of: "_", with: "-"),
-               !language.isEmpty {
+               let trackCode = LanguageMatch.code(language) {
                 if language == full { return 3 }
-                let trackPrimary = language.split(separator: "-").first.map(String.init) ?? language
-                if trackPrimary == primary { return 2 }
+                return trackCode == code ? 2 : nil
             }
-            if let name = track.name?.lowercased(), name.contains(primary), primary.count >= 2 {
-                return 1
-            }
+            if let name = track.name, LanguageMatch.mentions(name, code: code) { return 1 }
             return nil
         }
     }
