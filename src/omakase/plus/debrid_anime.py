@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -14,7 +15,7 @@ from omakase.plus.debrid_library import (
     account_binding,
     account_token,
 )
-from omakase.plus.household_media import personal_legacy_visible
+from omakase.plus.household_media import hidden_personal_legacy
 from omakase.plus.language_source import digest
 from omakase.plus.media_store import verified_asset_coverage
 from omakase.plus.media_sync import _inventory_fingerprint
@@ -55,69 +56,124 @@ class DebridTitleSource:
         return digest([self.source_identity, self.cloud.media_version])
 
 
-def _anime_assets(db, scope, monitor_id):
-    if scope.kind != "personal" or scope.viewer_id != scope.operational_owner_id:
-        return None, ()
-    monitor = db.execute(
-        "SELECT * FROM media_monitors WHERE user_id=? AND id=?", (scope.viewer_id, monitor_id)
-    ).fetchone()
-    if monitor is None:
-        return None, ()
-    season = monitor["season_number"] or 0
-    identity = str(monitor["anilist_id"])
-    if not personal_legacy_visible(db, scope, domain="anime", canonical_id=identity, season=season):
-        return None, ()
-    if db.execute(
-        """SELECT 1 FROM library_items WHERE library_id=? AND domain='anime'
-           AND canonical_id=? AND season_number=? AND state='removed'""",
-        (scope.library_id, identity, season),
-    ).fetchone():
-        return None, ()
-    removal = db.execute(
-        "SELECT status FROM media_title_removals WHERE monitor_id=? ORDER BY id DESC LIMIT 1",
-        (monitor_id,),
-    ).fetchone()
-    if removal and removal[0] in {"awaiting_plex", "plex_removed", "provider_failed", "complete"}:
-        return None, ()
-    assets = []
-    rows = db.execute(
-        """SELECT a.* FROM media_assets a LEFT JOIN media_providers p ON p.id=a.provider_id
-           WHERE a.monitor_id=? AND a.status='downloaded' AND a.inventory_verified_at IS NOT NULL
-             AND ((p.kind='realdebrid' AND p.user_id=? AND p.enabled=1)
-                  OR (a.provider_id IS NULL AND a.rd_torrent_id<>''))
-           ORDER BY CASE a.quality WHEN '2160p' THEN 0 WHEN '1080p' THEN 1 WHEN '720p' THEN 2 ELSE 3 END,
-             a.inventory_verified_at DESC, a.id DESC LIMIT 128""",
-        (monitor_id, scope.viewer_id),
+def _usable_asset(row) -> AnimeAsset | None:
+    external_id = row["provider_asset_id"] or row["rd_torrent_id"]
+    torrent_hash = row["torrent_hash"].upper()
+    if (
+        not _TORRENT_ID.fullmatch(external_id)
+        or not _HASH.fullmatch(torrent_hash)
+        or not re.fullmatch(r"[a-f0-9]{64}", row["inventory_fingerprint"])
+    ):
+        return None
+    try:
+        coverage = frozenset(verified_asset_coverage(row))
+    except ValueError:
+        return None
+    if not coverage:
+        return None
+    return AnimeAsset(
+        row["id"],
+        external_id,
+        torrent_hash,
+        row["inventory_fingerprint"],
+        coverage,
+        row["numbering_override"],
     )
-    for row in rows:
-        external_id = row["provider_asset_id"] or row["rd_torrent_id"]
-        torrent_hash = row["torrent_hash"].upper()
+
+
+def load_anime_assets(db, scope, monitor_ids) -> dict:
+    """Each show's monitor and usable copies, in a fixed number of questions.
+
+    Returns ``{monitor_id: (monitor, assets)}``, with ``(None, ())`` for a show this
+    library may not play.
+    """
+    found = {monitor_id: (None, ()) for monitor_id in monitor_ids}
+    if not found or scope.kind != "personal" or scope.viewer_id != scope.operational_owner_id:
+        return found
+    # A key that is not a number names no show.
+    numbers = {key: int(key) for key in found if str(key).isascii() and str(key).isdigit()}
+    wanted = json.dumps(list(numbers.values()))
+    monitors = {
+        row["id"]: row
+        for row in db.execute(
+            "SELECT * FROM media_monitors WHERE user_id=? "
+            "AND id IN (SELECT value FROM json_each(?))",
+            (scope.viewer_id, wanted),
+        )
+    }
+    if not monitors:
+        return found
+    hidden = hidden_personal_legacy(db, scope, domain="anime")
+    removed = {
+        (row[0], row[1])
+        for row in db.execute(
+            "SELECT canonical_id, season_number FROM library_items "
+            "WHERE library_id=? AND domain='anime' AND state='removed'",
+            (scope.library_id,),
+        )
+    }
+    # The latest removal of each show decides.
+    removals = {
+        row[0]: row[1]
+        for row in db.execute(
+            "SELECT monitor_id, status FROM media_title_removals "
+            "WHERE monitor_id IN (SELECT value FROM json_each(?)) ORDER BY monitor_id, id",
+            (wanted,),
+        )
+    }
+    copies: dict[int, list[AnimeAsset]] = {}
+    for row in db.execute(
+        """SELECT * FROM (
+             SELECT a.*, ROW_NUMBER() OVER (
+               PARTITION BY a.monitor_id
+               ORDER BY CASE a.quality WHEN '2160p' THEN 0 WHEN '1080p' THEN 1
+                 WHEN '720p' THEN 2 ELSE 3 END, a.inventory_verified_at DESC, a.id DESC
+             ) AS place
+             FROM media_assets a LEFT JOIN media_providers p ON p.id=a.provider_id
+             WHERE a.monitor_id IN (SELECT value FROM json_each(?))
+               AND a.status='downloaded' AND a.inventory_verified_at IS NOT NULL
+               AND ((p.kind='realdebrid' AND p.user_id=? AND p.enabled=1)
+                    OR (a.provider_id IS NULL AND a.rd_torrent_id<>''))
+           ) WHERE place <= 128 ORDER BY monitor_id, place""",
+        (wanted, scope.viewer_id),
+    ):
+        if asset := _usable_asset(row):
+            copies.setdefault(row["monitor_id"], []).append(asset)
+    del_ids = []
+    for monitor_id in found:
+        monitor = monitors.get(numbers.get(monitor_id))
+        if monitor is None:
+            continue
+        season = monitor["season_number"] or 0
+        try:
+            identity = households._identity("anime", monitor["anilist_id"], season)
+        except households.HouseholdError:
+            # Leave it unloaded, so that asking for this show alone says why.
+            if len(found) == 1:
+                raise
+            del_ids.append(monitor_id)
+            continue
         if (
-            not _TORRENT_ID.fullmatch(external_id)
-            or not _HASH.fullmatch(torrent_hash)
-            or not re.fullmatch(r"[a-f0-9]{64}", row["inventory_fingerprint"])
+            (identity, season) in hidden
+            or (identity, season) in removed
+            or removals.get(monitor["id"])
+            in {"awaiting_plex", "plex_removed", "provider_failed", "complete"}
         ):
             continue
-        try:
-            coverage = frozenset(verified_asset_coverage(row))
-        except ValueError:
-            continue
-        if coverage:
-            assets.append(
-                AnimeAsset(
-                    row["id"],
-                    external_id,
-                    torrent_hash,
-                    row["inventory_fingerprint"],
-                    coverage,
-                    row["numbering_override"],
-                )
-            )
-    return monitor, tuple(assets)
+        found[monitor_id] = (monitor, tuple(copies.get(monitor["id"], ())))
+    for monitor_id in del_ids:
+        del found[monitor_id]
+    return found
 
 
-def anime_episodes(db, scope, monitor_id, *, torrents=None):
-    monitor, assets = _anime_assets(db, scope, monitor_id)
+def _anime_assets(db, scope, monitor_id):
+    return load_anime_assets(db, scope, [monitor_id])[monitor_id]
+
+
+def anime_episodes(db, scope, monitor_id, *, torrents=None, loaded=None):
+    """Episodes that can play. Pass ``loaded`` from ``load_anime_assets`` for a whole list."""
+    found = loaded.get(monitor_id) if loaded else None
+    monitor, assets = found or _anime_assets(db, scope, monitor_id)
     if monitor is None:
         return set()
     if torrents is not None:

@@ -13,7 +13,11 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from omakase.plus.anime_synopsis import cached_synopsis
 from omakase.plus.catalog_config import configured_catalogs
-from omakase.plus.episode_quality import episode_qualities, read_publication_receipt
+from omakase.plus.episode_quality import (
+    contracted_assets,
+    episode_qualities,
+    read_publication_receipt,
+)
 from omakase.plus.health import reason_label
 from omakase.plus.manifest import validate_curator_receipt
 from omakase.plus.media_store import covered_episodes, verified_asset_coverage
@@ -290,6 +294,10 @@ def library_titles(
     def read_receipt():
         return read_publication_receipt(db)
 
+    contracted = contracted_assets(
+        db, [asset["id"] for rows in assets_by_monitor.values() for asset in rows]
+    )
+
     titles: list[dict[str, Any]] = []
     for monitor in monitors:
         excluded = (str(monitor["anilist_id"]), monitor["season_number"] or 0) in removed
@@ -324,7 +332,9 @@ def library_titles(
             if episodes and quality in {"1080p", "2160p", "720p"}:
                 quality_coverage.setdefault(quality, set()).update(episodes)
         usable = sum(episode <= required for episode in coverage) if required else len(coverage)
-        effective_quality = episode_qualities(db, assets, read_receipt=read_receipt)
+        effective_quality = episode_qualities(
+            db, assets, read_receipt=read_receipt, contracted=contracted
+        )
         if required:
             effective_quality = {
                 episode: value
@@ -619,14 +629,14 @@ def library_titles(
     if library_scope is not None and library_scope.kind == "personal":
         # Migrated operational rows remain personal unless explicitly promoted.
         # Existing personal bindings intentionally retain a title in both scopes.
-        titles = [
-            item
-            for item in titles
-            if not db.execute(
-                "SELECT 1 FROM library_resources r JOIN library_items i ON i.resource_id=r.id WHERE r.owner_user_id=? AND r.domain='anime' AND r.legacy_id=? AND i.state='active' AND i.library_id!=? AND NOT EXISTS(SELECT 1 FROM library_items own WHERE own.library_id=? AND own.state='active' AND own.resource_id=r.id) LIMIT 1",
-                (user_id, str(item["id"]), library_scope.library_id, library_scope.library_id),
-            ).fetchone()
-        ]
+        elsewhere = {
+            row[0]
+            for row in db.execute(
+                "SELECT r.legacy_id FROM library_resources r JOIN library_items i ON i.resource_id=r.id WHERE r.owner_user_id=? AND r.domain='anime' AND i.state='active' AND i.library_id!=? AND NOT EXISTS(SELECT 1 FROM library_items own WHERE own.library_id=? AND own.state='active' AND own.resource_id=r.id)",
+                (user_id, library_scope.library_id, library_scope.library_id),
+            )
+        }
+        titles = [item for item in titles if str(item["id"]) not in elsewhere]
     from omakase.plus.web_playback_navigation import attach_navigation
 
     titles = attach_navigation(db, titles, user_id=user_id, library_scope=library_scope)

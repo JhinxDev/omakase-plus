@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from omakase.plus import households, quality_publication
 from omakase.plus.providers import playback as playback_providers
 from omakase.plus.web_playback_source import publication_identity, qualified_publication
-from omakase.plus.web_playback_store import watch_barrier
+from omakase.plus.web_playback_store import watch_barriers
 
 
 def enabled():
@@ -29,7 +29,15 @@ def _url(scope, monitor_id, episode):
     )
 
 
-def _monitor(db, scope, card):
+def _monitor(db, scope, card, owned):
+    if scope.kind == "personal":
+        row = owned().get(card["id"])
+        same = (
+            row is not None
+            and row["anilist_id"] == card["anilist_id"]
+            and (row["season_number"] or 0) == (card["season_number"] or 0)
+        )
+        return row if same else None
     households.revalidate_scope(db, scope)
     if scope.kind == "household":
         from omakase.plus.household_media import binding
@@ -100,6 +108,12 @@ def _candidates(db, scope, monitor, publication=None):
     ]
     if film and (len(files) != 1 or files[0]["episodes"] != [1]):
         return {}
+    verified: dict[str, list] = {}
+    for row in db.execute(
+        "SELECT * FROM media_assets WHERE monitor_id=? AND status='downloaded' AND inventory_verified_at IS NOT NULL",
+        (monitor["id"],),
+    ):
+        verified.setdefault(str(row["torrent_hash"]).upper(), []).append(row)
     candidates = {}
     for file in files:
         episodes = file["episodes"]
@@ -108,10 +122,7 @@ def _candidates(db, scope, monitor, publication=None):
         episode = episodes[0]
         if sum(episode in f["episodes"] for f in files) != 1:
             continue
-        assets = db.execute(
-            "SELECT * FROM media_assets WHERE monitor_id=? AND upper(torrent_hash)=? AND status='downloaded' AND inventory_verified_at IS NOT NULL",
-            (monitor["id"], file["torrent_hash"]),
-        ).fetchall()
+        assets = verified.get(file["torrent_hash"], [])
         published = [a for a in titles[0]["assets"] if a["torrent_hash"] == file["torrent_hash"]]
         if len(assets) != 1 or len(published) != 1:
             continue
@@ -167,7 +178,7 @@ def _attach_navigation(db, cards, user_id, scope):
     from functools import lru_cache
 
     from omakase.plus import local_library
-    from omakase.plus.debrid_anime import anime_episodes
+    from omakase.plus.debrid_anime import anime_episodes, load_anime_assets
     from omakase.plus.debrid_library import account_token
 
     @lru_cache(maxsize=1)
@@ -187,21 +198,64 @@ def _attach_navigation(db, cards, user_id, scope):
     local_only = scope.kind == "personal" and selection.local_route
     debrid_connected = debrid_only and bool(account_token(db, user_id))
     catalog_only = selection.provider is not None and not selection.supports("play")
-    for card in cards:
-        activity = db.execute(
-            "SELECT * FROM web_playback_watch WHERE user_id=? AND library_id=? AND anilist_id=? AND season_number=? AND covered_seconds>0 ORDER BY last_played_at DESC,id DESC",
-            (user_id, scope.library_id, card["anilist_id"], card["season_number"]),
-        ).fetchall()
-        barrier = watch_barrier(
-            db, user_id=user_id, anilist_id=card["anilist_id"], season_number=card["season_number"]
+
+    # Each of these is read once for the whole list, and only when a card needs it.
+    @lru_cache(maxsize=1)
+    def owned():
+        households.revalidate_scope(db, scope)
+        rows = db.execute(
+            "SELECT * FROM media_monitors WHERE user_id=?", (scope.operational_owner_id,)
         )
-        completed = {
-            row[0]
-            for row in db.execute(
-                "SELECT episode_number FROM web_playback_completions WHERE user_id=? AND anilist_id=? AND season_number=? AND barrier=?",
-                (user_id, card["anilist_id"], card["season_number"], barrier),
-            )
-        }
+        return {row["id"]: row for row in rows}
+
+    @lru_cache(maxsize=1)
+    def cloud_copies():
+        return load_anime_assets(db, scope, [card["id"] for card in cards if card["id"] in owned()])
+
+    @lru_cache(maxsize=1)
+    def activity_by_show():
+        shows: dict = {}
+        for row in db.execute(
+            "SELECT * FROM web_playback_watch WHERE user_id=? AND library_id=? AND covered_seconds>0 ORDER BY last_played_at DESC,id DESC",
+            (user_id, scope.library_id),
+        ):
+            shows.setdefault((row["anilist_id"], row["season_number"]), []).append(row)
+        return shows
+
+    @lru_cache(maxsize=1)
+    def barriers():
+        return watch_barriers(db, user_id=user_id)
+
+    @lru_cache(maxsize=1)
+    def completions():
+        shows: dict = {}
+        for row in db.execute(
+            "SELECT anilist_id,season_number,barrier,episode_number FROM web_playback_completions WHERE user_id=?",
+            (user_id,),
+        ):
+            shows.setdefault((row[0], row[1], row[2]), set()).add(row[3])
+        return shows
+
+    @lru_cache(maxsize=1)
+    def native_resumes_by_show():
+        shows: dict = {}
+        for row in db.execute(
+            """SELECT canonical_id,season_number,n.watch_barrier,episode_number,publication_identity,
+                      position_seconds,duration_seconds,updated_at
+               FROM web_playback_resumes r JOIN web_playback_native_resumes n USING(target_key)
+               WHERE user_id=? AND library_id=? AND domain='anime'
+                 AND position_seconds>0 AND position_seconds<duration_seconds
+               ORDER BY updated_at DESC""",
+            (user_id, scope.library_id),
+        ):
+            shows.setdefault(tuple(row)[:3], []).append(tuple(row)[3:])
+        return shows
+
+    for card in cards:
+        show = (card["anilist_id"], card["season_number"])
+        activity = activity_by_show().get(show, ())
+        barrier = barriers().get(show, 0)
+        completed = completions().get((*show, barrier), set())
         partial = []
         for watch in activity:
             if watch["episode_number"] in completed:
@@ -239,12 +293,12 @@ def _attach_navigation(db, cards, user_id, scope):
             card["playback_navigation_state"] = f"{selection.label} playback is not available yet"
             continue
         try:
-            monitor = _monitor(db, scope, card)
+            monitor = _monitor(db, scope, card, owned)
             if monitor is None or card.get("state") == "archived":
                 continue
             if debrid_only:
                 candidates = (
-                    dict.fromkeys(anime_episodes(db, scope, monitor["id"]))
+                    dict.fromkeys(anime_episodes(db, scope, monitor["id"], loaded=cloud_copies()))
                     if debrid_connected
                     else {}
                 )
@@ -303,23 +357,13 @@ def _attach_navigation(db, cards, user_id, scope):
                 resume_updated = proof[3]
                 break
             if card.get("watch_status") != "completed" and candidates:
-                native_resumes = db.execute(
-                    """SELECT episode_number,publication_identity,position_seconds,duration_seconds,updated_at
-                       FROM web_playback_resumes r JOIN web_playback_native_resumes n USING(target_key)
-                       WHERE user_id=? AND library_id=? AND domain='anime'
-                         AND canonical_id=? AND season_number=? AND n.watch_barrier=?
-                         AND episode_number>? AND position_seconds>0 AND position_seconds<duration_seconds
-                         AND updated_at>=? ORDER BY updated_at DESC LIMIT 100""",
-                    (
-                        user_id,
-                        scope.library_id,
-                        str(card["anilist_id"]),
-                        card["season_number"],
-                        barrier,
-                        card.get("progress_episodes") or 0,
-                        resume_updated,
-                    ),
-                )
+                watched_to = card.get("progress_episodes") or 0
+                key = (str(card["anilist_id"]), card["season_number"], barrier)
+                native_resumes = [
+                    row
+                    for row in native_resumes_by_show().get(key, ())
+                    if row[0] > watched_to and row[4] >= resume_updated
+                ][:100]
                 for ep, identity, position, duration, updated_at in native_resumes:
                     if ep in completed or not identity or candidates.get(ep) != identity:
                         continue
