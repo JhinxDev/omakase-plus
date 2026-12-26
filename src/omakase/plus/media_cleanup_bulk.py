@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 import httpx
 
-from omakase.plus import local_library, package_receipts, server_files
+from omakase.plus import connections, local_library, package_receipts, server_files
 from omakase.plus.debrid_catalog import (
     CatalogTitle,
     _alternates,
@@ -232,6 +232,17 @@ def _on_this_server(db, user_id: int, kind: Kind, key) -> tuple[list, list]:
     return list(files), list(unclear)
 
 
+async def _asks_qbittorrent(db, user_id: int, *, unclear: Sequence) -> bool:
+    """Whether deleting a title without library files also looks for it in qBittorrent."""
+    if unclear or not server_files.may_delete(db, user_id):
+        return False
+    provider = connections.qbittorrent_provider_for_user(db, user_id)
+    if provider is None:
+        return False
+    await provider.close()
+    return True
+
+
 async def _at_real_debrid(db, scope, selection, library) -> tuple[dict, bool]:
     """Everything in this person's Real-Debrid account, and whether it did not answer.
 
@@ -315,7 +326,10 @@ async def preview_cleanup(
             for f in local
         ] + title.copies(kind, torrents)
         if files:
-            eligible.append({**entry, "files": files, "staying": len(unclear)})
+            downloads = bool(local) or await _asks_qbittorrent(db, scope.viewer_id, unclear=unclear)
+            eligible.append(
+                {**entry, "files": files, "staying": len(unclear), "downloads": downloads}
+            )
         else:
             reason = _why_not(db, scope, kind, selection, unclear=unclear)
             blocked.append({**entry, "reason": reason})
@@ -428,7 +442,20 @@ async def _delete_copies(db, user_id: int, kind: Kind, item: dict, *, now: str, 
 
     key = item["id"] if kind == "movie" else int(item["id"])
     cloud = [f["id"] for f in item["files"] if f["place"] == REAL_DEBRID and not keep_cloud]
-    if any(f["place"] == SERVER for f in item["files"]):
+    local, unclear = _on_this_server(db, user_id, kind, key)
+    if cloud and not local:
+        package_receipts.snapshot_before_delete(
+            db,
+            user_id=user_id,
+            domain=kind,
+            canonical_id=item["id"],
+            title=item["title"],
+            year=item["year"],
+        )
+    # Without a file in the library there can still be a download in qBittorrent.
+    if any(f["place"] == SERVER for f in item["files"]) or (
+        server_files.may_delete(db, user_id) and not unclear
+    ):
         try:
             done = await for_you.delete_from_server(
                 db, user_id, kind, key, title=item["title"], year=item["year"]
@@ -443,17 +470,8 @@ async def _delete_copies(db, user_id: int, kind: Kind, item: dict, *, now: str, 
             raise MediaCleanupBulkError(server_files.SILENT_REMOVAL) from None
         if done.left:
             raise MediaCleanupBulkError(" ".join(done.errors) or server_files.CHANGED)
-        if not cloud:
+        if done.anything or not cloud:  # also when Real-Debrid refuses its part below
             for_you.end_request(db, user_id, kind, key, now=now)
-    elif cloud:
-        package_receipts.snapshot_before_delete(
-            db,
-            user_id=user_id,
-            domain=kind,
-            canonical_id=item["id"],
-            title=item["title"],
-            year=item["year"],
-        )
     if not cloud:
         return
     token = account_token(db, user_id)

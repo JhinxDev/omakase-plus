@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1026,7 +1027,7 @@ def _automatic_cleanup(db, monkeypatch, *, plex: bool, server: bool = False, exp
         store_secret(db, owner, "plex_token", "synthetic-plex-token")
     completion_cleanup.set_completion_cleanup_preference(db, user_id=owner, remove_from_plex=plex)
     completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=owner, enabled=True)
-    completion_cleanup.set_server_cleanup_preference(db, user_id=owner, enabled=server)
+    completion_cleanup.set_server_cleanup_preference(db, user_id=owner, enabled=server, now=0.0)
     queued = completion_cleanup.queue_completion_cleanup(
         db, user_id=owner, monitor_id=monitor, requested_at="2026-07-28T08:05:00Z"
     )
@@ -1684,7 +1685,7 @@ def test_a_blocked_automatic_cleanup_can_be_made_up_for(db, monkeypatch, tmp_pat
     if way == "try again":
         choices = (
             completion_cleanup.set_realdebrid_cleanup_preference,
-            completion_cleanup.set_server_cleanup_preference,
+            partial(completion_cleanup.set_server_cleanup_preference, now=0.0),
         )
         for choose in choices:
             choose(db, user_id=owner, enabled=False)

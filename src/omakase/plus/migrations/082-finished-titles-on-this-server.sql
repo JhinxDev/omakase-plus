@@ -2,7 +2,9 @@
 -- the Real-Debrid setting covers the copies at Real-Debrid and nothing else.
 CREATE TABLE completion_server_preferences (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    -- Only titles finished after it was switched on leave by themselves.
+    enabled_at TEXT NOT NULL
 );
 
 -- Removals that this setting started. Like those for Real-Debrid they are checked once more
@@ -20,6 +22,15 @@ CREATE TABLE finished_title_removals (
     finished_at TEXT NOT NULL,
     PRIMARY KEY (user_id, kind, canonical_id)
 );
+
+-- Files that an automatic removal of a movie or show is about to delete. After a restart the
+-- removal starts over and asks everything again, so these are never finished on their own.
+ALTER TABLE server_file_removals
+    ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0 CHECK (automatic IN (0, 1));
+
+-- A download that somebody else had started at Real-Debrid when Omakase found it.
+ALTER TABLE movie_fallback_transfers
+    ADD COLUMN found_there INTEGER NOT NULL DEFAULT 0 CHECK (found_there IN (0, 1));
 
 -- Shows whose request ended or whose copies were deleted. Nothing is fetched for them until
 -- somebody asks for the show again, not even new episodes. Anime has anime_request_stops.

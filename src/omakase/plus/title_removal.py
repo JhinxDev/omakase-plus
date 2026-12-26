@@ -1295,7 +1295,7 @@ def _still_automatic(db, removal, rules, kind) -> bool:
 
     user_id = removal["user_id"]
     finished = db.execute(
-        """SELECT 1 FROM watch_entries w JOIN media_monitors m ON m.id=w.monitor_id
+        """SELECT m.anilist_id FROM watch_entries w JOIN media_monitors m ON m.id=w.monitor_id
            WHERE w.user_id=? AND w.monitor_id=? AND w.status='completed'
              AND w.last_source IN ('manual','web_player','apple_tv')
              AND m.keep_completed_in_plex=0""",
@@ -1309,7 +1309,11 @@ def _still_automatic(db, removal, rules, kind) -> bool:
             and remove_from_realdebrid(db, user_id=user_id)
             and account_binding(account_token(db, user_id)) == rules["realdebrid"]
         )
-    return bool(rules.get("server") and removes_from_server(db, user_id=user_id))
+    return bool(
+        rules.get("server")
+        and removes_from_server(db, user_id=user_id, finished_at=removal["requested_at"])
+        and not server_files.wanted_by_another(db, user_id, "anime", finished["anilist_id"])
+    )
 
 
 def _automatic_files_may_go(db, removal, rules) -> bool:

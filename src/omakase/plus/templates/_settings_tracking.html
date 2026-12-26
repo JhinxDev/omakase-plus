@@ -19,7 +19,7 @@
       {% if may_delete_server_files %}
       <label class="row">
         <span class="row-name">Finished titles on this server</span>
-        <span class="row-help">Removing deletes the files of a finished anime, movie or show and its download in qBittorrent, one day after you finish it. Until then you can keep it on its page.</span>
+        <span class="row-help">Removing deletes the files of a finished anime, movie or show and its download in qBittorrent, one day after you finish it. Until then you can keep it on its page. It counts for titles you finish from now on, and never for one that another account still wants to watch.</span>
         <select id="remove_completed_from_server" name="remove_completed_from_server"><option value="0"{% if not remove_completed_from_server %} selected{% endif %}>Keep the files</option><option value="1"{% if remove_completed_from_server %} selected{% endif %}>Remove after one day</option></select>
       </label>
       {% endif %}

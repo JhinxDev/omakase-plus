@@ -54,8 +54,10 @@ CLOCK = 1796299200.0  # the same moment
 HASH = "A" * 40
 
 
-def switch_on(db, *, server=True, cloud=False):
-    completion_cleanup.set_server_cleanup_preference(db, user_id=OWNER, enabled=server)
+def switch_on(db, *, server=True, cloud=False, after=0.0):
+    completion_cleanup.set_server_cleanup_preference(
+        db, user_id=OWNER, enabled=server, now=CLOCK + after
+    )
     completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=OWNER, enabled=cloud)
     db.commit()
 
@@ -156,7 +158,7 @@ def test_only_the_owner_can_switch_it_on(house):  # noqa: F811
 
     with pytest.raises(ValueError, match="server owner"):
         completion_cleanup.set_server_cleanup_preference(db, user_id=OTHER, enabled=True)
-    db.execute("INSERT INTO completion_server_preferences VALUES (?, 1)", (OTHER,))
+    db.execute("INSERT INTO completion_server_preferences VALUES (?, 1, ?)", (OTHER, FINISHED))
 
     assert not completion_cleanup.removes_from_server(db, user_id=OTHER)
     assert not completion_cleanup.removes_from_server(db, user_id=OWNER)
@@ -353,6 +355,207 @@ def test_a_service_that_does_not_answer_is_asked_again(home, monkeypatch, kind):
     assert check(home.db, DAY + 600) == 1 and waiting(home.db) == 0
 
 
+# -- the person or the situation changes while it runs ----------------------------------
+
+
+def key_of(kind):
+    return HEAT if kind == "movie" else 111
+
+
+def unfinish(db, kind):
+    table = "movie_history" if kind == "movie" else "tv_history"
+    db.execute(f"UPDATE {table} SET status = 'watching' WHERE user_id = ?", (OWNER,))
+
+
+CHANGES = {
+    "kept": lambda db, kind: finished_titles.keep(db, OWNER, kind, key_of(kind)),
+    "asked for again": lambda db, kind: server_files.keep_files(db, key_of(kind), kind),
+    "watching again": unfinish,
+    "switched off": lambda db, _: switch_on(db, server=False),
+}
+
+
+@KINDS
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("answers", [True, False], ids=["answers", "silent"])
+def test_a_change_while_a_service_is_asked_counts(home, monkeypatch, kind, change, answers):
+    db = home.db
+    switch_on(db)
+    finish(db, kind)
+
+    def meanwhile():
+        CHANGES[change](db, kind)
+        db.commit()
+        if not answers:
+            raise ArrError("down")
+
+    use(monkeypatch, arr=(arr := _Arr()), qb=_Downloads({}, on_list=meanwhile))
+    if not answers:
+        use(monkeypatch, arr=_Arr(meanwhile), qb=_Downloads({}))
+    check(db, DAY)
+    use(monkeypatch, arr=(later := _Arr()), qb=_Downloads({}))
+    for days in (1.1, 3):
+        check(db, days * DAY)
+    monkeypatch.setattr(server_files, "_STILL_RUNNING_SECONDS", -5)
+    server_files.finish(db)
+
+    assert files(home.lib) == 2 and arr.deleted == later.deleted == 0
+    assert waiting(db) == 0
+
+
+@KINDS
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_restart_in_the_middle_starts_over(home, monkeypatch, kind, change):
+    db = home.db
+    switch_on(db)
+    finish(db, kind)
+
+    def die():
+        raise KeyboardInterrupt
+
+    use(monkeypatch, arr=_Arr(die), qb=_Downloads({}))
+    with pytest.raises(KeyboardInterrupt):
+        check(db, DAY)
+    db.rollback()
+    assert finished_titles.shown_date(db, OWNER, kind, key_of(kind))  # the page can still keep it
+    CHANGES[change](db, kind)
+    db.commit()
+    use(monkeypatch, arr=_Arr(), qb=_Downloads({}))
+    monkeypatch.setattr(server_files, "_STILL_RUNNING_SECONDS", -5)
+    server_files.finish(db)
+    check(db, 2 * DAY)
+
+    assert files(home.lib) == 2
+
+
+@KINDS
+def test_after_a_restart_the_removal_is_still_done(home, monkeypatch, kind):
+    db = home.db
+    switch_on(db)
+    finish(db, kind)
+
+    def die():
+        raise KeyboardInterrupt
+
+    use(monkeypatch, arr=_Arr(die), qb=_Downloads({}))
+    with pytest.raises(KeyboardInterrupt):
+        check(db, DAY)
+    db.rollback()
+    use(monkeypatch, arr=_Arr(), qb=_Downloads({}))
+    assert check(db, DAY + 300) == 1
+
+    assert files(home.lib) == 1 and waiting(db) == 0
+    assert db.execute("SELECT status FROM package_receipts").fetchone()[0] == "deleted"
+
+
+@KINDS
+def test_a_file_that_could_not_be_deleted_waits_another_day(home, monkeypatch, kind):
+    db = home.db
+    switch_on(db)
+    finish(db, kind)
+    with monkeypatch.context() as locked:
+        locked.setattr(local_library, "delete_local_title_files", lambda _: (0, ["in use"]))
+        assert check(db, DAY) == 0
+
+    assert finished_titles.shown_date(db, OWNER, kind, key_of(kind)) == "2026-12-05T12:00:00Z"
+    monkeypatch.setattr(server_files, "_STILL_RUNNING_SECONDS", -5)
+    server_files.finish(db)
+    assert check(db, DAY + 600) == 0 and files(home.lib) == 2  # not before that date
+    assert check(db, 2 * DAY) == 1 and waiting(db) == 0
+
+
+@KINDS
+def test_only_the_service_that_is_silent_holds_up_its_titles(home, monkeypatch, kind):
+    db = home.db
+    switch_on(db)
+    finish(db, kind)
+    finish(db, "tv" if kind == "movie" else "movie", after=60)
+
+    def down():
+        raise ArrError("down")
+
+    silent = "radarr_client_for_user" if kind == "movie" else "sonarr_client_for_user"
+    monkeypatch.setattr(connections, silent, lambda *_: _Arr(down))
+    check(db, DAY + 60)
+
+    assert files(home.lib) == 1 and waiting(db) == 1
+
+
+# -- other accounts --------------------------------------------------------------------
+
+
+def _other_requested(db, kind):
+    if kind == "movie":
+        add_movie(db, OTHER)
+    else:
+        db.execute(
+            "INSERT INTO for_you_requests (user_id, kind, title_id, title) VALUES (?, 'tv', 111, 'x')",
+            (OTHER,),
+        )
+
+
+def _other_saved(db, kind):
+    if kind == "movie":  # in the catalog, without a request
+        add_movie(db, OTHER)
+        db.execute("DELETE FROM movie_requests WHERE user_id = ?", (OTHER,))
+    db.execute(
+        "INSERT INTO media_watchlist (user_id, kind, canonical_id, title) VALUES (?, ?, ?, 'x')",
+        (OTHER, kind, str(key_of(kind))),
+    )
+
+
+def _other_history(db, kind, status):
+    if kind == "movie":
+        if not db.execute("SELECT 1 FROM movie_catalog WHERE user_id = ?", (OTHER,)).fetchone():
+            add_movie(db, OTHER)
+            db.execute("DELETE FROM movie_requests WHERE user_id = ?", (OTHER,))
+        db.execute(
+            """INSERT INTO movie_history (user_id, imdb_id, tmdb_id, status, created_at, updated_at)
+               VALUES (?, ?, 949, ?, ?, ?)""",
+            (OTHER, HEAT, status, FINISHED, FINISHED),
+        )
+    else:
+        db.execute(
+            "INSERT OR IGNORE INTO tv_catalog VALUES (?, 111, ?, ?)",
+            (OTHER, json.dumps(SHOW), FINISHED),
+        )
+        db.execute(
+            "INSERT INTO tv_history (user_id, tmdb_id, status, updated_at) VALUES (?, 111, ?, ?)",
+            (OTHER, status, FINISHED),
+        )
+
+
+@KINDS
+@pytest.mark.parametrize("why", ["requested", "saved", "started"])
+@pytest.mark.parametrize("status", ["completed", "dropped"])
+def test_a_title_another_account_wants_waits_until_it_is_done(home, kind, why, status):
+    db = home.db
+    if why == "requested":
+        _other_requested(db, kind)
+    elif why == "saved":
+        _other_saved(db, kind)
+    else:
+        _other_history(db, kind, "watching")
+    db.commit()
+    switch_on(db)
+    finish(db, kind)
+    assert finished_titles.shown_date(db, OWNER, kind, key_of(kind)) is None  # no false promise
+    check(db, DAY)
+    assert files(home.lib) == 2
+
+    if why == "started":
+        table = "movie_history" if kind == "movie" else "tv_history"
+        db.execute(f"UPDATE {table} SET status = ? WHERE user_id = ?", (status, OTHER))
+    else:
+        _other_history(db, kind, status)
+    db.commit()
+    assert finished_titles.shown_date(db, OWNER, kind, key_of(kind)) == "2026-12-05T12:00:00Z"
+    check(db, DAY + 3600)
+    assert files(home.lib) == 2  # its page shows a date first
+    check(db, 2 * DAY)
+    assert files(home.lib) == 1
+
+
 def test_a_title_of_another_account_is_left_alone(home):
     """The switch belongs to the owner. What someone else finished stays."""
     switch_on(home.db)
@@ -418,6 +621,17 @@ def test_a_show_that_was_deleted_is_not_fetched_again(home, monkeypatch, how):
 
     asyncio.run(for_you.submit_request(home.db, OWNER, "tv", "111"))
     assert asked and count(home.db, "show_request_stops") == 0
+
+
+@KINDS
+def test_asking_for_a_listed_title_again_keeps_it(home, kind):
+    switch_on(home.db)
+    finish(home.db, kind)
+
+    asyncio.run(for_you.submit_request(home.db, OWNER, kind, str(key_of(kind))))
+    check(home.db, DAY)
+
+    assert files(home.lib) == 2
 
 
 def test_a_show_that_was_only_rated_is_never_fetched(home, monkeypatch):
@@ -611,15 +825,89 @@ def test_a_finished_anime_that_stays(anime, why):
     assert left(anime) == (True, True, True)
 
 
-def test_the_choice_is_checked_again_right_before_the_deletion(anime):
+@pytest.mark.parametrize("change", ["off", "off and on", "wanted"])
+def test_the_choice_is_checked_again_right_before_the_deletion(anime, change):
     switch_on(anime.db)
     finish_anime(anime)
     completion_cleanup.process_deferred_completion_cleanup(anime.db, now=CLOCK + DAY)
-    switch_on(anime.db, server=False)  # between the request and the deletion
+    assert count(anime.db, "completion_server_removals") == 1
+    if change == "wanted":  # between the request and the deletion
+        add_anime(anime.db, OTHER, anilist_id=5)
+    else:
+        switch_on(anime.db, server=False)
+        if change == "off and on":
+            switch_on(anime.db, after=time.time() - CLOCK)
 
     asyncio.run(title_removal.process_provider_removals(anime.db, completed_at=FINISHED))
 
-    assert not anime.qb.deleted
+    assert not anime.qb.deleted and anime.episode.exists()
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_switching_it_off_and_on_again_keeps_what_was_finished_before(anime, cloud):
+    switch_on(anime.db, cloud=cloud)
+    finish_anime(anime)
+    switch_on(anime.db, server=False, cloud=cloud, after=60)
+    switch_on(anime.db, cloud=cloud, after=120)
+    switch_on(anime.db, cloud=cloud, after=2 * DAY)  # saved again: still switched on since then
+    assert title_detail(anime.db, user_id=OWNER, monitor_id=anime.monitor)["files_leave_at"] is None
+
+    check_anime(anime, 60)  # Real-Debrid does not wait a day
+    assert left(anime) == (True, True, not cloud)
+    check_anime(anime, 3 * DAY)
+    assert left(anime) == (True, True, not cloud)
+
+
+@pytest.mark.parametrize("finished_after", [False, True])
+def test_trying_an_old_cleanup_again_respects_the_day_it_was_switched_on(anime, finished_after):
+    db = anime.db
+    if finished_after:
+        switch_on(db, cloud=True, after=-60)
+    finish_anime(anime)
+    if not finished_after:
+        switch_on(db, cloud=True, after=60)
+    db.execute("DELETE FROM deferred_completion_cleanup")
+    db.execute(
+        "INSERT INTO completion_plex_cleanup_blocks VALUES (?, ?, ?, 'did not answer')",
+        (anime.monitor, OWNER, FINISHED),
+    )
+    completion_cleanup.retry_completion_cleanup(
+        db, user_id=OWNER, monitor_id=anime.monitor, requested_at="2026-12-20T00:00:00Z"
+    )
+    db.commit()
+    asyncio.run(title_removal.process_provider_removals(db, completed_at="2026-12-20T00:01:00Z"))
+
+    here = not finished_after
+    assert left(anime) == (here, here, False)
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_an_anime_another_account_wants_waits_until_it_is_done(anime, cloud):
+    db = anime.db
+    monitor = add_anime(db, OTHER, anilist_id=5)
+    db.commit()
+    switch_on(db, cloud=cloud)
+    finish_anime(anime)
+
+    def date():
+        return title_detail(db, user_id=OWNER, monitor_id=anime.monitor)["files_leave_at"]
+
+    assert date() is None
+    check_anime(anime, DAY)
+    assert left(anime) == (True, True, True)
+
+    db.execute(
+        """INSERT INTO watch_entries
+               (user_id, monitor_id, anilist_id, season_number, status, completed_at)
+           VALUES (?, ?, 5, 1, 'completed', ?)""",
+        (OTHER, monitor, FINISHED),
+    )
+    db.commit()
+    assert date() == "2026-12-05T12:00:00Z"
+    check_anime(anime, DAY + 3600)
+    assert left(anime) == (True, True, True)
+    check_anime(anime, 2 * DAY)
+    assert left(anime) == (False, False, not cloud)
 
 
 def test_a_download_with_other_contents_is_not_deleted_by_itself(anime):
@@ -645,7 +933,9 @@ def test_titles_that_wait_do_not_hold_up_the_others(anime):
             "INSERT INTO deferred_completion_cleanup VALUES (?, ?, ?)",
             (monitor, OTHER, "2026-12-01T00:00:00Z"),
         )
-    anime.db.execute("INSERT INTO completion_server_preferences VALUES (?, 1)", (OTHER,))
+    anime.db.execute(
+        "INSERT INTO completion_server_preferences VALUES (?, 1, ?)", (OTHER, FINISHED)
+    )
     finish_anime(anime)
 
     for _ in range(3):

@@ -906,6 +906,7 @@ def create_tv_router(
                     "comment": reviews.get(0, {}).get("comment", ""),
                     "files": found.get("files", []),
                     "staying_count": found.get("staying", 0),
+                    "downloads": found.get("downloads", False),
                     "can_delete": bool(found),
                     "cloud_silent": cloud_silent,
                     "blocked_reason": blocked_reason,
@@ -929,7 +930,7 @@ def create_tv_router(
     ):
         """Call off the automatic deletion of a finished show."""
         require_csrf(request, csrf)
-        finished_titles.forget(db, user.id, "tv", tmdb_id)
+        finished_titles.keep(db, user.id, "tv", tmdb_id)
         db.commit()
         return RedirectResponse(
             f"/plus/tv/{tmdb_id}?notice=kept",

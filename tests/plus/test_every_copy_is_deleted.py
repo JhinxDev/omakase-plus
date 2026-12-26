@@ -27,6 +27,8 @@ from tests.plus.test_finished_titles import (
     SHOW,
     _downloaded,
     _Holder,
+    _look_for_shows,
+    _sonarr,
     anime,  # noqa: F401
     home,  # noqa: F401
 )
@@ -212,6 +214,67 @@ def test_a_refusal_at_real_debrid_is_reported(server, page, item, cloud_id):
     assert AT_REAL_DEBRID[cloud_id]["filename"] in answer.text  # still offered
 
 
+@BOTH
+@pytest.mark.parametrize("refused", [False, True])
+def test_what_went_from_the_server_is_not_fetched_again(
+    server, monkeypatch, page, item, cloud_id, refused
+):
+    """Also when Real-Debrid refuses its part after that."""
+
+    def asked_for(db):
+        movies_store.update_request(
+            db, server.owner, HEAT, now=NOW, state="requested", code="requested"
+        )
+        db.execute(
+            "INSERT INTO for_you_requests (user_id, kind, title_id, title) VALUES (?, 'tv', 111, 'x')",
+            (server.owner,),
+        )
+
+    _with_db(server.web, asked_for)
+    server.cloud.refuse = {cloud_id} if refused else set()
+    server.post(f"{page}/completed/cleanup/execute", item_id=item)
+
+    assert not path_of(server, page).exists()
+    if page == "movies":
+        request = _with_db(server.web, lambda db: movies_store.get_request(db, server.owner, HEAT))
+        assert request["code"] == "copy_removed"
+    else:
+        asked = _sonarr(monkeypatch)
+        _with_db(server.web, _look_for_shows)
+        assert asked == []
+
+
+@BOTH
+def test_a_download_without_a_file_in_the_library_goes_too(server, page, item, cloud_id):
+    path_of(server, page).unlink()
+    local_library.invalidate_cache()
+    server.qb.names = {"a": "Heat 1995 1080p", "b": "Made Up Series 2023 S01 1080p"}
+    review = server.web.get(f"/plus/{page}/{item}/remove").text
+    assert "If it is in qBittorrent, that download goes too." in review
+
+    server.post(f"{page}/{item}/remove", decision="delete")
+
+    assert server.qb.removed == ["a" * 40 if page == "movies" else "b" * 40]
+    assert server.cloud.deleted == [cloud_id]
+
+
+@BOTH
+def test_when_real_debrid_refuses_everything_the_request_stays(server, page, item, cloud_id):
+    path_of(server, page).unlink()
+    local_library.invalidate_cache()
+    server.qb.names = {}
+    server.arr.knows_it = False
+    server.cloud.refuse = {cloud_id}
+
+    server.post(f"{page}/completed/cleanup/execute", item_id=item)
+
+    if page == "movies":
+        request = _with_db(server.web, lambda db: movies_store.get_request(db, server.owner, HEAT))
+        assert request["code"] != "copy_removed"
+    else:
+        assert _with_db(server.web, lambda db: count(db, "show_request_stops")) == 0
+
+
 def test_one_title_that_fails_does_not_stop_the_others(server, monkeypatch):
     other = "tt0000002"
 
@@ -305,8 +368,17 @@ def test_a_title_from_its_receipt_is_on_the_way_again(home, domain, key):  # noq
 # -- what Omakase added at Real-Debrid goes with the request -------------------------
 
 
-@pytest.mark.parametrize("state,goes", [("downloaded", True), ("existing_copy", False)])
-def test_deleting_a_movie_request_deletes_what_omakase_added(home, monkeypatch, state, goes):  # noqa: F811
+@pytest.mark.parametrize(
+    "state,found_there,goes",
+    [("downloaded", 0, True), ("existing_copy", 0, False), ("downloaded", 1, False)],
+)
+def test_deleting_a_movie_request_deletes_what_omakase_added(
+    home,  # noqa: F811
+    monkeypatch,
+    state,
+    found_there,
+    goes,
+):
     from omakase.plus.secrets import store_secret
 
     db = home.db
@@ -320,6 +392,7 @@ def test_deleting_a_movie_request_deletes_what_omakase_added(home, monkeypatch, 
         "torrent_hash": HASH,
         "torrent_id": "rd-1",
         "state": state,
+        "found_there": found_there,
         "created_at": NOW,
         "updated_at": NOW,
     }

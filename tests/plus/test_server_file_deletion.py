@@ -1395,11 +1395,12 @@ class _Arr:
     def __init__(self, on_delete=lambda: None):
         self.on_delete = on_delete
         self.deleted = 0
+        self.knows_it = True
 
     async def delete_movie_by_imdb(self, *_, **__):
         self.on_delete()
-        self.deleted += 1
-        return True
+        self.deleted += self.knows_it
+        return self.knows_it
 
     delete_series_by_tmdb = delete_movie_by_imdb
 

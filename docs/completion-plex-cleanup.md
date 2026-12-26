@@ -11,16 +11,22 @@ a finished title. All of them are off until someone switches them on.
 
 ## Files on this server
 
-- `completion_server_preferences` holds the choice. Only new completions count:
-  the person or a player of theirs marked the title as finished. Imported history
-  does not.
+- `completion_server_preferences` holds the choice and since when. Only titles
+  finished after that count, and only when the person or a player of theirs marked
+  them as finished. Imported history does not.
 - Anime waits in `deferred_completion_cleanup` and is deleted through the same
   removal record as a deletion by hand (`title_removal.py`). Movies and shows wait
   in `finished_title_removals` (`finished_titles.py`).
 - After the wait everything is asked again: the setting, the owner, whether the
-  title is still finished, and whether anybody is watching. A service that does not
-  answer is asked again at the next check. **Keep the files** on the title's page,
-  and any new request for the title, cancel it.
+  title is still finished, and whether anybody is watching. This is repeated right
+  before each deletion, so **Keep the files** on the title's page, a new request or
+  switching the setting off also stop a removal that is already running. After a
+  restart in the middle, the removal starts over with the same questions.
+- A title that another account asked for, saved or started waits until that account
+  has finished or dropped it (`server_files.wanted_by_another`). It is looked at
+  again once a day, and its page shows the date as soon as nobody else wants it.
+- A service that does not answer is asked again at the next check. A file that could
+  not be deleted waits another day.
 - A Package Receipt is saved before the first file goes.
 - Each copy is deleted at the app that holds it. A copy that Omakase did not add,
   or that another title or account uses, stays.

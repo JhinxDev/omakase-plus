@@ -30,7 +30,7 @@
       <h3>{{ 'On this server' if place == 'This server' else 'At ' ~ place }}</h3>
       <ul class="show-list show-files">{% for f in files %}<li>{{ f.filename }}{% if f.size_label %} <small>{{ f.size_label }}</small>{% endif %}</li>{% endfor %}</ul>
       {% endfor %}
-      {% if review.files | selectattr('place', 'equalto', 'This server') | list %}<p>The download in qBittorrent goes too.</p>{% endif %}
+      {% if review.downloads | default(false) %}<p>If it is in qBittorrent, that download goes too.</p>{% endif %}
       {% if review.staying_count | default(0) %}<p>{{ review.staying_count }} more file{{ 's stay' if review.staying_count != 1 else ' stays' }} on the server, because Omakase can't tell whether {{ 'they belong' if review.staying_count != 1 else 'it belongs' }} to this title.</p>{% endif %}
       {% elif review.can_delete %}
       <p>A verified Plex and Real-Debrid copy, which is queued for removal.</p>

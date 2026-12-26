@@ -1241,6 +1241,7 @@ def create_movies_router(
                     "comment": comment,
                     "files": found.get("files", []),
                     "staying_count": found.get("staying", 0),
+                    "downloads": found.get("downloads", False),
                     "can_delete": bool(found) or plex_copy,
                     "cloud_silent": cloud_silent,
                     "blocked_reason": blocked_reason,
@@ -1264,7 +1265,7 @@ def create_movies_router(
     ):
         """Call off the automatic deletion of a finished movie."""
         require_csrf(request, csrf)
-        finished_titles.forget(db, user.id, "movie", imdb_id)
+        finished_titles.keep(db, user.id, "movie", imdb_id)
         db.commit()
         return RedirectResponse(f"/plus/movies/{imdb_id}?notice=kept", 303, headers=_no_store())
 

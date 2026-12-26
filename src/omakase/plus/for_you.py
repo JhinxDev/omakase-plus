@@ -1147,12 +1147,13 @@ async def submit_request(db, user_id, kind, title_id):
     title_id = _identity(kind, title_id)
     scope = _scope(db, user_id)
     previous = _request_status(db, scope, kind, title_id)
-    if previous:
-        return previous
     if kind != "anime":  # an added anime waits in Omakase's own queue
-        require_readable_connections(db, user_id)
+        if not previous:
+            require_readable_connections(db, user_id)
         server_files.keep_files(db, title_id, kind)  # asked for again: nothing left to delete
         db.commit()
+    if previous:
+        return previous
     try:
         if kind == "movie":
             await _submit_movie(db, scope, title_id)
@@ -1685,15 +1686,24 @@ async def delete_arr_and_qb_torrents(
         await qb.close()
 
 
-async def remove_through_services(db, user_id, kind, key, *, title, files, arr) -> tuple[int, bool]:
+def _refuse_if_kept(db, user_id, kind, key, files, still_due, removed: int) -> None:
+    """Stop when the title was kept or asked for again since this deletion started."""
+    if (files and server_files.was_kept(db, user_id, kind, key)) or not still_due():
+        raise DeletionRefused(server_files.KEPT + already_removed(removed), "kept", removed=removed)
+
+
+async def remove_through_services(
+    db, user_id, kind, key, *, title, files, arr, still_due: Callable[[], bool] = lambda: True
+) -> tuple[int, bool]:
     """Have qBittorrent and Radarr or Sonarr delete their copies of a movie or show.
 
-    The caller has recorded ``files`` first. If this stops partway they are kept, and the
+    The caller has recorded ``files`` first. If this stops partway they stay, and the
     refusal says what was already removed. Returns the number of downloads removed and
     whether Radarr or Sonarr removed the title.
     """
 
     def still_free(removed: int) -> None:
+        _refuse_if_kept(db, user_id, kind, key, files, still_due, removed)
         _refuse_unless_deletable(db, user_id, kind, key, files, (), removed)
 
     ids = {"imdb_id": key, "radarr": arr} if kind == "movie" else {"tmdb_id": key, "sonarr": arr}
@@ -1710,7 +1720,7 @@ async def remove_through_services(db, user_id, kind, key, *, title, files, arr) 
         except (ArrError, httpx.HTTPError, OSError, TimeoutError):
             raise _silent(downloads) from None
     except Exception:
-        server_files.keep_files(db, key, kind)
+        server_files.call_off(db, user_id, kind, key)
         db.commit()
         raise
 
@@ -1759,7 +1769,7 @@ async def _delete_anime_copies(db, user_id, monitors, anilist_id, *, files, now)
         raise _silent(removed) from None
 
 
-def _record_before_delete(db, user_id, domain, key, *, title, year, files) -> None:
+def _record_before_delete(db, user_id, domain, key, *, title, year, files, automatic) -> None:
     """Commit a movie's or show's receipt and file list before anything is deleted."""
     if files or local_library.collect_db_torrent_sources(
         db, user_id, domain=domain, canonical_id=str(key)
@@ -1774,7 +1784,9 @@ def _record_before_delete(db, user_id, domain, key, *, title, year, files) -> No
             local_files=files,
             commit=False,
         )
-    server_files.record(db, user_id=user_id, domain=domain, canonical_id=key, files=files)
+    server_files.record(
+        db, user_id=user_id, domain=domain, canonical_id=key, files=files, automatic=automatic
+    )
     db.commit()
 
 
@@ -1789,11 +1801,19 @@ class ServerDeletion:
     errors: tuple[str, ...] = ()
     unclear: int = 0  # files that stay because nobody can tell whose they are
 
+    @property
+    def anything(self) -> bool:
+        return bool(self.deleted or self.downloads or self.arr)
 
-async def delete_from_server(db, user_id, kind, key, *, title, year) -> ServerDeletion:
+
+async def delete_from_server(
+    db, user_id, kind, key, *, title, year, still_due: Callable[[], bool] | None = None
+) -> ServerDeletion:
     """Delete a movie or show from this server: qBittorrent, Radarr or Sonarr, and the library.
 
     Raises ``DeletionRefused`` before anything is touched when these files may not go now.
+    ``still_due`` is given when nobody asked for it by hand, and is asked again right before
+    each step.
     """
     from omakase.plus import finished_titles
 
@@ -1802,20 +1822,40 @@ async def delete_from_server(db, user_id, kind, key, *, title, year) -> ServerDe
     )
     files, unclear = find(db, user_id, key)
     _refuse_unless_deletable(db, user_id, kind, key, files, unclear)
-    _record_before_delete(db, user_id, kind, key, title=title or str(key), year=year, files=files)
+    _record_before_delete(
+        db,
+        user_id,
+        kind,
+        key,
+        title=title or str(key),
+        year=year,
+        files=files,
+        automatic=still_due is not None,
+    )
     connect = (
         connections.radarr_client_for_user
         if kind == "movie"
         else connections.sonarr_client_for_user
     )
     downloads, arr = await remove_through_services(
-        db, user_id, kind, key, title=title, files=files, arr=connect(db, user_id)
+        db,
+        user_id,
+        kind,
+        key,
+        title=title,
+        files=files,
+        arr=connect(db, user_id),
+        still_due=still_due or (lambda: True),
     )
     errors: list[str] = []
     left = 0
     if files:
-        _, errors = server_files.finish(db, titles=[(kind, key)])
+        if still_due is None or still_due():
+            _, errors = server_files.finish(db, titles=[(kind, key)])
         left = server_files.still_there(files, errors)
+        if left and still_due is not None:  # its next run starts over
+            server_files.call_off(db, user_id, kind, key)
+            db.commit()
     local_library.invalidate_cache()
     if not left:  # an automatic removal that still waited has nothing left to do
         finished_titles.forget(db, user_id, kind, key)
@@ -1837,6 +1877,18 @@ def end_request(db, user_id, kind, key, *, now: str) -> None:
     """
     if kind == "tv":
         tv_provider_requests.stop(db, user_id, key)
+    else:  # so that it is downloaded when somebody asks for it again
+        db.execute(
+            "DELETE FROM movie_fallback_transfers WHERE user_id = ? AND imdb_id = ?",
+            (user_id, key),
+        )
+    fetch_no_more(db, user_id, kind, key, now=now)
+
+
+def fetch_no_more(db, user_id, kind, key, *, now: str) -> None:
+    """The files on this server were deleted: do not fetch them again. The request stays."""
+    if kind == "tv":
+        tv_provider_requests.pause(db, user_id, key)
         db.commit()
     elif movies_store.get_request(db, user_id, key):
         movies_store.update_request(
@@ -1865,13 +1917,14 @@ async def _transfers_of(db, user_id, kind, key) -> tuple[object | None, list[str
     if not token:
         return None, []
     binding = account_binding(token)
+    ours = "AND found_there = 0" if kind == "movie" else ""
     wanted = {
         row["torrent_id"]: normalize_btih(row["torrent_hash"])
         for table, column in tables
         for row in db.execute(
             f"""SELECT torrent_id, torrent_hash FROM {table}
                 WHERE user_id=? AND {column}=? AND account_binding=?
-                  AND COALESCE(torrent_id, '') <> '' AND state <> 'existing_copy'""",
+                  AND COALESCE(torrent_id, '') <> '' AND state <> 'existing_copy' {ours}""",
             (user_id, key, binding),
         )
     }
@@ -1966,6 +2019,8 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                     f"WHERE user_id=? AND domain='tv' AND canonical_id IN ({placeholders})",
                     (now_iso, now_iso, scope.viewer_id, *canonical_candidates),
                 )
+            if done.anything:  # also when Real-Debrid refuses its part below
+                fetch_no_more(db, scope.viewer_id, "tv", tmdb_id, now=now_iso)
         if wants_gone:
             await _delete_transfers(client, transfers)
         tv_provider_requests.stop(db, scope.viewer_id, tmdb_id)
@@ -1999,6 +2054,8 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                     "WHERE user_id=? AND domain='movie' AND canonical_id=?",
                     (now_iso, now_iso, scope.viewer_id, imdb_id),
                 )
+            if done.anything:  # also when Real-Debrid refuses its part below
+                fetch_no_more(db, scope.viewer_id, "movie", imdb_id, now=now_iso)
         if wants_gone:
             await _delete_transfers(client, transfers)
         db.execute(

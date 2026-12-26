@@ -15,6 +15,7 @@ NOT_OWNER = "Only the server owner can delete files on this server."
 IN_USE = "Someone else is watching this right now. Try again in a few minutes."
 SILENT_REMOVAL = "The download service did not answer, so this title was not removed. Try again."
 CLOUD_REFUSED = "Real-Debrid did not delete every copy. Try again."
+KEPT = "Someone kept this title or asked for it again, so it was not deleted."
 UNCLEAR = (
     "Omakase can't tell which files belong to this title, so nothing was deleted. "
     "Add the year to the folder name, then try again."
@@ -100,6 +101,55 @@ def watched_by_another(
     return False
 
 
+def wanted_by_another(
+    db: sqlite3.Connection, user_id: int, domain: str, canonical_id: object
+) -> bool:
+    """Does another account still want to watch this title?
+
+    It asked for the title, saved it or started it, and has not finished or dropped it.
+    """
+    if domain == "anime":
+        wants = "SELECT user_id FROM media_monitors WHERE anilist_id = CAST(:key AS INTEGER)"
+        done = """SELECT m.user_id FROM media_monitors m
+                  WHERE m.anilist_id = CAST(:key AS INTEGER)
+                    AND (EXISTS (SELECT 1 FROM anime_request_stops s WHERE s.monitor_id = m.id)
+                         OR EXISTS (SELECT 1 FROM media_title_removals r WHERE r.monitor_id = m.id))
+                  UNION SELECT user_id FROM watch_entries
+                  WHERE anilist_id = CAST(:key AS INTEGER) AND status = 'completed'"""
+    elif domain == "movie":
+        wants = """SELECT user_id FROM movie_requests
+                   WHERE imdb_id = :key AND code <> 'copy_removed'
+                   UNION SELECT user_id FROM movie_history
+                   WHERE imdb_id = :key AND status = 'watching'"""
+        done = """SELECT user_id FROM movie_history
+                  WHERE imdb_id = :key AND status IN ('completed', 'dropped')"""
+    else:
+        wants = """SELECT user_id FROM for_you_requests
+                   WHERE kind = 'tv' AND title_id = CAST(:key AS INTEGER)
+                   UNION SELECT user_id FROM tv_history
+                   WHERE tmdb_id = CAST(:key AS INTEGER) AND status = 'watching'"""
+        done = """SELECT user_id FROM tv_history
+                  WHERE tmdb_id = CAST(:key AS INTEGER) AND status IN ('completed', 'dropped')"""
+    return bool(
+        db.execute(
+            f"""SELECT 1 FROM (
+                    {wants}
+                    UNION SELECT user_id FROM media_watchlist
+                    WHERE kind = :domain AND canonical_id = :key
+                    UNION SELECT user_id FROM web_playback_resumes
+                    WHERE domain IN (:domain, :film) AND canonical_id = :key
+                      AND position_seconds > 0
+                ) WHERE user_id <> :me AND user_id NOT IN ({done}) LIMIT 1""",
+            {
+                "me": user_id,
+                "key": str(canonical_id),
+                "domain": domain,
+                "film": "anime-film" if domain == "anime" else domain,
+            },
+        ).fetchone()
+    )
+
+
 def refusal(
     db: sqlite3.Connection,
     user_id: int,
@@ -149,11 +199,13 @@ def record(
     requested_at: str = "",
     removal_id: int | None = None,
     outcome: str = "pending",
+    automatic: bool = False,
 ) -> None:
     """Write down what is about to be deleted. The caller commits before deleting.
 
     ``canonical_id`` is the package receipt's: the monitor id for anime, else the IMDb
-    or TMDB id. ``outcome="unclear"`` notes a file that stays on the server.
+    or TMDB id. ``outcome="unclear"`` notes a file that stays on the server. ``automatic``
+    marks a movie or show that nobody asked to delete by hand.
     """
     requested_at = requested_at or datetime.now(UTC).isoformat(timespec="seconds").replace(
         "+00:00", "Z"
@@ -161,8 +213,8 @@ def record(
     root = local_library.library_root()
     db.executemany(
         """INSERT INTO server_file_removals (user_id, receipt_domain, canonical_id, removal_id,
-               relative_path, version, folder_id, outcome, requested_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               relative_path, version, folder_id, outcome, requested_at, automatic)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
             (
                 user_id,
@@ -174,6 +226,7 @@ def record(
                 _folder_id(root / f.category),
                 outcome,
                 requested_at,
+                int(automatic),
             )
             for f in files
         ],
@@ -186,12 +239,7 @@ def keep_files(db: sqlite3.Connection, canonical_id: object, *domains: str) -> N
     For whenever someone keeps a title or asks for it again. A finished movie or show that
     waits to be deleted is kept as well, and a show may be fetched again. The caller commits.
     """
-    db.execute(
-        f"""UPDATE server_file_removals SET outcome = 'retained'
-            WHERE canonical_id = ? AND receipt_domain IN ({",".join("?" for _ in domains)})
-              AND removal_id IS NULL AND outcome IN ('pending', 'failed')""",
-        (str(canonical_id), *domains),
-    )
+    keep_recorded(db, canonical_id, *domains)
     db.executemany(
         "DELETE FROM finished_title_removals WHERE canonical_id = ? AND kind = ?",
         [(str(canonical_id), domain) for domain in domains],
@@ -200,6 +248,41 @@ def keep_files(db: sqlite3.Connection, canonical_id: object, *domains: str) -> N
         db.execute(
             "DELETE FROM show_request_stops WHERE CAST(tmdb_id AS TEXT) = ?", (str(canonical_id),)
         )
+
+
+def keep_recorded(db: sqlite3.Connection, canonical_id: object, *domains: str) -> None:
+    """Keep the files that a running or unfinished deletion of a title wrote down."""
+    db.execute(
+        f"""UPDATE server_file_removals SET outcome = 'retained'
+            WHERE canonical_id = ? AND receipt_domain IN ({",".join("?" for _ in domains)})
+              AND removal_id IS NULL AND outcome IN ('pending', 'failed')""",
+        (str(canonical_id), *domains),
+    )
+
+
+def was_kept(db: sqlite3.Connection, user_id: int, domain: str, canonical_id: object) -> bool:
+    """Whether somebody kept the title after its files were written down to be deleted."""
+    row = db.execute(
+        """SELECT outcome FROM server_file_removals
+           WHERE user_id = ? AND receipt_domain = ? AND canonical_id = ? AND removal_id IS NULL
+           ORDER BY id DESC LIMIT 1""",
+        (user_id, domain, str(canonical_id)),
+    ).fetchone()
+    return row is not None and row["outcome"] == "retained"
+
+
+def call_off(db: sqlite3.Connection, user_id: int, domain: str, canonical_id: object) -> None:
+    """A deletion of a movie or show stopped partway: what it wrote down stays for now.
+
+    Unlike ``keep_files`` this decides nothing about the title. The caller commits.
+    """
+    db.execute(
+        """DELETE FROM server_file_removals
+           WHERE user_id = ? AND receipt_domain = ? AND canonical_id = ? AND automatic = 1
+             AND outcome IN ('pending', 'failed')""",
+        (user_id, domain, str(canonical_id)),
+    )
+    keep_recorded(db, canonical_id, domain)
 
 
 def keep_anime(db: sqlite3.Connection, monitor_id: int) -> None:
@@ -311,6 +394,10 @@ def finish(
             if (row["receipt_domain"], row["canonical_id"]) not in wanted:
                 continue
         elif row["receipt_domain"] in {"movie", "tv"} and row["requested_at"] > cutoff:
+            continue
+        elif row["automatic"]:  # cut off by a restart: it starts over and asks everything again
+            db.execute("DELETE FROM server_file_removals WHERE id = ?", (row["id"],))
+            db.commit()
             continue
         now = db.execute(
             "SELECT outcome FROM server_file_removals WHERE id = ?", (row["id"],)

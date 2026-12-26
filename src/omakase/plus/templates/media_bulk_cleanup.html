@@ -36,7 +36,7 @@
   {% if cleanup.eligible_ids %}
   <section class="panel show-block" aria-labelledby="cleanup-confirm">
     <h2 id="cleanup-confirm">Delete {{ 'this title\'s copies' if total == 1 else 'the copies of these ' ~ total ~ ' titles' }}?</h2>
-    <p>The files listed here are deleted, with their downloads in qBittorrent. This can't be undone, but a receipt is saved, so you can download them again.</p>
+    <p>The files listed here are deleted, and any downloads of these titles in qBittorrent. This can't be undone, but a receipt is saved, so you can download them again.</p>
     <form class="show-form" method="post" action="{{ cleanup.execute_action }}" data-busy-form>
       {{ csrf(csrf_token) }}
       {% if cleanup.cloud_silent %}<input type="hidden" name="keep_cloud" value="1">{% endif %}
