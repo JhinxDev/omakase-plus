@@ -214,6 +214,11 @@ struct PhonePlayerView: View {
         }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: skipHapticCount)
         .onChange(of: pass.mediaID) { _, _ in
+            // The same view now plays another episode: nothing of the last one may carry over.
+            position = 0
+            duration = 0
+            seekRequest = nil
+            playbackError = nil
             ended = false
             upNextCancelled = false
             upNextSeconds = 8

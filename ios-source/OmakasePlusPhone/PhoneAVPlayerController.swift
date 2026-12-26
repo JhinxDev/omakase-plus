@@ -50,6 +50,9 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        // The controller outlives an episode, so these must follow the one now on show.
+        context.coordinator.onEnded = onEnded
+        context.coordinator.onDismiss = onDismiss
         guard let player = controller.player else { return }
         if context.coordinator.installedMediaID != pass.mediaID || context.coordinator.installedReloadToken != reloadToken {
             context.coordinator.install(
@@ -86,8 +89,8 @@ struct PhoneAVPlayerController: UIViewControllerRepresentable {
         private var position: Binding<Double>
         private var duration: Binding<Double>
         private var playbackError: Binding<String?>
-        private let onEnded: () -> Void
-        private let onDismiss: () -> Void
+        var onEnded: () -> Void
+        var onDismiss: () -> Void
         private(set) var installedMediaID: String?
         private(set) var installedReloadToken = 0
         private var timeObserver: Any?
