@@ -6,6 +6,26 @@ GitHub Release.
 
 ## Unreleased
 
+## 1.1.1 - 2026-12-26
+
+A small release that prepares the server for the Android app.
+
+### Before you update
+
+- **Back up your app data and your encryption key first.** Migration 081 rebuilds the table of linked devices, and older versions refuse the database afterwards. Linked Apple TVs and iPhones stay linked.
+
+### Added
+
+- **Android, first step (not ready to use):** The server can link Android TVs and phones and shows them under **Settings / Devices**. The repository holds the start of one app for both. It links to a server with a code and shows who is signed in, and has no library and no player yet. [The plan](docs/android-app.md) and the [app interface](docs/native-app-api.md) are written down.
+
+### Changed
+
+- **Web app:** Build numbers, paths and setting names inside a sentence use the normal font. Only commands keep the code font.
+
+### Fixed
+
+- **iPhone and Apple TV:** A code that is approved in its last seconds, or while the app is in the background, now links the device. This reaches people with the next app update.
+
 ## 1.1.0 - 2026-12-25
 
 The web app has a new design, deleting files is safer, and a long list of faults in the server, the website and the iPhone and Apple TV apps is repaired.

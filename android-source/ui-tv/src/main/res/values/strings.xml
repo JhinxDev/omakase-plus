@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tv_opening">Opening…</string>
+
+    <string name="tv_address_title">Connect your server</string>
+    <string name="tv_address_help">Enter the server’s HTTPS address, without a page path.</string>
+    <string name="tv_address_label">Server address</string>
+    <string name="tv_show_code">Show sign-in code</string>
+    <string name="tv_getting_code">Getting a code…</string>
+
+    <string name="tv_code_title">Link your TV</string>
+    <string name="tv_code_help">Scan with your phone, sign in, and confirm the code below.</string>
+    <string name="tv_code_settings">You can also enter the code in Settings → Devices.</string>
+    <string name="tv_code_spoken">Code %1$s</string>
+    <string name="tv_code_qr">QR code for the approval page</string>
+    <string name="tv_code_waiting">Waiting for approval</string>
+    <string name="tv_code_offline">Can’t reach the server right now. Still trying.</string>
+
+    <string name="tv_cancel">Cancel</string>
+    <string name="tv_new_code">Get a new code</string>
+    <string name="tv_change_server">Change server</string>
+
+    <string name="tv_saving">Saving your sign-in…</string>
+    <string name="tv_signed_in">Signed in</string>
+    <string name="tv_loading_profile">Checking your sign-in…</string>
+    <string name="tv_library_later">Your library isn’t in this app yet. It comes in a later version.</string>
+    <string name="tv_try_again">Try again</string>
+    <string name="tv_sign_out">Sign out</string>
+    <string name="tv_sign_out_question">Sign out of this TV?</string>
+    <string name="tv_signing_out">Signing out…</string>
+    <string name="tv_forget">Forget sign-in</string>
+</resources>

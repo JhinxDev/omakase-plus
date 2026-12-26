@@ -5,7 +5,7 @@
 {% block title %}Devices · Omakase Plus{% endblock %}
 {% block extra_head %}<script src="/plus/static/devices.js?v={{ asset_version }}" defer></script>{% endblock %}
 {% macro device_text(device, facts) -%}
-<span class="device-glyph" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{% if device.kind == 'iphone' %}<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M10.5 18h3"/>{% else %}<rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7"/>{% endif %}</svg></span>
+<span class="device-glyph" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{% if device.kind in ('iphone', 'android-phone') %}<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M10.5 18h3"/>{% else %}<rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7"/>{% endif %}</svg></span>
 <div class="device-text">
   <b>{{ device.name }}</b>
   {{ facts_line(facts) }}
@@ -13,10 +13,13 @@
 </div>
 {%- endmacro %}
 {% block settings %}
-{{ page_head('Devices', devices | length if devices else none, 'Watch your library on Apple TV and iPhone. You can remove access at any time.') }}
+{% set android_linked = (devices or []) | selectattr('kind', 'in', ('android-tv', 'android-phone')) | list %}
+{{ page_head('Devices', devices | length if devices else none, ('Watch your library on your TVs and phones.' if android_linked else 'Watch your library on Apple TV and iPhone.') ~ ' You can remove access at any time.') }}
 {% set messages = {
   'linked': 'Apple TV connected. Your library opens on the TV.',
   'iphone_linked': 'iPhone connected. Your library opens in the app.',
+  'android_tv_linked': 'Android TV connected. Your library opens on the TV.',
+  'android_phone_linked': 'Android phone connected. Your library opens in the app.',
   'invalid': 'Check the code on your device and try again. You can link up to five devices.',
   'disconnected': 'Device disconnected.',
   'missing': 'This device is already disconnected.',

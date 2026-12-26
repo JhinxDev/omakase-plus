@@ -42,3 +42,10 @@ inside the application binaries or repository.
 When an operator or user configures a TMDB API key or Read Access Token for
 direct movie and TV catalog search, Omakase Plus queries the TMDB API. This
 product uses the TMDB API but is not endorsed or certified by TMDB.
+
+## Android app
+
+The Android app in `android-source/` uses the QR Code generator library
+(`io.nayuki:qrcodegen`), copyright Project Nayuki, under the MIT License, and
+AndroidX, Jetpack Compose, Kotlin, OkHttp and kotlinx libraries under the
+Apache License 2.0. A released app has to show these licenses.

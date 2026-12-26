@@ -27,6 +27,24 @@ final class DevicePairingTests: XCTestCase {
     }
 
     @MainActor
+    func testAnApprovalInTheLastSecondsIsStillFound() async throws {
+        let challenge = try await start(host: "late")
+        let client = try await challenge.waitForApproval(pollInterval: .seconds(5))
+        XCTAssertEqual(client.credential.token, PairingFixtureProtocol.token)
+        XCTAssertEqual(PairingFixtureProtocol.requests(for: "late"), ["POST", "GET", "GET"])
+    }
+
+    @MainActor
+    func testPairingEndsAfterOneLastCheck() async throws {
+        let challenge = try await start(host: "unanswered")
+        do {
+            _ = try await challenge.waitForApproval(pollInterval: .seconds(5))
+            XCTFail("A code nobody approved cannot produce a linked client")
+        } catch FixtureConnectionError.unauthorized {}
+        XCTAssertEqual(PairingFixtureProtocol.requests(for: "unanswered"), ["POST", "GET", "GET"])
+    }
+
+    @MainActor
     func testCertificateErrorStopsPolling() async throws {
         let challenge = try await start(host: "untrusted")
         do {
@@ -78,8 +96,9 @@ private final class PairingFixtureProtocol: URLProtocol {
             if index == 1 {
                 XCTAssertEqual(method, "POST")
                 XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                let seconds = ["late", "unanswered"].contains(host) ? 1 : 300
                 try reply(url, status: 200,
-                          body: #"{"device_token":"\#(Self.token)","user_code":"XMKT-YJPR","expires_in":300}"#)
+                          body: #"{"device_token":"\#(Self.token)","user_code":"XMKT-YJPR","expires_in":\#(seconds)}"#)
                 return
             }
             XCTAssertEqual(method, "GET")
@@ -89,6 +108,8 @@ private final class PairingFixtureProtocol: URLProtocol {
             case ("recover", 3): throw URLError(.networkConnectionLost)
             case ("recover", 4): try reply(url, status: 503)
             case ("recover", 5): try reply(url, status: 200, body: #"{"expires_in":1200}"#)
+            case ("late", 2), ("unanswered", 2), ("unanswered", 3): try reply(url, status: 202)
+            case ("late", 3): try reply(url, status: 200, body: #"{"expires_in":1200}"#)
             case ("untrusted", 2): throw URLError(.serverCertificateUntrusted)
             default: try reply(url, status: 401)
             }

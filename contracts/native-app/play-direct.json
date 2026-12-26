@@ -1,0 +1,31 @@
+{
+  "title": "Fixture Series",
+  "media_id": "0123456789abcdef0123456789abcdef",
+  "media_token": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+  "media_format": "direct",
+  "media_url": "/plus/api/native-tv-test/v1/direct/0123456789abcdef0123456789abcdef/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+  "direct": {
+    "bytes": 60,
+    "container": "mkv",
+    "etag": "b70e19c0c8ea696764e39b9e354db23aaad27a846153149acc27718c1e133f4e"
+  },
+  "expires_in": 2040,
+  "duration_seconds": 1440.0,
+  "position_seconds": 0,
+  "access_check": true,
+  "media_info": {
+    "container": "mkv",
+    "file_bytes": 60
+  },
+  "resume_sync": true,
+  "resume_updated_at": null,
+  "next_watch_path": "/plus/watch/title/tv/1/1/2",
+  "identity": {
+    "library_id": "fedcba9876543210fedcba9876543210",
+    "domain": "tv",
+    "canonical_id": "1",
+    "season_number": 1,
+    "episode_number": 1,
+    "media_version": "c6781f6339f33687dbfeef5805b77950efa8086e50183b47f4f85a3d7df964f3"
+  }
+}

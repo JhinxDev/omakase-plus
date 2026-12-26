@@ -1,0 +1,18 @@
+# Build output and Gradle or Kotlin caches
+build/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+
+# This computer only
+local.properties
+.idea/
+*.iml
+captures/
+
+# Signing keys never go into the repository
+*.jks
+*.keystore
+*.p12
+keystore.properties
