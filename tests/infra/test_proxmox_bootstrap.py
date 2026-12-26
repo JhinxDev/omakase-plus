@@ -30,12 +30,12 @@ def test_config_is_parsed_as_data_and_rejects_unknown_keys(tmp_path):
 def test_network_requires_explicit_valid_gateway_for_static_address():
     assert bootstrap.normalize_network({"OMAKASE_IP": "dhcp"}) == ("dhcp", "")
     assert bootstrap.normalize_network(
-        {"OMAKASE_IP": "192.168.50.150/24", "GATEWAY": "192.168.50.1"}
-    ) == ("192.168.50.150/24", "192.168.50.1")
+        {"OMAKASE_IP": "192.168.1.50/24", "GATEWAY": "192.168.1.1"}
+    ) == ("192.168.1.50/24", "192.168.1.1")
     with pytest.raises(bootstrap.BootstrapError, match="GATEWAY is required"):
-        bootstrap.normalize_network({"OMAKASE_IP": "192.168.50.150/24"})
+        bootstrap.normalize_network({"OMAKASE_IP": "192.168.1.50/24"})
     with pytest.raises(bootstrap.BootstrapError, match="inside"):
-        bootstrap.normalize_network({"OMAKASE_IP": "192.168.50.150/24", "GATEWAY": "10.0.0.1"})
+        bootstrap.normalize_network({"OMAKASE_IP": "192.168.1.50/24", "GATEWAY": "10.0.0.1"})
 
 
 def test_canonical_plan_hash_is_stable_and_sensitive_to_changes():

@@ -57,10 +57,10 @@ def test_private_lan_permission_does_not_implicitly_allow_loopback(monkeypatch):
     monkeypatch.setenv("OMAKASE_ALLOW_PRIVATE_CATALOG_URLS", "true")
     target = run(
         module.pin_destination(
-            "http://192.168.50.99:32400", transport=httpx.MockTransport(lambda request: None)
+            "http://192.168.1.99:32400", transport=httpx.MockTransport(lambda request: None)
         )
     )
-    assert target.base_url.startswith("http://192.168.50.99:32400")
+    assert target.base_url.startswith("http://192.168.1.99:32400")
     with pytest.raises(module.OutboundError):
         run(
             module.pin_destination(

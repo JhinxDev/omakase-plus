@@ -14,9 +14,9 @@ and a cutover is refused unless every guard passes.
 
 | Old path | New path |
 | --- | --- |
-| `E:\Temp\qazws\omakase-rd-complete-20261111\release.py` with `base_tag` plus `changed = ("debrid_stream.py",)` | `build_image.py` builds the whole tree at a commit, no base tag and no file list |
+| A one-off `release.py` with `base_tag` plus `changed = ("debrid_stream.py",)` | `build_image.py` builds the whole tree at a commit, no base tag and no file list |
 | Revision derived from a hand maintained file map | Revision derived from the tree of `src/omakase/plus` |
-| `E:\Temp\qazws\omakase-tv-seek-overlap-20261111\promote.py` with hard coded image ids, revisions, schema names and expected file hashes | `promote.py` takes those from the signed release manifest and verified live state |
+| A one-off `promote.py` with hard coded image ids, revisions, schema names and expected file hashes | `promote.py` takes those from the signed release manifest and verified live state |
 | No drift detection | `check_drift.py` compares live container files and the revision label against a commit |
 | Manual, undocumented release steps | `.github/workflows/deploy.yml` and this document |
 

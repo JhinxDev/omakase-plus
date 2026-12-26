@@ -94,8 +94,8 @@ def test_radarr_and_sonarr_clients_request_and_delete(monkeypatch):
 
     async def run():
         transport = httpx.MockTransport(handler)
-        radarr = RadarrClient("http://192.168.50.140:7878", "arr-secret", transport=transport)
-        sonarr = SonarrClient("http://192.168.50.140:8989", "arr-secret", transport=transport)
+        radarr = RadarrClient("http://192.168.1.40:7878", "arr-secret", transport=transport)
+        sonarr = SonarrClient("http://192.168.1.40:8989", "arr-secret", transport=transport)
         assert (await radarr.status())["version"] == "5.0.0"
         await radarr.request_movie("tt7917178", tmdb_id=759507)
         assert await radarr.delete_movie_by_imdb("tt7917178") is True
@@ -170,9 +170,9 @@ def test_local_connections_save_and_test_with_households_enabled(tmp_path, monke
     transport = httpx.MockTransport(handler)
     try:
         for integration, url, key in (
-            ("qbittorrent", "http://192.168.50.140:8080", "admin:pw"),
-            ("radarr", "http://192.168.50.140:7878", "radarr-key"),
-            ("sonarr", "http://192.168.50.140:8989", "sonarr-key"),
+            ("qbittorrent", "http://192.168.1.40:8080", "admin:pw"),
+            ("radarr", "http://192.168.1.40:7878", "radarr-key"),
+            ("sonarr", "http://192.168.1.40:8989", "sonarr-key"),
         ):
             connections.save_connection(conn, 1, integration, url=url, api_key=key)
             res = asyncio.run(

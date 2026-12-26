@@ -457,7 +457,7 @@ def test_public_cdn_private_dns_rebinding_and_path_injection_are_rejected(monkey
     import ipaddress
 
     async def private_resolver(*args):
-        return (ipaddress.ip_address("192.168.50.10"),)
+        return (ipaddress.ip_address("192.168.1.10"),)
 
     monkeypatch.setenv("OMAKASE_ALLOW_PRIVATE_CATALOG_URLS", "true")
 
