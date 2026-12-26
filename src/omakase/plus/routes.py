@@ -36,7 +36,7 @@ from omakase.adapters.anilist import AniListCatalogError
 from omakase.engine import LLMOutputParseError
 from omakase.engine import run as run_pipeline
 from omakase.llm.codex import request_context
-from omakase.plus import discover_hub, households
+from omakase.plus import discover_hub, households, title_matching
 from omakase.plus.acquisition_policy import (
     ACQUISITION_POLICY_STORAGE_KEY,
     SUPPORTED_RESOLUTIONS,
@@ -3515,6 +3515,10 @@ def _enroll_media_target(db, user, target) -> int:
         next_airing_at=target.next_airing_at,
         active=True,
     )
+    title_matching.record_release_year(db, target.anilist_id, getattr(target, "season_year", None))
+    from omakase.plus.server_files import resume_anime
+
+    resume_anime(db, monitor_id)
     db.execute(
         "INSERT OR IGNORE INTO legacy_language_monitors (monitor_id) VALUES (?)",
         (monitor_id,),

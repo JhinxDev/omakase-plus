@@ -1253,10 +1253,12 @@ def test_the_review_names_real_debrid_only_for_copies_from_there(db, monkeypatch
 
 
 @pytest.mark.parametrize("owned", [True, False], ids=["added by Omakase", "adopted"])
-def test_the_review_of_a_local_title_names_every_copy_that_is_deleted(db, monkeypatch, owned):
+def test_the_review_of_a_local_title_names_every_copy_that_is_deleted(
+    db, monkeypatch, tmp_path, owned
+):
     owner, monitor, _ = _seed_title(db, provenance="omakase_created" if owned else "adopted")
     _watch_from(monkeypatch, "local")
-    _one_local_file(monkeypatch)
+    _one_local_file(monkeypatch, tmp_path)
 
     preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)
     html = _render_removal(preview, completion_review={"is_completed": True})
@@ -1273,16 +1275,16 @@ def test_the_review_of_a_local_title_names_every_copy_that_is_deleted(db, monkey
     assert ("Real-Debrid" in html) is owned
 
 
-def _one_local_file(monkeypatch):
-    """Put one made-up episode into the local library, and let deleting it succeed."""
+def _one_local_file(monkeypatch, tmp_path):
+    """Put one made-up episode into a temporary local library."""
     from omakase.plus import local_library
 
-    episode = local_library.LocalMediaFile(
-        uri="made-up", path=Path("1.mkv"), relpath="anime/1.mkv", category="anime",
-        size=1, mtime_ns=1, version="1", season=1, episode=1,
-    )  # fmt: skip
-    monkeypatch.setattr(local_library, "local_anime_episodes", lambda *_: {1: episode})
-    monkeypatch.setattr(local_library, "delete_local_title_files", lambda _: (["1.mkv"], []))
+    episode = tmp_path / "library" / "anime" / "Solo Leveling" / "Solo Leveling - 01.mkv"
+    episode.parent.mkdir(parents=True)
+    episode.write_bytes(b"made up")
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(tmp_path / "library"))
+    local_library.invalidate_cache()
+    return episode
 
 
 def _watch_from(monkeypatch, source: str):
@@ -1361,7 +1363,7 @@ def _press_remove(db, monkeypatch, owner, monitor, **answers) -> str:
     "reachable,said", [(True, "1 source item deleted."), (False, "1 source item still to delete.")]
 )
 def test_the_message_after_a_removal_repeats_what_was_recorded(
-    db, monkeypatch, source, files, reachable, said
+    db, monkeypatch, tmp_path, source, files, reachable, said
 ):
     from omakase.plus import routes
 
@@ -1375,7 +1377,7 @@ def test_the_message_after_a_removal_repeats_what_was_recorded(
     owner, monitor, _ = _seed_title(db)
     _watch_from(monkeypatch, source)
     if files:
-        _one_local_file(monkeypatch)
+        _one_local_file(monkeypatch, tmp_path)
         said = f"{LOCAL_DONE} {said}"
     monkeypatch.setattr(routes, "_removal_provider", lambda *_: Account())
 
@@ -1450,22 +1452,16 @@ def test_the_message_for_a_removal_that_is_still_open_is_a_sentence_of_its_own(
     assert message.startswith(said) and "technical details" not in message
 
 
-def test_a_local_file_that_cannot_be_deleted_is_reported_and_not_recorded(db, monkeypatch):
-    from types import SimpleNamespace
-
-    from omakase.plus import local_library, package_receipts
+def test_a_local_file_that_cannot_be_deleted_is_recorded_and_tried_again(db, monkeypatch, tmp_path):
+    def in_use(path):
+        raise PermissionError(13, "Permission denied", str(path))
 
     owner, monitor, _ = _seed_title(db)
     _watch_from(monkeypatch, "local")
-    episode = SimpleNamespace(path=Path("1.mkv"))
-    monkeypatch.setattr(local_library, "local_anime_episodes", lambda *_: {1: episode})
-    monkeypatch.setattr(
-        local_library, "delete_local_title_files", lambda _: ([], ["Failed deleting 1.mkv: in use"])
-    )
-    monkeypatch.setattr(package_receipts, "snapshot_before_delete", lambda *_, **__: None)
+    episode = _one_local_file(monkeypatch, tmp_path)
 
-    with pytest.raises(TitleRemovalError, match="Failed deleting 1.mkv: in use"):
-        request_title_removal(
+    def remove():
+        return request_title_removal(
             db,
             user_id=owner,
             monitor_id=monitor,
@@ -1473,37 +1469,114 @@ def test_a_local_file_that_cannot_be_deleted_is_reported_and_not_recorded(db, mo
             requested_at="2026-07-28T08:05:00Z",
         )
 
-    assert db.execute("SELECT count(*) FROM media_title_removals").fetchone()[0] == 0
-    assert db.execute("SELECT active FROM media_monitors").fetchone()[0] == 1
-    assert db.execute("SELECT status FROM media_assets").fetchone()[0] == "downloaded"
+    with monkeypatch.context() as locked:
+        locked.setattr(Path, "unlink", in_use)
+        with pytest.raises(TitleRemovalError, match="Permission denied"):
+            remove()
+
+    assert episode.exists()
+    stored = db.execute("SELECT status, detail FROM media_title_removals").fetchone()
+    assert stored["status"] == "provider_failed"
+    assert "1 local file still to delete." in stored["detail"]
+    assert "Local files removed" not in stored["detail"]
+    assert db.execute("SELECT status FROM package_receipts").fetchone()[0] == "active"
+    assert db.execute("SELECT active FROM media_monitors").fetchone()[0] == 0
+
+    assert remove()["idempotent"]
+
+    assert not episode.exists()
+    assert db.execute("SELECT status FROM package_receipts").fetchone()[0] == "deleted"
+
+
+def test_a_crash_while_deleting_never_leaves_a_deleted_file_recorded_as_present(
+    db, monkeypatch, tmp_path
+):
+    """The removal is on disk before the first file goes, and the next pass finishes it."""
+    from omakase.plus import local_library
+
+    owner, monitor, _ = _seed_title(db)
+    _watch_from(monkeypatch, "local")
+    episode = _one_local_file(monkeypatch, tmp_path)
+    delete = local_library.delete_local_title_files
+
+    def delete_then_die(paths):
+        delete(paths)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as crash:
+        crash.setattr(local_library, "delete_local_title_files", delete_then_die)
+        with pytest.raises(KeyboardInterrupt):
+            request_title_removal(
+                db,
+                user_id=owner,
+                monitor_id=monitor,
+                confirmation="Solo Leveling",
+                requested_at="2026-07-28T08:05:00Z",
+            )
+    db.rollback()  # what a restart does to anything not committed
+
+    assert not episode.exists()
+    assert db.execute("SELECT count(*) FROM media_title_removals").fetchone()[0] == 1
+    assert db.execute("SELECT outcome FROM server_file_removals").fetchone()[0] == "pending"
+    assert db.execute("SELECT status FROM package_receipts").fetchone()[0] == "active"
+
+    account = _RealDebrid()
+    asyncio.run(
+        process_provider_removals(
+            db, provider_factory=lambda _: account, completed_at="2026-07-28T08:07:00Z"
+        )
+    )
+
+    assert db.execute("SELECT outcome FROM server_file_removals").fetchone()[0] == "deleted"
+    assert db.execute("SELECT status FROM package_receipts").fetchone()[0] == "deleted"
+    assert db.execute("SELECT status FROM media_title_removals").fetchone()[0] == "complete"
+
+
+def test_an_automatic_cleanup_keeps_a_local_file_it_could_not_delete_and_tries_again(
+    db, monkeypatch, tmp_path
+):
+    def in_use(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    _watch_from(monkeypatch, "local")
+    episode = _one_local_file(monkeypatch, tmp_path)
+    owner, monitor, account = _automatic_cleanup(db, monkeypatch, plex=False)
+    assert episode.exists()  # recorded first; nothing is deleted inside the watch event
+
+    with monkeypatch.context() as locked:
+        locked.setattr(Path, "unlink", in_use)
+        _finish(db)
+    assert episode.exists()
+    stored = db.execute("SELECT status, detail FROM media_title_removals").fetchone()
+    assert stored["status"] == "provider_failed"
+    assert "1 local file still to delete." in stored["detail"]
+
+    _finish(db)
+
+    assert not episode.exists()
+    stored = db.execute("SELECT status, detail FROM media_title_removals").fetchone()
+    assert tuple(stored) == ("complete", f"{LOCAL_DONE} 1 source item deleted.")
 
 
 @pytest.mark.parametrize("way", ["try again", "remove by hand"])
-def test_an_automatic_cleanup_that_a_local_file_blocked_can_be_made_up_for(
-    db, monkeypatch, tmp_path, way
-):
+def test_a_blocked_automatic_cleanup_can_be_made_up_for(db, monkeypatch, tmp_path, way):
     from types import SimpleNamespace
     from urllib.parse import unquote
 
     from markupsafe import escape
 
-    from omakase.plus import completion_cleanup, local_library, routes
+    from omakase.plus import completion_cleanup, routes
 
-    def in_use(path):
-        raise PermissionError(13, "Permission denied", str(path))
+    failure = "Failed deleting 1.mkv: in use"
 
-    episode = tmp_path / "Plex media" / "1.mkv"
-    episode.parent.mkdir()
-    episode.write_bytes(b"made up")
-    with monkeypatch.context() as locked:
-        locked.setenv("OMAKASE_LIBRARY_ROOT", str(episode.parent))
-        locked.setattr(Path, "unlink", in_use)
-        failure = local_library.delete_local_title_files([episode])
-    stuck = escape(failure[1][0])
+    def refused(*_, **__):
+        raise TitleRemovalError(failure)
+
+    stuck = escape(failure)
     _watch_from(monkeypatch, "local")
-    _one_local_file(monkeypatch)
+    _one_local_file(monkeypatch, tmp_path)
     with monkeypatch.context() as locked:
-        locked.setattr(local_library, "delete_local_title_files", lambda _: failure)
+        locked.setattr(completion_cleanup, "request_title_removal", refused)
         owner, monitor, account = _automatic_cleanup(
             db, monkeypatch, plex=False, expected="blocked"
         )

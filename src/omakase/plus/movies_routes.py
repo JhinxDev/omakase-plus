@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from omakase.plus import local_library, title_reviews
+from omakase.plus import local_library, server_files, title_reviews
 from omakase.plus.artwork_delivery import optimized_artwork
 from omakase.plus.connections import movie_connections
 from omakase.plus.debrid_catalog import movie_ids
@@ -40,6 +40,14 @@ from omakase.plus.web_playback_catalog import personal_scope
 from omakase.plus.web_playback_navigation import catalog_resume_progress
 from omakase.plus.web_playback_source import PlaybackSourceError
 from omakase.plus.web_security import csrf_token, require_csrf
+
+# What the Requests page says after a delete that did not remove files.
+_REQUEST_MESSAGES = {
+    "owner": server_files.NOT_OWNER,
+    "busy": server_files.IN_USE,
+    "unclear": server_files.UNCLEAR,
+    "silent": "Your request was kept because the download service did not answer. Try again.",
+}
 
 
 def _private():
@@ -721,9 +729,13 @@ def create_movies_router(
                 "live_transfers": live_transfers,
                 "title_norm": transfer_activity.normalize_transfer_title,
                 "local_playback": selection.local_route,
-                "notice": notice
+                "notice": "kept"
+                if notice == "owner"
+                else notice
                 if notice in {"deleted", "kept", "failed", "checked", "retried"}
                 else "",
+                "message": _REQUEST_MESSAGES.get(notice, ""),
+                "may_delete_files": server_files.may_delete(db, user.id),
                 "csrf_token": csrf_token(request),
             },
             headers=_no_store(),
@@ -890,14 +902,21 @@ def create_movies_router(
                 return JSONResponse(
                     {"detail": error.detail}, status_code=error.status, headers=_no_store()
                 )
+            if isinstance(error, for_you.DeletionRefused):
+                return RedirectResponse(
+                    f"/plus/requests?notice={error.code}", status_code=303, headers=_no_store()
+                )
             raise HTTPException(error.status, error.detail, headers=_no_store()) from None
         request_status_reads.pop(user.id, None)
         live_transfer_reads.pop(user.id, None)
         if wants_json(request):
             return JSONResponse(result, headers=_no_store())
-        notice = (
-            "kept" if delete_files == "0" else "failed" if result["failed_files"] else "deleted"
-        )
+        if result["files_kept"]:
+            notice = "owner"
+        elif delete_files == "0":
+            notice = "kept"
+        else:
+            notice = "failed" if result["failed_files"] else "deleted"
         return RedirectResponse(
             f"/plus/requests?notice={notice}", status_code=303, headers=_no_store()
         )
@@ -939,11 +958,16 @@ def create_movies_router(
         require_readable_connections(db, user.id)
         if radarr := connections.radarr_client_for_user(db, user.id):
             try:
-                await radarr.request_movie(imdb_id, tmdb_id=tmdb_id)
+                accepted = await radarr.request_movie(imdb_id, tmdb_id=tmdb_id)
+                from omakase.plus import for_you
+
+                for_you.save_radarr_request(
+                    db, user.id, imdb_id, tmdb_id=tmdb_id, radarr_movie=accepted
+                )
                 return RedirectResponse(
                     f"/plus/movies/{imdb_id}?notice=request_saved", status_code=303
                 )
-            except ArrError as exc:
+            except (ArrError, ValueError) as exc:
                 return await render(
                     request, user, db, action_card={"title": "Radarr request", "detail": str(exc)}
                 )
@@ -1167,9 +1191,16 @@ def create_movies_router(
                 }
                 for f in local_files
             ]
-            can_delete = bool(files)
-            if not can_delete:
-                blocked_reason = "No matching local movie file was found to remove."
+            owner = server_files.may_delete(db, user.id)
+            can_delete = bool(files) and owner
+            if not owner:
+                blocked_reason = server_files.NOT_OWNER
+            elif not files:
+                blocked_reason = (
+                    server_files.UNCLEAR
+                    if local_library.local_movie_unclear(db, user.id, imdb_id)
+                    else "No matching local movie file was found to remove."
+                )
         elif movie_cleanup_enabled():
             try:
                 async with asyncio.timeout(10):
@@ -1218,6 +1249,7 @@ def create_movies_router(
                     "comment": comment,
                     "files": files,
                     "can_delete": can_delete,
+                    "may_delete_files": server_files.may_delete(db, user.id),
                     "cloud_playback": cloud_playback,
                     "local_playback": local_playback,
                     "blocked_reason": blocked_reason,
@@ -1257,12 +1289,15 @@ def create_movies_router(
         user=Depends(require_user),
         db=Depends(get_db),
     ):
+        import httpx
+
         from omakase.plus import connections, package_receipts
         from omakase.plus.media_cleanup_bulk import MediaCleanupBulkError, execute_cloud_cleanup
         from omakase.plus.movie_cleanup_confirmation import confirm_movie_cleanup
         from omakase.plus.movie_history import UNSET, MovieHistoryService
         from omakase.plus.movies import _iso
         from omakase.plus.notifications import dismiss_title_notifications
+        from omakase.plus.radarr_sonarr import ArrError
 
         require_csrf(request, csrf)
         guard_personal_removal(db, user)
@@ -1284,6 +1319,27 @@ def create_movies_router(
             )
         if decision == "delete":  # before the rating is saved, so a refusal changes nothing
             require_readable_connections(db, user.id)
+            selected = playback_providers.select(db, user.id)
+            if selected.local_route and not selected.cloud_route:
+                reason = server_files.refusal(
+                    db,
+                    user.id,
+                    domain="movie",
+                    canonical_id=imdb_id,
+                    files=local_library.local_movie_files(db, user.id, imdb_id),
+                    unclear=local_library.local_movie_unclear(db, user.id, imdb_id),
+                )
+                if reason:
+                    return await _render_movie_completion_review(
+                        request,
+                        user,
+                        db,
+                        svc,
+                        imdb_id,
+                        movie,
+                        error=reason,
+                        status_code=403 if reason == server_files.NOT_OWNER else 409,
+                    )
         try:
             parsed_rating = float(rating) if rating.strip() else UNSET
             review_kwargs = (
@@ -1311,8 +1367,9 @@ def create_movies_router(
                     year=movie.get("year"),
                     local_files=local_files,
                 )
+                removed = False  # the receipt says "deleted" only once something was
                 if sel.cloud_route:
-                    await execute_cloud_cleanup(
+                    result = await execute_cloud_cleanup(
                         db,
                         personal_scope(db, user.id),
                         kind="movie",
@@ -1321,26 +1378,29 @@ def create_movies_router(
                         require_completed=False,
                     )
                     db.commit()
+                    if result["failed"]:
+                        raise MediaCleanupBulkError(server_files.CLOUD_REFUSED)
+                    removed = True
                 elif sel.local_route:
                     from omakase.plus import for_you
 
                     radarr = connections.radarr_client_for_user(db, user.id)
-                    qb_removed = await for_you.delete_arr_and_qb_torrents(
-                        db,
-                        user.id,
-                        kind="movie",
-                        title=movie["title"],
-                        imdb_id=imdb_id,
-                        radarr=radarr,
-                    )
                     radarr_removed = False
-                    if radarr is not None:
-                        try:
+                    try:
+                        qb_removed = await for_you.delete_arr_and_qb_torrents(
+                            db,
+                            user.id,
+                            kind="movie",
+                            title=movie["title"],
+                            imdb_id=imdb_id,
+                            radarr=radarr,
+                        )
+                        if radarr is not None:
                             radarr_removed = bool(
                                 await radarr.delete_movie_by_imdb(imdb_id, delete_files=True)
                             )
-                        except Exception:
-                            pass
+                    except (for_you.DeletionRefused, ArrError, httpx.HTTPError, OSError):
+                        raise MediaCleanupBulkError(server_files.SILENT_REMOVAL) from None
                     if not local_files and qb_removed == 0 and not radarr_removed:
                         raise MediaCleanupBulkError(
                             "No matching local movie file was found to remove."
@@ -1351,8 +1411,12 @@ def create_movies_router(
                         )
                         if errors:
                             raise MediaCleanupBulkError("; ".join(errors))
+                    removed = True
                 else:
                     confirm_movie_cleanup(svc, user.id, imdb_id, confirmation)
+                if removed:
+                    package_receipts.mark_deleted(db, user.id, "movie", [imdb_id])
+                    db.commit()
             dismiss_title_notifications(db, user_id=user.id, media_type="movie", item_id=imdb_id)
         except (ValueError, MovieError, MediaCleanupBulkError, MovieCleanupUnavailable) as exc:
             detail = exc.detail if isinstance(exc, MovieError) else str(exc)
@@ -1507,7 +1571,7 @@ def create_movies_router(
             raise HTTPException(409, "Real-Debrid cleanup requires cloud playback mode.")
         raw_ids = [str(value) for value in form.getlist("item_id")]
         try:
-            await execute_cloud_cleanup(
+            result = await execute_cloud_cleanup(
                 db,
                 personal_scope(db, user.id),
                 kind="movie",
@@ -1517,6 +1581,8 @@ def create_movies_router(
             db.commit()
         except MediaCleanupBulkError as exc:
             raise HTTPException(422, str(exc)) from None
+        if result["failed"]:
+            raise HTTPException(502, server_files.CLOUD_REFUSED)
         return RedirectResponse(
             "/plus/movies?view=completed&notice=cleaned",
             status_code=303,

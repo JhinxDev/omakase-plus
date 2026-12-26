@@ -73,6 +73,7 @@ from omakase.plus.providers.compat import (
 )
 from omakase.plus.providers.contracts import ProviderBlock, ProviderItem
 from omakase.plus.secrets import read_secret
+from omakase.plus.title_matching import record_release_year
 
 _QUERY_VERSION = "catalog-v2"
 _STALLED_STATUSES = frozenset({"queued", "downloading"})
@@ -153,8 +154,9 @@ def _publication_withdrawn(db: sqlite3.Connection, monitor_id: int) -> bool:
         db.execute(
             """SELECT 1 FROM media_title_removals WHERE monitor_id = ?
            UNION ALL SELECT 1 FROM completion_plex_cleanup_blocks WHERE monitor_id = ?
+           UNION ALL SELECT 1 FROM anime_request_stops WHERE monitor_id = ?
            LIMIT 1""",
-            (monitor_id, monitor_id),
+            (monitor_id, monitor_id, monitor_id),
         ).fetchone()
         is not None
     )
@@ -2991,6 +2993,7 @@ async def run_media_sync(
                     aired_episodes=effective_aired,
                     next_airing_at=target.next_airing_at,
                 )
+                record_release_year(db, target.anilist_id, getattr(target, "season_year", None))
                 db.commit()
                 _guard_withdrawal(db, monitor_id)
                 monitor_user_id = int(monitor["user_id"])
