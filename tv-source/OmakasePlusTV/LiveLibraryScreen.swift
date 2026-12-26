@@ -90,6 +90,10 @@ struct LiveLibraryScreen: View {
     @State private var spin = false
     @State private var openingVideo = false
     @State private var openTask: Task<Void, Never>?
+    /// Numbers the load or open that owns `busy`. Back moves it on, so a slow answer to
+    /// something already left behind is ignored.
+    @State private var work = 0
+    @State private var playbackRefreshPending = false
     @State private var expired = false
     @State private var accountToolsOpen = false
     @State private var accountPage: AccountPage?
@@ -228,6 +232,7 @@ struct LiveLibraryScreen: View {
         }
         .onChange(of: busy) { _, loading in
             if !loading && topShelfDestination != nil { Task { await followTopShelf() } }
+            if !loading && playbackRefreshPending { handlePlaybackRefresh() }
         }
         .onChange(of: returnSeries?.id) { _, _ in adoptReturnSeries() }
         .onChange(of: playbackRefreshRevision) { _, _ in handlePlaybackRefresh() }
@@ -242,18 +247,15 @@ struct LiveLibraryScreen: View {
                 focus = "season-picker"
                 return
             }
-            if busy && openingVideo, let activeOpen = openTask {
-                activeOpen.cancel()
-                openTask = nil
-                busy = false
-                openingVideo = false
+            if busy && openTask != nil {
+                abandonWork()
                 error = nil
                 if let origin = returnFocus { focus = origin }
                 return
             }
             guard isPresented, !accountToolsOpen, !searchOpen, !synopsisOpen,
-                  title != nil, !busy else { return }
-            back()
+                  title != nil else { return }
+            leaveTitle()
         }
         .fullScreenCover(isPresented: $accountToolsOpen, onDismiss: dismissAccountTools) {
             switch accountPage {
@@ -992,7 +994,7 @@ struct LiveLibraryScreen: View {
     private func titleDetail(_ entry: LiveLibraryEntry) -> some View {
         if kind == .cloud {
             VStack(alignment: .leading, spacing: 20) {
-                control("Back to Cloud", key: "details-secondary", icon: "arrow.left", action: back)
+                control("Back to Cloud", key: "details-secondary", icon: "arrow.left", action: leaveTitle)
                 Text(entry.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
                 if let episodes {
                     if episodes.items.isEmpty { Text("No files available").foregroundStyle(Color.tvMuted) }
@@ -1077,10 +1079,8 @@ struct LiveLibraryScreen: View {
                                 control(kind == .movie ? "Movie details" : "About this series", key: "details-secondary", icon: "text.alignleft") {
                                     synopsisOpen = true
                                 }
-                                .disabled(busy)
                             } else {
-                                control("Back to \(kind.label)", key: "details-secondary", icon: "arrow.left", action: back)
-                                    .disabled(busy)
+                                control("Back to \(kind.label)", key: "details-secondary", icon: "arrow.left", action: leaveTitle)
                             }
                         }
                         if kind != .cloud && client.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
@@ -1634,13 +1634,11 @@ struct LiveLibraryScreen: View {
         let key = detailsReturnKey
         closeEpisodeDetails()
         returnFocus = key
-        Task {
-            if entry.watchPath != nil {
-                await open(entry, origin: key ?? "episode-details", resumeImmediately: true)
-            } else if entry.featuredPath != nil {
-                await open(entry, origin: key ?? "episode-details", featured: true,
-                           resumeImmediately: true)
-            }
+        if entry.watchPath != nil {
+            launchOpen(entry, origin: key ?? "episode-details", resumeImmediately: true)
+        } else if entry.featuredPath != nil {
+            launchOpen(entry, origin: key ?? "episode-details", featured: true,
+                       resumeImmediately: true)
         }
     }
 
@@ -1802,56 +1800,88 @@ struct LiveLibraryScreen: View {
             homeRefresh = UUID()
             return
         }
-        guard let currentTitle = title, kind != .movie, !expired else { return }
-        let currentKind = kind
-        let currentSeason = selectedSeason
-        let currentOffset = episodeOffset
-        Task {
-            guard !busy, !expired, title?.id == currentTitle.id, kind == currentKind else { return }
-            busy = true
-            defer { busy = false }
-            do {
-                let page = try await client.page(
-                    kind: currentKind,
-                    title: currentTitle,
-                    offset: currentOffset,
-                    query: query,
-                    season: currentSeason,
-                    view: nil
-                )
-                guard title?.id == currentTitle.id, kind == currentKind else { return }
-                if currentKind == .tv,
-                   let curSeason = currentSeason,
-                   let summary = page.seasons?.first(where: { $0.seasonNumber == curSeason }),
-                   summary.episodeCount > 0,
-                   summary.watchedCount >= summary.episodeCount,
-                   let nextSeason = page.activeSeason,
-                   nextSeason != curSeason {
-                    selectedSeason = nextSeason
-                    episodeOffset = 0
-                    let rolledPage = try await client.page(
-                        kind: currentKind,
-                        title: currentTitle,
-                        offset: 0,
-                        query: query,
-                        season: nextSeason,
-                        view: nil
-                    )
-                    guard title?.id == currentTitle.id, kind == currentKind else { return }
-                    episodes = rolledPage
-                } else {
-                    episodes = page
-                }
-                playListRevision += 1
-                lastRefresh = Date()
-            } catch FixtureConnectionError.unauthorized {
-                linkExpired()
-            } catch is CancellationError {
-                return
-            } catch {
-                // Keep existing page visible if background refresh fails.
-            }
+        // A load that began before the last position was saved could answer after this one.
+        guard !busy else {
+            playbackRefreshPending = true
+            return
         }
+        playbackRefreshPending = false
+        guard !expired else { return }
+        Task { await refreshAfterPlayback() }
+    }
+
+    /// Reads again what playback changed, without locking the screen or moving the focus.
+    private func refreshAfterPlayback() async {
+        let currentKind = kind
+        let shown = title
+        let offset = catalogOffset
+        let view = libraryView
+        let term = query
+        do {
+            if catalog != nil {
+                let page = try await client.page(kind: currentKind, title: nil, offset: offset, query: term,
+                                                 view: currentKind == .cloud ? nil : view)
+                guard kind == currentKind, catalogOffset == offset, libraryView == view,
+                      query == term else { return }
+                catalog = page
+            }
+            guard let shown, title?.id == shown.id, kind == currentKind else { return }
+            // The title page draws its progress from the entry it was opened with.
+            if currentKind != .cloud,
+               let fresh = try await client.currentEntry(kind: currentKind, like: shown),
+               title?.id == shown.id, kind == currentKind {
+                title = fresh
+            }
+            guard currentKind != .movie, currentKind != .cloud || shown.isFolder == true,
+                  title?.id == shown.id, kind == currentKind else { return }
+            let season = selectedSeason
+            let page = try await client.page(kind: currentKind, title: shown, offset: episodeOffset,
+                                             query: query, season: season, view: nil)
+            guard title?.id == shown.id, kind == currentKind, selectedSeason == season else { return }
+            if currentKind == .tv,
+               let season,
+               let summary = page.seasons?.first(where: { $0.seasonNumber == season }),
+               summary.episodeCount > 0,
+               summary.watchedCount >= summary.episodeCount,
+               let nextSeason = page.activeSeason,
+               nextSeason != season {
+                let rolledPage = try await client.page(kind: currentKind, title: shown, offset: 0,
+                                                       query: query, season: nextSeason, view: nil)
+                guard title?.id == shown.id, kind == currentKind, selectedSeason == season else { return }
+                selectedSeason = nextSeason
+                episodeOffset = 0
+                episodes = rolledPage
+            } else {
+                episodes = page
+            }
+            playListRevision += 1
+        } catch FixtureConnectionError.unauthorized {
+            linkExpired()
+        } catch {
+            // Keep the page as it is if this background read fails.
+        }
+    }
+
+    /// Marks the screen busy and returns the number of the work that now owns that mark.
+    private func startWork() -> Int {
+        work += 1
+        busy = true
+        return work
+    }
+
+    /// Stops waiting for whatever is loading or opening.
+    private func abandonWork() {
+        openTask?.cancel()
+        openTask = nil
+        work += 1
+        busy = false
+        openingVideo = false
+    }
+
+    /// Back from a title page, also while the server has not answered yet.
+    private func leaveTitle() {
+        abandonWork()
+        back()
     }
 
     private func followTopShelf() async {
@@ -1880,8 +1910,8 @@ struct LiveLibraryScreen: View {
             focus = destination.kind.id
             await Task.yield()
             guard isPresented, !expired, kind == destination.kind, returnFocus == destination.kind.id else { return }
-            await open(entry, origin: destination.kind.id, featured: entry.featuredPath != nil,
-                       resumeImmediately: true)
+            await launchOpen(entry, origin: destination.kind.id, featured: entry.featuredPath != nil,
+                             resumeImmediately: true)?.value
         } else {
             openDetails(entry, key: destination.kind.id, namespace: "top-shelf")
             if refreshCatalog { await load(0) }
@@ -1926,12 +1956,14 @@ struct LiveLibraryScreen: View {
 
     private func load(_ offset: Int) async {
         guard !busy else { return }
-        busy = true
+        let current = startWork()
         error = nil
         let previousFocus = focus
         defer {
-            busy = false
-            if !expired, focus == nil { focus = previousFocus ?? kind.id }
+            if current == work {
+                busy = false
+                if !expired, focus == nil { focus = previousFocus ?? kind.id }
+            }
         }
         do {
             let page = try await client.page(
@@ -1942,6 +1974,7 @@ struct LiveLibraryScreen: View {
                 season: title == nil ? nil : selectedSeason,
                 view: (title == nil && kind != .cloud) ? libraryView : nil
             )
+            guard current == work else { return }
             if title == nil {
                 catalog = page
                 catalogOffset = offset
@@ -1958,6 +1991,7 @@ struct LiveLibraryScreen: View {
                             season: active,
                             view: nil
                         )
+                        guard current == work else { return }
                     }
                 }
                 episodes = resolvedPage
@@ -1971,12 +2005,14 @@ struct LiveLibraryScreen: View {
         } catch FixtureConnectionError.unauthorized {
             linkExpired()
         } catch LiveLibraryError.copyUnavailable where client.selectedLibrary != nil {
+            guard current == work else { return }
             catalog = nil
             episodes = nil
             error = "This household library is unavailable. Choose another library to continue."
         } catch is CancellationError {
             return
         } catch {
+            guard current == work else { return }
             self.error = "Couldn’t load this section. Select a category or Refresh to try again."
         }
     }
@@ -2002,34 +2038,42 @@ struct LiveLibraryScreen: View {
         }
     }
 
+    @discardableResult
     private func launchOpen(_ entry: LiveLibraryEntry, origin: String, featured: Bool = false,
-                            resumeImmediately: Bool = false) {
-        guard !busy else { return }
+                            resumeImmediately: Bool = false) -> Task<Void, Never>? {
+        guard !busy else { return nil }
         openTask?.cancel()
         let task = Task {
             await open(entry, origin: origin, featured: featured, resumeImmediately: resumeImmediately)
         }
         openTask = task
+        return task
     }
 
     private func open(_ entry: LiveLibraryEntry, origin: String, featured: Bool = false,
                       resumeImmediately: Bool = false) async {
         guard !busy else { return }
-        busy = true
+        let current = startWork()
         let playsDirectly = resumeImmediately || (featured && (entry.progress ?? 0) > 0)
         openingVideo = playsDirectly
         error = nil
         defer {
-            busy = false
-            openingVideo = false
-            openTask = nil
+            if current == work {
+                busy = false
+                openingVideo = false
+                openTask = nil
+            }
         }
         do {
             // One player. A copy the Apple TV system player cannot open is
             // reported, never secretly handed to a second player with its own
             // controls: the owner rejected that interface explicitly.
             let pass = try await client.play(entry, featured: featured, engine: .native)
-            guard !Task.isCancelled else { return }
+            guard current == work, !Task.isCancelled else {
+                // Back was pressed while the server was opening it.
+                Task { await client.release(pass) }
+                return
+            }
             returnFocus = origin
             let episode = featured ? episodes?.items.first(where: { $0.watchPath == entry.featuredPath }) : entry
             select(pass, title ?? entry, pass.card.episodeTitle == nil ? nil : episode, playsDirectly)
@@ -2038,10 +2082,13 @@ struct LiveLibraryScreen: View {
         } catch FixtureConnectionError.unauthorized {
             linkExpired()
         } catch LiveLibraryError.unsupportedCopy {
+            guard current == work else { return }
             error = "This copy uses a format the Apple TV player can’t open yet."
         } catch LiveLibraryError.plexConnectionRequired {
+            guard current == work else { return }
             error = "Connect your own Plex account in Settings → Connections on the web, then try again."
         } catch {
+            guard current == work else { return }
             self.error = "This copy couldn’t be opened. Choose another title or try again."
         }
     }
