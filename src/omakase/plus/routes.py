@@ -1008,7 +1008,13 @@ async def plus_static_asset(asset_name: str, request: Request):
         raise HTTPException(status_code=404)
     from omakase.plus.static_delivery import static_response
 
-    return await run_in_threadpool(static_response, asset_path, media_type, request)
+    return await run_in_threadpool(
+        static_response,
+        asset_path,
+        media_type,
+        request,
+        version=templates.env.globals["asset_version"],
+    )
 
 
 @router.get("/static/ass/{asset_name}")
@@ -1030,7 +1036,13 @@ async def ass_runtime_asset(asset_name: str, request: Request):
         raise HTTPException(404)
     from omakase.plus.static_delivery import static_response
 
-    response = await run_in_threadpool(static_response, path, types[asset_name], request)
+    response = await run_in_threadpool(
+        static_response,
+        path,
+        types[asset_name],
+        request,
+        version=templates.env.globals["asset_version"],
+    )
     if asset_name == "worker.js":
         response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     return response
@@ -1057,7 +1069,13 @@ async def service_identity_asset(asset_name: str, request: Request):
     from omakase.plus.static_delivery import static_response
 
     media_type = "image/svg+xml" if asset_name.endswith(".svg") else "image/png"
-    return await run_in_threadpool(static_response, path, media_type, request)
+    return await run_in_threadpool(
+        static_response,
+        path,
+        media_type,
+        request,
+        version=templates.env.globals["asset_version"],
+    )
 
 
 __all_tracking_helpers = (_coerce_optional_int, _coerce_optional_score, save_media_list_entry)
