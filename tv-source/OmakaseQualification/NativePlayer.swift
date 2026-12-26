@@ -138,6 +138,19 @@ struct PlayerScreen: View {
                     .allowsHitTesting(false)
             }
         }
+        .overlay(alignment: .top) {
+            if session.resumeNotSaving {
+                Text(LiveResumeWriter.troubleNotice)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
+                    .background(Color.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(44)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("player.resumeNotSaving")
+            }
+        }
         .onChange(of: session.reachedEnd) { _, ended in
             if !ended {
                 upNextCancelled = false

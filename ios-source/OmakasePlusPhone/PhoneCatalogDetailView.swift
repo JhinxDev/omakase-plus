@@ -14,6 +14,9 @@ struct PhoneCatalogDetailView: View {
     @State private var removingWatchlist = false
     @State private var dismissing = false
     @State private var showTrackSheet = false
+    /// What was saved from this screen; the card itself stays as it was loaded.
+    @State private var tracked: LiveWatchState?
+    @State private var trackedRating: Double?
     @State private var showTrailer = false
     @State private var feedbackMessage: String?
     @State private var errorMessage: String?
@@ -80,12 +83,15 @@ struct PhoneCatalogDetailView: View {
                 mediaID: card.trackMediaID,
                 imdbID: card.kind == "movie" ? card.id : nil,
                 title: card.title,
-                initialStatus: card.watchStatus,
-                initialProgress: nil,
+                initialStatus: tracked?.status?.rawValue ?? card.watchStatus,
+                initialProgress: tracked?.progress,
                 episodeTotal: card.episodes,
-                initialRating: nil,
+                initialRating: trackedRating,
+                lookUp: { [client, card] in try await client.currentEntry(for: card) },
                 allowDismiss: true
             ) { result in
+                tracked = (tracked ?? LiveWatchState(watchStatus: card.watchStatus)).updated(by: result)
+                if let score = result.score { trackedRating = score }
                 feedbackMessage = result.detail
                 if result.savedToWatchlist == true || result.watchStatus == LiveTrackStatus.planned.rawValue {
                     isSaved = true

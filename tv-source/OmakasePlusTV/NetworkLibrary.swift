@@ -897,10 +897,13 @@ struct LiveTestScreen: View {
 
     private func makeResumeWriter(for pass: LiveTestPass, client: LiveLibraryClient) -> LiveResumeWriter? {
         let mediaID = pass.mediaID
-        return client.resumeWriter(for: pass, onSaved: { _ in }) { loss in
+        return client.resumeWriter(for: pass, onSaved: { _ in }, onAccessLost: { loss in
             guard self.pass?.mediaID == mediaID, !self.closingPass else { return }
             self.playbackAccessLost(loss)
-        }
+        }, onTrouble: { troubled in
+            guard self.pass?.mediaID == mediaID, !self.closingPass else { return }
+            self.player.resumeNotSaving = troubled
+        })
     }
 
     private func monitorPlaybackAccess(_ pass: LiveTestPass, client: LiveLibraryClient) async {
@@ -1125,6 +1128,7 @@ struct LiveTestScreen: View {
         }
         pass = replacement
         resumeWriter = writer
+        player.resumeNotSaving = false
         reloadMediaID = nil
         pendingPlanRecovery = nil
         self.error = nil
@@ -1154,6 +1158,7 @@ struct LiveTestScreen: View {
                 playable = replacement
                 pass = replacement
                 resumeWriter = makeResumeWriter(for: replacement, client: library)
+                player.resumeNotSaving = false
                 reloadMediaID = nil
                 error = nil
                 if reloading {
@@ -1248,6 +1253,7 @@ struct LiveTestScreen: View {
         pass = next
         passEpisode = nil
         resumeWriter = nextWriter
+        player.resumeNotSaving = false
         player.canPlayNext = next.nextWatchPath != nil
         Task {
             await previousWriter?.flush(retryUnsaved: true)
@@ -1267,13 +1273,13 @@ struct LiveTestScreen: View {
 
     private var linkEditor: some View {
         VStack(alignment: .leading, spacing: 26) {
-            Text("Enter test link")
+            Text("Use a one-time link")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
             Text("Select the field to open the Apple TV keyboard, then paste the link you copied.")
                 .font(.body)
                 .foregroundStyle(Color.tvMuted)
-            SecureField("One-time test link", text: $invitation)
+            SecureField("One-time link", text: $invitation)
                 .textFieldStyle(.plain)
                 .focusEffectDisabled()
                 .tvInputSurface(focused: focus == .invitation)
@@ -1327,9 +1333,9 @@ struct LiveTestScreen: View {
             } catch FixtureConnectionError.invalidCode {
                 error = "Paste the entire one-time link shown in Omakase."
             } catch FixtureConnectionError.invalidOrigin {
-                error = "Use a test link from the HTTPS address of your Omakase server."
+                error = "Use a link from the HTTPS address of your Omakase server."
             } catch {
-                self.error = "The test link could not be opened. Check the connection and get a fresh link."
+                self.error = "The link could not be opened. Check the connection and get a fresh link."
             }
         }
     }

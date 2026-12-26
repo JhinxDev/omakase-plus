@@ -99,7 +99,8 @@ struct TVCinemaFeature<Actions: View>: View {
                 GeometryReader { geometry in
                     TVArtworkPlaceholder(compact: true)
                         .overlay {
-                            TVLibraryArtwork(entry: entry, client: client, banner: true, showsPlaceholder: false)
+                            TVLibraryArtwork(entry: entry, client: client, banner: true, showsPlaceholder: false,
+                                             large: true)
                         }
                         .frame(width: geometry.size.width * 0.76, height: geometry.size.height)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -150,16 +151,25 @@ struct TVLibraryArtwork: View {
     let client: LiveLibraryClient
     var banner: Bool = false
     var showsPlaceholder = true
+    /// True for a banner drawn across most of the screen.
+    var large = false
     @State private var image: UIImage?
     @State private var portraitFallback = false
 
-    init(entry: LiveLibraryEntry, client: LiveLibraryClient, banner: Bool = false, showsPlaceholder: Bool = true) {
+    init(entry: LiveLibraryEntry, client: LiveLibraryClient, banner: Bool = false, showsPlaceholder: Bool = true,
+         large: Bool = false) {
         self.entry = entry
         self.client = client
         self.banner = banner
         self.showsPlaceholder = showsPlaceholder
-        let key = "lib:\(entry.id):\(entry.episodeArtwork ?? ""):\(entry.artworkID ?? ""):\(banner ? "banner" : "poster")"
-        self._image = State(initialValue: TVArtworkCache.shared.cached(for: key))
+        self.large = large
+        self._image = State(initialValue: TVArtworkCache.shared.cached(
+            for: Self.cacheKey(entry, banner: banner, large: large)))
+    }
+
+    private static func cacheKey(_ entry: LiveLibraryEntry, banner: Bool, large: Bool) -> String {
+        let shape = banner ? (large ? "banner-large" : "banner") : "poster"
+        return "lib:\(entry.id):\(entry.episodeArtwork ?? ""):\(entry.artworkID ?? ""):\(shape)"
     }
 
     var body: some View {
@@ -187,7 +197,7 @@ struct TVLibraryArtwork: View {
             .accessibilityHidden(true)
             .task(id: [entry.id, entry.episodeArtwork, entry.artworkID, entry.posterURL?.absoluteString,
                        entry.backdropURL?.absoluteString, banner ? "banner" : "poster"]) {
-                let primaryKey = "lib:\(entry.id):\(entry.episodeArtwork ?? ""):\(entry.artworkID ?? ""):\(banner ? "banner" : "poster")"
+                let primaryKey = Self.cacheKey(entry, banner: banner, large: large)
                 if let cached = TVArtworkCache.shared.cached(for: primaryKey) {
                     portraitFallback = false
                     if image !== cached { image = cached }
@@ -198,7 +208,7 @@ struct TVLibraryArtwork: View {
                 if let data = try? await client.artwork(entry, banner: banner),
                    !Task.isCancelled,
                    let decoded = await TVArtworkCache.shared.decodeAndStore(
-                    data, key: primaryKey, maxPixelSize: banner ? 960 : 640
+                    data, key: primaryKey, maxPixelSize: banner ? (large ? 1920 : 960) : 640
                    ),
                    !Task.isCancelled {
                     image = decoded

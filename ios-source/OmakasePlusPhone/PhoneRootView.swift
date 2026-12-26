@@ -13,13 +13,22 @@ struct PhoneRootView: View {
                 mainTabs(client: client)
                     .id(store.isDemoMode ? "demo" : "\(store.activeProfile?.serverAddress ?? ""):\(store.activeProfile?.profile.accountID ?? "live")")
                     .sensoryFeedback(.selection, trigger: selectedTab)
+                    // Presented by a yes or no, never by the episode: the next episode must
+                    // change the content of this window, not replace the window.
                     .fullScreenCover(
-                        item: $store.activePass,
+                        isPresented: Binding(
+                            get: { store.activePass != nil },
+                            set: { if !$0 { store.playerWindowClosed() } }
+                        ),
                         onDismiss: {
                             Task { await store.closePlayer() }
                         }
-                    ) { pass in
-                        PhonePlayerView(store: store, pass: pass)
+                    ) {
+                        if let pass = store.activePass {
+                            PhonePlayerView(store: store, pass: pass)
+                        } else {
+                            Color.black.ignoresSafeArea()
+                        }
                     }
             } else if store.restoreState == .needsRetry {
                 reconnecting
@@ -135,8 +144,4 @@ struct PhoneRootView: View {
         .background(Color.appBackground.ignoresSafeArea())
         .foregroundStyle(Color.appText)
     }
-}
-
-extension LiveTestPass: @retroactive Identifiable {
-    public var id: String { mediaID }
 }

@@ -19,8 +19,12 @@ final class PhoneSessionStore {
     private(set) var isDemoMode = false
 
     var pairingChallenge: LiveLibraryClient.DeviceChallenge?
-    var activePass: LiveTestPass?
+    /// One player window per viewing session; the episode is swapped inside it.
+    private(set) var playerSession = PlayerSession()
+    var activePass: LiveTestPass? { playerSession.showing }
     var resumeWriter: LiveResumeWriter?
+    /// True while the player's position keeps failing to reach the server.
+    private(set) var resumeNotSaving = false
     var playbackRefreshToken = UUID()
     private var dirtyTabsAfterPlayback: Set<String> = []
 
@@ -47,12 +51,10 @@ final class PhoneSessionStore {
     }
 
     private var baseClient: LiveLibraryClient?
-    private var trackedPass: LiveTestPass?
     private var pairingTask: Task<Void, Never>?
     private var confirmingUnauthorized = false
     private var renewing = false
     private var lastRenewal = Date.distantPast
-    private var closingPlayer = false
 
     private static let audioKey = "omakase.ios.audio-language"
     private static let subtitlesAlwaysKey = "omakase.ios.subtitles-always"
@@ -298,6 +300,11 @@ final class PhoneSessionStore {
             handleUnauthorized()
             throw CancellationError()
         }
+        // The player may have been closed while the next episode was being opened.
+        guard playerSession.isShowing(current.mediaID) else {
+            await client.release(next)
+            throw CancellationError()
+        }
         let previousWriter = resumeWriter
         installPass(next, using: client)
         await previousWriter?.flush(retryUnsaved: true)
@@ -313,6 +320,12 @@ final class PhoneSessionStore {
         do {
             await resumeWriter?.flush(retryUnsaved: true)
             let replacement = try await client.refreshPlayback(current)
+            // Closed or moved on while the replacement was being opened: give it back, and
+            // report success so the caller leaves whatever is on screen alone.
+            guard playerSession.isShowing(current.mediaID) else {
+                await client.release(replacement)
+                return true
+            }
             installPass(replacement, using: client)
             await client.release(current)
             return true
@@ -324,16 +337,18 @@ final class PhoneSessionStore {
         }
     }
 
+    /// The system closed the player window. `closePlayer()` follows once it is gone.
+    func playerWindowClosed() {
+        playerSession.windowClosed()
+    }
+
     func closePlayer() async {
-        guard !closingPlayer else { return }
-        let closing = activePass ?? trackedPass
+        // Both are taken before the first suspension, so a second call finds nothing left.
+        let closing = playerSession.end()
         let writer = resumeWriter
         guard closing != nil || writer != nil else { return }
-        closingPlayer = true
-        defer { closingPlayer = false }
-        activePass = nil
-        trackedPass = nil
         resumeWriter = nil
+        resumeNotSaving = false
         await writer?.flush(retryUnsaved: true)
         if let closing {
             await client?.release(closing)
@@ -400,7 +415,8 @@ final class PhoneSessionStore {
         persistRoster()
         guard wasSelected else { return }
         clearActiveClient()
-        activePass = nil
+        // The server has already revoked this profile, so there is nothing to give back.
+        _ = playerSession.end()
         resumeWriter = nil
         useNextSavedProfile()
         errorMessage = message
@@ -453,6 +469,10 @@ final class PhoneSessionStore {
     }
 
     private func installPass(_ pass: LiveTestPass, using client: LiveLibraryClient) {
+        // An earlier episode's last save can fail after the next one has started; its report
+        // must not close or reload the new one.
+        let mediaID = pass.mediaID
+        resumeNotSaving = false
         resumeWriter = client.resumeWriter(
             for: pass,
             onAccessLost: { [weak self] loss in
@@ -461,18 +481,23 @@ final class PhoneSessionStore {
                 case .profile:
                     self.handleUnauthorized()
                 case .media:
+                    guard self.playerSession.isShowing(mediaID) else { return }
                     Task { await self.closePlayer() }
                 case .planExpired:
+                    guard self.playerSession.isShowing(mediaID) else { return }
                     Task {
                         if await !self.refreshActivePass() {
                             await self.closePlayer()
                         }
                     }
                 }
+            },
+            onTrouble: { [weak self] troubled in
+                guard let self, self.playerSession.isShowing(mediaID) else { return }
+                self.resumeNotSaving = troubled
             }
         )
-        trackedPass = pass
-        activePass = pass
+        playerSession.show(pass)
     }
 
     static func describe(_ error: Error, fallback: String) -> String {

@@ -9,6 +9,9 @@ struct PhoneTitleDetailView: View {
 
     @State private var episodePage: LiveLibraryPage?
     @State private var episodes: [LiveLibraryEntry] = []
+    /// False while further pages are still to be read, or could not be read.
+    @State private var hasAllEpisodes = false
+    @State private var episodeLoad = 0
     @State private var selectedSeason: Int?
     @State private var loading = false
     @State private var errorMessage: String?
@@ -49,6 +52,7 @@ struct PhoneTitleDetailView: View {
                 initialProgress: trackedProgress ?? entry.progressEpisodes,
                 episodeTotal: entry.episodeTotal,
                 initialRating: trackedRating ?? entry.rating,
+                lookUp: { [client, kind, entry] in try await client.currentEntry(kind: kind, like: entry) },
                 allowDismiss: false
             ) { result in
                 trackedStatus = result.watchStatus
@@ -212,17 +216,17 @@ struct PhoneTitleDetailView: View {
 
     private var playableHeroTarget: (entry: LiveLibraryEntry, featured: Bool)? {
         if kind != .movie, !episodes.isEmpty {
-            if let inProgress = episodes.first(where: { $0.watchPath != nil && $0.watched != true && ($0.progress ?? 0) > 0 }) {
-                return (inProgress, false)
+            if let next = LiveEpisodeList.unfinished(in: episodes) {
+                return (next, false)
             }
-            if let unwatched = episodes.first(where: { $0.watchPath != nil && $0.watched != true }) {
-                return (unwatched, false)
-            }
-            if let featured = episodePage?.featured, featured.watchPath != nil {
-                return (featured, false)
-            }
-            if let first = episodes.first(where: { $0.watchPath != nil }) {
-                return (first, false)
+            // Only the whole list can say that there is nothing left to watch.
+            if hasAllEpisodes {
+                if let featured = episodePage?.featured, featured.watchPath != nil {
+                    return (featured, false)
+                }
+                if let first = episodes.first(where: { $0.watchPath != nil }) {
+                    return (first, false)
+                }
             }
         }
         if entry.featuredPath != nil {
@@ -490,9 +494,13 @@ struct PhoneTitleDetailView: View {
     }
 
     private func loadEpisodes(season: Int?, checkRollover: Bool = false) async {
+        // A later load (another season, or the refresh after watching) replaces this one.
+        episodeLoad += 1
+        let current = episodeLoad
+        var shownSeason = season
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        defer { if current == episodeLoad { loading = false } }
         do {
             var loaded = try await client.page(
                 kind: kind,
@@ -504,6 +512,7 @@ struct PhoneTitleDetailView: View {
                 if let active = loaded.activeSeason ?? loaded.seasons?.first?.seasonNumber ?? loaded.availability?.seasons?.first {
                     selectedSeason = active
                     if (loaded.seasons?.count ?? 0) > 1 {
+                        shownSeason = active
                         loaded = try await client.page(
                             kind: kind,
                             title: entry,
@@ -520,6 +529,7 @@ struct PhoneTitleDetailView: View {
                       let nextSeason = loaded.activeSeason,
                       nextSeason != curSeason {
                 selectedSeason = nextSeason
+                shownSeason = nextSeason
                 loaded = try await client.page(
                     kind: kind,
                     title: entry,
@@ -527,8 +537,10 @@ struct PhoneTitleDetailView: View {
                     season: nextSeason
                 )
             }
+            guard current == episodeLoad else { return }
             episodePage = loaded
             episodes = loaded.items
+            hasAllEpisodes = loaded.nextOffset == nil
             let epPrefetch = loaded.items.prefix(12).map { episode in
                 (
                     key: "ep:\(episode.id):\(episode.episodeArtwork ?? "")",
@@ -537,11 +549,17 @@ struct PhoneTitleDetailView: View {
                 )
             }
             PhoneArtworkCache.shared.prefetch(epPrefetch)
+            guard loaded.nextOffset != nil else { return }
+            let all = try await client.allEpisodes(kind: kind, title: entry, season: shownSeason, after: loaded)
+            guard current == episodeLoad else { return }
+            episodes = all
+            hasAllEpisodes = true
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch is CancellationError {
             return
         } catch {
+            guard current == episodeLoad else { return }
             errorMessage = "Could not load episodes."
         }
     }
