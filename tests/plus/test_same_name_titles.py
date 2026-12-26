@@ -195,13 +195,16 @@ def test_a_movie_tagged_with_another_id_is_never_matched_by_name(shelf):
     assert local_library.local_movie_ids(db, 1) == set()
 
 
-def test_a_browsed_movie_does_not_make_a_plain_folder_unclear(shelf):
+def test_a_browsed_namesake_still_plays_a_plain_folder_but_never_deletes_it(shelf):
     db, lib = shelf
     plain = put(lib, "movies/Dune/Dune.mkv")
     movie(db, "tt1160419", 438631, "Dune", 2021)
+    assert local_library.local_movie_deletion(db, 1, "tt1160419")[1] == []  # the only Dune known
     movie(db, "tt0087182", 841, "Dune", 1984, asked=False)
 
     assert movie_files(db, "tt1160419") == [plain]
+    files, unclear = local_library.local_movie_deletion(db, 1, "tt1160419")
+    assert files == [] and [f.relpath for f in unclear] == [plain]
 
 
 def show(db, tmdb_id, title, year):
