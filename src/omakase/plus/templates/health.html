@@ -75,8 +75,8 @@
 
     {% call group('Automatic checks', 'scheduler') %}
     <div class="check">
-      <div class="check-head"><h3>Media monitor</h3>{{ state('Checking now' if scheduler.state == 'running' else 'Waiting for the next check', 'busy' if scheduler.state == 'running' else '') }}</div>
-      <p>{% if scheduler.state == 'running' %}A media check is in progress.{% else %}No check is running right now.{% endif %}</p>
+      <div class="check-head"><h3>Media monitor</h3>{{ state('Checking now' if scheduler.state == 'running' else 'Not running now', 'busy' if scheduler.state == 'running' else '') }}</div>
+      <p>{% if scheduler.state == 'running' %}A media check is in progress.{% else %}It runs on the schedule you set on your server, and when you ask for a check.{% endif %}</p>
       {% if scheduler.state == 'running' %}
       <dl class="facts">
         <div><dt>Started</dt><dd>{{ when(scheduler.acquired_at) }}</dd></div>

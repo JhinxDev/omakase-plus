@@ -200,7 +200,7 @@
     {% endcall %}
     {% endfor %}
   </ol>
-  {% if title.release_status == 'RELEASING' and title.active %}<p class="episodes-foot">New episodes are picked up as they air.{% if title.next_check_at %} Next check <time datetime="{{ title.next_check_at }}" data-local-datetime="{{ title.next_check_at }}">{{ title.next_check_at }}</time>.{% endif %}</p>{% endif %}
+  {% if title.release_status == 'RELEASING' and title.active %}<p class="episodes-foot">New episodes arrive with the scheduled check on your server.{% if title.next_check_at %} Next check <time datetime="{{ title.next_check_at }}" data-local-datetime="{{ title.next_check_at }}">{{ title.next_check_at }}</time>.{% endif %}</p>{% endif %}
   {% else %}<p class="episodes-foot">Episodes appear here once their number is known.</p>{% endif %}
 </section>
 {% endif %}
