@@ -95,6 +95,8 @@
 .cloud-name .bits { color: var(--text-3); font-size: var(--t-sm); }
 .cloud-pages { display: flex; gap: 8px; margin-top: 28px; }
 @media (max-width: 760px) {
+  .head-actions:has(> .cloud-find), .cloud-find { width: 100%; }
+  .cloud-find .filter { flex: 1; }
   .add-form { grid-template-columns: minmax(0, 1fr); }
   .add-results > li { grid-template-columns: 92px minmax(0, 1fr); gap: 16px; }
 }
