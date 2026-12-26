@@ -103,7 +103,8 @@ def test_install_script_syntax_and_lf_endings():
     # Keep install.sh free of private hostnames/RFC1918 literals so docs public boundary checks pass.
     text = raw.decode("utf-8")
     assert "192.168." not in text
-    assert "anime.jhinx.dev" not in text
+    # The only site the installer may name is the public project site.
+    assert set(re.findall(r"[a-z0-9-]*\.?jhinx\.dev", text)) <= {"omakase-plus.jhinx.dev"}
 
     res = subprocess.run([_bash(), "-n", str(INSTALL_SCRIPT)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
