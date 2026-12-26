@@ -42,9 +42,18 @@ def watched_by_another(
     """Is another account playing one of these files, or this title from the server?
 
     ``episodes`` holds (season, episode) pairs, or episode numbers alone, to narrow a
-    title down. Playback of a person's own cloud copy does not count.
+    title down. For anime, ``canonical_id`` is the AniList id. Playback of a person's
+    own cloud copy does not count.
     """
     versions = set(versions)
+    titles = {str(canonical_id)}
+    if domain == "anime":  # playback is recorded under each account's own monitor id
+        titles = {
+            str(row[0])
+            for row in db.execute(
+                "SELECT id FROM media_monitors WHERE anilist_id = ?", (canonical_id,)
+            )
+        }
     now = time.time()
     rows = db.execute(
         """SELECT r.domain, r.canonical_id, r.season_number, r.episode_number, r.media_version,
@@ -63,7 +72,7 @@ def watched_by_another(
         if (
             row["source"] != "debrid-cloud"
             and row["domain"] == domain
-            and row["canonical_id"] == str(canonical_id)
+            and row["canonical_id"] in titles
             and (
                 episodes is None
                 or row["episode_number"] in episodes

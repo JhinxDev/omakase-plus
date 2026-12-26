@@ -310,6 +310,24 @@ def test_a_web_player_of_the_same_title_blocks_but_a_cloud_one_does_not(house):
     assert not watched()
 
 
+@pytest.mark.parametrize(("anilist_id", "watched"), [(5, True), (6, False)])
+def test_anime_playback_is_matched_through_the_other_accounts_own_entry(house, anilist_id, watched):
+    db, _ = house
+    add_anime(db, OWNER, anilist_id=4, title="Something Else")
+    theirs = add_anime(db, OTHER, anilist_id=anilist_id)
+    now = time.time()
+    db.execute(
+        """INSERT INTO native_playback_holds (media_id, user_id, library_id, domain, canonical_id,
+           season_number, episode_number, media_version, last_seen, expires_at)
+           VALUES ('media-other', ?, ?, 'anime', ?, 0, 1, ?, ?, ?)""",
+        (OTHER, personal_scope(db, OTHER).library_id, str(theirs), "b" * 64, now, now + 600),
+    )
+
+    # Playback records hold the player's own monitor id, never the AniList id.
+    assert server_files.watched_by_another(db, OWNER, domain="anime", canonical_id=5) is watched
+    assert not server_files.watched_by_another(db, OWNER, domain="anime", canonical_id=theirs + 100)
+
+
 # -- the record comes before the deletion ------------------------------------------
 
 
