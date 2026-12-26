@@ -23,7 +23,7 @@ def test_percentile_and_secret_redaction():
 def test_render_markdown_and_compare_reports():
     before = {
         "measured_at": "2026-11-24T01:00:00Z",
-        "base_url": "https://anime.jhinx.dev",
+        "base_url": "https://media.example.test",
         "http": [
             {
                 "route": "/plus/requests",
@@ -53,7 +53,7 @@ def test_render_markdown_and_compare_reports():
     }
     after = {
         "measured_at": "2026-11-24T02:00:00Z",
-        "base_url": "https://anime.jhinx.dev",
+        "base_url": "https://media.example.test",
         "http": [
             {
                 "route": "/plus/requests",
@@ -110,7 +110,7 @@ def test_temporary_session_is_always_revoked_on_failure(monkeypatch):
         lambda host, token: events.append(("revoke", host, token)) or 0,
     )
     args = argparse.Namespace(
-        base_url="https://anime.jhinx.dev",
+        base_url="https://media.example.test",
         ssh_host="omakase-ct",
         user_id=2,
         cookie=None,
@@ -146,7 +146,7 @@ def test_run_benchmark_strips_ephemeral_token_if_echoed(monkeypatch):
     )
     monkeypatch.setattr(benchmark_live, "revoke_temp_session", lambda *_: 0)
     args = SimpleNamespace(
-        base_url="https://anime.jhinx.dev",
+        base_url="https://media.example.test",
         ssh_host="omakase-ct",
         user_id=2,
         cookie=None,
@@ -157,3 +157,13 @@ def test_run_benchmark_strips_ephemeral_token_if_echoed(monkeypatch):
     )
     report = benchmark_live.run_benchmark(args)
     assert report["http"][0]["cache_control"] == "[REDACTED]"
+
+
+def test_the_benchmark_asks_for_a_server_address(monkeypatch, capsys):
+    monkeypatch.delenv("OMAKASE_LIVE_ORIGIN", raising=False)
+    monkeypatch.setattr(benchmark_live, "run_benchmark", lambda args: pytest.fail("it ran"))
+
+    with pytest.raises(SystemExit):
+        benchmark_live.main(["--no-browser"])
+
+    assert "OMAKASE_LIVE_ORIGIN" in capsys.readouterr().err

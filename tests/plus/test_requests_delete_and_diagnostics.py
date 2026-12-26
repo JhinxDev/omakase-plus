@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
-from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -383,17 +382,17 @@ def test_local_mode_replaces_stale_cloud_copy_and_deletes_incomplete_requests(
     assert req_resp.status_code == 200
     assert "Downloaded to cloud storage" not in req_resp.text
     assert "Cloud transfer active" not in req_resp.text
-    assert 'class="requests-type-pill"' in req_resp.text
-    assert "Delete request &amp; files" in req_resp.text
+    assert "Movie · 1998" in " ".join(req_resp.text.split())
+    assert "Delete the files too" in req_resp.text and "Keep the files" in req_resp.text
     assert "onclick=" not in req_resp.text
 
     # Render /plus/receipts and verify color coding for active/deleted and domains.
     rec_resp = client.get("/plus/receipts")
     assert rec_resp.status_code == 200
-    assert 'receipt-status-pill" data-status-tone="recoverable"' in rec_resp.text
-    assert 'receipt-status-pill" data-status-tone="ready"' in rec_resp.text
-    assert 'data-domain="movie"' in rec_resp.text
-    assert 'data-domain="tv"' in rec_resp.text
+    assert 'data-receipt-status="deleted"' in rec_resp.text and "Deleted" in rec_resp.text
+    assert 'data-receipt-status="active"' in rec_resp.text
+    assert 'data-receipt-domain="movie"' in rec_resp.text
+    assert 'data-receipt-domain="tv"' in rec_resp.text
 
     # Reject delete without CSRF.
     no_csrf = client.post(
@@ -499,24 +498,39 @@ class _OfflineArr:
     "delete_files,seen,errors", [("0", 1, []), ("1", 1, []), ("1", 1, ["in use"]), ("1", 0, [])]
 )
 def test_the_notice_after_deleting_a_request_says_what_happened_to_its_files(
-    client: TestClient, monkeypatch, kind, title_id, arr, delete_files, seen, errors
+    client: TestClient, monkeypatch, tmp_path, kind, title_id, arr, delete_files, seen, errors
 ):
     notice, receipt = FILES_GONE, "deleted"
     if delete_files == "0":
         notice, receipt = FILES_KEPT, "active"
-    elif errors or (arr and not seen):
+    elif arr:  # a silent service: nothing is claimed and the request is kept
+        notice, receipt = None, "active"
+    elif errors:
         notice, receipt = FILES_LEFT, "active"
     uid = _signup_local(client)
     csrf = _csrf_from_html(client.get("/plus/requests").text)
     monkeypatch.setattr(connections, "radarr_client_for_user", lambda *_: arr)
     monkeypatch.setattr(connections, "sonarr_client_for_user", lambda *_: arr)
-    files = {1: SimpleNamespace(path=Path("1.mkv"))} if seen else {}
-    monkeypatch.setattr(local_library, "local_movie_files", lambda *_: list(files.values()))
-    monkeypatch.setattr(local_library, "local_tv_files", lambda *_: list(files.values()))
-    monkeypatch.setattr(local_library, "local_anime_episodes", lambda *_: files)
-    monkeypatch.setattr(
-        local_library, "delete_local_title_files", lambda _: ([] if errors else ["1.mkv"], errors)
-    )
+    # Files are written down before they go, so these need to be real.
+    for relpath in (
+        "anime/One Piece/One Piece - 01.mkv",
+        "movies/Made Up/Made Up.mkv",
+        "tv/Made Up Show/Season 01/Made Up Show S01E01.mkv",
+    ):
+        path = tmp_path / "library" / relpath
+        path.parent.mkdir(parents=True)
+        if seen:
+            path.write_bytes(b"made up")
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(tmp_path / "library"))
+    local_library.invalidate_cache()
+
+    def found(category):
+        return [f for f in local_library._scan_library() if f.category == category], []
+
+    monkeypatch.setattr(local_library, "local_movie_deletion", lambda *_: found("movies"))
+    monkeypatch.setattr(local_library, "local_tv_deletion", lambda *_: found("tv"))
+    if errors:
+        monkeypatch.setattr(local_library, "delete_local_title_files", lambda _: ([], errors))
     with sqlite3.connect(client.db_path) as db:
         db.row_factory = sqlite3.Row
         upsert_monitor(
@@ -548,12 +562,17 @@ def test_the_notice_after_deleting_a_request_says_what_happened_to_its_files(
     )
 
     assert page.status_code == 200
-    assert [line for line in page.text.splitlines() if "requests-notice" in line] == [
-        f'  <p class="product-notice requests-notice" role="status">{notice}</p>'
-    ]
+    said = re.findall(r'<div class="note[^>]*role="status">.*?</svg><div>(.*?)</div>', page.text)
+    if notice:
+        assert said == [notice]
+    else:
+        assert len(said) == 1 and "did not answer" in said[0]
     with sqlite3.connect(client.db_path) as db:
         states = [row[0] for row in db.execute("SELECT status FROM package_receipts")]
-    assert states == ([] if kind == "anime" else [receipt])
+    if kind == "anime":  # a receipt only for files that were asked to be deleted
+        assert states == ([receipt] if seen and delete_files == "1" else [])
+    else:
+        assert states == [receipt]
 
 
 def test_transfer_activity_formats_arr_states_with_spacing_and_flags_blocked_imports(

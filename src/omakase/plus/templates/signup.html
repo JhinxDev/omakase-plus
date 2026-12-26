@@ -1,20 +1,15 @@
 {% extends "_auth_base.html" %}
-{% block title %}Join · Omakase{% endblock %}
-{% block story_content %}
-        <h2 id="auth-brand">Your next <i>great story.</i></h2>
-        <p>A collection that feels like you. Discover, watch, and make it yours.</p>
+{% block title %}Create account · Omakase{% endblock %}
+{% block panel %}
+  <h1 id="door-heading">Create your account</h1>
+  <p>It belongs to this Omakase server only.</p>
+  {% if error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ error }}</div></div>{% endif %}
+  <form method="post" action="/plus/signup" class="auth-form">
+    {% if invite_required %}<label class="field"><span>Invitation code, from the person who runs this server</span><input class="input" type="text" id="invite_code" name="invite_code" value="{{ invite_code }}" autocomplete="off" autocapitalize="none" spellcheck="false" required{% if not invite_code %} autofocus{% endif %}></label>{% endif %}
+    <label class="field"><span>Email</span><input class="input" type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required{% if not invite_required or invite_code %} autofocus{% endif %}></label>
+    <label class="field"><span>Password, at least 8 characters</span><input class="input" type="password" id="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label class="field"><span>Password again</span><input class="input" type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" minlength="8" required></label>
+    <button type="submit" class="btn btn--play btn--big">Create account</button>
+  </form>
 {% endblock %}
-{% block panel_id %}signup-heading{% endblock %}
-{% block panel_content %}
-        <span class="page-kicker">Private server account</span>
-        <h1 id="signup-heading">Create your account.</h1>
-        <p>This account belongs to this Omakase server. Use a unique password.</p>
-        {% if error %}<div class="product-notice notice-danger semantic-notice--error" role="alert">{{ error }}</div>{% endif %}
-        <form method="post" action="/plus/signup" class="auth-form">
-          <label><span>Email</span><input type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required autofocus></label>
-          <label><span>Password</span><input type="password" id="password" name="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required></label>
-          <label><span>Confirm password</span><input type="password" id="confirm_password" name="confirm_password" placeholder="Repeat your password" autocomplete="new-password" minlength="8" required></label>
-          <button type="submit" class="button button-primary button-wide">Create account</button>
-        </form>
-        <div class="auth-switch"><span>Already have an account?</span><a href="/plus/login">Back to sign in →</a></div>
-{% endblock %}
+{% block foot %}Already have one? <a class="link" href="/plus/login">Sign in</a>{% endblock %}

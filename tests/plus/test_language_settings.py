@@ -120,7 +120,7 @@ def test_get_local_only_independent_household_gate(web):
     response = c.get("/plus/settings/languages")
     assert response.status_code == 200
     assert (
-        "Language delivery is awaiting" in response.text
+        "Language delivery is still waiting for system qualification" in response.text
         and 'name="audio_required"' in response.text
     )
     assert response.headers["cache-control"] == "private, no-store"
@@ -179,7 +179,7 @@ def test_owner_defaults_separate_domains_and_member_permissions(web):
     assert member.get("/plus/settings/languages?target=library").status_code == 403
     assert post(c, token, payload(web, target="library")).status_code == 200
     assert post(member, mtoken, payload(web, 2)).status_code == 403
-    assert "owner has disabled" in member.get("/plus/settings/languages").text
+    assert "owner has turned off" in member.get("/plus/settings/languages").text
 
 
 @pytest.mark.parametrize(
@@ -237,8 +237,8 @@ def test_saved_preference_rechecks_membership_and_owner_policy(web):
 def test_tv_truth_and_unauthenticated_access(web):
     c, _ = client(web)
     response = c.get("/plus/settings/languages?domain=tv")
-    assert "These preferences are saved for this TV title." in response.text
-    assert "Check the episode player for the available audio and subtitle tracks." in response.text
+    assert "These are saved for this TV title." in response.text
+    assert "Check the episode player for the audio and subtitle tracks it has." in response.text
     guest = TestClient(web[0], base_url="https://testserver", follow_redirects=False)
     assert guest.get("/plus/settings/languages").status_code in (302, 303, 401, 403)
 

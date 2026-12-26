@@ -92,13 +92,9 @@ Settings and the account menu show the same native account and picture.
 The actual application routes and templates render migrated monitor, TV, movie,
 episode and history tables. A preview-only view wrapper supplies Home readiness
 counts. These are explicitly demo fixtures, not fabricated provider or media
-verification receipts. TV Plex availability remains unconfirmed. The banner says:
-
-> Demo · Sample account and history · External actions disabled
-
-Its subline identifies real media/cached artwork and sample account, history,
-ratings and availability. Keep this disclosure visible in screenshots or state
-the sample-account nature immediately alongside a cropped image. Do not present
+verification receipts. TV Plex availability remains unconfirmed. The pages carry no
+banner, but every answer has the header `X-Omakase-Demo`. State next to a picture that
+it shows a sample account. Do not present
 sample watch history or availability as verified user/provider outcomes.
 
 ## Configuration and networking isolation
@@ -134,7 +130,9 @@ Starlette/httpx TestClient deprecation warning does not trigger any installation
 Browser captures and physical-device acceptance are separate proof. A caller
 must supply valid real-media fixtures before these checks can run.
 
-Verified October27,2026: the supplied mixed real-media manifest/cache passed the maintained boundary checks. Capture provenance remains with the owner''s review evidence; no artwork is bundled into the source by this runner.
+The browser checks need no artwork: `python scripts/showcase_art.py --out DIR` draws
+its own pictures and writes a matching manifest. [Quality gates](QUALITY.md) says what
+they cover.
 
 ## Included capture catalog
 

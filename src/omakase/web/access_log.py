@@ -10,8 +10,12 @@ _DIRECT_PATH = re.compile(
 )
 
 
+# The sign-up link can carry the invitation code.
+_INVITE_QUERY = re.compile(r"([?&]invite=)[^&#\s\"']+")
+
+
 def redact_direct_path(value: str) -> str:
-    return _DIRECT_PATH.sub(r"\1/[redacted]", value)
+    return _INVITE_QUERY.sub(r"\1[redacted]", _DIRECT_PATH.sub(r"\1/[redacted]", value))
 
 
 class _DirectAccessFilter(logging.Filter):

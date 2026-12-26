@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 
@@ -81,7 +82,6 @@ def test_anime_browse_is_read_only_and_explicit_request_queues_exact_target(clie
         assert db.execute("SELECT count(*) FROM anilist_plannings").fetchone()[0] == 1
     resolved.assert_called_once_with(str(anime_id), season="")
     updated_cards = client.get("/plus/discover/rows?kind=anime")
-    assert "Your requests" in updated_cards.text
     assert "Queued for the next scheduled anime media check." in updated_cards.text
     assert 'aria-label="Download Test anime"' not in updated_cards.text
 
@@ -462,7 +462,7 @@ def test_for_you_header_edit_layout_and_refresh_settings(client):
     for kind in ("anime", "movies", "tv"):
         html = client.get(f"/plus/discover?kind={kind}").text
         assert "Edit For You" in html
-        assert "AI Picks" in html
+        assert "AI picks" in html
         assert "Find anime" not in html
         assert "Filter movies" not in html
         assert 'action="/plus/discover/layout"' in html
@@ -570,11 +570,11 @@ def test_movie_and_tv_feedback_actions_save_and_exclude_locally(client, monkeypa
     monkeypatch.setattr(for_you, "_movie_library", AsyncMock(return_value={}))
     rows_html = client.get("/plus/discover/rows?kind=movies").text
     assert "Keep Movie" in rows_html
-    assert "· 84%" in rows_html
+    assert re.search(r"score </span>(8\.4|84%)", rows_html)
     assert 'data-trailer-id="dQw4w9WgXcQ"' in rows_html
     assert 'data-hub-source="movie"' in rows_html
     assert 'data-feedback="not_for_me"' in rows_html
-    assert 'data-feedback="already_watched"' in rows_html
+    assert "Seen it, or rate it…" in rows_html
     assert "from=discover" in rows_html
 
 
@@ -612,12 +612,11 @@ def test_catalog_anime_uses_unified_hero_with_trailer_and_discover_back(client, 
         AsyncMock(return_value=detail),
     )
     html = client.get("/plus/catalog/anime/9101?from=discover").text
-    assert "series-detail.css" in html
-    assert "series-hero" in html
+    assert '<section class="stage stage--title"' in html
     assert "For You" in html
     assert "data-trailer-open" in html and 'data-trailer-id="dQw4w9WgXcQ"' in html
     assert 'id="trailer-modal"' in html
-    assert 'class="movie-poster" src="/plus/media/9101/poster"' in html
+    assert "/plus/media/9101/poster" in html
     assert "data-catalog-track-form" in html
     assert "data-detail-dismiss" in html
 
@@ -905,10 +904,8 @@ def test_discover_track_api_anime_movie_tv_and_dismiss_without_downloads(client,
 def test_ai_recommendations_layout_provider_logos_and_clean_autocomplete(client):
     _signup_and_login(client)
     rec_html = client.get("/plus/discover?mode=recommend").text
-    assert 'class="ai-provider-strip"' in rec_html
-    assert 'class="ai-provider-logo"' in rec_html
-    assert 'class="discovery-controls-primary"' in rec_html
-    assert 'class="discovery-controls-aside"' in rec_html
+    assert 'id="run-form"' in rec_html
+    assert "/plus/settings/ai" in rec_html
     assert "Worker offline" not in rec_html
     assert "Find anime" not in rec_html
 

@@ -69,16 +69,17 @@ def ingest_watch_event(
     monitor_id: int,
     event: WatchEvent,
     observed_at: str | None = None,
-    score_ten: int | None = None,
+    score_ten: float | None = None,
 ) -> WatchIngestResult:
     """Persist one idempotent event, projection, confirmation, and sync intent."""
     if score_ten is not None:
         if (
             isinstance(score_ten, bool)
-            or not isinstance(score_ten, int)
+            or not isinstance(score_ten, (int, float))
             or not 1 <= score_ten <= 10
+            or score_ten * 2 != int(score_ten * 2)
         ):
-            raise WatchServiceError("score must be an integer from 1 to 10")
+            raise WatchServiceError("score must be from 1 to 10 in half steps")
         if event.source != "manual" or event.kind != "completed":
             raise WatchServiceError("score requires manual completion")
     timestamp = observed_at or _utc_now()

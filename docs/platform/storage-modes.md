@@ -3,9 +3,9 @@
 ## Import-only
 
 Best first install and the only mode needed when media is copied to the server
-through another trusted workflow. Omakase receives a read-only import root,
-hashes and probes exact files, then materializes verified media into its managed
-library. No BitTorrent traffic occurs and no VPN is needed.
+through another trusted workflow. Omakase plays the files it finds in the library
+root. Files in the read-only import root can be hashed, probed and recorded from
+the command line; they are not copied. No BitTorrent traffic occurs and no VPN is needed.
 
 Use imports to establish the Plex, subtitle, ownership, backup, and recovery
 contract before adding another provider.
@@ -37,9 +37,9 @@ libraries do not inherit it. The Cloud list uses filenames and torrent folders.
 
 ### Personal library playback
 
-Choose **Real-Debrid only** under **Settings → Connections → Playback source**
+Choose **Real-Debrid** under **Settings → Connections → Playback source**
 to open your personal library through Real-Debrid. This setting applies to the
-Apple TV and iPhone title player and to web watch links. Choose **Plex only** for
+Apple TV and iPhone title player and to web watch links. Choose **Plex** for
 a Plex-backed library. **Automatic** allows the native player to try Real-Debrid
 before Plex. The web Cloud library is always available with a Real-Debrid connection.
 
@@ -54,9 +54,9 @@ Cloud under their original filenames.
 ## qBittorrent through Gluetun
 
 This is opt-in. qBittorrent shares Gluetun's network namespace and has no
-independent host ports. Omakase is limited to one category and save root.
-Ordinary delete is disabled; even the exceptional provider operation never
-deletes local files.
+independent host ports. Omakase adds its downloads to one category and save root.
+When the server owner deletes a title's files, its downloads and their files are
+removed from qBittorrent too, including downloads Radarr or Sonarr added there.
 
 Gluetun is provider-neutral: configure a supported service or a custom
 WireGuard/OpenVPN profile directly in Gluetun. Omakase does not contain

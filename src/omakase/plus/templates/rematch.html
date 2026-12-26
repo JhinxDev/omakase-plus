@@ -1,19 +1,27 @@
 {% extends "base.html" %}
+{% from "_ui.html" import icon with context %}
 {% block title %}Title check · Omakase{% endblock %}
-{% block eyebrow %}Read-only repair{% endblock %}
-{% block page_title %}Title and season check{% endblock %}
-{% block page_intro %}<p class="page-intro">This is a preview of possible matching fixes. No download, file, or Plex library has changed.</p>{% endblock %}
-{% block page_actions %}<a class="button button-secondary" href="/plus/library/{{ plan.identity.monitor_id }}">Back to title</a>{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/show.css?v={{ asset_version }}">{% endblock %}
 {% block content %}
-<section class="rematch-receipt">
-  <header><span class="state-tag state-ready">Preview only</span><code>{{ plan.plan_hash }}</code></header>
-  <dl>
-    <div><dt>Current title</dt><dd>{{ plan.identity.title }}</dd></div>
-    <div><dt>AniList</dt><dd>{{ plan.identity.anilist_id }}</dd></div>
-    <div><dt>Format</dt><dd>{{ plan.identity.format }}</dd></div>
-    <div><dt>Season</dt><dd>{{ plan.identity.season_number or 'Unknown' }}</dd></div>
-    <div><dt>Aliases</dt><dd>{{ plan.identity.search_titles | join(', ') }}</dd></div>
-  </dl>
-  <ol>{% for action in plan.proposed_actions %}<li><span>{{ "%02d" | format(loop.index) }}</span>{{ action }}</li>{% endfor %}</ol>
-</section>
+<div class="show-narrow">
+<a class="show-back" href="/plus/library/{{ plan.identity.monitor_id }}">{{ icon('back') }}Back to title</a>
+<header class="head show-head"><div><h1>Title and season check</h1><p>What Omakase would change to match this title again. This is a preview: no download, file or Plex library has changed.</p></div></header>
+<div class="show-decide">
+  <section class="panel show-block" aria-labelledby="rematch-now">
+    <h2 id="rematch-now">Matched as</h2>
+    <dl class="facts">
+      <div><dt>Title</dt><dd>{{ plan.identity.title }}</dd></div>
+      <div><dt>AniList</dt><dd>{{ plan.identity.anilist_id }}</dd></div>
+      <div><dt>Format</dt><dd>{{ plan.identity.format }}</dd></div>
+      <div><dt>Season</dt><dd>{{ plan.identity.season_number or 'Unknown' }}</dd></div>
+      <div><dt>Also searched as</dt><dd>{{ plan.identity.search_titles | join(', ') }}</dd></div>
+    </dl>
+  </section>
+  <section class="panel show-block" aria-labelledby="rematch-plan">
+    <h2 id="rematch-plan">What it would do</h2>
+    <ol class="show-list">{% for action in plan.proposed_actions %}<li>{{ action }}</li>{% endfor %}</ol>
+    <p class="show-fine">Preview {{ plan.plan_hash }}</p>
+  </section>
+</div>
+</div>
 {% endblock %}

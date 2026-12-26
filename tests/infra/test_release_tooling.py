@@ -1136,3 +1136,33 @@ def test_build_image_preserves_prior_live_container_tag_before_overwrite():
     cmd = build_image.preserve_prior_image_command("omakase-plus:debrid-reliability-5fb56884d108")
     assert "docker ps -q --filter ancestor=" in cmd
     assert "omakase-plus:prior-" in cmd
+
+
+def test_promote_asks_for_the_public_address_before_touching_anything(monkeypatch, capsys):
+    monkeypatch.delenv("OMAKASE_LIVE_ORIGIN", raising=False)
+    started = []
+    monkeypatch.setattr(promote, "load_manifest", lambda *a: started.append("manifest"))
+    monkeypatch.setattr(promote.subprocess, "run", lambda *a, **k: started.append("ssh"))
+
+    assert promote.main(["--execute", "--native-playback-closed", "--writers-fenced"]) == 1
+    assert promote.dispatch_remote([]) == 1
+    assert started == []
+    assert capsys.readouterr().err.count("OMAKASE_LIVE_ORIGIN") == 2
+
+
+def test_promote_sends_the_address_from_the_environment_to_the_host(monkeypatch):
+    monkeypatch.setenv("OMAKASE_LIVE_ORIGIN", "https://media.example.test")
+    sent = {}
+
+    def run(command, **options):
+        sent.update(json.loads(options["input"]))
+        return types.SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(promote.subprocess, "run", run)
+    monkeypatch.setattr(promote, "load_manifest", lambda *a: {"revision": "x"})
+
+    assert promote.dispatch_remote([]) == 0
+    assert sent["argv"] == ["--origin", "https://media.example.test"]
+    assert promote.parse_args(["--origin", "https://other.example.test"]).origin == (
+        "https://other.example.test"
+    )

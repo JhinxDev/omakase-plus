@@ -34,7 +34,7 @@ plain BYOK/Lite deployment into the authenticated Plus product.
 | `OMAKASE_REQUEST_SEARCH` | `false` | Searches configured release sources after the primary service reaches a terminal state. TV also checks aired episodes that remain indexed more than two hours after multiple Riven searches. |
 | `OMAKASE_REQUEST_ACQUIRE` | `false` | Lets eligible fallback releases advance through the viewer's linked Real-Debrid account. TV requires an exact numbered episode and selects only its matching video file. |
 | `OMAKASE_REQUEST_SEARCH_REFRESH_HOURS` | `6` | How long to reuse a completed fallback search. Aired TV episodes have a separate limit that rotates checks through missing episodes. |
-| `OMAKASE_PLUS_INVITE` | empty | Non-empty opens signup for invitation-driven registration. Empty keeps signup closed except the first-account bootstrap in a new private instance. |
+| `OMAKASE_PLUS_INVITE` | empty | Invitation code. When set, the sign-up page is open and each new account must enter exactly this code. The first account of a new private instance needs no code. A link to `/plus/signup?invite=CODE` fills the field in. Empty keeps signup closed except for that first account. Sign-up allows 5 attempts a minute from one address. Use a long random value. |
 | `OMAKASE_SESSION_DAYS` | `90` | Sliding idle session lifetime in days, bounded to 7 through 365. |
 | `OMAKASE_SESSION_ABSOLUTE_DAYS` | `365` | Absolute session lifetime in days, bounded to 7 through 730. Older sessions are rejected and deleted. |
 | `OMAKASE_PLUS_REVIEW_MODE` | `false` | `true` keeps risky provider and tracker writes in review/outbox mode. |
@@ -68,7 +68,7 @@ plain BYOK/Lite deployment into the authenticated Plus product.
 | `OMAKASE_QBITTORRENT_USERNAME` | empty | qBittorrent username. |
 | `OMAKASE_QBITTORRENT_PASSWORD` | empty | qBittorrent password. |
 | `OMAKASE_QBITTORRENT_CATEGORY` | `omakase` | qBittorrent category used for Omakase downloads. |
-| `OMAKASE_QBITTORRENT_SAVE_ROOT` | `/downloads/omakase` | Expected qBittorrent save root for download checks. |
+| `OMAKASE_QBITTORRENT_SAVE_ROOT` | `/data/downloads/omakase` | Folder of the category inside qBittorrent. The Compose files set `/downloads/omakase`, and so does Doctor when it is empty. |
 | `OMAKASE_VPN_MODE` | `none` | Doctor acquisition network mode: `none`, `gluetun` or `external`. |
 | `OMAKASE_EXTERNAL_VPN_INTERFACE` | empty | Host interface name when `OMAKASE_VPN_MODE=external`. |
 | `OMAKASE_ACQUISITION_MODE` | `import-only` | Doctor acquisition mode: `import-only`, `real-debrid` or `qbittorrent`. |

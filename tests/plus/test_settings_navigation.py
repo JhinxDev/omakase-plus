@@ -42,104 +42,65 @@ class Navigation(HTMLParser):
             self.link["text"] += data
 
 
-def _env():
-    root = Path(__file__).resolve().parents[2] / "src/omakase/plus/templates"
-    return Environment(loader=FileSystemLoader(root), autoescape=select_autoescape(["html"]))
-
-
 def navigation(active="preferences", household=False, devices=False):
-    markup = str(
-        _env().get_template("_settings_nav.html").module.settings_nav(active, household, devices)
+    """The list of settings sections the way every settings page draws it."""
+    root = Path(__file__).resolve().parents[2] / "src/omakase/plus/templates"
+    env = Environment(loader=FileSystemLoader(root), autoescape=select_autoescape(["html"]))
+    page = env.get_template("_settings_frame.html").render(
+        set_section=active,
+        households_enabled=household,
+        native_tv_library_enabled=devices,
+        csrf_token="f",
+        email="fixture@example.test",
+        active_page="settings",
     )
     parsed = Navigation()
-    parsed.feed(markup)
+    parsed.feed(page.split('aria-label="Settings sections"', 1)[1].split("</nav>", 1)[0])
     return parsed
 
 
-def subtabs(active="preferences", household=False, devices=False):
-    markup = str(
-        _env()
-        .get_template("_settings_nav.html")
-        .module.settings_subtabs(active, household, devices)
-    )
-    parsed = Navigation()
-    parsed.feed(markup)
-    return parsed
+SECTIONS = {
+    "overview": "/plus/settings",
+    "profile": "/plus/settings/profile",
+    "security": "/plus/settings/security",
+    "signin": "/plus/auth/google/account",
+    "household": "/plus/settings/household",
+    "devices": "/plus/settings/devices",
+    "downloads": "/plus/settings/downloads",
+    "languages": "/plus/settings/languages",
+    "tracking": "/plus/settings/tracking",
+    "preferences": "/plus/settings/preferences",
+    "ai": "/plus/settings/ai",
+    "connections": "/plus/settings/connections",
+    "storage": "/plus/settings/storage",
+    "sources": "/plus/settings/sources",
+    "health": "/plus/health/overview",
+    "setup": "/plus/setup",
+    "agents": "/plus/settings/agents",
+    "updates": "/plus/settings/updates",
+}
 
 
-@pytest.mark.parametrize("household", [False, True])
-def test_consolidated_category_headings_name_groups_without_becoming_actions(household):
-    nav = navigation(household=household)
-    assert [heading["text"].strip() for heading in nav.headings] == ["Workspace", "System"]
-    ids = [heading["attrs"].get("id") for heading in nav.headings]
-    assert all(ids) and len(set(ids)) == 2
-    assert [section.get("aria-labelledby") for section in nav.sections] == ids
-    for heading in nav.headings:
-        assert not {"href", "tabindex", "onclick", "role"} & heading["attrs"].keys()
-    assert len(nav.links) == 6
-    assert [link["attrs"]["href"] for link in nav.links] == [
-        "/plus/settings",
-        "/plus/settings/profile",
-        "/plus/settings/downloads",
-        "/plus/settings/preferences",
-        "/plus/settings/connections",
-        "/plus/health/overview",
-    ]
-
-
-@pytest.mark.parametrize(
-    "active,category_path,subtab_path",
-    [
-        ("overview", "/plus/settings", None),
-        ("profile", "/plus/settings/profile", "/plus/settings/profile"),
-        ("security", "/plus/settings/profile", "/plus/settings/security"),
-        ("devices", "/plus/settings/profile", "/plus/settings/devices"),
-        ("signin", "/plus/settings/profile", "/plus/auth/google/account"),
-        ("household", "/plus/settings/profile", "/plus/settings/household"),
-        ("downloads", "/plus/settings/downloads", "/plus/settings/downloads"),
-        ("languages", "/plus/settings/downloads", "/plus/settings/languages"),
-        ("tracking", "/plus/settings/downloads", "/plus/settings/tracking"),
-        ("preferences", "/plus/settings/preferences", "/plus/settings/preferences"),
-        ("ai", "/plus/settings/preferences", "/plus/settings/ai"),
-        ("connections", "/plus/settings/connections", "/plus/settings/connections"),
-        ("storage", "/plus/settings/connections", "/plus/settings/storage"),
-        ("sources", "/plus/settings/connections", "/plus/settings/sources"),
-        ("health", "/plus/health/overview", "/plus/health/overview"),
-        ("setup", "/plus/health/overview", "/plus/setup"),
-        ("agents", "/plus/health/overview", "/plus/settings/agents"),
-        ("updates", "/plus/health/overview", "/plus/settings/updates"),
-    ],
-)
-def test_current_category_and_subtab_are_unique_and_cues_decorative(
-    active, category_path, subtab_path
-):
+@pytest.mark.parametrize("active", SECTIONS)
+def test_every_section_is_listed_and_only_the_open_one_is_marked(active):
     nav = navigation(active, household=True, devices=True)
+    listed = [link["attrs"]["href"] for link in nav.links]
+    assert len(listed) == len(set(listed))
+    assert set(SECTIONS.values()) - {SECTIONS["languages"]} <= set(listed)
     assert [
         link["attrs"]["href"] for link in nav.links if link["attrs"].get("aria-current") == "page"
-    ] == [category_path]
+    ] == [SECTIONS[active]]
     for link in nav.links:
         assert link["text"].strip()
         assert "tabindex" not in link["attrs"]
-        assert len(link["icons"]) == 1
-        assert link["icons"][0].get("aria-hidden") == "true"
-        assert link["icons"][0].get("focusable") == "false"
-
-    tabs = subtabs(active, household=True, devices=True)
-    if subtab_path is None:
-        assert tabs.links == []
-    else:
-        assert [
-            link["attrs"]["href"]
-            for link in tabs.links
-            if link["attrs"].get("aria-current") == "page"
-        ] == [subtab_path]
 
 
-def test_household_permission_and_existing_health_setup_destinations_remain_exact():
-    absent_tabs = [link["attrs"]["href"] for link in subtabs("profile", household=False).links]
-    present_tabs = [link["attrs"]["href"] for link in subtabs("profile", household=True).links]
-    assert "/plus/settings/household" not in absent_tabs
-    assert set(present_tabs) - set(absent_tabs) == {"/plus/settings/household"}
-
-    system_tabs = [link["attrs"]["href"] for link in subtabs("health", household=False).links]
-    assert "/plus/health/overview" in system_tabs and "/plus/setup" in system_tabs
+@pytest.mark.parametrize(
+    "option,href",
+    [("household", "/plus/settings/household"), ("devices", "/plus/settings/devices")],
+)
+def test_an_option_that_is_off_is_not_listed(option, href):
+    absent = {link["attrs"]["href"] for link in navigation(**{option: False}).links}
+    present = {link["attrs"]["href"] for link in navigation(**{option: True}).links}
+    assert present - absent == {href}
+    assert {"/plus/health/overview", "/plus/setup"} <= absent

@@ -21,6 +21,7 @@ _MAX_CACHE_ENTRIES = 128
 _BOUNDS = {
     "poster": (480, 720),
     "card": (640, 360),
+    "phone": (2560, 720),
     "banner": (2560, 1440),
     "episode": (780, 440),
 }
@@ -103,6 +104,11 @@ def _derive(payload: bytes, *, kind: str) -> bytes:
         raise PosterUnavailable("Artwork exceeds the display limits") from None
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError):
         raise PosterUnavailable("Artwork was not a valid still image") from None
+
+
+def wide_artwork_kind(size: str) -> str:
+    """Name the derivative for a wide picture; an unknown size gets the full banner."""
+    return size if size in {"card", "phone"} else "banner"
 
 
 def optimized_artwork(payload: bytes, *, kind: str) -> tuple[bytes, str]:

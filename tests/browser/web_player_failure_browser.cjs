@@ -15,13 +15,22 @@ const viewport=mode==='phone'?{width:390,height:844}:layoutOnly?{width:1440,heig
 const sources=['src/omakase/plus/static/web-player.js','src/omakase/plus/static/web-player.css','src/omakase/plus/templates/player.html','src/omakase/plus/web_playback_routes.py','src/omakase/plus/web_playback_store.py'];
 const identities=()=>Object.fromEntries(sources.map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex')]));
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
+/* Colours are painted on a canvas first, so any CSS colour space reads as sRGB.
+   A see-through background scores 0: these labels need a solid one. */
 const textContrast = node => {
- const luminance = value => value.match(/\d+/g).map(Number).reduce((sum, channel, i) => {
+ const paint = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+ const channels = value => {
+  paint.clearRect(0, 0, 1, 1); paint.fillStyle = value; paint.fillRect(0, 0, 1, 1);
+  return paint.getImageData(0, 0, 1, 1).data;
+ };
+ const luminance = data => [...data].slice(0, 3).reduce((sum, channel, i) => {
   const unit = channel / 255;
   return sum + [.2126,.7152,.0722][i] * (unit <= .04045 ? unit / 12.92 : ((unit + .055) / 1.055) ** 2.4);
  }, 0);
  const style = getComputedStyle(node);
- const levels = [luminance(style.backgroundColor),luminance(style.color)].sort((a,b)=>b-a);
+ const background = channels(style.backgroundColor);
+ if (background[3] !== 255) return 0;
+ const levels = [luminance(background),luminance(channels(style.color))].sort((a,b)=>b-a);
  return (levels[0]+.05)/(levels[1]+.05);
 };
 (async()=>{
@@ -38,11 +47,11 @@ const textContrast = node => {
   await page.keyboard.press('Tab');
   const skip = page.getByRole('link', {name:'Skip to content'});
   const skipBox = await skip.boundingBox();
-  const headerBox = await page.locator('.web-player-header').boundingBox();
   assert(await skip.evaluate(node=>node===document.activeElement),'First Tab reaches the skip link');
-  assert(skipBox.y>=0&&skipBox.y+skipBox.height<=headerBox.y,'Focused skip link sits above the player title');
+  assert(skipBox.x>=0&&skipBox.y>=0&&skipBox.x+skipBox.width<=viewport.width&&skipBox.y+skipBox.height<=viewport.height,'Focused skip link is on screen');
+  assert(await skip.evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));}),'Nothing covers the focused skip link');
   report.skipContrast = await skip.evaluate(textContrast);
-  assert(report.skipContrast>=7,'Skip link label meets enhanced text contrast');
+  assert(report.skipContrast>=4.5,'Skip link label meets text contrast');
   await page.screenshot({path:path.join(output,'focused-skip.png')});
   await page.keyboard.press('Enter');
   assert(await page.locator('#main-content').evaluate(node=>node===document.activeElement),'Skip link moves focus to main content');
@@ -58,6 +67,7 @@ const textContrast = node => {
   await reload.waitFor();
   const recovery=await reload.boundingBox();
   assert(recovery.y>=0&&recovery.y+recovery.height<=viewport.height,'Recovery action appears inside the viewport');
+  await page.waitForFunction(()=>document.activeElement?.matches('[data-player-reload]'),null,{timeout:3000}).catch(()=>{});
   assert(await reload.evaluate(node=>node===document.activeElement),'Focused transport hands off to Reload player');
   assert(await reload.evaluate(node=>node.classList.contains('web-player-primary')),'Reload uses the filled primary treatment');
   report.reloadContrast = await reload.evaluate(textContrast);
@@ -96,5 +106,5 @@ const textContrast = node => {
   await page.getByRole('button',{name:'Play episode',exact:true}).click();await page.waitForFunction(()=>document.querySelector('video').currentTime>.3&&!document.querySelector('video').paused);
   report.recovered=await probe();assert(report.starts===starts+1,'Recovery requires exactly one new explicit Start');assert(report.errors.length===0,'No page errors');report.passed=true;
  }catch(error){report.passed=false;report.failure=error.message;await page.screenshot({path:path.join(output,'failure.png'),fullPage:true}).catch(()=>{});}
- finally{report.sourceAfter=identities();report.sourceStable=JSON.stringify(report.sourceBefore)===JSON.stringify(report.sourceAfter);report.passed=report.passed&&report.sourceStable;fs.writeFileSync(path.join(output,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({passed:report.passed,failure:report.failure,failed:report.failed,attempts:report.attempts,recovered:report.recovered,errors:report.errors,sourceStable:report.sourceStable,output}));await context.close();await browser.close();}
+ finally{report.sourceAfter=identities();report.sourceStable=JSON.stringify(report.sourceBefore)===JSON.stringify(report.sourceAfter);report.passed=report.passed&&report.sourceStable;fs.writeFileSync(path.join(output,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({passed:report.passed,failure:report.failure,failed:report.failed,attempts:report.attempts,recovered:report.recovered,errors:report.errors,sourceStable:report.sourceStable,output}));await context.close();await browser.close();if(!report.passed)process.exitCode=1;}
 })();

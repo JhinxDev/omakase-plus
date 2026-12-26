@@ -1,14 +1,12 @@
+{# Guided setup: one step at a time, and everything external is optional. #}
 {% extends "base.html" %}
+{% from "_ui.html" import icon, csrf, count_of with context %}
 {% from "_saved_unreadable.html" import saved_unreadable with context %}
-{% block extra_head %}
-  <link rel="stylesheet" href="/plus/static/onboarding.css?v={{ asset_version }}">
-{% endblock %}
+{% from "_settings_parts.html" import group, state, env, when %}
+
 {% block title %}Setup guide · Omakase Plus{% endblock %}
-{% block eyebrow %}Guided Setup{% endblock %}
-{% block page_title %}Make Omakase Plus yours.{% endblock %}
-{% block page_intro %}<p class="page-intro">Connect your storage, media services, watch tracking, and Apple devices in one guided flow. Every external service stays optional.</p>{% endblock %}
-{% block page_actions %}<a class="button button-secondary" href="/plus/settings">Back to Settings</a>{% endblock %}
-{% block content %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/settings.css?v={{ asset_version }}">{% endblock %}
+
 {% set connections_by_id = onboarding_connections_by_id | default({}) %}
 {% set connected_count = onboarding_connected_count | default(0) %}
 {% set devices_enabled = onboarding_devices_enabled | default(true) %}
@@ -23,407 +21,291 @@
 {% set playback_unreadable = onboarding_playback_unreadable | default(false) and not ready_to_watch %}
 {% set tracking_unreadable = (onboarding_anilist_status | default({})).code == 'unreadable' %}
 {% set open_id = onboarding_open | default('') %}
-{% set notice_copy = onboarding_notice | default('') %}
-{% set error_copy = onboarding_error | default('') %}
 
-{% macro service_drawer(cid, title, desc, url_placeholder, key_label) -%}
+{% macro service(cid, title, desc, url_placeholder, key_label) %}
 {% set card = connections_by_id.get(cid) %}
-{% set state = card.health.state if card and card.health else 'disconnected' %}
-<details class="onboarding-service-card" id="onboarding-{{ cid }}" {% if open_id == cid %}open{% endif %}>
-  <summary class="onboarding-service-summary">
-    <div class="onboarding-service-id">
-      <img src="/plus/static/services/{{ card.logo if card and card.logo else (cid ~ '.png') }}" alt="" width="28" height="28" decoding="async">
-      <div>
-        <strong>{{ title }}</strong>
-        <span>{{ desc }}</span>
+{% set health_state = card.health.state if card and card.health else 'disconnected' %}
+<div class="svc">
+  <details id="onboarding-{{ cid }}" {% if open_id == cid %}open{% endif %}>
+    <summary>
+      <img class="svc-logo" src="/plus/static/services/{{ card.logo if card and card.logo else cid ~ '.png' }}" alt="" width="32" height="32" decoding="async" data-hide-on-error>
+      <span class="svc-name"><h3>{{ title }}</h3><span>{{ desc | replace('_', '_<wbr>' | safe) }}</span></span>
+      {% if card and health_state != 'disconnected' %}{{ state(card.label, 'bad' if health_state in ['error', 'unreadable'] else 'warn' if health_state in ['degraded', 'incomplete', 'rate_limited'] else '') }}{% else %}<span></span>{% endif %}
+      {{ icon('down') }}
+    </summary>
+    <div class="svc-body">
+      {% if card and card.health and card.health.detail and health_state != 'disconnected' %}<p class="svc-help">{{ card.health.detail | replace('_', '_<wbr>' | safe) }}</p>{% endif %}
+      <form method="post" action="/plus/onboarding/connections/{{ cid }}/save" class="svc-form">
+        {{ csrf(csrf_token) }}
+        {% if card and card.has_url %}
+        <label class="field">
+          <span>Server address</span>
+          <input type="url" name="url" placeholder="{% if card.url_saved %}Saved · enter a new address{% else %}{{ url_placeholder }}{% endif %}" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true">
+        </label>
+        {% endif %}
+        <label class="field">
+          <span>{{ key_label }}</span>
+          <input type="password" name="api_key" placeholder="{% if card and card.key_saved %}Saved · enter a new one{% else %}Paste it here{% endif %}" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true">
+        </label>
+        <div class="group-actions">
+          <button type="submit" name="and_test" value="1" class="btn">Save and test</button>
+          <button type="submit" class="btn btn--quiet">Save only</button>
+        </div>
+      </form>
+      <div class="svc-foot">
+        {% if card and card.key_saved %}
+        <form method="post" action="/plus/onboarding/connections/{{ cid }}/test">{{ csrf(csrf_token) }}<button type="submit" class="btn btn--small">Test saved connection</button></form>
+        {% endif %}
+        <a class="btn btn--small btn--quiet" href="/plus/settings/connections#connection-{{ cid }}">All {{ title }} settings</a>
       </div>
     </div>
-    <div class="onboarding-service-status">
-      {% if card %}
-      <span class="onboarding-state-tag {{ 'is-ready' if state == 'connected' else 'is-saved' if card.key_saved or state == 'unreadable' else '' }}">{{ card.label }}</span>
-      {% endif %}
-      <span class="onboarding-chevron" aria-hidden="true">Configure</span>
-    </div>
-  </summary>
-  <div class="onboarding-service-body">
-    {% if card and card.health and card.health.detail %}
-    <p class="onboarding-service-detail">{{ card.health.detail }}</p>
-    {% endif %}
-    <form method="post" action="/plus/onboarding/connections/{{ cid }}/save" class="onboarding-service-form">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      {% if card and card.has_url %}
-      <label class="onboarding-field">
-        <span>Server URL</span>
-        <input type="url" name="url" placeholder="{% if card.url_saved %}Saved · enter replacement URL{% else %}{{ url_placeholder }}{% endif %}" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true">
-      </label>
-      {% endif %}
-      <label class="onboarding-field">
-        <span>{{ key_label }}</span>
-        <input type="password" name="api_key" placeholder="{% if card and card.key_saved %}Saved · enter replacement{% else %}Enter {{ key_label | lower }}{% endif %}" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true">
-      </label>
-      <div class="onboarding-inline-actions">
-        <button type="submit" name="and_test" value="1" class="button button-primary">Save &amp; test</button>
-        <button type="submit" class="button button-secondary">Save only</button>
-      </div>
-    </form>
-    {% if card and card.key_saved %}
-    <form method="post" action="/plus/onboarding/connections/{{ cid }}/test" class="onboarding-test-form">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="button button-secondary">Test saved connection</button>
-    </form>
-    {% endif %}
-    <p class="onboarding-advanced-link"><a href="/plus/settings/connections#connection-{{ cid }}">Advanced {{ title }} settings →</a></p>
-  </div>
-</details>
-{%- endmacro %}
+  </details>
+</div>
+{% endmacro %}
 
-<div class="onboarding">
-  <nav class="onboarding-steps" aria-label="Getting started steps">
-    {% for label in ['Choose path', 'Connect stack', 'Track & devices', 'Launch'] %}
-    {% set done = onboarding_step > loop.index %}
-    <a href="/plus/onboarding?step={{ loop.index }}" {% if onboarding_step == loop.index %}aria-current="step"{% endif %} class="{% if done %}is-complete{% endif %}">
-      <span class="onboarding-step-num" aria-hidden="true">{% if done %}✓{% else %}{{ loop.index }}{% endif %}</span>
-      <span class="onboarding-step-label">{{ label }}</span>
-    </a>
+{% block content %}
+<div class="setup">
+  <nav class="setup-steps" aria-label="Getting started steps">
+    {% for label in ['Choose a path', 'Connect', 'Track and pair', 'Finish'] %}
+    <a href="/plus/onboarding?step={{ loop.index }}" {% if onboarding_step == loop.index %}aria-current="step"{% endif %} class="{% if onboarding_step > loop.index %}is-done{% endif %}">{{ label }}</a>
     {% endfor %}
   </nav>
+  <p class="setup-where">Step {{ onboarding_step }} of 4{% if onboarding_completed %} · looking over your setup again{% endif %} · {{ 'playback ready' if ready_to_watch else 'playback saved but unreadable' if playback_unreadable else 'playback not set up yet' }}{% if connected_count or not unreadable_count %} · {{ count_of(connected_count, 'service') }} connected{% endif %}{% if unreadable_count %} · {{ count_of(unreadable_count, 'service') }} unreadable{% endif %} · {{ 'tracking unreadable' if tracking_unreadable else 'tracking linked' if ready_to_track else 'tracking optional' }}</p>
 
-  {% if notice_copy %}<div class="onboarding-feedback is-notice" role="status">{{ notice_copy }}</div>{% endif %}
-  {% if error_copy %}<div class="onboarding-feedback is-error" role="alert">{{ error_copy }}</div>{% endif %}
+  {% if onboarding_notice %}<div class="note note--good" role="status">{{ icon('check') }}<div>{{ onboarding_notice }}</div></div>{% endif %}
+  {% if onboarding_error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ onboarding_error }}</div></div>{% endif %}
 
-  <section class="onboarding-panel" aria-labelledby="onboarding-heading">
-    <header class="onboarding-panel-head">
-      <p class="onboarding-kicker">Step {{ onboarding_step }} of 4{% if onboarding_completed %} · Reviewing your setup{% endif %}</p>
-      <div class="onboarding-readiness-strip" aria-label="Setup readiness">
-        <span class="onboarding-summary-pill {{ 'is-ready' if ready_to_watch else '' }}">{{ 'Playback ready' if ready_to_watch else ('Playback unreadable' if playback_unreadable else 'Playback pending') }}</span>
-        {% if connected_count or not unreadable_count %}<span class="onboarding-summary-pill {{ 'is-ready' if connected_count else '' }}">{{ connected_count }} {{ 'service' if connected_count == 1 else 'services' }} linked</span>{% endif %}
-        {% if unreadable_count %}<span class="onboarding-summary-pill">{{ unreadable_count }} {{ 'service' if unreadable_count == 1 else 'services' }} unreadable</span>{% endif %}
-        <span class="onboarding-summary-pill {{ 'is-ready' if ready_to_track and not tracking_unreadable else '' }}">{{ 'Tracking unreadable' if tracking_unreadable else ('Tracking linked' if ready_to_track else 'Tracking optional') }}</span>
-      </div>
-    </header>
+  {% if onboarding_step == 1 %}
+  <header class="setup-head">
+    <h1>How will you run Omakase Plus?</h1>
+    <p>Pick what matches your setup. This only saves a preference. It never changes server mounts or downloads.</p>
+  </header>
+  <form method="post" action="/plus/onboarding/intent">
+    {{ csrf(csrf_token) }}
+    {{ saved_unreadable('onboarding_setup_path', 'Choose a path to replace it, or none to keep it.') }}
+    <fieldset class="choices">
+      <legend class="sr-only">Choose your setup path</legend>
+      {% for value, title, desc in [
+        ('local_nas', 'Local NAS and media stack', 'Play mounted folders on the web, iPhone and Apple TV, with qBittorrent, Radarr, Sonarr and Prowlarr.'),
+        ('realdebrid_only', 'Real-Debrid only', 'No media server. Play matched titles in the browser, and add a free TMDB key to search movies and TV.'),
+        ('existing', 'Connect what you already run', 'Real-Debrid, Plex, Seerr or your own Arr services. Connect only what you use and test each one.'),
+        ('standalone', 'Explore with Omakase only', 'No storage. Browse anime, keep a watchlist and sync AniList. A free TMDB key adds movie and TV search.'),
+        ('fresh_plex', 'Set up optional Plex', 'Guided steps for your administrator to run a Plex server next to Omakase with Docker Compose.')
+      ] %}
+      <label class="choice"><input type="radio" name="setup_path" value="{{ value }}" {% if onboarding_setup_path == value %}checked{% endif %}><b>{{ title }}{% if value == 'local_nas' %}<em>Recommended</em>{% endif %}</b><span>{{ desc }}</span></label>
+      {% endfor %}
+    </fieldset>
 
-    {% if onboarding_step == 1 %}
-    <h2 id="onboarding-heading">How will you run Omakase Plus?</h2>
-    <p class="onboarding-lead">Pick the workflow that matches your setup. Saving stores your guidance preference and never modifies server mounts or downloads.</p>
-
-    <form method="post" action="/plus/onboarding/intent" class="onboarding-step1-form">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      {{ saved_unreadable('onboarding_setup_path', 'Choose a path to replace it, or none to keep it.') }}
-      <fieldset class="onboarding-options onboarding-path-grid">
-        <legend class="sr-only">Choose your setup path</legend>
-
-        <label class="onboarding-path-card">
-          <input type="radio" name="setup_path" value="local_nas" {% if onboarding_setup_path == 'local_nas' %}checked{% endif %}>
-          <span class="onboarding-card-body">
-            <span class="onboarding-card-top">
-              <strong>Local NAS &amp; media stack</strong>
-              <span class="onboarding-badge onboarding-badge-accent">Recommended</span>
-            </span>
-            <small>Stream mounted NAS folders with qBittorrent, Radarr, Sonarr, and Prowlarr directly on Web, iPhone, and Apple TV.</small>
-          </span>
-        </label>
-
-        <label class="onboarding-path-card">
-          <input type="radio" name="setup_path" value="realdebrid_only" {% if onboarding_setup_path == 'realdebrid_only' %}checked{% endif %}>
-          <span class="onboarding-card-body">
-            <span class="onboarding-card-top">
-              <strong>Real-Debrid only</strong>
-              <span class="onboarding-badge">No media server</span>
-            </span>
-            <small>Play matched titles from Real-Debrid in the browser and add a free TMDB key for Movie &amp; TV search without Plex or Seerr.</small>
-          </span>
-        </label>
-
-        <label class="onboarding-path-card">
-          <input type="radio" name="setup_path" value="existing" {% if onboarding_setup_path == 'existing' %}checked{% endif %}>
-          <span class="onboarding-card-body">
-            <span class="onboarding-card-top">
-              <strong>Connect an existing stack</strong>
-              <span class="onboarding-badge">Flexible</span>
-            </span>
-            <small>Already run Real-Debrid, Plex, Seerr, or your own Arr services? Connect only what you already use and test each one.</small>
-          </span>
-        </label>
-
-        <label class="onboarding-path-card">
-          <input type="radio" name="setup_path" value="standalone" {% if onboarding_setup_path == 'standalone' %}checked{% endif %}>
-          <span class="onboarding-card-body">
-            <span class="onboarding-card-top">
-              <strong>Explore with Omakase only</strong>
-              <span class="onboarding-badge">No storage</span>
-            </span>
-            <small>Browse public anime catalogs, track watchlists, and sync AniList with zero media folders. Add a free TMDB key (or optional Seerr) for movie and TV search.</small>
-          </span>
-        </label>
-
-        <label class="onboarding-path-card">
-          <input type="radio" name="setup_path" value="fresh_plex" {% if onboarding_setup_path == 'fresh_plex' %}checked{% endif %}>
-          <span class="onboarding-card-body">
-            <span class="onboarding-card-top">
-              <strong>Set up optional Plex</strong>
-              <span class="onboarding-badge">Optional</span>
-            </span>
-            <small>Follow operator steps for a separate Plex server alongside Omakase using the included Docker Compose profile.</small>
-          </span>
-        </label>
+    <details class="more setup-part" {% if onboarding_intent != 'explore' %}open{% endif %}>
+      <summary>What matters most (optional) · {{ onboarding_intent_label }}{{ icon('down') }}</summary>
+      {{ saved_unreadable('onboarding_intent', 'Choose one to replace it, or none to keep it.') }}
+      <fieldset class="choices">
+        <legend class="sr-only">Media preference</legend>
+        {% for value, title, desc in [('local', 'Local or NAS library', 'Play files mounted on your server.'), ('cloud', 'Cloud playback and downloads', 'Play matched copies through Real-Debrid.'), ('explore', 'Explore first', 'Decide where to play from later.')] %}
+        <label class="choice"><input type="radio" name="intent" value="{{ value }}" {% if onboarding_intent == value %}checked{% endif %}><b>{{ title }}</b><span>{{ desc }}</span></label>
+        {% endfor %}
       </fieldset>
+    </details>
 
-      <details class="onboarding-details" {% if onboarding_intent != 'explore' %}open{% endif %}>
-        <summary>Media &amp; playback preference <span class="onboarding-details-current">{{ onboarding_intent_label }}</span></summary>
-        <p class="onboarding-details-hint">Optional hint saved for your profile.</p>
-        {{ saved_unreadable('onboarding_intent', 'Choose one to replace it, or none to keep it.') }}
-        <fieldset class="onboarding-options onboarding-intent-row">
-          <legend class="sr-only">Media preference</legend>
-          <label class="onboarding-compact-choice">
-            <input type="radio" name="intent" value="local" {% if onboarding_intent == 'local' %}checked{% endif %}>
-            <span><strong>Local or NAS library</strong><small>Stream files mounted on your server.</small></span>
-          </label>
-          <label class="onboarding-compact-choice">
-            <input type="radio" name="intent" value="cloud" {% if onboarding_intent == 'cloud' %}checked{% endif %}>
-            <span><strong>Cloud playback &amp; downloads</strong><small>Play matched copies via Real-Debrid.</small></span>
-          </label>
-          <label class="onboarding-compact-choice">
-            <input type="radio" name="intent" value="explore" {% if onboarding_intent == 'explore' %}checked{% endif %}>
-            <span><strong>Explore first</strong><small>Decide playback sources later.</small></span>
-          </label>
-        </fieldset>
-      </details>
-
-      <div class="onboarding-actions">
-        <button class="button button-primary" type="submit">Save &amp; continue</button>
-        <a class="button button-secondary" href="/plus/home">Skip for now</a>
-      </div>
-    </form>
-
-    {% elif onboarding_step == 2 %}
-    <h2 id="onboarding-heading">{{ onboarding_setup_path_label }}</h2>
-    <p class="onboarding-lead">Choose your primary playback source, then open and test the services you run so playback and requests work as soon as you finish.</p>
-
-    <form method="post" action="/plus/onboarding/playback" class="onboarding-playback-bar">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <div class="onboarding-playback-copy">
-        <strong>Playback source</strong>
-        <span>Media preference: <strong>{{ onboarding_intent_label }}</strong></span>
-      </div>
-      <div class="onboarding-playback-controls">
-        <select name="provider" aria-label="Preferred playback source">
-          {% set ask = playback_choice_unreadable | default(false) %}
-          {% if ask %}<option value="" selected>Choose a source</option>{% endif %}
-          {% for value, label in playback_options %}
-          <option value="{{ value }}" {% if playback_provider == value and not ask %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-        <button type="submit" class="button button-secondary">Save source</button>
-      </div>
-    </form>
-
-    {% if onboarding_web_player_enabled is defined and not onboarding_web_player_enabled %}
-    <div class="onboarding-feedback is-error" role="status">
-      In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles in the browser.
+    <div class="setup-actions">
+      <button class="btn btn--play" type="submit">Save and continue</button>
+      <a class="btn btn--quiet" href="/plus/home">Skip for now</a>
     </div>
+  </form>
+
+  {% elif onboarding_step == 2 %}
+  <header class="setup-head">
+    <h1>{{ onboarding_setup_path_label }}</h1>
+    <p>Choose where playback comes from, then open and test the services you run. Skip the ones you don't have.</p>
+  </header>
+
+  <form method="post" action="/plus/onboarding/playback" class="setup-pick">
+    {{ csrf(csrf_token) }}
+    <label class="field">
+      <span>Playback source</span>
+      <select name="provider" aria-label="Preferred playback source">
+        {% set ask = playback_choice_unreadable | default(false) %}
+        {% if ask %}<option value="" selected>Choose a source</option>{% endif %}
+        {% for value, label in playback_options %}
+        <option value="{{ value }}" {% if playback_provider == value and not ask %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="btn">Save source</button>
+  </form>
+
+  <div class="setup-part">
+    {% if onboarding_web_player_enabled is defined and not onboarding_web_player_enabled %}
+    <div class="note note--warn" role="status">{{ icon('warn') }}<div><p>Playing in the browser is turned off on this server. Set {{ env('OMAKASE_PLUS_WEB_PLAYER_ENABLED=true') }} in your Docker settings, then run <code>docker compose up -d</code>.</p></div></div>
     {% endif %}
     {% if onboarding_setup_path == 'realdebrid_only' %}
-    <div class="onboarding-note onboarding-note-accent">
-      <h3>Real-Debrid only (no media server needed)</h3>
-      <p>Select <strong>Real-Debrid only</strong> as your playback source above, connect your <strong>Real-Debrid</strong> API token, and add a free <strong>TMDB</strong> API key below for movie and TV search. You do <strong>not</strong> need Plex, Jellyfin, Emby, or Seerr.</p>
-      <p class="onboarding-service-detail">Only add Seerr if you already run a Plex, Jellyfin, or Emby server. LAN service URLs require <code>OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true</code> ({{ 'enabled on this host' if onboarding_private_catalog_allowed else 'currently off on this host' }}).</p>
-    </div>
+    <div class="note">{{ icon('info') }}<div>
+      <h3>Real-Debrid only, no media server</h3>
+      <p>Choose <strong>Real-Debrid</strong> as your playback source above, connect your Real-Debrid API token, and add a free TMDB key below to search movies and TV. You do not need Plex, Jellyfin, Emby or Seerr.</p>
+      <p>Only add Seerr if you already run a Plex, Jellyfin or Emby server. Addresses on your own network need {{ env('OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true') }} ({{ 'on for this server' if onboarding_private_catalog_allowed else 'off on this server right now' }}).</p>
+    </div></div>
     {% elif onboarding_setup_path == 'local_nas' %}
-    <div class="onboarding-note onboarding-note-accent">
-      <div class="onboarding-note-head">
-        <h3>Recommended local NAS workflow</h3>
-        <div class="onboarding-env-chips">
-          <span class="onboarding-env-chip {{ 'is-ready' if onboarding_import_configured else '' }}">Import root: {{ 'Configured' if onboarding_import_configured else 'Not set' }}</span>
-          <span class="onboarding-env-chip {{ 'is-ready' if onboarding_library_configured else '' }}">Library root: {{ 'Configured' if onboarding_library_configured else 'Not set' }}</span>
-        </div>
-      </div>
-      <p>Select <strong>Local storage or NAS</strong> above, verify your mounted folders in <a href="/plus/settings/storage">Storage &amp; downloads</a>, and test qBittorrent, Prowlarr, Radarr, or Sonarr below.</p>
-    </div>
+    <div class="note">{{ icon('info') }}<div>
+      <h3>Local NAS setup</h3>
+      <p>Choose <strong>Local storage or NAS</strong> above, check your mounted folders in <a class="link" href="/plus/settings/storage">Storage</a>, and test qBittorrent, Prowlarr, Radarr or Sonarr below.</p>
+      <p>Import folder {{ 'set' if onboarding_import_configured else 'not set' }} · library folder {{ 'set' if onboarding_library_configured else 'not set' }}</p>
+    </div></div>
     {% elif onboarding_setup_path == 'standalone' %}
-    <div class="onboarding-note">
+    <div class="note">{{ icon('info') }}<div>
       <h3>You can continue now</h3>
-      <p>Search the public anime catalog with the app alone. Add a free <strong>TMDB API key</strong> for movie and TV search with no media server, or connect optional Seerr (which requires Plex, Jellyfin, or Emby). To watch, select Real-Debrid, local NAS storage, or Plex.</p>
-      <p>For a new app-only server, the repository includes <code>compose.standalone.yaml</code>: one Omakase container and persistent app data, with no required media mounts. Follow the <a href="https://omakase-plus.jhinx.dev/docs/quickstart" target="_blank" rel="noopener noreferrer">Quickstart guide</a> for preparation and startup commands.</p>
-    </div>
+      <p>The public anime catalog works with the app alone. A free TMDB API key adds movie and TV search with no media server; Seerr is optional and needs Plex, Jellyfin or Emby. To watch, choose Real-Debrid, local storage or Plex.</p>
+      <p>For a new app-only server, the repository includes <code>compose.standalone.yaml</code>: one Omakase container and its data, with no media folders. See the <a class="link" href="https://omakase-plus.jhinx.dev/docs/quickstart" target="_blank" rel="noopener noreferrer">quickstart guide</a>.</p>
+    </div></div>
     {% elif onboarding_setup_path == 'existing' %}
-    <div class="onboarding-note">
-      <h3>Use the services you already own</h3>
-      <p>Omakase combines discovery, viewing history, and playback. Choose local NAS storage or Real-Debrid for direct playback, or connect your existing Plex, Seerr, Radarr, Sonarr, and Prowlarr services below. Connecting does not install software or move media.</p>
-    </div>
+    <div class="note">{{ icon('info') }}<div>
+      <h3>Use what you already have</h3>
+      <p>Choose local storage or Real-Debrid to play directly, or connect your Plex, Seerr, Radarr, Sonarr and Prowlarr below. Connecting installs nothing and moves no media.</p>
+    </div></div>
     {% elif onboarding_setup_path == 'fresh_plex' %}
-    <div class="onboarding-note">
-      <h3>Optional Plex, with an operator in control</h3>
-      <p>Docker must already be installed on your server. Prepare app data and media directories, private configuration, and the encryption key using <code>docs/local-storage-plex-setup.md</code> in the repository. Then review the configuration before starting the existing Plex profile:</p>
-      <pre><code>docker compose --env-file .env.local -f compose.local.yaml --profile plex config --quiet
+    <div class="note">{{ icon('info') }}<div>
+      <h3>Optional Plex, run by your administrator</h3>
+      <p>Docker has to be installed already. Prepare the data and media folders, private settings and the encryption key with <code>docs/local-storage-plex-setup.md</code> in the repository. Then check the settings before starting the Plex profile:</p>
+      <pre class="cmd"><code>docker compose --env-file .env.local -f compose.local.yaml --profile plex config --quiet
 docker compose --env-file .env.local -f compose.local.yaml --profile plex up -d</code></pre>
-      <p>Open Plex on the Docker host at <code>http://127.0.0.1:32400/web</code>, sign in and claim your server yourself. Create your libraries, then connect and test Plex below. This guide installs nothing, claims no account and changes no host or NAS mounts.</p>
-    </div>
+      <p>Open Plex on the Docker host at <code>http://127.0.0.1:32400/web</code>, sign in and claim your server yourself, create your libraries, then connect and test Plex below. This guide installs nothing and changes no host or NAS folders.</p>
+    </div></div>
     {% endif %}
 
     {% if onboarding_intent == 'local' and onboarding_setup_path != 'local_nas' %}
-    <div class="onboarding-note">
+    <div class="note">{{ icon('disk') }}<div>
       <h3>Local and NAS storage</h3>
-      <p>Your administrator must make the folder available and mounted on the server, then configure the import and library roots. The browser cannot mount network shares or write to arbitrary paths. Imports read the source; managed publication uses the configured library.</p>
-      <a href="/plus/settings/storage">Review storage settings →</a>
-    </div>
+      <p>Your administrator mounts the folder on the server and sets the import and library folders. The browser cannot mount shares or write to other paths. <a class="link" href="/plus/settings/storage">Review storage settings</a></p>
+    </div></div>
     {% elif onboarding_intent == 'cloud' %}
-    <div class="onboarding-note">
+    <div class="note">{{ icon('info') }}<div>
       <h3>What Real-Debrid does</h3>
-      <p>It downloads and caches media from supported sources. It is not a title catalog or a guaranteed permanent NAS backup. Saving a key does not request media.</p>
-      <a href="/plus/settings/connections#connection-realdebrid">Open Real-Debrid in Settings →</a>
-    </div>
+      <p>It downloads and caches media from supported sources. It is not a title catalog or a permanent backup, and saving a key requests nothing. <a class="link" href="/plus/settings/connections#connection-realdebrid">Open Real-Debrid in settings</a></p>
+    </div></div>
     {% endif %}
+  </div>
 
-    <div class="onboarding-groups">
-      <div class="onboarding-group">
-        <h3>Storage &amp; Playback</h3>
-        <div class="onboarding-service-grid">
-          <div class="onboarding-storage-card">
-            <div class="onboarding-service-id">
-              <span class="onboarding-nas-glyph" aria-hidden="true">NAS</span>
-              <div>
-                <strong>Local NAS folders</strong>
-                <span>Import &amp; library mounts on this host</span>
-              </div>
-            </div>
-            <div class="onboarding-service-status">
-              <span class="onboarding-state-tag {{ 'is-ready' if onboarding_library_configured else '' }}">{{ 'Mounted' if onboarding_library_configured else 'Check mounts' }}</span>
-              <a href="/plus/settings/storage">Review</a>
-            </div>
-          </div>
-          {{ service_drawer('qbittorrent', 'qBittorrent', 'Local torrent queue behind VPN', 'http://qbittorrent:8080', 'Username & password or credentials') }}
-          {{ service_drawer('realdebrid', 'Real-Debrid', 'Optional direct cloud playback & cache', '', 'API token') }}
-          {{ service_drawer('plex', 'Plex', 'Optional library sync & external player', 'http://127.0.0.1:32400', 'X-Plex-Token') }}
-        </div>
-      </div>
-
-      <div class="onboarding-group">
-        <h3>Discovery &amp; Automation</h3>
-        <div class="onboarding-service-grid">
-          {{ service_drawer('tmdb', 'TMDB', 'Free movie & TV search with no media server', '', 'v3 API key or v4 Read Access Token') }}
-          {{ service_drawer('prowlarr', 'Prowlarr', 'Expanded anime & release indexers (LAN URLs need OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true)', 'http://prowlarr:9696', 'API key') }}
-          {{ service_drawer('seerr', 'Seerr', 'Optional · Seerr setup requires a Plex, Jellyfin, or Emby server', 'http://seerr:5055', 'API key') }}
-          {{ service_drawer('radarr', 'Radarr', 'Automated movie intake on NAS storage', 'http://radarr:7878', 'API key') }}
-          {{ service_drawer('sonarr', 'Sonarr', 'Automated TV episode intake on NAS storage', 'http://sonarr:8989', 'API key') }}
-        </div>
-      </div>
-    </div>
-
-    {% elif onboarding_step == 3 %}
-    <h2 id="onboarding-heading">Track progress &amp; pair your Apple devices</h2>
-    <p class="onboarding-lead">Link your watchlist tracker and Apple devices, then review your saved connection receipts below.</p>
-
-    <div class="onboarding-step3-grid">
-      <div class="onboarding-feature-card">
-        <div class="onboarding-feature-head">
-          <div class="onboarding-service-id">
-            <img src="/plus/static/services/anilist.png" alt="" width="28" height="28">
-            <div>
-              <span class="onboarding-pairing-eyebrow">Watch Progress &amp; History</span>
-              <h3>AniList &amp; Watch Sync</h3>
-            </div>
-          </div>
-          <span class="onboarding-state-tag {{ 'is-ready' if (onboarding_anilist_status is defined and onboarding_anilist_status.state == 'connected') or ready_to_track else '' }}">{{ onboarding_anilist_status.label if onboarding_anilist_status is defined else ('Connected' if anilist_oauth else 'Username saved' if anilist_username else 'Optional') }}</span>
-        </div>
-        <p>Your <strong>AniList username</strong> enables read-only history for <strong>For You</strong> recommendations and watched filtering. Connect <strong>AniList OAuth</strong> if you also want Omakase to write completed episodes back to AniList.</p>
-        {% if onboarding_anilist_status is defined and onboarding_anilist_status.detail %}
-        <p class="anilist-status-detail">{{ onboarding_anilist_status.detail }}</p>
-        {% endif %}
-        <form method="post" action="/plus/onboarding/tracking" class="onboarding-tracking-form">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <label class="onboarding-field">
-            <span>AniList username</span>
-            <input type="text" name="anilist_username" value="{{ anilist_username }}" placeholder="Your AniList handle" maxlength="80" autocomplete="off">
-          </label>
-          {{ saved_unreadable('anilist_username') }}
-          <div class="onboarding-inline-actions">
-            <button type="submit" class="button button-primary">Save tracker</button>
-            <a class="button button-secondary" href="/plus/integrations/anilist/connect">{{ 'Reconnect OAuth' if anilist_oauth or tracking_unreadable else 'Connect AniList OAuth' }}</a>
-          </div>
-        </form>
-      </div>
-
-      <div class="onboarding-feature-card onboarding-pairing-panel">
-        <div class="onboarding-feature-head">
-          <div>
-            <span class="onboarding-pairing-eyebrow">iPhone &amp; Apple TV Apps</span>
-            <h3>Pair your Apple devices</h3>
-          </div>
-          <span class="onboarding-state-tag is-ready">Demo Mode ready</span>
-        </div>
-        <p>Install <strong>Omakase Plus</strong> on iPhone or Apple TV, enter your server address{% if server_origin %} (<code>{{ server_origin }}</code>){% endif %}, and confirm the link code.</p>
-        <ol class="onboarding-checklist">
-          <li>Open <strong>Omakase Plus</strong> on iPhone or Apple TV and pick <strong>Connect Server</strong>.</li>
-          <li>Sign in or generate a quick link code in Devices.</li>
-          <li>Test playback before linking anytime with built-in <strong>Demo Mode</strong>.</li>
-        </ol>
-        {% if devices_enabled %}
-        <div class="onboarding-inline-actions">
-          <a class="button button-primary onboarding-pair-btn" href="/plus/settings/devices">Link a device →</a>
-          <a class="button button-secondary" href="/plus/settings/tracking">More tracking options</a>
-        </div>
-        {% endif %}
-      </div>
-    </div>
-
-    <h3 class="onboarding-subheading">Saved connection receipts</h3>
-    <ul class="onboarding-receipts">
-      {% for connection in onboarding_connections %}
-      <li>
-        <div>
-          <div class="onboarding-receipt-title">
-            <strong>{{ connection.name }}</strong>
-            <span class="onboarding-state-tag {{ 'is-ready' if connection.health.state == 'connected' else 'is-saved' if connection.key_saved else '' }}">{{ connection.label }}</span>
-          </div>
-          {% if connection.health.checked_at %}<small>Last checked: <time data-local-datetime="{{ connection.health.checked_at }}" datetime="{{ connection.health.checked_at }}">{{ connection.health.checked_at }}</time></small>{% endif %}
-        </div>
-        <a href="/plus/onboarding?step=2&amp;open={{ connection.id }}#onboarding-{{ connection.id }}">Configure<span class="sr-only"> {{ connection.name }}</span> →</a>
-      </li>
-      {% endfor %}
+  <div class="setup-two setup-part">
+    {% call group('Storage and playback', 'playback') %}
+    <ul class="lines">
+      <li><a class="line line--logo" href="/plus/settings/storage"><span class="line-glyph">{{ icon('disk') }}</span><span class="line-text"><b>Local NAS folders</b><span>Import and library folders on this server</span></span>{{ state('Mounted' if onboarding_library_configured else 'Check the folders') }}{{ icon('right') }}</a></li>
     </ul>
-
-    {% if onboarding_intent == 'local' or onboarding_setup_path == 'local_nas' %}
-    <p class="onboarding-note">Server configuration: import root {{ 'set' if onboarding_import_configured else 'not set' }}; library root {{ 'set' if onboarding_library_configured else 'not set' }}. This does not verify mounts, permissions or media. Ask your administrator to run the read-only Doctor check.</p>
-    {% endif %}
-    <p class="onboarding-health-link">You can continue while optional services need setup. For live diagnostics, visit <a href="/plus/health/overview">Service health</a>.</p>
-
-    {% else %}
-    <h2 id="onboarding-heading">You are ready to watch &amp; track</h2>
-    <p class="onboarding-lead">Your profile is configured. Head to Home to start browsing and watching, or jump directly to Devices, Tracking, or Service Health.</p>
-
-    <div class="onboarding-final-summary">
-      <div><strong>Playback</strong><span>{{ 'Ready' if ready_to_watch else ('Saved, unreadable' if playback_unreadable else 'Configure in Step 2 or Connections') }}</span></div>
-      <div><strong>Connected services</strong><span>{{ connected_count }} configured{% if unreadable_count %}, {{ unreadable_count }} unreadable{% endif %}</span></div>
-      <div><strong>Watch tracking</strong><span>{{ 'Saved, unreadable' if tracking_unreadable else ('AniList linked' if ready_to_track else 'Optional, link anytime') }}</span></div>
+    <div class="svcs">
+      {{ service('qbittorrent', 'qBittorrent', 'Download queue behind your VPN', 'http://qbittorrent:8080', 'Username:password') }}
+      {{ service('realdebrid', 'Real-Debrid', 'Optional cloud playback and cache', '', 'API token') }}
+      {{ service('plex', 'Plex', 'Optional library sync and player', 'http://127.0.0.1:32400', 'X-Plex-Token') }}
     </div>
+    {% endcall %}
 
-    <div class="onboarding-launchpad">
-      <a href="/plus/home"><strong>Open Home</strong><span>Resume Continue Watching and spotlight picks</span></a>
-      <a href="/plus/library"><strong>Browse Anime</strong><span>Inspect monitored series and episode readiness</span></a>
-      <a href="/plus/settings/devices"><strong>Pair Apple TV &amp; iPhone</strong><span>Generate a device link code in seconds</span></a>
-      <a href="/plus/health/overview"><strong>Service Health</strong><span>Verify release sources, storage, and background checks</span></a>
+    {% call group('Discovery and automation', 'discovery') %}
+    <div class="svcs">
+      {{ service('tmdb', 'TMDB', 'Free movie and TV search, no media server', '', 'v3 API key or v4 Read Access Token') }}
+      {{ service('prowlarr', 'Prowlarr', 'More anime and release sources. Addresses on your network need OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true', 'http://prowlarr:9696', 'API key') }}
+      {{ service('seerr', 'Seerr', 'Optional. Needs Plex, Jellyfin or Emby', 'http://seerr:5055', 'API key') }}
+      {{ service('radarr', 'Radarr', 'Movies into your storage', 'http://radarr:7878', 'API key') }}
+      {{ service('sonarr', 'Sonarr', 'TV episodes into your storage', 'http://sonarr:8989', 'API key') }}
     </div>
+    {% endcall %}
+  </div>
 
-    <div class="onboarding-note">
-      <h3>Early Public Release · Solo-Developed</h3>
-      <p>Omakase Plus is an active solo-developed project. If you hit a snag or want to share feedback, report it under <a href="/plus/settings/updates">About &amp; updates</a> or open an issue on GitHub.</p>
-    </div>
+  {% elif onboarding_step == 3 %}
+  <header class="setup-head">
+    <h1>Track progress and pair your devices</h1>
+    <p>Both are optional, and you can do them any time later.</p>
+  </header>
 
-    <form method="post" action="/plus/onboarding/finish">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <div class="onboarding-actions">
-        <button type="submit" class="button button-primary">Finish &amp; go Home</button>
-        <a class="button button-secondary" href="/plus/onboarding?step=3">Back</a>
+  <div class="setup-two">
+    {% call group('AniList', 'anilist') %}
+    {% set status = onboarding_anilist_status if onboarding_anilist_status is defined else none %}
+    <div class="row-state">{{ state(status.label if status else 'Connected' if anilist_oauth else 'Username saved' if anilist_username else 'Optional', 'bad' if tracking_unreadable else '') }}</div>
+    <p class="group-text">A username reads your history for For You and hides what you have watched. Sign in with AniList too if Omakase should mark finished episodes there.</p>
+    {% if status and status.detail %}<p class="group-text">{{ status.detail }}</p>{% endif %}
+    <form method="post" action="/plus/onboarding/tracking">
+      {{ csrf(csrf_token) }}
+      <label class="row">
+        <span class="row-name">AniList username</span>
+        <input type="text" name="anilist_username" value="{{ anilist_username }}" placeholder="Your AniList name" maxlength="80" autocomplete="off">
+      </label>
+      {{ saved_unreadable('anilist_username') }}
+      <div class="group-actions">
+        <button type="submit" class="btn">Save tracker</button>
+        <a class="btn btn--quiet" href="/plus/integrations/anilist/connect">{{ 'Reconnect AniList' if anilist_oauth or tracking_unreadable else 'Sign in with AniList' }}</a>
       </div>
     </form>
-    {% endif %}
+    {% endcall %}
 
-    {% if onboarding_step in [2, 3] %}
-    <div class="onboarding-actions">
-      <a class="button button-primary" href="/plus/onboarding?step={{ onboarding_step + 1 }}">Continue</a>
-      <a class="button button-secondary" href="/plus/onboarding?step={{ onboarding_step - 1 }}">Back</a>
+    {% call group('Your iPhone and Apple TV', 'devices') %}
+    <div class="group-text">
+      <p>Install Omakase Plus, enter your server address{% if server_origin %} (<code>{{ server_origin }}</code>){% endif %}, and confirm the link code.</p>
+    </div>
+    <ol class="more-body">
+      <li>Open Omakase Plus on the iPhone or Apple TV and choose Connect Server.</li>
+      <li>Sign in, or make a quick link code in Devices.</li>
+      <li>You can try playback before linking with Demo Mode.</li>
+    </ol>
+    {% if devices_enabled %}
+    <div class="group-actions">
+      <a class="btn" href="/plus/settings/devices">Link a device</a>
+      <a class="btn btn--quiet" href="/plus/settings/tracking">More tracking options</a>
     </div>
     {% endif %}
-  </section>
+    {% endcall %}
+  </div>
+
+  <div class="setup-part">
+    {% call group('Saved connections', 'connections') %}
+    {% set saved_cards = onboarding_connections | rejectattr('health.state', 'equalto', 'disconnected') | list %}
+    {% set other_cards = onboarding_connections | selectattr('health.state', 'equalto', 'disconnected') | list %}
+    {% if saved_cards %}
+    <ul class="lines">
+      {% for connection in saved_cards %}
+      <li><a class="line" href="/plus/onboarding?step=2&amp;open={{ connection.id }}#onboarding-{{ connection.id }}">
+        <span class="line-text"><b><span class="sr-only">Configure </span>{{ connection.name }}</b><span>{% if connection.health.checked_at %}Last checked {{ when(connection.health.checked_at) }}{% else %}Not checked yet{% endif %}</span></span>
+        {{ state(connection.label, 'bad' if connection.health.state in ['error', 'unreadable'] else 'warn' if connection.health.state in ['degraded', 'incomplete', 'rate_limited'] else '') }}{{ icon('right') }}
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if other_cards %}<p class="group-text"><span>Not set up: {% for connection in other_cards %}<a href="/plus/onboarding?step=2&amp;open={{ connection.id }}#onboarding-{{ connection.id }}"><span class="sr-only">Configure </span>{{ connection.name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</span></p>{% endif %}
+    {% if onboarding_intent == 'local' or onboarding_setup_path == 'local_nas' %}
+    <p class="group-text"><span>Import folder {{ 'set' if onboarding_import_configured else 'not set' }} · library folder {{ 'set' if onboarding_library_configured else 'not set' }}. This does not check mounts, permissions or media; your administrator can run the read-only Doctor check.</span></p>
+    {% endif %}
+    <p class="group-text"><span>You can continue while optional services still need setup. Live checks are in <a href="/plus/health/overview">System health</a>.</span></p>
+    {% endcall %}
+  </div>
+
+  {% else %}
+  <header class="setup-head">
+    <h1>You are ready to watch and track</h1>
+    <p>Head to Home to start browsing, or go straight to devices, tracking or system health.</p>
+  </header>
+
+  <dl class="facts set-one">
+    <div><dt>Playback</dt><dd>{{ 'Ready' if ready_to_watch else 'Saved, unreadable' if playback_unreadable else 'Set up in step 2 or in Connections' }}</dd></div>
+    <div><dt>Connected services</dt><dd>{{ connected_count }} connected{% if unreadable_count %}, {{ unreadable_count }} unreadable{% endif %}</dd></div>
+    <div><dt>Watch tracking</dt><dd>{{ 'Saved, unreadable' if tracking_unreadable else 'AniList linked' if ready_to_track else 'Optional, link any time' }}</dd></div>
+  </dl>
+
+  <ul class="setup-go">
+    {% for href, title, desc in [('/plus/home', 'Open Home', 'Carry on watching and see tonight’s picks'), ('/plus/library', 'Browse anime', 'Your followed series and which episodes are ready'), ('/plus/settings/devices', 'Pair Apple TV and iPhone', 'Make a link code in seconds'), ('/plus/health/overview', 'System health', 'Release sources, storage and background checks')] %}
+    <li><a class="line" href="{{ href }}"><span class="line-text"><b>{{ title }}</b><span>{{ desc }}</span></span><span></span>{{ icon('right') }}</a></li>
+    {% endfor %}
+  </ul>
+  <p class="group-text"><span>Omakase Plus is built by one developer. If you hit a snag, report it from <a class="link" href="/plus/settings/updates">Updates</a> or open an issue on GitHub.</span></p>
+
+  <form method="post" action="/plus/onboarding/finish">
+    {{ csrf(csrf_token) }}
+    <div class="setup-actions">
+      <button type="submit" class="btn btn--play">Finish and go Home</button>
+      <a class="btn btn--quiet" href="/plus/onboarding?step=3">Back</a>
+    </div>
+  </form>
+  {% endif %}
+
+  {% if onboarding_step in [2, 3] %}
+  <div class="setup-actions">
+    <a class="btn btn--play" href="/plus/onboarding?step={{ onboarding_step + 1 }}">Continue</a>
+    <a class="btn btn--quiet" href="/plus/onboarding?step={{ onboarding_step - 1 }}">Back</a>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

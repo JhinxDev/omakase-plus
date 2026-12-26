@@ -3,9 +3,9 @@
 The application code retains the original MIT license and copyright attribution
 in LICENSE. Changes do not remove upstream authorship or imply unaided authorship.
 
-Geist Sans is distributed under SIL Open Font License 1.1. Its full license,
-copyright and exact source record are retained beside the bundled font in
-src/omakase/plus/static/GEIST-OFL.txt and GEIST-SOURCE.md.
+Archivo is distributed under SIL Open Font License 1.1. Its full license,
+copyright and source record are kept beside the bundled font in
+src/omakase/plus/static/ARCHIVO-OFL.txt and ARCHIVO-SOURCE.md.
 
 Service logos are unmodified vendor identity assets. Their source URLs, hashes
 and dimensions are recorded in src/omakase/plus/static/services/provenance.json.

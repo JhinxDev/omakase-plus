@@ -36,7 +36,7 @@ from omakase.adapters.anilist import AniListCatalogError
 from omakase.engine import LLMOutputParseError
 from omakase.engine import run as run_pipeline
 from omakase.llm.codex import request_context
-from omakase.plus import discover_hub, households
+from omakase.plus import discover_hub, households, title_matching
 from omakase.plus.acquisition_policy import (
     ACQUISITION_POLICY_STORAGE_KEY,
     SUPPORTED_RESOLUTIONS,
@@ -57,7 +57,7 @@ from omakase.plus.anilist import (
     with_valid_token,
 )
 from omakase.plus.anime_synopsis import ensure_anime_synopsis
-from omakase.plus.artwork_delivery import optimized_artwork
+from omakase.plus.artwork_delivery import optimized_artwork, wide_artwork_kind
 from omakase.plus.auth import (
     change_password,
     create_session,
@@ -85,9 +85,10 @@ from omakase.plus.completion_cleanup import (
     set_realdebrid_cleanup_preference,
 )
 from omakase.plus.connections_routes import create_connections_router
+from omakase.plus.db import in_worker_thread
 from omakase.plus.debrid_routes import create_debrid_router
 from omakase.plus.debrid_stream import DebridStreams
-from omakase.plus.deps import get_db
+from omakase.plus.deps import get_db, get_db_or_none
 from omakase.plus.discover_tracking import (
     coerce_optional_int as _coerce_optional_int,
 )
@@ -250,72 +251,52 @@ templates.context_processors.append(
 
 router = APIRouter(prefix="/plus")
 _STATIC_ASSETS = {
-    "dashboard.css": "text/css",
-    "household.css": "text/css",
-    "household.js": "application/javascript",
-    "streaming.css": "text/css",
-    "atmosphere.css": "text/css",
-    "cinema.css": "text/css",
-    "interface.css": "text/css",
-    "discover-hub.css": "text/css",
-    "connections.css": "text/css",
-    "refinement.css": "text/css",
-    "status-clarity.css": "text/css",
-    "onboarding.css": "text/css",
-    "tv.css": "text/css",
-    "avatar.css": "text/css",
-    "hero-quality.css": "text/css",
-    "removal.css": "text/css",
-    "feedback.css": "text/css",
-    "semantic-states.css": "text/css",
-    "notifications.css": "text/css",
-    "tracker-bridge.css": "text/css",
-    "settings-language.css": "text/css",
-    "notifications.js": "application/javascript",
-    "navigation-restore.js": "application/javascript",
-    "product-shell.css": "text/css",
-    "overview.css": "text/css",
-    "overview-backdrop.webp": "image/webp",
-    "theme-boot.js": "application/javascript",
-    "product-shell.js": "application/javascript",
-    "credentials.css": "text/css",
+    "archivo.woff2": "font/woff2",
+    "boot.js": "application/javascript",
+    "check.svg": "image/svg+xml",
+    "core.css": "text/css",
     "credentials.js": "application/javascript",
-    "devices.css": "text/css",
+    "dashboard.js": "application/javascript",
     "devices.js": "application/javascript",
-    "history-artwork.css": "text/css",
-    "history-artwork.js": "application/javascript",
-    "health-actions.css": "text/css",
-    "episode-states.css": "text/css",
-    "series-detail.css": "text/css",
-    "hero-quality.js": "application/javascript",
-    "shelves.js": "application/javascript",
     "discover-hub.js": "application/javascript",
+    "door.css": "text/css",
+    "foryou.css": "text/css",
+    "history-artwork.js": "application/javascript",
+    "history.css": "text/css",
+    "home.css": "text/css",
+    "household.js": "application/javascript",
+    "listbox.js": "application/javascript",
+    "lists.css": "text/css",
     "more-like-this.js": "application/javascript",
     "movie-plex-review.js": "application/javascript",
-    "request-timeline.js": "application/javascript",
+    "navigation-restore.js": "application/javascript",
+    "notifications.js": "application/javascript",
+    "omakase-icon.svg": "image/svg+xml",
+    "omakase-seal.svg": "image/svg+xml",
+    "product-shell.js": "application/javascript",
     "profile.js": "application/javascript",
-    "search.js": "application/javascript",
-    "geist-variable.woff2": "font/woff2",
-    "inter-variable.woff2": "font/woff2",
-    "requests.css": "text/css",
     "receipts.css": "text/css",
     "receipts.js": "application/javascript",
+    "request-timeline.js": "application/javascript",
+    "requests.css": "text/css",
     "requests.js": "application/javascript",
-    "listbox.js": "application/javascript",
-    "dashboard.js": "application/javascript",
-    "shaka-player-5.3.3.js": "application/javascript",
-    "debrid-library.css": "text/css",
+    "search.js": "application/javascript",
+    "settings.css": "text/css",
     "shaka-controls-5.3.3.css": "text/css",
-    "web-player.css": "text/css",
+    "shaka-player-5.3.3-LICENSE.txt": "text/plain",
+    "shaka-player-5.3.3.js": "application/javascript",
+    "shelves.js": "application/javascript",
+    "show.css": "text/css",
+    "stage.css": "text/css",
+    "title.css": "text/css",
+    "ui.js": "application/javascript",
+    "web-ass.js": "application/javascript",
+    "web-bitmap.js": "application/javascript",
+    "web-player-menus.js": "application/javascript",
     "web-player-protocol.js": "application/javascript",
     "web-player-timeline.js": "application/javascript",
-    "web-player-menus.js": "application/javascript",
+    "web-player.css": "text/css",
     "web-player.js": "application/javascript",
-    "web-bitmap.js": "application/javascript",
-    "web-ass.js": "application/javascript",
-    "shaka-player-5.3.3-LICENSE.txt": "text/plain",
-    "omakase-seal.svg": "image/svg+xml",
-    "omakase-icon.svg": "image/svg+xml",
 }
 _TRANSPARENT_POSTER_PLACEHOLDER = (
     b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 3" '
@@ -341,29 +322,33 @@ templates.env.globals["download_language_settings_enabled"] = language_settings_
 # ── Rate limiting ───────────────────────────────────────────
 # Simple in-memory: {ip: [timestamp, ...]}
 _login_attempts: dict[str, list[float]] = defaultdict(list)
+_signup_attempts: dict[str, list[float]] = defaultdict(list)
 _RATE_LIMIT = 5
 _RATE_WINDOW = 60  # seconds
 _LOGIN_TRACKED_MAX_IPS = 4096
 
 
-def _prune_login_attempts(now: float | None = None) -> None:
-    """Drop stale and excess login-attempt buckets to bound memory."""
+def _prune_login_attempts(
+    now: float | None = None, attempts: dict[str, list[float]] | None = None
+) -> None:
+    """Drop stale and excess sign-in or sign-up buckets to bound memory."""
+    attempts = _login_attempts if attempts is None else attempts
     current = time.monotonic() if now is None else now
     stale = [
         ip
-        for ip, timestamps in _login_attempts.items()
+        for ip, timestamps in attempts.items()
         if not any(current - stamp < _RATE_WINDOW for stamp in timestamps)
     ]
     for ip in stale:
-        _login_attempts.pop(ip, None)
-    excess = len(_login_attempts) - _LOGIN_TRACKED_MAX_IPS
+        attempts.pop(ip, None)
+    excess = len(attempts) - _LOGIN_TRACKED_MAX_IPS
     if excess > 0:
         oldest_first = sorted(
-            _login_attempts.items(),
+            attempts.items(),
             key=lambda item: max(item[1]) if item[1] else float("-inf"),
         )
         for ip, _timestamps in oldest_first[:excess]:
-            _login_attempts.pop(ip, None)
+            attempts.pop(ip, None)
 
 
 _MACHINE_CACHE_HEADERS = {"Cache-Control": "private, no-store"}
@@ -761,17 +746,38 @@ def _signup_allowed(db=None) -> bool:
     Public (BYOK/Lite) deployments keep the historical contract: signup is
     closed unless the operator sets ``OMAKASE_PLUS_INVITE``. Private Plus
     deployments additionally allow the documented first-run bootstrap while the
-    database has no accounts yet; once an account exists, open registration is
-    closed again and an operator must set ``OMAKASE_PLUS_INVITE`` to invite more
-    people. This keeps a shipped private instance from accepting registrations
-    from anyone who can reach its origin.
+    database has no accounts yet; once an account exists, registration is closed
+    again unless the operator sets ``OMAKASE_PLUS_INVITE``, and then only for
+    people who present that code (``_invite_required``).
     """
-    if os.getenv("OMAKASE_PLUS_INVITE", "").strip():
+    if _invite_code():
         return True
-    private = _private_plus_enabled()
-    if not private or db is None:
+    return _first_account(db)
+
+
+def _invite_code() -> str:
+    return os.getenv("OMAKASE_PLUS_INVITE", "").strip()
+
+
+def _first_account(db) -> bool:
+    """Return whether this is the first account of a new private install."""
+    if not _private_plus_enabled() or db is None:
         return False
     return db.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
+
+
+def _invite_required(db) -> bool:
+    """Return whether the next account must present the invitation code."""
+    return bool(_invite_code()) and not _first_account(db)
+
+
+def _invite_accepted(db, supplied: str) -> bool:
+    if not _invite_required(db):
+        return True
+    return secrets.compare_digest(
+        supplied.strip().encode("utf-8", "replace"),
+        _invite_code().encode("utf-8", "surrogateescape"),
+    )
 
 
 # ── Session cookie helpers ──────────────────────────────────
@@ -812,9 +818,21 @@ def _delete_session_cookie(response: Response) -> None:
 
 
 @router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request, error: str = "", signed_out: str = ""):
+async def login_page(
+    request: Request, error: str = "", signed_out: str = "", db=Depends(get_db_or_none)
+):
+    return _login_form(request, db, error=error, signed_out=bool(signed_out))
+
+
+def _login_form(
+    request: Request, db, *, error: str, signed_out: bool = False, status_code: int = 200
+):
+    signup_open = _signup_allowed(db) or (db is None and _private_plus_enabled())
     return templates.TemplateResponse(
-        request, "login.html", {"error": error, "signed_out": bool(signed_out)}
+        request,
+        "login.html",
+        {"error": error, "signed_out": signed_out, "signup_open": signup_open},
+        status_code=status_code,
     )
 
 
@@ -832,11 +850,8 @@ async def login_post(
 
     # Check rate limit before verifying credentials
     if len(_login_attempts[ip]) >= _RATE_LIMIT:
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": "Too many login attempts. Try again later."},
-            status_code=429,
+        return _login_form(
+            request, db, error="Too many login attempts. Try again later.", status_code=429
         )
 
     _login_attempts[ip].append(now)
@@ -847,11 +862,7 @@ async def login_post(
     ).fetchone()
 
     if row is None or not await asyncio.to_thread(verify_password, password, row["password_hash"]):
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": "Invalid email or password."},
-        )
+        return _login_form(request, db, error="Invalid email or password.")
 
     session_id = create_session(db, row["id"])
     response = RedirectResponse(url="/plus/home", status_code=302)
@@ -862,11 +873,24 @@ async def login_post(
 # ── Signup ──────────────────────────────────────────────────
 
 
+def _signup_form(request: Request, db, *, error: str, invite_code: str, status_code: int = 200):
+    return templates.TemplateResponse(
+        request,
+        "signup.html",
+        {
+            "error": error,
+            "invite_required": _invite_required(db),
+            "invite_code": invite_code[:512],
+        },
+        status_code=status_code,
+    )
+
+
 @router.get("/signup", response_class=HTMLResponse)
-async def signup_page(request: Request, error: str = "", db=Depends(get_db)):
+async def signup_page(request: Request, error: str = "", invite: str = "", db=Depends(get_db)):
     if not _signup_allowed(db):
         return RedirectResponse(url="/plus/login", status_code=302)
-    return templates.TemplateResponse(request, "signup.html", {"error": error})
+    return _signup_form(request, db, error=error, invite_code=invite)
 
 
 @router.post("/signup", response_class=HTMLResponse)
@@ -875,42 +899,52 @@ async def signup_post(
     email: str = Form(...),
     password: str = Form(...),
     confirm_password: str = Form(...),
+    invite_code: str = Form(""),
     db=Depends(get_db),
 ):
     if not _signup_allowed(db):
         return RedirectResponse(url="/plus/login", status_code=302)
 
-    if not email or not password:
-        return templates.TemplateResponse(
-            request,
-            "signup.html",
-            {"error": "Email and password are required."},
+    def fail(message: str, status_code: int = 200):
+        return _signup_form(
+            request, db, error=message, invite_code=invite_code, status_code=status_code
         )
 
+    ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    _prune_login_attempts(now, _signup_attempts)
+    _signup_attempts[ip] = [t for t in _signup_attempts[ip] if now - t < _RATE_WINDOW]
+    if len(_signup_attempts[ip]) >= _RATE_LIMIT:
+        return fail("Too many sign-up attempts. Try again in a minute.", 429)
+    _signup_attempts[ip].append(now)
+
+    # Checked before anything that looks at existing accounts.
+    if not _invite_accepted(db, invite_code):
+        if not invite_code.strip():
+            return fail("Enter your invitation code.")
+        return fail("That invitation code is not right.")
+
+    if not email or not password:
+        return fail("Email and password are required.")
+
     if password != confirm_password:
-        return templates.TemplateResponse(
-            request,
-            "signup.html",
-            {"error": "Passwords do not match."},
-        )
+        return fail("Passwords do not match.")
 
     password_problem = validate_new_password(password)
     if password_problem is not None:
-        return templates.TemplateResponse(
-            request,
-            "signup.html",
-            {"error": password_problem},
-        )
+        return fail(password_problem)
 
     existing = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
     if existing:
-        return templates.TemplateResponse(
-            request,
-            "signup.html",
-            {"error": "Email already registered."},
-        )
+        return fail("Email already registered.")
 
     password_hash = await asyncio.to_thread(hash_password, password)
+    # Another request may have created the first account while the password was hashed.
+    # Nothing below waits, so this answer still holds when the row is written.
+    if not _signup_allowed(db):
+        return RedirectResponse(url="/plus/login", status_code=302)
+    if not _invite_accepted(db, invite_code):
+        return fail("Enter your invitation code.")
     cursor = db.execute(
         "INSERT INTO users (email, password_hash) VALUES (?, ?)",
         (email, password_hash),
@@ -959,7 +993,13 @@ async def plus_static_asset(asset_name: str, request: Request):
         raise HTTPException(status_code=404)
     from omakase.plus.static_delivery import static_response
 
-    return await run_in_threadpool(static_response, asset_path, media_type, request)
+    return await run_in_threadpool(
+        static_response,
+        asset_path,
+        media_type,
+        request,
+        version=templates.env.globals["asset_version"],
+    )
 
 
 @router.get("/static/ass/{asset_name}")
@@ -981,7 +1021,13 @@ async def ass_runtime_asset(asset_name: str, request: Request):
         raise HTTPException(404)
     from omakase.plus.static_delivery import static_response
 
-    response = await run_in_threadpool(static_response, path, types[asset_name], request)
+    response = await run_in_threadpool(
+        static_response,
+        path,
+        types[asset_name],
+        request,
+        version=templates.env.globals["asset_version"],
+    )
     if asset_name == "worker.js":
         response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     return response
@@ -1008,7 +1054,13 @@ async def service_identity_asset(asset_name: str, request: Request):
     from omakase.plus.static_delivery import static_response
 
     media_type = "image/svg+xml" if asset_name.endswith(".svg") else "image/png"
-    return await run_in_threadpool(static_response, path, media_type, request)
+    return await run_in_threadpool(
+        static_response,
+        path,
+        media_type,
+        request,
+        version=templates.env.globals["asset_version"],
+    )
 
 
 __all_tracking_helpers = (_coerce_optional_int, _coerce_optional_score, save_media_list_entry)
@@ -1271,6 +1323,7 @@ async def mark_home_continue_watched(
 ):
     """Mark one Home Continue Watching item as watched and remove it from Continue Watching."""
     from omakase.plus.discover_tracking import save_discover_track
+    from omakase.plus.home_shell import watchlist_item
 
     if not domain and request.headers.get("content-type", "").startswith("application/json"):
         try:
@@ -1335,6 +1388,8 @@ async def mark_home_continue_watched(
                 "title": str(meta.get("title") or f"TV {cleaned_key}"),
                 "status": "completed",
             }
+    if track_body is None and cleaned_domain in {"anime", "movie", "tv"}:
+        track_body = watchlist_item(db, user_id=user.id, domain=cleaned_domain, key=cleaned_key)
     if track_body is None:
         raise HTTPException(422, "Choose a valid Continue Watching item")
     status_code, payload = await save_discover_track(db, user.id, track_body)
@@ -1378,7 +1433,7 @@ async def anime_banner(anilist_id: int, size: str = "", user=Depends(require_use
     try:
         payload, content_type = await banner_bytes(anilist_id)
         payload, content_type = await run_in_threadpool(
-            optimized_artwork, payload, kind="card" if size == "card" else "banner"
+            optimized_artwork, payload, kind=wide_artwork_kind(size)
         )
     except PosterUnavailable:
         return Response(
@@ -1637,7 +1692,7 @@ async def add_preview(
     from omakase.plus.direct import search_direct_requests
 
     try:
-        options = search_direct_requests(query, season=season)
+        options = await run_in_threadpool(search_direct_requests, query, season=season)
     except (ValueError, httpx.HTTPError) as exc:
         return _render_add_page(
             request,
@@ -1687,7 +1742,7 @@ async def add_acquire(
     ):
         raise HTTPException(409, "Select the shared library before submitting this title.")
     try:
-        target = resolve_direct_request(str(anilist_id), season=season)
+        target = await run_in_threadpool(resolve_direct_request, str(anilist_id), season=season)
     except (ValueError, httpx.HTTPError) as exc:
         friendly = (
             "AniList is temporarily rate-limiting requests. Wait a few seconds and try again."
@@ -1703,7 +1758,7 @@ async def add_acquire(
         raise HTTPException(409, "Select the shared library before submitting this title.")
     if shared is not None:
         return shared
-    monitor_id = _enroll_media_target(db, user, target)
+    monitor_id = await in_worker_thread(db, _enroll_media_target, user, target)
     receipt = await run_media_sync(
         db,
         entrypoint="product_add",
@@ -1762,6 +1817,34 @@ def _plan_again(db, user_id: int, anilist_id: int, saved_status: str) -> str:
     return _plan_notice(db, user_id, anilist_status)
 
 
+def _save_planning(db, user_id: int, anilist_id: int, title: str, status: str) -> int:
+    """Keep one plan per title, also when two requests waited for AniList together."""
+    db.execute(
+        """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
+           SELECT ?, ?, ?, ? WHERE NOT EXISTS
+             (SELECT 1 FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?)""",
+        (user_id, anilist_id, title, status, user_id, anilist_id),
+    )
+    row = db.execute(
+        "SELECT id FROM anilist_plannings WHERE user_id = ? AND anilist_id = ? ORDER BY id DESC",
+        (user_id, anilist_id),
+    ).fetchone()
+    return int(row["id"])
+
+
+def _plan_title(db, user_id: int, anilist_id: int, title: str) -> str:
+    existing = db.execute(
+        "SELECT status FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
+        (user_id, anilist_id),
+    ).fetchone()
+    if existing is not None:
+        return _plan_again(db, user_id, anilist_id, existing["status"])
+    anilist_status = _plan_on_anilist(db, user_id, anilist_id)
+    _save_planning(db, user_id, anilist_id, title, anilist_status or "PLANNING")
+    db.commit()
+    return _plan_notice(db, user_id, anilist_status)
+
+
 @router.post("/add/plan")
 async def add_plan(
     request: Request,
@@ -1772,22 +1855,8 @@ async def add_plan(
     db=Depends(get_db),
 ):
     _require_csrf(request, csrf_token)
-    existing = db.execute(
-        "SELECT status FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
-        (user.id, anilist_id),
-    ).fetchone()
     try:
-        if existing is None:
-            anilist_status = _plan_on_anilist(db, user.id, anilist_id)
-            db.execute(
-                """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
-                   VALUES (?, ?, ?, ?)""",
-                (user.id, anilist_id, title, anilist_status or "PLANNING"),
-            )
-            db.commit()
-            message = _plan_notice(db, user.id, anilist_status)
-        else:
-            message = _plan_again(db, user.id, anilist_id, existing["status"])
+        message = await in_worker_thread(db, _plan_title, user.id, anilist_id, title)
     except SecretUnreadable:
         message = f"{_ANILIST_UNREADABLE} Your list was not changed."
     return RedirectResponse(
@@ -2015,6 +2084,19 @@ async def watch_exact_episode(
     return _watch_action_redirect(monitor_id, message, completed=result.entry.status == "completed")
 
 
+def _watch_score(text: str) -> float | None:
+    """A score from a form: blank, or 1 to 10 in half steps. A whole score stays an int."""
+    if not text.strip():
+        return None
+    try:
+        score = float(text)
+    except ValueError:
+        score = 0.0
+    if not 1 <= score <= 10 or score * 2 != int(score * 2):
+        raise ValueError("Score must be from 1 to 10 in half steps")
+    return int(score) if score.is_integer() else score
+
+
 @router.post("/library/{monitor_id}/watch/complete")
 async def watch_mark_complete(
     request: Request,
@@ -2032,9 +2114,7 @@ async def watch_mark_complete(
     _require_csrf(request, csrf_token)
     try:
         note = title_reviews.clean_comment(comment) if comment is not None else None
-        score = int(score_ten) if score_ten.strip() else None
-        if score is not None and not 1 <= score <= 10:
-            raise ValueError("Score must be from 1 to 10")
+        score = _watch_score(score_ten)
         if completion_policy_present == "1":
             set_keep_completed_in_plex(
                 db, user_id=user.id, monitor_id=monitor_id, keep=keep_completed_in_plex == "1"
@@ -2422,7 +2502,7 @@ async def remove_title_media(
     user=Depends(require_user),
     db=Depends(get_db),
 ):
-    from omakase.plus import title_reviews
+    from omakase.plus import server_files, title_reviews
     from omakase.plus.notifications import dismiss_title_notifications
 
     _require_csrf(request, csrf_token)
@@ -2448,9 +2528,10 @@ async def remove_title_media(
             if decision == "delete":  # before the rating is saved, so a refusal changes nothing
                 require_readable_connections(db, user.id)
             note = title_reviews.clean_comment(comment) if comment is not None else None
-            score = int(score_ten) if score_ten.strip() else None
-            if score is not None and not 1 <= score <= 10:
-                raise TitleRemovalError("Score must be from 1 to 10")
+            try:
+                score = _watch_score(score_ten)
+            except ValueError as exc:
+                raise TitleRemovalError(str(exc)) from None
             comment_changed = note is not None and (note != "" or bool(review_state["comment"]))
             if score is not None:
                 result = ingest_watch_event(
@@ -2477,6 +2558,8 @@ async def remove_title_media(
             if saved_rating:
                 kept = f"Your {'comment' if score is None else 'rating'} was saved."
             if decision == "keep":
+                server_files.keep_anime(db, monitor_id)
+                db.commit()
                 dismiss_title_notifications(
                     db, user_id=user.id, media_type="anime", item_id=str(monitor_id)
                 )
@@ -3493,12 +3576,9 @@ def _enroll_media_target(db, user, target) -> int:
         except SecretUnreadable:
             pass  # The request does not need AniList. Planning the title later still sends it.
         else:
-            planning_id = db.execute(
-                """INSERT INTO anilist_plannings
-                   (user_id, anilist_id, title, status)
-                   VALUES (?, ?, ?, ?)""",
-                (user.id, target.anilist_id, target.title, tracker_status),
-            ).lastrowid
+            planning_id = _save_planning(
+                db, user.id, target.anilist_id, target.title, tracker_status
+            )
     monitor_id = upsert_monitor(
         db,
         user_id=user.id,
@@ -3515,6 +3595,10 @@ def _enroll_media_target(db, user, target) -> int:
         next_airing_at=target.next_airing_at,
         active=True,
     )
+    title_matching.record_release_year(db, target.anilist_id, getattr(target, "season_year", None))
+    from omakase.plus.server_files import resume_anime
+
+    resume_anime(db, monitor_id)
     db.execute(
         "INSERT OR IGNORE INTO legacy_language_monitors (monitor_id) VALUES (?)",
         (monitor_id,),
@@ -4102,7 +4186,9 @@ async def anilist_callback(
         return HTMLResponse("AniList credentials not configured.", status_code=500)
 
     try:
-        token = exchange_code(client_id, client_secret, redirect_uri, code, code_verifier)
+        token = await run_in_threadpool(
+            exchange_code, client_id, client_secret, redirect_uri, code, code_verifier
+        )
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         return HTMLResponse(
             "AniList did not complete the connection. Return to Settings and try again.",
@@ -4248,7 +4334,9 @@ async def retry_tracker_action(
     action = get_action_by_id(db, user_id=user.id, action_id=action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Tracker action not found")
-    result = _sync_completed_tracker_action(db, user_id=user.id, action=action)
+    result = await in_worker_thread(
+        db, _sync_completed_tracker_action, user_id=user.id, action=action
+    )
     state = str(result["tracker_status"]).replace("_", " ")
     message = f"{action.tracker.title()} watched sync: {state}"
     return RedirectResponse(
@@ -4388,7 +4476,9 @@ async def feedback_api(
     return {
         "status": "ok",
         "local_saved": True,
-        **_sync_completed_tracker_action(db, user_id=user.id, action=action),
+        **await in_worker_thread(
+            db, _sync_completed_tracker_action, user_id=user.id, action=action
+        ),
     }
 
 
@@ -4410,6 +4500,29 @@ async def discover_track_api(
     if status_code != 200:
         return JSONResponse(payload, status_code=status_code)
     return payload
+
+
+def _write_anilist_list(db, user_id: int, anilist_id: int, status: str) -> str:
+    """Put a title on the viewer's AniList list and return the state to record."""
+    client_id = os.getenv("ANILIST_CLIENT_ID", "")
+    client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
+    base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
+    redirect_uri = f"{base_url}/plus/integrations/anilist/callback"
+    with writer_lease(db, user_id) as lease:
+        credential = anilist_credential_fingerprint(db, user_id)
+        require_anilist_credential(db, user_id, credential)
+        require_writer_lease(db, user_id, lease)
+        with with_valid_token(db, user_id, client_id, client_secret, redirect_uri) as token:
+            require_writer_lease(db, user_id, lease)
+            require_anilist_credential(db, user_id, credential)
+            if status == "PLANNING":
+                receipt = ensure_in_planning(token, anilist_id)
+                status = str(receipt["entry"].get("status") or status).upper()
+            else:
+                add_to_planning(token, anilist_id, status)
+            require_writer_lease(db, user_id, lease)
+            require_anilist_credential(db, user_id, credential)
+    return status
 
 
 @router.post("/api/plan")
@@ -4453,7 +4566,9 @@ async def plan_api(
         if status_val != "PLANNING":
             return {"status": "already_planned"}
         try:
-            detail = _plan_again(db, user.id, anilist_id, existing["status"])
+            detail = await in_worker_thread(
+                db, _plan_again, user.id, anilist_id, existing["status"]
+            )
         except SecretUnreadable:
             return {
                 "status": "deferred",
@@ -4461,27 +4576,10 @@ async def plan_api(
             }
         return {"status": "already_planned", "detail": detail}
 
-    client_id = os.getenv("ANILIST_CLIENT_ID", "")
-    client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
-    base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
-    redirect_uri = f"{base_url}/plus/integrations/anilist/callback"
-
-    tracker_status = status_val
     try:
-        with writer_lease(db, user.id) as lease:
-            credential = anilist_credential_fingerprint(db, user.id)
-            require_anilist_credential(db, user.id, credential)
-            require_writer_lease(db, user.id, lease)
-            with with_valid_token(db, user.id, client_id, client_secret, redirect_uri) as token:
-                require_writer_lease(db, user.id, lease)
-                require_anilist_credential(db, user.id, credential)
-                if status_val == "PLANNING":
-                    receipt = ensure_in_planning(token, anilist_id)
-                    tracker_status = str(receipt["entry"].get("status") or status_val).upper()
-                else:
-                    add_to_planning(token, anilist_id, status_val)
-                require_writer_lease(db, user.id, lease)
-                require_anilist_credential(db, user.id, credential)
+        tracker_status = await in_worker_thread(
+            db, _write_anilist_list, user.id, anilist_id, status_val
+        )
     except BridgeError as exc:
         return {
             "status": "deferred",
@@ -4494,10 +4592,7 @@ async def plan_api(
     except httpx.HTTPError as e:
         return {"status": "error", "detail": f"AniList API error: {e}"}
 
-    db.execute(
-        "INSERT INTO anilist_plannings (user_id, anilist_id, title, status) VALUES (?, ?, ?, ?)",
-        (user.id, anilist_id, title, tracker_status),
-    )
+    _save_planning(db, user.id, anilist_id, title, tracker_status)
     db.commit()
 
     if tracker_status != status_val:
@@ -4546,13 +4641,10 @@ async def plan_and_download(
     ).fetchone()
 
     if not existing:
-        tracker_status = _ensure_anilist_planning_best_effort(db, user.id, anilist_id)
-
-        cursor = db.execute(
-            "INSERT INTO anilist_plannings (user_id, anilist_id, title, status) VALUES (?, ?, ?, ?)",
-            (user.id, anilist_id, title, tracker_status),
+        tracker_status = await in_worker_thread(
+            db, _ensure_anilist_planning_best_effort, user.id, anilist_id
         )
-        planning_id = cursor.lastrowid
+        planning_id = _save_planning(db, user.id, anilist_id, title, tracker_status)
         db.commit()
     else:
         planning_id = existing["id"]

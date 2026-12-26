@@ -270,7 +270,10 @@ def snapshot_before_delete(
     now: str | None = None,
     commit: bool = True,
 ) -> dict[str, Any]:
-    """Snapshot sources + local file map before deleting files from disk/providers."""
+    """Snapshot sources + local file map before deleting files from disk/providers.
+
+    The receipt stays "active": :func:`mark_deleted` records the deletion once it happened.
+    """
     db_sources = local_library.collect_db_torrent_sources(
         db, user_id, domain=domain, canonical_id=str(canonical_id)
     )
@@ -289,11 +292,35 @@ def snapshot_before_delete(
         library_path=lib_path,
         sources=merged_sources,
         files=receipt_files,
-        status="deleted",
+        status="active",
         source_provider="local",
         now=now,
         commit=commit,
     )
+
+
+def mark_deleted(
+    db: sqlite3.Connection,
+    user_id: int,
+    domain: str,
+    canonical_ids: list[str],
+    *,
+    deleted_at: str | None = None,
+) -> None:
+    """Say on the receipts that a title is deleted. Call only after it really is."""
+    stamp = _now_iso(deleted_at)
+    for canonical_id in canonical_ids:
+        rows = db.execute(
+            "SELECT id FROM package_receipts WHERE user_id=? AND domain=? AND canonical_id=?",
+            (user_id, domain, str(canonical_id)),
+        ).fetchall()
+        for row in rows:
+            db.execute(
+                "UPDATE package_receipts SET status='deleted', deleted_at=?, updated_at=? "
+                "WHERE id=?",
+                (stamp, stamp, row[0]),
+            )
+            _write_json_mirror(get_receipt(db, user_id, row[0]))
 
 
 def _format_size(size: int) -> str:
@@ -398,9 +425,6 @@ def list_receipts(
         params.append(domain)
     elif domain == "movies":
         clauses.append("domain='movie'")
-    if status in _STATUSES:
-        clauses.append("status=?")
-        params.append(status)
     if query.strip():
         clauses.append("(title LIKE ? OR canonical_id LIKE ?)")
         like = f"%{query.strip()}%"
@@ -409,7 +433,25 @@ def list_receipts(
         f"SELECT * FROM package_receipts WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC, id DESC",
         params,
     ).fetchall()
-    return [_hydrate_receipt(db, row) for row in rows]
+    receipts = [_plex_removal_confirmed(db, _hydrate_receipt(db, row)) for row in rows]
+    if status in _STATUSES:
+        return [receipt for receipt in receipts if receipt["status"] == status]
+    return receipts
+
+
+def _plex_removal_confirmed(db: sqlite3.Connection, receipt: dict[str, Any]) -> dict[str, Any]:
+    """A removal queued for Plex finishes later: say "deleted" once it is confirmed."""
+    if receipt["domain"] != "movie" or receipt["status"] != "active":
+        return receipt
+    row = db.execute(
+        """SELECT updated_at FROM movie_requests
+           WHERE user_id=? AND imdb_id=? AND code='copy_removed'
+             AND julianday(updated_at) >= julianday(?)""",
+        (receipt["user_id"], receipt["canonical_id"], receipt["updated_at"]),
+    ).fetchone()
+    if row is not None:
+        receipt.update(status="deleted", deleted_at=row[0])
+    return receipt
 
 
 def get_receipt(db: sqlite3.Connection, user_id: int, receipt_id: int) -> dict[str, Any] | None:
@@ -419,7 +461,7 @@ def get_receipt(db: sqlite3.Connection, user_id: int, receipt_id: int) -> dict[s
     ).fetchone()
     if row is None:
         return None
-    return _hydrate_receipt(db, row)
+    return _plex_removal_confirmed(db, _hydrate_receipt(db, row))
 
 
 async def redownload_receipt(
@@ -449,6 +491,9 @@ async def redownload_receipt(
                 await qbit.acquire(magnet)
                 submitted += 1
             if receipt["monitor_id"]:
+                from omakase.plus.server_files import resume_anime
+
+                resume_anime(db, receipt["monitor_id"])
                 db.execute(
                     "UPDATE media_monitors SET active=1 WHERE id=? AND user_id=?",
                     (receipt["monitor_id"], user_id),
@@ -465,6 +510,10 @@ async def redownload_receipt(
             "No magnet/BTIH source or connected download client is available to re-download automatically."
         )
 
+    if domain in {"movie", "tv"}:
+        from omakase.plus.server_files import keep_files
+
+        keep_files(db, receipt["canonical_id"], domain)
     stamp = _now_iso(now)
     db.execute(
         """UPDATE package_receipts

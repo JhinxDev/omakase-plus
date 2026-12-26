@@ -23,7 +23,7 @@ the check needs, not that it was inconvenient.
 | `agent-protocol` | Real MCP subprocess and local boundaries (when MCP files change) | `pytest -q tests/plus/test_agent_tools.py` |
 | `quality-gates` | Offline budgets, genericity rules and infrastructure contracts | `pytest -q tests/infra tests/plus/test_performance_budgets.py tests/plus/test_genericity.py` |
 | `node-unit` | Web player, ASS reader and QA helper unit tests (when static/JS/test files change) | `node --test scripts/qa-environment.test.cjs tests/browser/web_*.test.cjs` |
-| `browser-qa` | Eight headless Edge interface checks (when web UI files change) | `node scripts/check_*.cjs`, see the inventory below |
+| `browser-qa` | Every page at four widths and the main controls, in headless Edge (when web UI or demo files change) | `node scripts/check_pages.cjs` and `node scripts/check_behaviour.cjs` |
 | `ci-gate` | Required merge gate requiring all triggered jobs to pass | Checks `needs.*.result` in `{success, skipped}` |
 
 The `quality-gates` files also run inside `test`. The separate job exists for a
@@ -104,77 +104,45 @@ same commit as the code that needs it. Do not widen a rule to make the tree pass
 
 ## Browser QA inventory
 
-The optional `scripts/check_*.cjs` checks render real templates and CSS with
-synthetic data and intercepted requests. They need Node.js, Playwright and a
-browser; they are not application dependencies. `docs/browser-qa.md` describes the
-environment variables.
-
-Wired into the `browser-qa` job on `windows-latest`, all verified headless with
-Microsoft Edge at this revision:
+Two checks run the real app. Each starts the demo server
+(`scripts/showcase_preview.py`) on a free loopback port with pictures drawn by
+`scripts/showcase_art.py`, so neither needs artwork, an account or the network.
+They share that start and stop in `scripts/qa-showcase.cjs`.
 
 | Script | What it proves |
 | --- | --- |
-| `check_collection_layout.cjs` | Collection layout and template composition, 21 checks |
-| `check_home_progress_layout.cjs` | Home progress semantics, aligned card footers and remote safe actions, 7 checks |
-| `check_hero_quality.cjs` | Home hero composition in eight scenarios: landscape cover, contained portrait art at source scale, missing/broken artwork fallback, and no JavaScript |
-| `check_library_context.cjs` | Shared shell, synthetic scope data and native controls, 12 checks |
-| `check_search_result_edges.cjs` | Result edge scrolling at both ends with mixed lengths, 6 cases |
-| `check_title_details.cjs` | Title detail layout, playable states, keyboard and touch targets |
-| `check_web_consistency.cjs` | Shared styles, Home rail keyboard controls and player navigation across four responsive scenarios |
-| `check_interface_scrollbars.cjs` | Native Windows scrollbars and keyboard-accessible project links at three viewports |
+| `check_pages.cjs` | Every page at 390, 768, 1440 and 2560 wide: no script, console or request errors, no sideways scrolling, no cut off button or link text, 44px press targets on a phone, text of at least 12px, no monospace outside code, exactly one main heading, pictures with alt text and WCAG AA text contrast |
+| `check_behaviour.cjs` | Skip link, remembered side menu, search by keyboard, card, title, notification and phone menus, filters, season picker, library switch, forms with scripts off, reduced motion and the Continue Watching percentages |
 
-`check_hero_quality.cjs` asserts the shipped contract rather than a guess: non cover
-hero art uses `object-fit: contain` (see the `.page-home .cinema-hero-art` rules in
-`hero-quality.css`), and the check additionally asserts the drawn scale and the
-element box so a later switch to a stretching fit still fails even though `contain`
-itself is intentional. Its mobile scenario uses portrait artwork, because a
-landscape source stays on the cover path at every width by design
-(`check_hero_layout.cjs` asserts the same rule).
+Both run in the `browser-qa` job on `windows-latest`. A failure names the page,
+the width, the element and a screenshot, and the job uploads the screenshots. Add
+a word to run part of one, such as `node scripts/check_pages.cjs settings`.
 
-Excluded from CI, with the reason:
+Not in CI:
 
-| Script | Why it is not in CI |
+| Check | Why |
 | --- | --- |
-| `check_discovery.cjs` | Needs the read only loopback preview server (default 8876, `OMAKASE_REVIEW_URL`) and `@axe-core/playwright` |
-| `check_episode_rechecks.cjs` | Needs the read only loopback preview server (default 4419, `OMAKASE_REVIEW_URL`) |
-| `check_google_redirect.cjs` | Needs `@axe-core/playwright`; spawns the Python route fixture over stdin |
-| `check_hero_edge_palette.cjs` | Needs the read only loopback preview server (default 4419, `OMAKASE_REVIEW_URL`) |
-| `check_hero_layout.cjs` | Needs the read only loopback preview server (default 4418, `OMAKASE_REVIEW_URL`) |
-| `check_movie_feedback.cjs` | Needs the movie feedback fixture app on loopback port 4423 (`OMAKASE_MOVIE_QA_BASE`) |
-| `check_recommendation_feedback.cjs` | Needs the read only loopback preview server (default 4418, `OMAKASE_REVIEW_URL`) |
-| `check_settings_navigation.cjs` | Needs the read only loopback showcase (default 4419, `OMAKASE_QA_ORIGIN`) |
-| `check_settings_surfaces.cjs` | Needs the read only loopback preview server (default 4418, `OMAKASE_REVIEW_URL`) |
-| `check_text_action_spacing.cjs` | Needs the read only loopback preview server (default 4418, `OMAKASE_REVIEW_URL`) |
-
-Also excluded, outside `scripts/check_*.cjs`:
-
-| Check | Why it is not in CI |
-| --- | --- |
+| `scripts/check_google_redirect.cjs` | Needs `@axe-core/playwright`, which the job does not install. Runs the real Google sign-in routes with all network blocked |
 | `tests/browser/web_ass_client.test.cjs` | Needs a private qualification MP4 and a browser |
 | `tests/browser/web_player_startup_browser.test.cjs` | Needs Playwright and a synthetic loopback clip |
 | `tests/js/language_settings_qa.cjs` | Needs Python, Playwright and the template renderer |
-| `tests/browser/*_browser.cjs` | Interactive/browser QA driven per feature, see `docs/web-player-controls-qa.md` |
+| `tests/browser/*_browser.cjs` | Run per feature. The player ones are described in `docs/web-player-controls-qa.md` |
 
-`scripts/qa-environment.test.cjs` runs in `node-unit`. It is the meta gate over the
-scripts above: every `check_*.cjs` must resolve its modules through `qaRuntime()`
-and its browser through `qaBrowser()`. Three checks are allowed to pin the Edge
-channel directly because they measure native scrollbar rendering and need the
-default `--hide-scrollbars` argument removed: `check_interface_scrollbars.cjs`,
-`check_search_result_edges.cjs` and `check_movie_feedback.cjs`. Each entry is
-enumerated with its reason in `PINNED_BROWSER_CHECKS`, and the meta test fails if
-an entry is unjustified, if a listed script no longer pins the channel, or if a
-listed script migrates to `qaBrowser()` without deleting its exception. A new
-check cannot join the list by default.
+Some feature checks read pages that a test module writes first:
 
-The eight wired scripts were run headless at this revision before being wired. Run
-the excluded ones the same way when you touch the code they cover. Start the read
-only preview from `docs/showcase.md` with a manifest and art directory, then point
-the check at that port:
+| Check | Write its pages with |
+| --- | --- |
+| `credentials_browser.cjs` | `python -m tests.plus.test_credential_fields --render-to DIR` |
+| `health_guidance_browser.cjs` | `python -m tests.plus.test_health_guidance --render-to FILE.html` |
+| `household_browser.cjs` | `python -m tests.plus.test_household_routes --render-to DIR` |
+| `household_media_browser.cjs` | `python -m tests.plus.test_household_media_routes --render-to DIR`, and `tests.plus.test_household_integration` for the `main-home`, `main-library`, `retired` and `personal-history` states |
+| `notifications_browser.cjs` | Any rendered signed in page, such as `connections-saved.html` from the credential pages. Needs `@axe-core/playwright` |
 
-```sh
-uv run --frozen python scripts/showcase_preview.py --manifest CATALOG.json --art-dir ART_DIR --port 4418
-OMAKASE_REVIEW_URL=http://127.0.0.1:4418 node scripts/check_settings_surfaces.cjs
-```
+`history_presentation_browser.cjs` writes its own pages.
+
+`scripts/qa-environment.test.cjs` runs in `node-unit`. Every `check_*.cjs` must
+find its modules through `qaRuntime()` and its browser through `qaBrowser()`, and
+none may pin Microsoft Edge. It also checks that `browser-qa` runs the two checks.
 
 ## Gates that need a live server, a provider or the physical TV
 
@@ -182,7 +150,6 @@ No CI job can prove these. They remain part of release verification.
 
 | Gate | Needs | Where |
 | --- | --- | --- |
-| Read only preview checks above | `scripts/showcase_preview.py`, loopback only | `docs/browser-qa.md`, `docs/showcase.md` |
 | Real Plex, Real-Debrid, Seerr, Riven, Prowlarr connections | Live accounts and endpoints | `docs/media-library-and-connections.md` |
 | Cold start and warm play reply | A live Real-Debrid account | `docs/real-debrid.md` |
 | Subtitle extraction, OCR and ASR on a real file | `ffmpeg`, `mkvmerge`, `pgsrip`, `faster-whisper` | `docs/apple-tv.md` |
@@ -223,24 +190,19 @@ Node checks need no install:
 node --test tests/browser/web_ass_reader.test.cjs tests/browser/web_player_client.test.cjs tests/browser/web_player_menus.test.cjs
 ```
 
-Browser checks need Playwright and a browser once:
+Browser checks need Playwright and its Chromium once:
 
 ```sh
 npm install --no-save playwright
-node scripts/check_title_details.cjs
+npx playwright install chromium
+node scripts/check_pages.cjs
+node scripts/check_behaviour.cjs
 ```
 
-On Windows with Edge installed, use the configuration CI uses. In PowerShell:
-
-```powershell
-$env:OMAKASE_QA_BROWSER_CHANNEL = "msedge"
-$env:OMAKASE_QA_PYTHON = ".venv/Scripts/python.exe"
-node scripts/check_title_details.cjs
-```
-
-On a machine without Edge, set `OMAKASE_QA_BROWSER_EXECUTABLE` to a Chromium
-executable instead. The two scrollbar checks hardcode the Edge channel and stay
-Windows only.
+Use that bundled Chromium on your own machine. Only CI sets
+`OMAKASE_QA_BROWSER_CHANNEL=msedge`, because Edge started with a temporary profile
+can overwrite the Windows taskbar list of the installed browser.
+`OMAKASE_QA_BROWSER_EXECUTABLE` names another Chromium.
 
 ## What these gates cannot prove
 

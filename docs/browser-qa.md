@@ -1,30 +1,27 @@
 # Optional browser QA
 
-The app uses Python dependencies. The optional scripts/check_*.cjs browser
-regressions additionally need Node.js and Playwright; some need @axe-core/playwright.
-Install these QA tools in your own development environment and install a supported
-Playwright Chromium browser. They are not application runtime dependencies.
+The app needs only Python. The browser checks also need Node.js and Playwright,
+and some need @axe-core/playwright. Install them in your own development
+environment. They are not app dependencies.
 
-Scripts resolve modules from the checkout's node_modules by default. Set
-OMAKASE_QA_NODE_MODULES to an existing module directory when using a separate QA
-environment. OMAKASE_QA_PYTHON can name a Python interpreter with the locked app
-dependencies; otherwise the script detects .venv for the current platform.
+Scripts look for modules in the checkout's node_modules. Set
+OMAKASE_QA_NODE_MODULES to use another folder. OMAKASE_QA_PYTHON can name a
+Python with the locked app dependencies; otherwise the script uses .venv.
 
-Chromium is the default. Set OMAKASE_QA_BROWSER_CHANNEL to msedge or chrome only
-when that browser is installed, or OMAKASE_QA_BROWSER_EXECUTABLE to an explicit
-browser executable. Existing per-script output variables remain supported;
-default output is a task-specific subdirectory of the OS temporary directory.
-
-Use scripts/showcase_preview.py for a read-only loopback preview with explicit
-catalog facts and cached artwork; see [Showcase](showcase.md). Network and form
-mutations are blocked by the isolated fixtures where documented. Do not point
-safe-preview checks at a production database or infer live provider acceptance.
-
-Example after preparing the Python and QA environments:
+The bundled Playwright Chromium is the default. Set OMAKASE_QA_BROWSER_EXECUTABLE
+to use another Chromium. CI sets OMAKASE_QA_BROWSER_CHANNEL to msedge.
 
 ```sh
-node scripts/check_title_details.cjs
+node scripts/check_pages.cjs
+node scripts/check_behaviour.cjs
 ```
+
+Both start the demo server themselves with generated pictures and stop it when
+they finish. Screenshots and report.json go to a folder under the temporary
+directory; OMAKASE_PAGES_QA_OUTPUT and OMAKASE_BEHAVIOUR_QA_OUTPUT change it.
+[Quality gates](QUALITY.md) lists what each one checks. To look at the demo
+yourself, see [Showcase](showcase.md). Do not point checks at a production
+database, and do not read them as proof that a live provider works.
 
 ## Navigation performance
 

@@ -1,0 +1,120 @@
+{% from "_ui.html" import icon, csrf, poster_card, stage_img, title_text %}
+
+{# "S1 E3", "Episode 6" or "Movie": where you are, in the shortest true form. #}
+{% macro place_name(card) -%}
+{%- if card.domain == 'movie' %}Movie{% elif card.domain == 'tv' %}{{ card.subtitle | replace(' up next', '') }}{% else %}{% set number = card.episode.next_episode if card.play_action == 'play-next' else card.episode.episode %}{{ 'Episode ' ~ number if number else card.subtitle }}{% endif -%}
+{%- endmacro %}
+
+{% macro series_count(card) -%}
+{%- if card.anime and card.anime.episode_total %}{{ card.anime.progress_episodes }} of {{ card.anime.episode_total }} watched{% endif -%}
+{%- endmacro %}
+
+{# Without a copy to play, "View episodes" opens the title at the episode you are on. #}
+{% macro open_url(card) -%}
+{%- set number = (card.episode.next_episode or card.episode.episode) if card.domain == 'anime' and card.episode else none -%}
+{{ card.play_url or (card.detail_url.split('#')[0] ~ '#episode-' ~ number if number and card.detail_url else card.detail_url) }}
+{%- endmacro %}
+
+{# One title on the stage. The first is drawn by the server, the rest wait in templates. #}
+{% macro stage_panel(card, eager=false) -%}
+{% set art = card.artwork %}
+{% set sources = [art.banner or (art.landscape if card.domain == 'movie' else none), art.landscape if card.domain != 'movie' and not art.banner else none, art.poster] | select | list %}
+{% set resume = card.progress.percent is not none %}
+<div class="stage-panel" data-stage-panel="{{ card.id }}">
+  <div class="stage-art" data-stage-art data-sources="{{ sources[1:] | join('|') }}">{{ stage_img(sources, eager) }}</div>
+  <div class="stage-copy">
+    <h1>{{ title_text(card.title) }}</h1>
+    <p class="stage-meta">
+      {% if card.domain == 'movie' %}<span>{{ card.subtitle | replace('Movie · ', '') }}</span>{% else %}<span>{{ place_name(card) }}{{ ' up next' if card.play_action == 'play-next' }}</span>{% endif %}
+      {% if resume and series_count(card) | trim %}<span>{{ series_count(card) }}</span>{% endif %}
+    </p>
+    {% if resume %}
+    <p class="stage-place"><progress max="100" value="{{ card.progress.percent }}" aria-label="{{ card.progress.percent }}% of this {{ 'film' if card.domain == 'movie' else 'episode' }} watched"></progress><span>{{ card.progress.remaining_label }}</span></p>
+    {% elif card.anime and card.anime.episode_total %}
+    <p class="stage-place"><progress max="{{ card.anime.episode_total }}" value="{{ card.anime.progress_episodes }}" aria-hidden="true"></progress><span>{{ series_count(card) }}</span></p>
+    {% endif %}
+    <div class="stage-actions">
+      <a class="btn btn--play btn--big" href="{{ open_url(card) }}">{% if card.play_url %}{{ icon('play') }}{% endif %}{{ card.play_label }}</a>
+      <a class="btn btn--big" href="{{ card.detail_url }}">Details</a>
+    </div>
+  </div>
+</div>
+{%- endmacro %}
+
+{# One title you are in the middle of. The row opens the title, the disc plays it. #}
+{% macro queue_row(card) -%}
+{% set art = card.artwork %}
+{% set landscape = art.landscape if not art.landscape or art.landscape.startswith('/plus/series/artwork/') else art.landscape ~ ('&' if '?' in art.landscape else '?') ~ 'size=card' %}
+{% set sources = [landscape, art.banner, art.poster] | select | list %}
+{% set remove_url = card.detail_url.split('?')[0].split('#')[0] ~ '/remove' if card.detail_url and card.detail_url.startswith(('/plus/library/', '/plus/movies/', '/plus/tv/')) else none %}
+<li class="queue-row" data-domain="{{ card.domain }}" data-card-id="{{ card.id }}" data-stage-for="{{ card.id }}">
+  <div class="queue-shot">
+    <span class="art"><span class="art-name" aria-hidden="true">{{ card.title }}</span>{% if sources %}<img src="{{ sources[0] }}" alt="" loading="lazy" decoding="async" data-chain="{{ sources[1:] | join('|') }}">{% endif %}</span>
+    {% if card.play_url %}<a class="queue-play" href="{{ card.play_url }}" aria-label="{{ card.play_label }}: {{ card.title }}" title="{{ card.play_label }}">{{ icon('play') }}</a>{% endif %}
+    {% if card.progress.percent is not none %}<progress max="100" value="{{ card.progress.percent }}" aria-hidden="true"></progress>{% endif %}
+  </div>
+  <div class="queue-text">
+    <h3><a class="om-card-link" href="{{ card.detail_url or card.play_url }}">{{ card.title }}</a></h3>
+    <p><b>{{ place_name(card) }}</b>{% if card.progress.remaining_label %} · {{ card.progress.remaining_label }}{% elif card.play_action == 'play-next' %} up next{% endif %}{% if series_count(card) | trim %}<br>{{ series_count(card) }}{% endif %}</p>
+  </div>
+  <details class="menu om-card-menu">
+    <summary class="icon-btn" aria-label="More for {{ card.title }}">{{ icon('dots') }}</summary>
+    <div class="om-card-menu-panel">
+      {% if card.play_url %}<a class="menu-item" href="{{ card.play_url }}">{{ icon('play') }}{{ card.play_label }}</a>{% endif %}
+      <a class="menu-item" href="{{ card.detail_url }}">{{ icon('info') }}Details</a>
+      <form method="post" action="/plus/home/continue/mark-watched" data-continue-watched-form>{{ csrf(csrf_token) }}<input type="hidden" name="domain" value="{{ card.domain }}"><input type="hidden" name="card_id" value="{{ card.key }}"><button class="menu-item" type="submit">{{ icon('check') }}Mark as watched</button></form>
+      <form method="post" action="/plus/home/continue/hide" data-continue-hide-form>{{ csrf(csrf_token) }}<input type="hidden" name="domain" value="{{ card.domain }}"><input type="hidden" name="card_id" value="{{ card.key }}"><button class="menu-item" type="submit">{{ icon('hide') }}Remove from this list</button></form>
+      {% if remove_url %}<div class="menu-rule"></div><a class="menu-item menu-item--danger" href="{{ remove_url }}">{{ icon('trash') }}Delete copy…</a>{% endif %}
+    </div>
+  </details>
+</li>
+{%- endmacro %}
+
+{% set shelf_names = {'watchlist': 'Your watchlist', 'ready-to-watch': 'Ready to start'} %}
+{% macro poster_shelf(row) -%}
+<section class="shelf" aria-labelledby="row-{{ row.id }}" data-home-row="{{ row.id }}">
+  <header class="shelf-head"><h2 id="row-{{ row.id }}">{{ shelf_names.get(row.id, row.label) }}</h2><a class="btn btn--quiet btn--small" href="{{ '/plus/watchlist' if row.id == 'watchlist' else '/plus/library?lifecycle=ready_to_start' if row.id == 'ready-to-watch' else '/plus/activity?view=watch' }}">See all</a></header>
+  <div class="rail om-rail" id="rail-{{ row.id }}" data-nav-scroll role="group" aria-label="{{ row.label }}">
+    {% for card in row.cards %}{{ poster_card(card.title, card.detail_url or card.play_url, card.artwork.poster, {'anime': 'Anime', 'movie': 'Movie', 'tv': 'TV show'}.get(card.domain, ''), play_url=card.play_url, play_label=card.play_label) }}{% endfor %}
+  </div>
+</section>
+{%- endmacro %}
+
+{# Reorder or hide rows. Works as plain form buttons without scripting. #}
+{% macro edit_rows_dialog(rows, addable, csrf_token, action_url='/plus/home/layout', heading='Edit Home', subtitle='Choose which rows you see and their order. Saved for you on every device.', dialog_id='edit-home', extra_fields=none, spotlight_domain=none) -%}
+{% set order = namespace(rows=rows) %}
+{% set row_ids = rows | map(attribute='id') | list %}
+{% for row in addable if row.id not in row_ids %}{% set order.rows = order.rows + [{'id': row.id, 'label': row.label, 'hidden': true}] %}{% endfor %}
+<dialog class="modal edit-home" id="{{ dialog_id }}" aria-labelledby="{{ dialog_id }}-heading" data-edit-home>
+  <form method="post" action="{{ action_url }}" data-edit-home-form>
+    {{ csrf(csrf_token) }}
+    {% if extra_fields %}{% for field_name, field_value in extra_fields %}<input type="hidden" name="{{ field_name }}" value="{{ field_value }}">{% endfor %}{% endif %}
+    <input type="hidden" name="rows" value="{{ order.rows | map(attribute='id') | list | join(',') }}" data-edit-home-order>
+    {% for row in order.rows if row.hidden %}<input type="hidden" name="hidden" value="{{ row.id }}" data-hidden-row>{% endfor %}
+    <header class="modal-head"><div><h2 id="{{ dialog_id }}-heading">{{ heading }}</h2><p>{{ subtitle }}</p></div><button type="button" class="icon-btn" aria-label="Close {{ heading }}" data-edit-home-close>{{ icon('close') }}</button></header>
+    <div class="modal-body">
+      {% if action_url == '/plus/home/layout' %}
+      <label class="field" for="{{ dialog_id }}-spotlight"><span>Start the stage with</span>
+        <select id="{{ dialog_id }}-spotlight" name="spotlight_domain">
+          <option value="auto"{% if not spotlight_domain %} selected{% endif %}>Whatever I watched last</option>
+          <option value="anime"{% if spotlight_domain == 'anime' %} selected{% endif %}>Anime</option>
+          <option value="tv"{% if spotlight_domain == 'tv' %} selected{% endif %}>TV shows</option>
+          <option value="movie"{% if spotlight_domain == 'movie' %} selected{% endif %}>Movies</option>
+        </select></label>
+      {% endif %}
+      <ol class="edit-home-rows" data-edit-home-rows>
+        {% for row in order.rows %}
+        <li class="edit-home-row{% if row.hidden %} is-hidden{% endif %}" data-row-id="{{ row.id }}">
+          <span class="edit-home-name">{{ row.label }}{% if row.hidden %}<small>Hidden</small>{% endif %}</span>
+          <button class="icon-btn" type="submit" name="action" value="move-up" formaction="{{ action_url }}?action=move-up&amp;target={{ row.id }}"{% if loop.first %} disabled{% endif %} aria-label="Move {{ row.label }} up">{{ icon('up') }}</button>
+          <button class="icon-btn" type="submit" name="action" value="move-down" formaction="{{ action_url }}?action=move-down&amp;target={{ row.id }}"{% if loop.last %} disabled{% endif %} aria-label="Move {{ row.label }} down">{{ icon('down') }}</button>
+          <button class="btn btn--quiet btn--small" type="submit" name="action" value="remove" formaction="{{ action_url }}?action=remove&amp;target={{ row.id }}"{% if row.hidden %} hidden{% endif %} aria-label="Hide {{ row.label }}">Hide</button>
+          <button class="btn btn--quiet btn--small" type="submit" name="action" value="add" formaction="{{ action_url }}?action=add&amp;target={{ row.id }}"{% if not row.hidden %} hidden{% endif %} aria-label="Show {{ row.label }}">Show</button>
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+    <footer class="modal-foot"><button type="submit" class="btn btn--play" name="action" value="save">Save</button><button type="submit" class="btn btn--quiet" name="action" value="reset" formaction="{{ action_url }}?action=reset">Reset to default</button></footer>
+  </form>
+</dialog>
+{%- endmacro %}

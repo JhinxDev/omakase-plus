@@ -181,9 +181,9 @@ def test_actual_rendered_warning_has_cause_action_and_title_before_diagnostics()
     assert 'href="/plus/settings/sources#animetosho"' in before
     assert "CATALOG_UNAVAILABLE" not in before
     assert 'href="/plus/library/42"' in html
-    assert "not attributed to a particular source" in html
-    assert "1 monitored title needs attention." in html
-    assert "CATALOG_UNAVAILABLE" in html.split('<details class="health-check-details">', 1)[1]
+    assert "These are not tied to one source." in html
+    assert "Titles with failed checks" in html
+    assert "CATALOG_UNAVAILABLE" in html.replace("<wbr>", "").split("<summary>Check details", 1)[1]
 
 
 def test_animetosho_action_lands_on_rendered_operator_guidance_not_prowlarr_controls():
@@ -197,11 +197,15 @@ def test_animetosho_action_lands_on_rendered_operator_guidance_not_prowlarr_cont
         catalog_keys={},
         catalog_stored={},
     )
+    html = html.replace("<wbr>", "")
     assert 'id="animetosho"' in html
-    assert "Prowlarr filters above do not configure or disable AnimeTosho" in html
+    assert (
+        "the Prowlarr filters don&#39;t change it" in html
+        or "the Prowlarr filters don't change it" in html
+    )
     assert "OMAKASE_ANIMETOSHO_ENABLED=true" in html
     assert "OMAKASE_ANIMETOSHO_ENABLED=false" in html
-    assert "server administrator" in html and "does not apply that change" in html
+    assert "server administrator" in html and "This page does not apply that change" in html
     assert 'name="OMAKASE_ANIMETOSHO_ENABLED"' not in html
 
 

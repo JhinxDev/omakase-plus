@@ -147,6 +147,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# /dev/tty also looks readable without a terminal. Only opening it tells.
+has_terminal() {
+  { : < /dev/tty; } 2>/dev/null
+}
+
 prompt_input() {
   local prompt_text="$1"
   local default_val="$2"
@@ -160,7 +165,7 @@ prompt_input() {
   if [[ -t 0 ]]; then
     printf '%s [%s]: ' "$prompt_text" "$default_val" >&2
     IFS= read -r reply || true
-  elif [[ -r /dev/tty ]]; then
+  elif has_terminal; then
     printf '%s [%s]: ' "$prompt_text" "$default_val" >&2
     IFS= read -r reply < /dev/tty || true
   else
@@ -340,7 +345,7 @@ Docker does not answer. If the old container still exists, it also has the key. 
 let the installer put the key back:
   $(again "$INSTALL_DIR" --restore-master-key)
 EOF
-      if ! needs_sudo "$INSTALL_DIR"; then
+      if ! needs_sudo "$INSTALL_DIR" && [[ "$(id -u 2>/dev/null)" != "0" ]]; then
         printf 'If only root may use Docker here, write "sudo bash" instead of "bash" in that command.\n'
       fi
       printf '\n'
@@ -358,6 +363,9 @@ EOF
 } >&2
 
 stop_without_docker() {
+  if [[ "$(id -u 2>/dev/null)" == "0" ]]; then
+    fail "Docker does not answer. Nothing was changed. Start Docker and run the installer again."
+  fi
   fail "Docker does not answer. Nothing was changed. Start Docker and run the installer again.
 If only root may use Docker here, use this command:
   $(again "$INSTALL_DIR" "${1:-}" sudo)
@@ -378,7 +386,7 @@ extract_host_from_url() {
   printf '%s' "${authority%%:*}"
 }
 
-if [[ "$NON_INTERACTIVE" != "true" ]] && { [[ -t 0 ]] || [[ -r /dev/tty ]]; }; then
+if [[ "$NON_INTERACTIVE" != "true" ]] && { [[ -t 0 ]] || has_terminal; }; then
   printf '\nOmakase Plus quick setup (Bring Your Own Media, software only)\n\n'
 fi
 
@@ -903,9 +911,15 @@ if [[ "$AUTO_UPDATE" == "true" ]]; then
 EOF
 fi
 
+# Docker needs sudo afterwards when it needed it now.
+docker_command="docker compose --env-file .env.local"
+if with_sudo; then
+  docker_command="sudo $docker_command"
+fi
+
 if [[ "$NO_START" == "true" ]]; then
   info "Wrote $COMPOSE_FILE, $ENV_FILE, and $SECRETS_FILE (--no-start enabled)."
-  printf 'Start later with:\n  cd %q && docker compose --env-file .env.local up -d\n' "$INSTALL_DIR"
+  printf 'Start later with:\n  cd %q && %s up -d\n' "$INSTALL_DIR" "$docker_command"
   exit 0
 fi
 
@@ -932,7 +946,7 @@ done
 
 if [[ "$healthy" != "true" ]]; then
   warn "Container did not become healthy within 60s (last status: ${status:-unknown})."
-  warn "Check logs with: cd $(printf '%q' "$INSTALL_DIR") && docker compose --env-file .env.local logs --tail=50"
+  warn "Check logs with: cd $(printf '%q' "$INSTALL_DIR") && $docker_command logs --tail=50"
   exit 1
 fi
 
@@ -941,4 +955,8 @@ printf '  Web UI      : %s/plus\n' "${PUBLIC_URL%/}"
 printf '  Directory   : %s\n' "$INSTALL_DIR"
 printf '  Secrets     : %s (back up with %s)\n' "$SECRETS_FILE" "$DATA_DIR"
 printf '  Auto updates: %s\n' "$( [[ "$AUTO_UPDATE" == "true" ]] && printf 'enabled (nightly via Watchtower)' || printf 'disabled' )"
-printf '  Update      : cd %q && docker compose --env-file .env.local pull && docker compose --env-file .env.local up -d\n\n' "$INSTALL_DIR"
+printf '  Update      : cd %q && %s pull && %s up -d\n' "$INSTALL_DIR" "$docker_command" "$docker_command"
+if [[ "$AUTO_UPDATE" != "true" ]] && docker container inspect omakase-watchtower >/dev/null 2>&1; then
+  printf '  Old updater : omakase-watchtower still runs but updates nothing. Remove it with: %s rm -f omakase-watchtower\n' "${docker_command%% compose*}"
+fi
+printf '\n'

@@ -85,9 +85,9 @@ def test_plus_csp_explicitly_allows_self_hosted_font(private_app):
     assert "default-src 'self'" in policy
 
 
-def test_self_hosted_geist_font_is_served_from_the_same_origin(private_app):
+def test_self_hosted_font_is_served_from_the_same_origin(private_app):
     client = TestClient(private_app)
-    response = client.get("/plus/static/geist-variable.woff2")
+    response = client.get("/plus/static/archivo.woff2")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("font/woff2")

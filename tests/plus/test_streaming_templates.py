@@ -1,5 +1,6 @@
 """Security and truthful state contracts for the poster-led viewing surfaces."""
 
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -48,7 +49,7 @@ class MediaSemantics(HTMLParser):
             or any(node["hidden"] for node in self.stack)
         )
         node = {"tag": tag, "attrs": attributes, "hidden": hidden, "text": ""}
-        if "ready-count" in attributes.get("class", "").split():
+        if "mark" in attributes.get("class", "").split():
             self.badges.append(node)
         if tag not in {
             "area",
@@ -93,40 +94,37 @@ def render(name, **context):
     )
 
 
+def movie_poster(card, **context):
+    """The one poster the movie list draws for this card."""
+    html = render("movies.html", cards=[card], query="", view="all", **context)
+    return html.split("<article", 1)[1].split("</article>", 1)[0]
+
+
 @pytest.mark.parametrize(
     "state,code,label",
     [
-        ("ready", "ready", "Ready in Plex"),
-        ("verifying", "verifying", "Not checked in Plex"),
+        ("ready", "ready", "Play"),
+        ("verifying", "verifying", "Availability unknown"),
         ("deferred", "no_eligible_results", "No eligible copy"),
-        ("not_requested", "verifying", "Not checked in Plex"),
+        ("not_requested", "verifying", "Availability unknown"),
     ],
 )
 def test_movie_badge_does_not_confuse_unrequested_with_absent(state, code, label):
-    templates = Path(__file__).resolve().parents[2] / "src/omakase/plus/templates"
-    environment = Environment(loader=FileSystemLoader(templates), autoescape=True)
-    macro = environment.get_template("_movie_components.html").module.movie_poster
-    html = str(
-        macro(
-            present_movie(
-                dict(
-                    imdb_id="tt0084787", title="The Thing", requested=False, state=state, code=code
-                )
-            )
-        )
+    card = present_movie(
+        dict(imdb_id="tt0084787", title="The Thing", requested=False, state=state, code=code)
     )
+    html = movie_poster(card, web_player_enabled=True)
     assert label in html
+    assert ("/plus/watch/" in html) is (state == "ready")
     assert "Not in your library" not in html
 
 
-@pytest.mark.parametrize("macro_name", ["movie_poster", "movie_card"])
-def test_unpresented_movie_has_unknown_availability_without_template_error(macro_name):
-    templates = Path(__file__).resolve().parents[2] / "src/omakase/plus/templates"
-    environment = Environment(loader=FileSystemLoader(templates), autoescape=True)
-    macro = getattr(environment.get_template("_movie_components.html").module, macro_name)
-    html = str(macro(dict(imdb_id="tt0084787", title="The Thing", requested=False)))
-    assert "Availability not checked" in html
-    assert "Ready in Plex" not in html and "Not in your library" not in html
+def test_unpresented_movie_claims_nothing_and_does_not_break_the_list():
+    html = movie_poster(
+        dict(imdb_id="tt0084787", title="The Thing", requested=False), web_player_enabled=True
+    )
+    assert "The Thing" in html and "/plus/watch/" not in html
+    assert "Not in your library" not in html and 'class="mark"' not in html
 
 
 def library_context(lifecycle="active"):
@@ -177,23 +175,6 @@ def title_context():
     )
 
 
-def test_saved_watchlist_is_local_planning_with_exact_intake_and_csrf():
-    context = library_context()
-    context["saved_picks"] = [dict(anilist_id=182205, title="Saved anime")]
-    html = render("library.html", **context)
-    parsed = Forms()
-    parsed.feed(html)
-    posts = {form["action"]: form for form in parsed.forms if form["method"] == "post"}
-    assert posts["/plus/add/preview"]["inputs"]["query"] == ("https://anilist.co/anime/182205/")
-    assert "/plus/watchlist/182205/remove" in posts
-    assert all(form["inputs"]["csrf_token"] == "test-csrf" for form in posts.values())
-    assert "Check availability" in html
-    assert "Watchlist" in html
-    assert 'href="/plus/library?lifecycle=in_progress' in html
-    assert ">Watching</a>" in html
-    assert ">Pending</option>" in html
-
-
 def test_completed_selection_preserves_cleanup_boundary_without_nested_forms():
     context = library_context("completed")
     context["titles"] = [title_context()]
@@ -205,48 +186,31 @@ def test_completed_selection_preserves_cleanup_boundary_without_nested_forms():
     )
     assert cleanup["inputs"]["csrf_token"] == "test-csrf"
     assert cleanup["inputs"]["monitor_id"] == "7"
-    assert "open" not in parsed.details["watchlist-coverage"]
-    assert "Partial <b>19/24</b>" in html
-    assert 'aria-label="Example anime: 19 of 24 required episodes available"' in html
-    assert 'aria-label="Example anime: 10 of 24 episodes watched"' in html
+    assert "19 of 24 ready" in html
+    assert 'aria-label="10 of 24 episodes watched"' in html
 
 
 @pytest.mark.parametrize(
-    ("usable", "plex_visible", "state", "ready", "status_class"),
+    ("usable", "plex_visible", "state", "words"),
     [
-        (24, 24, "ready", 24, "is-ready"),
-        (24, 19, "acquiring", 19, "is-partial"),
-        (19, 24, "acquiring", 19, "is-partial"),
-        (0, 0, "acquiring", 0, "is-waiting"),
+        (24, 24, "ready", None),
+        (24, 19, "acquiring", "19 of 24 ready"),
+        (19, 24, "acquiring", "19 of 24 ready"),
+        (0, 0, "acquiring", "0 of 24 ready"),
     ],
 )
 def test_readiness_count_requires_both_usable_files_and_plex_visibility(
-    usable, plex_visible, state, ready, status_class
+    usable, plex_visible, state, words
 ):
     context = library_context()
     title = title_context()
     title.update(usable=usable, plex_visible=plex_visible, state=state)
     context["titles"] = [title]
     parsed = MediaSemantics()
-    html = render("library.html", **context)
-    parsed.feed(html)
+    parsed.feed(render("library.html", **context))
 
-    assert len(parsed.badges) == 1
-    badge = parsed.badges[0]
-    assert badge["text"].strip() == (
-        f"Available {ready}/24"
-        if state == "ready"
-        else f"Partial {ready}/24"
-        if ready
-        else "Missing 24 episodes"
-    )
-    assert status_class in badge["attrs"]["class"].split()
-    assert badge["attrs"]["aria-label"] == (
-        f"Example anime: {ready} of 24 required episodes available"
-    )
-    assert not badge["hidden"], "availability must remain accessible beside poster artwork"
-    row = html.split('<div class="media-progress-meta">', 1)[1].split("</div>", 1)[0]
-    assert "watched-count" in row and "ready-count" in row
+    # Complete titles need no mark. Everything else says what is missing.
+    assert {badge["text"].strip() for badge in parsed.badges} == ({words} if words else set())
 
 
 def test_ready_unstarted_title_keeps_full_title_without_empty_watched_progress():
@@ -264,14 +228,10 @@ def test_ready_unstarted_title_keeps_full_title_without_empty_watched_progress()
     context["titles"] = [title]
     html = render("library.html", **context)
 
-    assert f'<h2 class="catalog-card-title" title="{title["title"]}">{title["title"]}</h2>' in html
-    assert "Available <b>24/24</b>" in html
-    blocks = html.split('<div class="media-progress">', 1)
-    assert len(blocks) == 2, "library.html no longer renders a media-progress block"
-    progress = blocks[1].split("</div>", 1)[0]
-    assert "Not started" in progress
-    assert "<progress" not in progress
-    assert "Watched" not in progress
+    card = html.split("<article", 1)[1].split("</article>", 1)[0]
+    assert f'<h3 class="poster-title"><a href="/plus/library/7">{title["title"]}</a></h3>' in card
+    assert "<progress" not in card
+    assert "watched" not in card
 
 
 def test_title_keeps_watch_and_confirmation_security_and_optional_synopsis_escaped():
@@ -296,8 +256,8 @@ def test_title_keeps_watch_and_confirmation_security_and_optional_synopsis_escap
     assert "Fantasy" in html and "Adventure" in html
     assert "&lt;script&gt;unsafe()&lt;/script&gt;" in html
     assert "/plus/library/7/remove" in html
-    assert "Verified episodes were matched to the available file inventory." in html
-    assert "Not yet verified" in html
+    assert "19 of 24 episodes ready" in html
+    assert "Not checked yet" in html
 
 
 def test_completed_title_preserves_reopen_and_separate_media_removal():
@@ -309,9 +269,9 @@ def test_completed_title_preserves_reopen_and_separate_media_removal():
     posts = {form["action"]: form for form in parsed.forms if form["method"] == "post"}
     assert "/plus/library/7/watch/reopen" in posts
     assert "/plus/library/7/watch/next" not in posts
-    assert "Review media removal" in html
-    assert "Your watch history is saved" in html
-    assert "requires a separate confirmation" in html
+    assert "review what can be deleted" in html
+    assert "Your history is saved either way" in html
+    assert "Nothing is deleted." in html
 
 
 @pytest.mark.parametrize("status", ["watching", "completed"])
@@ -319,8 +279,7 @@ def test_title_completion_copy_distinguishes_local_save_from_optional_tracker_sy
     title = title_context()
     title["watch_status"] = status
     html = render("title.html", title=title)
-    assert "Saved in Omakase" in html
-    assert "If you have connected AniList" in html
+    assert "If AniList is connected, your score goes there too." in html
     assert "sync to AniList automatically" not in html
     assert "Update AniList score" not in html
     if status == "completed":
@@ -328,11 +287,11 @@ def test_title_completion_copy_distinguishes_local_save_from_optional_tracker_sy
 
 
 def test_collection_search_scope_and_form_contract_are_explicit():
-    library = render("library.html", **library_context())
+    library = render("library.html", **{**library_context(), "titles": [title_context()]})
     movies = render("movies.html", cards=[], query="test", view="all")
     tv = render("tv.html", cards=[], query="test", view="all")
     for html, kind, action, field, scope in [
-        (library, "anime", "/plus/library", "query", "Filter this view"),
+        (library, "anime", "/plus/library", "query", "Filter by name"),
         (movies, "movies", "/plus/movies", "q", "Filter this view"),
         (tv, "tv", "/plus/tv", "q", "Filter this view"),
     ]:
@@ -341,34 +300,22 @@ def test_collection_search_scope_and_form_contract_are_explicit():
         search = next(
             f for f in forms.forms if f.get("role") == "search" and f.get("action") == action
         )
-        assert search["class"] == "collection-search"
         assert field in search["inputs"]
         if kind == "anime":
             assert 'href="/plus/discover"' in html
-            assert "Explore anime" in html
-            assert "collection-masthead" in html
-            assert "Saved for your next watch" not in html
         else:
-            assert f'href="/plus/search?kind={kind}"' in html
+            assert f'href="/plus/search?kind={kind}&amp;q=test"' in html
         assert scope in html
-        assert "collection-search-disclosure" in forms.details
-    non_empty_library = render("library.html", **{**library_context(), "titles": [title_context()]})
-    assert "Your collection" in non_empty_library
-    assert "open" not in Forms().details.get("collection-search-disclosure", "")
     assert 'name="lifecycle"' in library
     assert 'name="state"' in library and 'name="provider"' in library
 
 
-def test_active_anime_type_remains_visible_inside_expanded_filters():
+def test_active_anime_type_stays_chosen_in_the_filters():
     context = library_context()
     context["content_type_filter"] = "movies"
     html = render("library.html", **context)
-    parsed = Forms()
-    parsed.feed(html)
-    assert "open" in parsed.details["collection-search-disclosure"]
-    assert "open" in parsed.details["watchlist-filter-details"]
     assert html.count('name="content_type"') == 1
-    assert html.index('class="watchlist-filter-details"') < html.index('name="content_type"')
+    assert '<option value="movies" selected>Films</option>' in html
 
 
 def test_personal_library_context_needs_no_global_switch_form():
@@ -389,7 +336,7 @@ def test_personal_library_context_needs_no_global_switch_form():
     )
     assert 'action="/plus/settings/household/select"' not in html
     assert 'class="library-context"' not in html
-    assert 'class="account-library"' in html and "Personal library" in html
+    assert 'href="/plus/settings/household"' in html and "Personal library" in html
 
 
 def test_multiple_libraries_keep_explicit_selection_and_escaped_shared_identity():
@@ -416,14 +363,14 @@ def test_multiple_libraries_keep_explicit_selection_and_escaped_shared_identity(
     switch = next(f for f in forms.forms if f.get("action") == "/plus/settings/household/select")
     assert switch["inputs"]["csrf_token"] == "test-csrf"
     assert switch["inputs"]["next"] == "/plus/library"
-    assert 'value="shared-sample" selected' in html
+    assert re.search(r'value="shared-sample" aria-current="true"', html)
+    assert html.count('name="library_id"') == 2 and html.count('aria-current="true"') == 1
 
 
 def test_unavailable_library_context_offers_recovery_without_a_switch():
     html = render("base.html", households_enabled=True, household_navigation={"available": False})
-    assert 'class="library-context library-context-unavailable"' in html
     assert 'action="/plus/settings/household/select"' not in html
-    assert "Library selection is temporarily unavailable" in html
+    assert "Your shared libraries can't be read right now" in html
     assert 'href="/plus/settings/household"' in html
 
 
@@ -431,25 +378,20 @@ def test_missing_anime_is_never_ready_zero():
     context = library_context()
     context["titles"] = [{**title_context(), "required": 27, "usable": 0, "plex_visible": 0}]
     html = render("library.html", **context)
-    assert "Missing 27 episodes" in html
-    assert "Ready 0/27" not in html
-    # Status follows the linked title and progress rather than occupying the poster.
-    assert html.index("Missing 27 episodes</span>") > html.index(
-        'title="Example anime">Example anime</h2>'
-    )
+    assert ">0 of 27 ready</span>" in html
+    assert "Ready 0" not in html and "Available" not in html
 
 
 def test_detail_pages_share_series_hero_and_title_shows_exact_fallback_episodes():
     title = title_context()
     title["fallback_episodes"] = []
     anime_clean = render("title.html", title=title, cloud_playback=True)
-    assert 'class="detail-back-link"' in anime_clean
-    assert "title-section-nav" not in anime_clean
-    assert "720p fallback" not in anime_clean
+    assert 'class="stage-back"' in anime_clean
+    assert "720p on episode" not in anime_clean
 
     title["fallback_episodes"] = [4, 7]
     anime_fallback = render("title.html", title=title, cloud_playback=True)
-    assert "720p fallback on episodes 4, 7." in anime_fallback
+    assert "720p on episode 4, 7" in anime_fallback
 
     movie = render(
         "movie_detail.html",
@@ -471,9 +413,8 @@ def test_detail_pages_share_series_hero_and_title_shows_exact_fallback_episodes(
         },
         cloud_playback=True,
     )
-    assert 'class="movie-detail-hero series-hero"' in movie
-    assert 'class="detail-back-link"' in movie
-    assert "series-detail.css" in movie
+    assert '<section class="stage stage--title"' in movie
+    assert 'class="stage-back"' in movie
 
     tv = render(
         "tv_detail.html",
@@ -487,8 +428,8 @@ def test_detail_pages_share_series_hero_and_title_shows_exact_fallback_episodes(
         },
         selected_season=1,
     )
-    assert 'class="tv-detail-hero series-hero"' in tv
-    assert 'class="detail-back-link"' in tv
+    assert '<section class="stage stage--title"' in tv
+    assert 'class="stage-back"' in tv
 
     req_html = render(
         "request_detail.html",

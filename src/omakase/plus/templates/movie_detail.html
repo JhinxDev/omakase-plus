@@ -1,211 +1,227 @@
 {% extends "base.html" %}
-{% from "_movie_components.html" import movie_poster, movie_quality %}
-{% from "_title_detail.html" import detail_back, detail_top_bar, detail_hero %}
+{% from "_ui.html" import icon, csrf, note with context %}
+{% from "_title_parts.html" import title_stage, strip with context %}
 {% from "_request_timeline.html" import request_timeline %}
 {% from "_device_components.html" import apple_tv_link %}
 {% from "_watch_status.html" import watch_status_field %}
 {% from "_rating_picker.html" import rating_picker %}
-{% block page_css %}
-  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
-{% endblock %}
 {% block title %}{{ card.title }} · Omakase{% endblock %}
-{% block masthead %}{% endblock %}
-{% block extra_head %}
-<link rel="stylesheet" href="/plus/static/discover-hub.css?v={{ asset_version }}"><link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}">{% if not cloud_playback %}<script src="/plus/static/movie-plex-review.js?v={{ asset_version }}" defer></script>{% endif %}<script src="/plus/static/request-timeline.js?v={{ asset_version }}" defer></script><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>
+{% block page_css %}
+  <link rel="stylesheet" href="/plus/static/stage.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/title.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/show.css?v={{ asset_version }}">
 {% endblock %}
+{% block extra_head %}{% if not cloud_playback %}<script src="/plus/static/movie-plex-review.js?v={{ asset_version }}" defer></script>{% endif %}<script src="/plus/static/request-timeline.js?v={{ asset_version }}" defer></script><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block notices %}{% endblock %}
 {% block content %}
 {% set history = card.history or {} %}
 {% set status_known = history.status_source and history.status_source != 'none' %}
+{% set finished = status_known and history.status == 'completed' %}
 {% set display = card.display %}
 {% set in_library = card.cloud_match if cloud_playback else (card.local_match if local_playback else card.plex_present or card.state == 'ready') %}
 {% set can_play = watch_in_app and in_library %}
+{% set watch_path = '/plus/watch/title/movie/' ~ card.imdb_id ~ '?play=1' %}
+{% set plex_open = card.plex_url and card.state == 'ready' %}
+{% set can_download = not in_library and not title_request and card.tmdb_id and card.requestable is not sameas false and not card.requested %}
+{% set dismissable = not in_library or back_label == 'For You' %}
+{% set art = '/plus/movies/' ~ card.imdb_id ~ '/artwork' %}
+{% set rating_words = history.rating | string | replace('.0', '') if history.rating else '' %}
+{% set quality = ('4K' if card.resolution == '2160p' else (card.resolution ~ ' HD') if card.resolution else '') if card.cloud_match is not defined else '' %}
+{% set genres = [] %}
+{% for genre in card.genres | default([], true) %}{% set _ = genres.append(genre.name if genre is mapping else genre) %}{% endfor %}
+{% if not cleanup_status and card.code == 'copy_removed' and not card.plex_present %}{% set cleanup_status = 'removed' %}{% endif %}
+
 {% macro playback_check(button_class) -%}
-  <form method="post" action="/plus/movies/{{ card.imdb_id }}/verify" data-busy-form data-single-flight>
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button class="{{ button_class }}" type="submit" data-busy-label="Checking playback…">{{ 'Check playback' if in_library else 'Check in Plex' }}</button>
-  </form>
+<form method="post" action="/plus/movies/{{ card.imdb_id }}/verify" data-busy-form data-single-flight>
+  {{ csrf(csrf_token) }}<button class="{{ button_class }}" type="submit" data-busy-label="Checking playback…">{{ 'Check playback' if in_library else 'Check in Plex' }}</button>
+</form>
 {%- endmacro %}
-{% if not cleanup_status and card.code == 'copy_removed' and not card.plex_present %}
-  {% set cleanup_status = 'removed' %}
-{% endif %}
-{% if notice == 'saved' and history.status != 'completed' %}<p class="product-notice" role="status">Your viewing changes were saved.</p>
-{% elif notice == 'updated' %}<p class="product-notice" role="status">Check finished. Review the current result below.</p>
-{% elif notice == 'request_updated' %}<p class="product-notice" role="status">Request checked. The reported state changed.</p>
-{% elif notice == 'request_unchanged' %}<p class="product-notice" role="status">No change reported. This check did not submit another request.</p>
-{% elif notice == 'request_saved' %}<p class="product-notice" role="status">Request check skipped. Review the latest available status below.</p>
-{% elif notice == 'request_failed' %}<p class="product-notice" role="status">The request check did not complete. Review the connection details below.</p>{% endif %}
-{% call detail_top_bar() %}
-  {{ detail_back('/plus/movies', 'Your movies', back_href | default(none, true), back_label | default(none, true)) }}
-  {% if in_library %}<div class="detail-top-actions title-library-actions" role="group" aria-label="Library actions"><a class="detail-delete-action" href="/plus/movies/{{ card.imdb_id }}/remove"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span>Delete copy</span></a></div>{% endif %}
-{% endcall %}
-{% if not watch_in_app and in_library %}
-<p class="product-notice" role="status">In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles here.</p>
-{% endif %}
-{% call(slot) detail_hero(
-  'movie-detail-hero series-hero',
-  'movie-detail-heading',
-  card.title,
-  backdrop_url=('/plus/movies/' ~ card.imdb_id ~ '/artwork?variant=backdrop' if card.backdrop_url else ''),
-  is_poster=true,
-  copy_class='movie-detail-copy'
-) %}
-{% if slot == 'poster' %}
-{{ movie_poster(card, true, false) }}
-{% elif slot == 'header_extra' %}
-    <div class="detail-meta">{% if card.year %}<span>{{ card.year }}</span>{% endif %}<span>Movie</span>{{ movie_quality(card) }}<span class="watch-state" data-watch-state="{{ 'watched' if status_known and history.status == 'completed' else 'neutral' }}">{{ display.watch_label }}</span>{% if history.rating %}<span class="watched-count">Your rating {{ history.rating }}/10</span>{% endif %}</div>
-    {% if card.genres %}<ul class="genre-chips" aria-label="Genres">{% for genre in card.genres %}{% set name = genre.name if genre is mapping else genre %}<li data-genre="{{ name | lower }}">{{ name }}</li>{% endfor %}</ul>{% endif %}
+
+{# request-timeline.js looks for this wrapper when a request finishes. #}
+<div class="movie-detail-copy show-page">
+{% call(slot) title_stage(card.title, [art ~ '?variant=backdrop' if card.backdrop_url else '', art if card.poster_url else ''], back_href | default('/plus/movies', true), back_label | default('Your movies', true)) %}
+{% if slot == 'meta' %}
+  {% if card.year %}<span>{{ card.year }}</span>{% endif %}
+  <span>Film</span>
+  {% if genres %}<span>{{ genres[:3] | join(', ') }}</span>{% endif %}
+  {% if quality %}<span>{{ quality }}</span>{% endif %}
+  {% if status_known %}<span data-watch-state="{{ 'watched' if finished else 'neutral' }}">{{ display.watch_label }}</span>{% endif %}
+{% elif slot == 'story' %}
+  {% set long = card.overview and card.overview | length > 230 %}
+  {% if card.overview %}
+  <div class="stage-story{{ ' show-story-clamp' if long else '' }}">
+    <p>{{ card.overview }}</p>
+    {% if long %}<details><summary class="link">Read full synopsis</summary><p>{{ card.overview }}</p></details>{% endif %}
+  </div>
+  {% endif %}
+  {% if card.reason %}<p class="show-story-note">{{ card.reason }}</p>{% endif %}
+{% elif slot == 'place' %}
 {% elif slot == 'actions' %}
-    <div class="movie-detail-actions series-hero-actions" data-request-play-slot>
-      {% if can_play %}<a class="button button-primary" href="/plus/watch/title/movie/{{ card.imdb_id }}?play=1">Play movie</a>{{ apple_tv_link("/plus/watch/title/movie/" ~ card.imdb_id ~ "?play=1", native_tv_test_enabled, csrf_token) }}{% endif %}
-      {% if not direct_playback and card.plex_url and card.state == 'ready' and not can_play %}
-      <a class="button button-primary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>
-      {% elif not in_library and not title_request and card.tmdb_id and card.requestable is not sameas false and not card.requested %}
-      <form
-        method="post"
-        action="/plus/movies/request"
-        data-busy-form
-        data-single-flight
-        data-download-confirm
-        data-confirm-title="{{ card.title }}"
-        data-confirm-kind="Movie"
-        data-confirm-meta="{{ (card.year ~ ' · Movie') if card.year else 'Movie' }}"
-        data-confirm-poster="{{ '/plus/movies/' ~ card.imdb_id ~ '/artwork' if card.poster_url else '' }}"
-        data-confirm-action="Download movie"
-      >
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="imdb_id" value="{{ card.imdb_id }}">
-        <input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
-        <button class="button button-primary" type="submit" data-busy-label="Starting download…">Download movie</button>
-      </form>
-      {% elif not direct_playback and in_library and not can_play %}
-      {{ playback_check('button button-primary') }}
-      {% endif %}
-      {% if card.trailer %}
-      <button type="button" class="button button-secondary" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">Watch trailer</button>
-      {% endif %}
-      {% if not in_library or back_label == 'For You' %}
-      <button type="button" class="button button-secondary" data-detail-dismiss data-kind="movie" data-media-id="{{ card.tmdb_id or '' }}" data-imdb-id="{{ card.imdb_id }}" data-title="{{ card.title }}">Not for me</button>
-      {% endif %}
-    </div>
-{% elif slot == 'synopsis' %}
-    {% if card.overview %}<p class="movie-overview">{{ card.overview }}</p>{% endif %}
-    {% if card.reason %}<p class="movie-overview">{{ card.reason }}</p>{% endif %}
-{% elif slot == 'body' %}
-    <div class="movie-detail-body">
-      <section class="movie-availability" aria-labelledby="movie-availability-heading"{% if title_request and title_request.can_check and not in_library %} data-request-refresh="/plus/movies/{{ card.imdb_id }}/request-status"{% endif %}>
-        <h2 id="movie-availability-heading">Availability</h2>
-        <div class="movie-detail-status" data-status-tone="{{ display.status_tone }}"{% if direct_playback %} data-movie-availability{% endif %}>
-          {% if direct_playback %}
-          <strong class="status-pill" data-availability-label aria-live="polite">{{ display.status_label }}</strong>
-          <p data-availability-detail>{{ "Could not check the Real-Debrid library right now." if (cloud_playback and cloud_error) else display.summary }}</p>
-          {% else %}
-          <strong class="status-pill" data-request-label aria-live="polite">{{ title_request.status_label if title_request and not in_library else display.status_label }}</strong>
-          <p data-request-detail>{{ title_request.detail if title_request and not in_library else display.summary }}</p>
-          {% endif %}
+  <div class="show-actions movie-detail-actions" data-request-play-slot>
+    {% if can_play %}
+    <a class="btn btn--play btn--big" href="{{ watch_path }}">{{ icon('play') }}Play movie</a>
+    {% elif not direct_playback and plex_open %}
+    <a class="btn btn--play btn--big" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">{{ icon('out') }}Open in Plex</a>
+    {% elif can_download %}
+    <form method="post" action="/plus/movies/request" data-busy-form data-single-flight data-download-confirm
+          data-confirm-title="{{ card.title }}" data-confirm-kind="Movie"
+          data-confirm-meta="{{ (card.year ~ ' · Movie') if card.year else 'Movie' }}"
+          data-confirm-poster="{{ art if card.poster_url else '' }}" data-confirm-action="Download movie">
+      {{ csrf(csrf_token) }}<input type="hidden" name="imdb_id" value="{{ card.imdb_id }}"><input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
+      <button class="btn btn--play btn--big" type="submit" data-busy-label="Starting download…">{{ icon('download') }}Download movie</button>
+    </form>
+    {% elif not direct_playback and in_library %}
+    {{ playback_check('btn btn--play btn--big') }}
+    {% endif %}
+    {% if card.imdb_id and card.tmdb_id %}<a class="btn btn--big" href="#movie-rating" data-open-details>{{ icon('star') }}{{ rating_words ~ ' / 10' if rating_words else 'Rate' }}</a>{% endif %}
+    {% if card.trailer %}<button type="button" class="btn btn--big" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">{{ icon('video') }}Trailer</button>{% endif %}
+    {% if dismissable or in_library %}
+    <details class="menu om-card-menu">
+      <summary class="icon-btn" aria-label="More for {{ card.title }}">{{ icon('more') }}</summary>
+      <div class="om-card-menu-panel">
+        {% if can_play %}{{ apple_tv_link(watch_path, native_tv_test_enabled, csrf_token) }}{% endif %}
+        {% if dismissable %}<button type="button" class="menu-item" data-detail-dismiss data-kind="movie" data-media-id="{{ card.tmdb_id or '' }}" data-imdb-id="{{ card.imdb_id }}" data-title="{{ card.title }}">{{ icon('hide') }}Not for me</button>{% endif %}
+        {% if in_library %}<div class="menu-rule"></div><a class="menu-item menu-item--danger" href="/plus/movies/{{ card.imdb_id }}/remove">{{ icon('trash') }}{{ 'Rate & delete copy…' if finished else 'Delete copy…' }}</a>{% endif %}
+      </div>
+    </details>
+    {% endif %}
+  </div>
+{% endif %}
+{% endcall %}
+
+<div class="after-stage">
+{% include "_notices.html" %}
+{% if not watch_in_app and in_library %}
+  {% call note('warn', 'warn') %}Playing in the browser is switched off on this server. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker settings, then run <code>docker compose up -d</code> to turn it on.{% endcall %}
+{% endif %}
+{% if notice == 'saved' and history.status != 'completed' %}{% call note('good', 'check') %}Your viewing changes were saved.{% endcall %}
+{% elif notice == 'updated' %}{% call note('', 'info') %}Check finished. Review the current result below.{% endcall %}
+{% elif notice == 'request_updated' %}{% call note('', 'info') %}Request checked. The reported state changed.{% endcall %}
+{% elif notice == 'request_unchanged' %}{% call note('', 'info') %}No change reported. This check did not submit another request.{% endcall %}
+{% elif notice == 'request_saved' %}{% call note('', 'info') %}Request check skipped. Review the latest available status below.{% endcall %}
+{% elif notice == 'request_failed' %}{% call note('bad', 'warn') %}The request check did not complete. Review the connection details below.{% endcall %}{% endif %}
+{% if direct_playback and finished and in_library %}
+  <div id="movie-after-watch" tabindex="-1">
+  {% call note('good', 'check') %}<strong>Watched. Keep it or free up space?</strong> Your watch history and rating stay saved when you remove a copy.
+    <span class="show-note-actions">
+      {% if cloud_playback %}<form method="post" action="/plus/movies/completed/cleanup/preview" data-busy-form>{{ csrf(csrf_token) }}<input type="hidden" name="item_id" value="{{ card.imdb_id }}"><button class="btn btn--small" type="submit" data-busy-label="Checking copy…">Review copy removal</button></form>{% endif %}
+      <a class="link" href="/plus/movies/{{ card.imdb_id }}/remove">Rate &amp; delete copy</a>
+    </span>
+  {% endcall %}
+  </div>
+{% endif %}
+</div>
+
+<div class="strips">
+  {% if card.imdb_id and card.tmdb_id %}
+  {% set mine = [display.watch_label, ('rated ' ~ rating_words ~ ' out of 10') if rating_words else 'not rated'] | join(' · ') %}
+  {% call strip('movie-rating', 'Your viewing', mine, 'check', true) %}
+    <form class="strip-form" method="post" action="/plus/movies/history" data-busy-form data-single-flight>
+      {{ csrf(csrf_token) }}<input type="hidden" name="imdb_id" value="{{ card.imdb_id }}"><input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
+      <div class="strip-two">
+        <div class="strip-form">
+          {{ watch_status_field(history.status if status_known else '', 'movie-watch-status') }}
+          <div class="rating-field-group"><span class="rating-field-label">Your rating out of 10</span>{{ rating_picker('rating', history.rating if history.rating is not none else '', 'movie-rating-' ~ card.tmdb_id, allow_half=true, placeholder='Not rated') }}</div>
         </div>
-        {% if title_request and title_request.timeline %}
-        <div class="movie-request-progress">
-          <h3>Request timeline</h3>
-          {% if (cloud_playback or title_request.paused) and direct_playback and not in_library %}
-          <strong data-request-label aria-live="polite">{{ title_request.status_label }}</strong>
-          <p data-request-detail>{{ title_request.detail }}</p>
-          {% endif %}
-          {{ request_timeline(title_request) }}
-          {% if title_request.can_check and not in_library %}
-          <form method="post" action="{{ title_request.detail_href }}/check" data-busy-form data-single-flight data-request-check>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="text-action" type="submit" data-busy-label="Checking…">Check status</button>
-          </form>
-          {% endif %}
-        </div>
+        <label class="field"><span>Private note</span><textarea name="comment" maxlength="500" rows="3" placeholder="Only you can see this">{{ review_comment | default('') }}</textarea></label>
+      </div>
+      <button class="btn" type="submit" data-busy-label="Saving…">Save</button>
+      <p class="show-fine">Your rating helps choose movie picks for you.</p>
+    </form>
+  {% endcall %}
+  {% endif %}
+
+  {% set label = display.status_label if direct_playback or not title_request or in_library else title_request.status_label %}
+  <details class="strip" id="movie-copy" open>
+    <summary>{{ icon('disk') }}<span class="strip-name">{{ 'Your copy' if in_library else 'Availability' }}</span>{{ icon('down', 'strip-turn') }}</summary>
+    <div class="strip-body"{% if title_request and title_request.can_check and not in_library %} data-request-refresh="/plus/movies/{{ card.imdb_id }}/request-status"{% endif %}>
+      <div class="movie-detail-status" data-status-tone="{{ display.status_tone }}"{% if direct_playback %} data-movie-availability{% endif %}>
+        {% if direct_playback %}
+        <strong class="show-status" data-availability-label aria-live="polite">{{ display.status_label }}</strong>
+        <p data-availability-detail>{{ "Could not check the Real-Debrid library right now." if (cloud_playback and cloud_error) else display.summary }}</p>
+        {% else %}
+        <strong class="show-status" data-request-label aria-live="polite">{{ label }}</strong>
+        <p data-request-detail>{{ title_request.detail if title_request and not in_library else display.summary }}</p>
         {% endif %}
-        {% if not direct_playback and not playback_unreadable %}
-        <details class="movie-verification-details">
-          <summary>Check details</summary>
+      </div>
+      {% set facts = [('Quality', quality), ('Audio', card.selected_audio), ('Edition', card.edition)] | selectattr('1') | list %}
+      {% if facts %}<dl class="show-facts">{% for name, value in facts %}<div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
+
+      {% if title_request and title_request.timeline %}
+      <div class="movie-request-progress">
+        <h3>Request timeline</h3>
+        {% if (cloud_playback or title_request.paused) and direct_playback and not in_library %}
+        <p class="show-strip-lead"><strong data-request-label aria-live="polite">{{ title_request.status_label }}</strong></p>
+        <p class="show-strip-lead" data-request-detail>{{ title_request.detail }}</p>
+        {% endif %}
+        {{ request_timeline(title_request) }}
+        {% if title_request.can_check and not in_library %}
+        <form method="post" action="{{ title_request.detail_href }}/check" data-busy-form data-single-flight data-request-check>
+          {{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Checking…">{{ icon('refresh') }}Check status</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      {% if not direct_playback and not playback_unreadable %}
+      <details class="show-sub">
+        <summary>Check details</summary>
+        <div>
           <p>{{ card.detail }}</p>
           {% if card.retry_at %}<p>Try after <time datetime="{{ card.retry_at }}" data-local-datetime="{{ card.retry_at }}">{{ card.retry_at }} UTC</time></p>{% endif %}
-          <div class="movie-detail-actions">
-            {% if can_play or not in_library %}{{ playback_check('button button-secondary') }}{% endif %}
-            {% if can_play and card.plex_url and card.state == 'ready' %}<a class="button button-secondary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>{% endif %}
+          <div class="show-buttons">
+            {% if can_play or not in_library %}{{ playback_check('btn') }}{% endif %}
+            {% if can_play and plex_open %}<a class="btn" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">{{ icon('out') }}Open in Plex</a>{% endif %}
             {% if not title_request and card.requested and not in_library %}
-            <form method="post" action="/plus/movies/{{ card.imdb_id }}/refresh" data-busy-form data-single-flight>
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <button class="button button-secondary" type="submit" data-busy-label="Checking…">Check status</button>
-            </form>
+            <form method="post" action="/plus/movies/{{ card.imdb_id }}/refresh" data-busy-form data-single-flight>{{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Checking…">Check status</button></form>
             {% endif %}
           </div>
           {% if in_library and display.request_observed_at %}<p>Riven checked <time datetime="{{ display.request_observed_at }}" data-local-datetime="{{ display.request_observed_at }}">{{ display.request_observed_at }} UTC</time>.</p>{% endif %}
-          {% if display.request_recorded_at %}<p>Saved request: {{ display.request_label }}. <time datetime="{{ display.request_recorded_at }}" data-local-datetime="{{ display.request_recorded_at }}">{{ display.request_recorded_at }} UTC</time>.</p>{% endif %}
-          <p>{% if card.verified_at %}Plex verified <time datetime="{{ card.verified_at }}" data-local-datetime="{{ card.verified_at }}">{{ card.verified_at }} UTC</time>.{% elif card.last_checked_at %}Previous Plex verification <time datetime="{{ card.last_checked_at }}" data-local-datetime="{{ card.last_checked_at }}">{{ card.last_checked_at }} UTC</time>.{% else %}No playback-access check is saved.{% endif %}{% if card.selected_audio %} Selected audio: {{ card.selected_audio }}.{% endif %}{% if card.edition %} Edition: {{ card.edition }}.{% endif %}</p>
+          {% if display.request_recorded_at %}<p>Saved request: {{ display.request_label }}. <time datetime="{{ display.request_recorded_at }}" data-local-datetime="{{ display.request_recorded_at }}">{{ display.request_recorded_at }} UTC</time></p>{% endif %}
+          <p>{% if card.verified_at %}Plex verified <time datetime="{{ card.verified_at }}" data-local-datetime="{{ card.verified_at }}">{{ card.verified_at }} UTC</time>.{% elif card.last_checked_at %}Previous Plex verification <time datetime="{{ card.last_checked_at }}" data-local-datetime="{{ card.last_checked_at }}">{{ card.last_checked_at }} UTC</time>.{% else %}No playback-access check is saved.{% endif %}</p>
           <p>4K is preferred for movies. HD copies are labelled. Ready in Plex requires an exact movie match, English audio and a file-access check.</p>
-          <p>IMDb {{ card.imdb_id }}{% if card.tmdb_id %} · TMDB {{ card.tmdb_id }}{% endif %}</p>
           <p>Movie sources are managed in Riven. Check your connections or service health if a request needs attention.</p>
-          <nav class="movie-check-help" aria-label="Movie request help"><a href="/plus/settings/connections">Connections</a><a href="/plus/health/overview">Service health</a>{% if not in_library %}<a href="https://www.justwatch.com/" target="_blank" rel="noopener noreferrer">Viewing options on JustWatch <span aria-hidden="true">↗</span></a>{% endif %}</nav>
-        </details>
-        {% endif %}
-      </section>
-      {% if card.imdb_id and card.tmdb_id %}
-      <section id="movie-rating" class="movie-rating-panel" aria-labelledby="movie-rating-heading" tabindex="-1">
-        <h2 id="movie-rating-heading">Watch status & rating</h2>
-        <p class="movie-history-help">Saved to your Omakase account. Your rating helps personalize movie picks.</p>
-        <form class="product-form" method="post" action="/plus/movies/history" data-busy-form data-single-flight>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="imdb_id" value="{{ card.imdb_id }}"><input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
-          {{ watch_status_field(history.status if status_known else '', 'movie-watch-status') }}
-          <div class="rating-field-group"><span class="rating-field-label">Your rating / 10</span>{{ rating_picker('rating', history.rating if history.rating is not none else '', 'movie-rating-' ~ card.tmdb_id, allow_half=true, placeholder='Not rated') }}</div>
-          <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ review_comment | default('') }}</textarea></label>
-          <button class="button button-secondary" type="submit" data-busy-label="Saving…">Save</button>
-        </form>
-        {% if not direct_playback and history.status == 'completed' and status_known %}
-        <section class="movie-after-watch" id="movie-after-watch" aria-labelledby="movie-after-watch-heading" tabindex="-1">
-          <h3 id="movie-after-watch-heading">{{ 'Library copy' if cleanup_enabled else 'Plex after watching' }}</h3>
-          {% if notice == 'saved' %}<p role="status">Your viewing changes were saved.</p>{% endif %}
-          {% set removal_messages = {
-            'queued': 'Removal queued. Omakase will check this copy before removing it.',
-            'playing': 'Removal is waiting for playback to finish.',
-            'waiting': 'Waiting for Plex to update before removing the Real-Debrid copy.',
-            'removed': 'Removed from Plex and Real-Debrid. Your watch history and rating are saved.',
-            'changed': 'The copy changed after you confirmed. Review the current copy to try again.',
-            'attention': 'Omakase could not confirm removal. Check your library connections.',
-            'cancelled': 'Removal was cancelled.',
-            'paused': 'Removal was stopped. Check which copies are still available.'
-          } %}
-          {% if cleanup_status in removal_messages %}<p role="status">{{ removal_messages[cleanup_status] }}</p>{% endif %}
-          {% if cleanup_status in ['queued', 'playing', 'waiting'] %}
-          <form method="get" action="/plus/movies/{{ card.imdb_id }}#movie-after-watch">
-            <input type="hidden" name="removal_refresh" value="{{ 1 if removal_refresh else 0 }}">
-            <button class="button button-secondary" type="submit">Refresh removal status</button>
-          </form>
-          {% elif cleanup_enabled and cleanup_status in [none, 'cancelled', 'changed'] %}
-          <p>Your watch history and rating stay saved when you remove a copy.</p>
-          <form method="post" action="/plus/movies/{{ card.imdb_id }}/plex-review" data-busy-form>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="mode" value="removal">
-            <button class="button button-secondary" type="submit" data-busy-label="Checking copy…">Review removal</button>
-          </form>
-          {% elif cleanup_status != 'removed' %}
-          <form method="post" action="/plus/movies/{{ card.imdb_id }}/plex-review" data-movie-plex-review>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="button button-secondary" type="submit">Find in Plex</button>
-          </form>
-          <div class="movie-plex-result" aria-live="polite" data-movie-plex-result></div>
-          {% endif %}
-        </section>
-        {% elif direct_playback and history.status == 'completed' and status_known and in_library %}
-        <section class="movie-after-watch" id="movie-after-watch" aria-labelledby="movie-after-watch-heading" tabindex="-1">
-          <h3 id="movie-after-watch-heading">Library copy</h3>
-          <p>Your watch history and rating stay saved when you remove a copy.</p>
-          <form method="post" action="/plus/movies/completed/cleanup/preview" data-busy-form>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="item_id" value="{{ card.imdb_id }}">
-            {% if cloud_playback %}<button class="button button-secondary" type="submit" data-busy-label="Checking copy…">Review copy removal</button>{% endif %}
-            <a class="button button-secondary" href="/plus/movies/{{ card.imdb_id }}/remove">Rate &amp; delete copy</a>
-          </form>
-        </section>
-        {% endif %}
-      </section>
+          <p>IMDb {{ card.imdb_id }}{% if card.tmdb_id %} · TMDB {{ card.tmdb_id }}{% endif %}</p>
+          <nav class="show-rate-links" aria-label="Movie request help"><a class="link" href="/plus/settings/connections">Connections</a><a class="link" href="/plus/health/overview">Service health</a>{% if not in_library %}<a class="link" href="https://www.justwatch.com/" target="_blank" rel="noopener noreferrer">Viewing options on JustWatch</a>{% endif %}</nav>
+        </div>
+      </details>
       {% endif %}
     </div>
-{% endif %}
-{% endcall %}
+  </details>
+
+  {% if not direct_playback and finished %}
+  {% set removal_messages = {
+    'queued': 'Removal queued. Omakase will check this copy before removing it.',
+    'playing': 'Removal is waiting for playback to finish.',
+    'waiting': 'Waiting for Plex to update before removing the Real-Debrid copy.',
+    'removed': 'Removed from Plex and Real-Debrid. Your watch history and rating are saved.',
+    'changed': 'The copy changed after you confirmed. Review the current copy to try again.',
+    'attention': 'Omakase could not confirm removal. Check your library connections.',
+    'cancelled': 'Removal was cancelled.',
+    'paused': 'Removal was stopped. Check which copies are still available.'
+  } %}
+  {% call strip('movie-after-watch', 'Library copy' if cleanup_enabled else 'Plex after watching', removal_messages.get(cleanup_status, 'Watched. Your history stays saved.'), 'trash', cleanup_status is not none or notice == 'saved') %}
+    {% if notice == 'saved' %}<p class="show-strip-lead" role="status">Your viewing changes were saved.</p>{% endif %}
+    {% if cleanup_status in ['queued', 'playing', 'waiting'] %}
+    <form method="get" action="/plus/movies/{{ card.imdb_id }}#movie-after-watch">
+      <input type="hidden" name="removal_refresh" value="{{ 1 if removal_refresh else 0 }}">
+      <button class="btn" type="submit">{{ icon('refresh') }}Refresh removal status</button>
+    </form>
+    {% elif cleanup_enabled and cleanup_status in [none, 'cancelled', 'changed'] %}
+    <p class="show-strip-lead">Your watch history and rating stay saved when you remove a copy.</p>
+    <form method="post" action="/plus/movies/{{ card.imdb_id }}/plex-review" data-busy-form>
+      {{ csrf(csrf_token) }}<input type="hidden" name="mode" value="removal">
+      <button class="btn" type="submit" data-busy-label="Checking copy…">Review removal</button>
+    </form>
+    {% elif cleanup_status != 'removed' %}
+    <form method="post" action="/plus/movies/{{ card.imdb_id }}/plex-review" data-movie-plex-review>
+      {{ csrf(csrf_token) }}<button class="btn" type="submit">Find in Plex</button>
+    </form>
+    <div class="movie-plex-result" aria-live="polite" data-movie-plex-result></div>
+    {% endif %}
+  {% endcall %}
+  {% endif %}
+</div>
 <div class="more-like-this-slot" data-similar-url="/plus/similar/movie/{{ card.tmdb_id or card.imdb_id }}" aria-live="polite"></div>
+</div>
 {% endblock %}

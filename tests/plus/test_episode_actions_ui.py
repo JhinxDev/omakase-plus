@@ -63,13 +63,12 @@ def test_resurfaced_title_renders_explicit_action_and_quality_without_watch_get_
     page = client.get(f"/plus/library/{monitor}").text
     assert f'action="/plus/library/{monitor}/watch/continue"' in page
     assert f'name="watch_revision" value="{revision}"' in page
-    assert "mark episode 3 watched" in page and "720p fallback release" in page
+    assert "mark episode 3 watched" in page and "720p copy" in page
     assert 'name="intent" value="episodes_quality"' in page
     with _connect(client) as db:
         assert [tuple(row) for row in db.execute("SELECT * FROM watch_entries")] == before
     home = client.get("/plus/home").text
-    assert "View episodes" in home and f'href="/plus/library/{monitor}#episode-3"' in home
-    assert "More info" in home and f'href="/plus/library/{monitor}#overview"' in home
+    assert f'href="/plus/library/{monitor}#episode-3"' in home
     with _connect(client) as db:
         assert [tuple(row) for row in db.execute("SELECT * FROM watch_entries")] == before
 
@@ -224,8 +223,8 @@ def test_unqualified_installation_keeps_a_rendered_missing_only_action(
         ("1080p", 12, None),
         ("2160p", 12, None),
         ("1080p", 11, "Find missing episodes"),
-        ("720p", 12, "Check for 1080p upgrades"),
-        ("720p", 11, "Find missing episodes &amp; 1080p upgrades"),
+        ("720p", 12, "Look for 1080p"),
+        ("720p", 11, "Find missing episodes and 1080p"),
     ],
 )
 def test_season_recheck_only_offers_actions_with_targets(client, quality, covered, action):
@@ -236,9 +235,9 @@ def test_season_recheck_only_offers_actions_with_targets(client, quality, covere
 
     page = client.get(f"/plus/library/{monitor}").text
 
-    assert ('class="episode-recheck"' in page) == (action is not None)
+    head = page.split('<header class="episodes-head">', 1)[1].split("</header>", 1)[0]
+    assert (f'action="/plus/library/{monitor}/retry"' in head) == (action is not None)
     if action:
         assert f">{action}</button>" in page
         intent = "episodes_quality" if quality == "720p" else "missing"
         assert f'name="intent" value="{intent}"' in page
-    assert "episode-recheck-help" not in page

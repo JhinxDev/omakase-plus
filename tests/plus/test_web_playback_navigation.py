@@ -149,7 +149,7 @@ def test_partial_first_episode_with_zero_progress_is_home_continue_even_flag_off
     assert card["progress_episodes"] == 0
     assert not card.get("play_url")
     html = render("home.html", **context)
-    assert "More info" in html
+    assert ">Details</a>" in html
     assert f"/plus/library/{monitor}#overview" in html
     assert db.total_changes == changes
 
@@ -219,7 +219,7 @@ def test_home_play_retains_more_info_and_episode_links():
     )
     html = render("home.html", home=_home([card]))
     assert "/plus/watch/7/1?library_id=opaque" in html
-    assert "/plus/library/7#overview" in html and "More info" in html
+    assert "/plus/library/7#overview" in html and ">Details</a>" in html
 
 
 def test_home_resume_hero_shows_episode_and_watched_count_once():
@@ -258,15 +258,15 @@ def test_home_resume_hero_shows_episode_and_watched_count_once():
         },
     )
     html = render("home.html", home=_home([card]))
-    hero = html.split('<section class="cinema-hero"', 1)[1].split("</section>", 1)[0]
-    assert "Resume episode 11" in hero
-    assert "Watched <b>10/13</b>" in hero
-    assert "episodes watched through" not in hero
-    rail = html.split('data-home-row="continue-anime"', 1)[1].split("</section>", 1)[0]
+    stage = html.split('<section class="stage"', 1)[1].split("</section>", 1)[0]
+    assert "Resume episode 11" in stage and "14 min left" in stage
+    assert stage.count("10 of 13 watched") == 1
+    rail = html.split('<section class="queue"', 1)[1].split("</section>", 1)[0]
     assert "Episode 11 · 14 min left" in " ".join(re.sub(r"<[^>]*>", " ", rail).split())
+    # One bar: how far into this episode. The series is said in words beside it.
     assert rail.count("<progress ") == 1
-    assert f'<progress max="100" value="{10 / 13 * 100}"' in rail
-    assert "Watched <b>10/13</b>" in rail
+    assert '<progress max="100" value="40"' in rail
+    assert rail.count("10 of 13 watched") == 1
 
 
 @pytest.mark.parametrize(

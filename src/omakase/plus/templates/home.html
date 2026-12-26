@@ -1,54 +1,80 @@
 {% extends "base.html" %}
-{% from "_home_components.html" import home_banner, home_row, edit_home_dialog with context %}
-{% from "_media_components.html" import history_card, confirmation_card %}
-{% block page_css %}
-  <link rel="stylesheet" href="/plus/static/hero-quality.css?v={{ asset_version }}">
-{% endblock %}
-{% block extra_head %}
-  <script src="/plus/static/hero-quality.js?v={{ asset_version }}" defer></script>
-{% endblock %}
+{% from "_ui.html" import icon with context %}
+{% from "_home_parts.html" import stage_panel, queue_row, poster_shelf, edit_rows_dialog with context %}
 {% block title %}Omakase{% endblock %}
-{% block masthead %}{% endblock %}
-{% block topbar_actions %}
-{% if home %}<button class="button button-secondary app-edit-home" type="button" data-edit-home-open aria-label="Edit Home" title="Edit Home" aria-haspopup="dialog" aria-controls="edit-home"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="m14 6 4 4"/></svg><span>Edit Home</span></button>{% endif %}
+{% block page_css %}
+  <link rel="stylesheet" href="/plus/static/stage.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/home.css?v={{ asset_version }}">
 {% endblock %}
+{% block notices %}{% endblock %}
 {% block content %}
-{% set shell = home | default(none) %}
-{% if shell %}
-<div class="home-feature" data-home-feature>
-  {{ home_banner(shell.banner) }}
-  {% if shell.banner_choices | length > 1 %}
-  {% set domain_labels = {'anime': 'Anime', 'movie': 'Movies', 'tv': 'TV Shows'} %}
-  <div class="home-feature-switcher" data-home-feature-controls role="group" aria-label="Spotlight category" hidden>
-    {% for choice in shell.banner_choices %}
-    <button type="button" data-feature-select="{{ choice.domain }}" aria-pressed="{{ 'true' if choice.domain == shell.banner.domain else 'false' }}">{{ domain_labels.get(choice.domain, choice.domain | title) }}</button>
-    {% endfor %}
+{# Everything in progress, whatever its type, newest first. Edit Home still decides which types take part. #}
+{% set mix = namespace(cards=[], domains=[], every=[]) %}
+{% for row in home.rows if home %}{% set mix.every = mix.every + row.cards %}{% endfor %}
+{% for row in home.rows if home and row.id.startswith('continue-') %}
+  {% set mix.cards = mix.cards + row.cards %}
+  {% if row.cards %}{% set mix.domains = mix.domains + [row.domain] %}{% endif %}
+{% endfor %}
+{% set queue = mix.cards | sort(attribute='last_watch_at', reverse=true) %}
+{% set lead_id = home.banner.domain ~ '-' ~ home.banner.key if home and not home.banner.neutral else none %}
+{% set lead = (queue + mix.every) | selectattr('id', 'equalto', lead_id) | first | default(queue | first | default(none)) %}
+<div class="home-top">
+  <div class="home-split">
+    {% if lead %}
+    <section class="stage" data-stage aria-label="Ready to continue">{{ stage_panel(lead, eager=true) }}</section>
+    {% endif %}
+    <section class="queue" aria-labelledby="queue-heading">
+      {% include "_notices.html" %}
+      {% if queue %}
+      <header class="queue-head">
+        <h2 id="queue-heading">Continue watching</h2>
+        {% if mix.domains | length > 1 %}
+        <div class="tabs" role="group" aria-label="Show" data-type-filter=".queue-row" hidden>
+          <button class="tab" type="button" data-type="all" aria-pressed="true">All</button>
+          {% for key, label in [('anime', 'Anime'), ('tv', 'TV shows'), ('movie', 'Movies')] if key in mix.domains %}<button class="tab" type="button" data-type="{{ key }}" aria-pressed="false">{{ label }}</button>{% endfor %}
+        </div>
+        {% endif %}
+        <button class="btn btn--quiet btn--small" type="button" data-edit-home-open aria-haspopup="dialog" aria-controls="edit-home">{{ icon('edit') }}Edit Home</button>
+      </header>
+      <ol class="queue-list">{% for card in queue %}{{ queue_row(card) }}{% endfor %}</ol>
+      {% else %}
+      <div class="empty">
+        <h{{ 2 if lead else 1 }} id="queue-heading">Nothing in progress yet</h{{ 2 if lead else 1 }}>
+        <p>Start anything from your library and it stays here until you finish it, with your place saved.</p>
+        <div class="stage-actions"><a class="btn btn--play" href="/plus/discover">Find something to watch</a><a class="btn" href="/plus/library">Open your library</a>{% if home %}<button class="btn btn--quiet" type="button" data-edit-home-open aria-haspopup="dialog" aria-controls="edit-home">{{ icon('edit') }}Edit Home</button>{% endif %}</div>
+      </div>
+      {% endif %}
+    </section>
   </div>
-  {% for choice in shell.banner_choices %}
-  <template data-home-feature-panel="{{ choice.domain }}">{{ home_banner(choice) }}</template>
-  {% endfor %}
-  {% endif %}
 </div>
-{% for row in shell.rows %}{{ home_row(row) }}{% endfor %}
-{% if shell.empty %}
-<section class="home-row home-row--empty" aria-labelledby="home-empty-heading">
-  <header class="stream-section-heading home-row-heading"><div><h2 id="home-empty-heading">Nothing in progress yet</h2></div></header>
-  <p class="om-row-empty">Start something from your library and it will stay here until you finish it. <a href="/plus/library">Browse your library</a> or <a href="/plus/discover">find something to watch</a>.</p>
-</section>
-{% endif %}
-{% else %}
-{{ home_banner({'domain': none, 'title': 'A good story starts here.', 'eyebrow': 'MADE FOR YOUR NEXT WATCH', 'media_detail': '', 'progress': {'percent': none, 'remaining_label': ''}, 'play_url': none, 'play_label': 'Browse your library', 'detail_url': '/plus/library', 'artwork': {'landscape': none, 'poster': none}, 'neutral': true}) }}
-{% endif %}
+{% for card in queue %}<template data-stage-template="{{ card.id }}">{{ stage_panel(card) }}</template>{% endfor %}
 
 {% if confirmation_needed %}
-<section class="home-row home-row--compact" aria-labelledby="confirmation-heading">
-  <header class="stream-section-heading home-row-heading"><div><span>One tap to keep history accurate</span><h2 id="confirmation-heading">Confirmation needed</h2></div></header>
-  <div class="confirmation-rail">{% for item in confirmation_needed %}{{ confirmation_card(item) }}{% endfor %}</div>
+<section class="shelf" aria-labelledby="confirm-heading">
+  <header class="shelf-head"><h2 id="confirm-heading">Did you watch these?</h2></header>
+  <div class="ask">{% for item in confirmation_needed %}
+    <article class="ask-row"><span class="art"><span class="art-name" aria-hidden="true"></span><img src="/plus/media/{{ item.anilist_id }}/poster" alt="" loading="lazy" decoding="async" data-poster></span><div><h3>{{ item.title }}</h3><p class="field-hint">A Crunchyroll episode on Apple TV looks like this title.</p><div class="head-actions"><a class="btn btn--small" href="/plus/library/{{ item.id }}">Review episode</a></div></div></article>
+  {% endfor %}</div>
 </section>
 {% endif %}
 
+{% if home %}<div class="shelves">{% for row in home.rows if row.cards and row.id in ['watchlist', 'ready-to-watch'] %}{{ poster_shelf(row) }}{% endfor %}</div>{% endif %}
+
 {% if watch_history %}
-<section class="home-row home-row--compact" aria-labelledby="recent-watching-heading"><header class="stream-section-heading home-row-heading"><div><h2 id="recent-watching-heading">Recently watched</h2></div><a href="/plus/activity?view=watch">View history</a></header><div class="media-rail history-shelf" role="group" aria-label="Recent viewing history">{% for item in watch_history %}<div>{{ history_card(item, show_plex=not cloud_playback, compact=true) }}</div>{% endfor %}</div></section>
+<section class="shelf" aria-labelledby="recent-heading">
+  <header class="shelf-head"><h2 id="recent-heading">Recently watched</h2><a class="btn btn--quiet btn--small" href="/plus/activity?view=watch">See history</a></header>
+  <div class="rail rail--wide media-rail" id="rail-recent" data-nav-scroll role="group" aria-label="Recently watched">
+    {% for item in watch_history %}
+    {% set sources = [item.artwork_url, item.series_artwork_url] | select | list %}
+    {% set stamp = item.watched_at if item.watched_at and item.watch_time_known else item.recorded_at %}
+    <a class="watch-card" href="{{ item.detail_url }}">
+      <span class="art"><span class="art-name" aria-hidden="true">{{ item.title }}</span>{% if sources %}<img src="{{ sources[0] }}" alt="" loading="lazy" decoding="async" data-chain="{{ sources[1:] | join('|') }}">{% endif %}</span>
+      <h3>{{ item.title }}</h3>
+      <p>{% if item.media_type == 'movie' %}Movie{% elif item.episode %}{% if item.media_type == 'tv' and item.season_number is not none %}S{{ item.season_number }} E{{ item.episode }}{% else %}Episode {{ item.episode }}{% endif %}{% else %}{{ item.status_label or 'Progress saved' }}{% endif %}{% if stamp %} · <time datetime="{{ stamp }}" data-local-datetime="{{ stamp }}" data-local-datetime-day>{{ stamp[:10] }}</time>{% endif %}</p>
+    </a>
+    {% endfor %}
+  </div>
+</section>
 {% endif %}
-{% if shell %}{{ edit_home_dialog(shell.layout.rows, shell.addable, csrf_token, spotlight_domain=shell.layout.spotlight_domain) }}{% endif %}
+{% if home %}{{ edit_rows_dialog(home.layout.rows, home.addable, csrf_token, spotlight_domain=home.layout.spotlight_domain) }}{% endif %}
 {% endblock %}

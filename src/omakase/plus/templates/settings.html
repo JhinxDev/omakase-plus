@@ -1,29 +1,38 @@
-{% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
-{% block extra_head %}
-  <link rel="stylesheet" href="/plus/static/credentials.css?v={{ asset_version }}">
-  <script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>
-{% endblock %}
+{% extends "_settings_frame.html" %}
+{% from "_ui.html" import icon, csrf, page_head, note with context %}
+{% from "_settings_parts.html" import enter_saves, save_bar %}
 {% set section = settings_section | default('preferences') %}
-{% set titles = {'overview':'Settings','preferences':'Recommendations','tracking':'Watch history','downloads':'Video quality & downloads','sources':'Source filters','ai':'AI provider','storage':'Storage & downloads','security':'Password & sessions'} %}
+{% set set_section = section %}
+{% set titles = {'overview':'Settings','preferences':'Recommendations','tracking':'Watch history','downloads':'Video quality and downloads','sources':'Source filters','ai':'AI provider','storage':'Storage and downloads','security':'Password and sessions'} %}
+
 {% block title %}{{ titles[section] }} · Omakase{% endblock %}
-{% block eyebrow %}{% if section != 'overview' %}Settings{% endif %}{% endblock %}
-{% block page_title %}{{ titles[section] }}{% endblock %}
-{% block page_intro %}<p class="page-intro">{{ {'overview':'Manage your account, viewing preferences and connected services.','preferences':'Choose how personalized suggestions are made.','tracking':'Manage how Omakase saves and syncs what you watch.','downloads':'Choose the picture quality Omakase looks for when adding anime, movies, and TV shows.','sources':'Choose where Omakase searches for releases.','ai':'Manage the key used for your recommendation requests.','storage':'Choose where media lives and how it reaches your library.','security':'Change your password and control signed-in sessions.'}[section] }}</p>{% endblock %}
-{% block content %}
-{% if section == 'ai' %}{% endif %}
-{% set backend_labels = {'openai':'OpenAI','anthropic':'Anthropic','gemini':'Google Gemini','deepseek':'DeepSeek','openrouter':'OpenRouter','groq':'Groq','together':'Together AI','ollama':'Ollama','codex':'Codex subscription'} %}
-<div class="settings-workspace">{{ settings_nav(section, households_enabled | default(false), native_tv_library_enabled | default(false)) }}<div class="settings-content">
-{{ settings_subtabs(section, households_enabled | default(false), native_tv_library_enabled | default(false)) }}
-{% if saved %}<div class="product-notice" role="status">{{ saved }}</div>{% endif %}
-{% if settings_error %}<div class="product-notice notice-danger semantic-notice--error" role="alert">{{ settings_error }}</div>{% endif %}
-{% if section == 'overview' %}{% include '_settings_overview.html' %}{% elif section == 'storage' %}{% include '_settings_storage.html' %}{% elif section == 'security' %}{% include '_settings_security.html' %}{% else %}
-{% set submit_labels = {'ai':'Save AI provider','preferences':'Save recommendations','tracking':'Save watch history','downloads':'Save download settings','sources':'Save source filters'} %}
-<form method="post" action="/plus/settings" class="settings-layout" autocomplete="off" data-form-type="other">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <input type="hidden" name="settings_section" value="{{ section }}">
+{% block extra_head %}{% if section == 'ai' %}<script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>{% endif %}{% endblock %}
+
+{% block settings %}
+{% set intros = {
+  'preferences': 'What shapes your For You page and your AI picks.',
+  'tracking': 'What happens when you finish something, and where your progress is kept.',
+  'downloads': 'The picture Omakase looks for when it adds something. Copies you already have stay as they are.',
+  'sources': 'Where Omakase searches for releases.',
+  'ai': 'Used only when you ask for AI picks. A saved key is never shown again.',
+  'storage': 'Where your media lives and how it gets there.',
+  'security': 'Signed in as ' ~ account_email | default('') ~ '.'
+} %}
+{% if section != 'overview' %}{{ page_head(titles[section], intro=intros[section]) }}{% endif %}
+{% if saved %}{% call note('good', 'check') %}{{ saved }}{% endcall %}{% endif %}
+{% if settings_error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ settings_error }}</div></div>{% endif %}
+
+{% if section in ['overview', 'storage', 'security'] %}
   {% include '_settings_' ~ section ~ '.html' %}
-  <div class="settings-submit"><p>{% if section == 'ai' %}Saved keys stay private.{% else %}Changes apply to this section.{% endif %}</p><button class="button button-primary" type="submit" {% if section == 'ai' %}data-credential-submit data-credential-default="{{ submit_labels.get(section, 'Save changes') }}"{% endif %}>{{ submit_labels.get(section, 'Save ' ~ (titles[section] | lower)) }}</button></div>
-</form>{% endif %}
-</div></div>
+{% else %}
+  {% set submit_labels = {'ai':'Save AI provider','preferences':'Save recommendations','tracking':'Save watch history','downloads':'Save download settings','sources':'Save source filters'} %}
+  {% set label = submit_labels.get(section, 'Save changes') %}
+  <form method="post" action="/plus/settings" autocomplete="off" data-form-type="other">
+    {{ csrf(csrf_token) }}
+    <input type="hidden" name="settings_section" value="{{ section }}">
+    {{ enter_saves(label) }}
+    {% include '_settings_' ~ section ~ '.html' %}
+    {% if section == 'ai' %}{{ save_bar(label, 'Saved keys stay private.', 'data-credential-submit data-credential-default="' ~ label ~ '"') }}{% else %}{{ save_bar(label) }}{% endif %}
+  </form>
+{% endif %}
 {% endblock %}

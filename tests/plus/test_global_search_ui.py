@@ -30,10 +30,10 @@ def render_search(**context):
 @pytest.mark.parametrize("page", ["home", "library", "movies", "tv", "search"])
 def test_header_scope_is_global_even_when_the_page_search_is_explicitly_anime(page):
     html = render_search(active_page=page, kind="anime")
-    header = html.split('<form class="header-search"', 1)[1].split("</form>", 1)[0]
+    header = html.split('<form class="find"', 1)[1].split("</form>", 1)[0]
     assert 'name="kind" value="all"' in header
-    assert '<option value="anime" selected>' in html
-    assert '<option value="all"' in html
+    assert 'name="kind" value="anime" aria-pressed="true"' in html
+    assert 'name="kind" value="all" aria-pressed="false"' in html
 
 
 def test_unavailable_catalogs_are_not_rendered_as_no_matches():

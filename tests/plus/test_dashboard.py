@@ -74,6 +74,7 @@ def _signup_and_login(client: TestClient) -> None:
             "email": "alice@example.com",
             "password": "secret123",
             "confirm_password": "secret123",
+            "invite_code": "test123",
         },
         follow_redirects=False,
     )
@@ -259,19 +260,19 @@ class TestDashboardAccess:
             assert "Omakase Plus" in html
             assert "Settings" in html
             assert "Sign out" in html
-            assert 'href="/plus/static/dashboard.css?v=' in html
+            assert 'href="/plus/static/core.css?v=' in html
             assert 'src="/plus/static/dashboard.js?v=' in html
             assert "<style>" not in html
             assert "<script>" not in html
         finally:
             os.environ.pop("OMAKASE_PLUS_INVITE", None)
 
-    def test_plus_static_asset_route_serves_dashboard_css(self, client):
-        """The Plus router serves allowlisted packaged dashboard CSS."""
-        resp = client.get("/plus/static/dashboard.css")
+    def test_plus_static_asset_route_serves_the_shared_css(self, client):
+        """The Plus router serves allowlisted packaged CSS."""
+        resp = client.get("/plus/static/core.css")
 
         assert resp.status_code == 200
-        assert "dashboard-shell" in resp.text
+        assert ".side" in resp.text and "--violet" in resp.text
         assert "text/css" in resp.headers["content-type"]
 
     def test_plus_static_asset_route_serves_dashboard_js(self, client):
@@ -525,7 +526,7 @@ class TestAddRoutes:
                 )
 
             assert preview.status_code == 200
-            assert "Confirm the exact title" in preview.text
+            assert "Which one do you mean?" in preview.text
             assert "AniList 21" in preview.text
             assert "/plus/media/21/poster" in preview.text
             assert 'action="/plus/add/acquire"' in preview.text
@@ -605,38 +606,22 @@ class TestProductShell:
 
             home = client.get("/plus/home").text
             library = client.get("/plus/library").text
-            # Empty Home keeps the three Continue Watching shelves, each with its
-            # own empty line, and a neutral banner that still offers a way in.
+            # Empty Home says so once, offers a way in, and keeps every shelf in Edit Home.
             assert "Nothing in progress yet" in home
-            assert "Nothing here yet." in home
             assert 'href="/plus/discover">Find something to watch</a>' in home
-            assert 'href="/plus/library">Browse your library</a>' in home
+            assert 'href="/plus/library">Open your library</a>' in home
             assert 'href="/plus/add"' not in home
             assert "Continue Watching Anime" in home
             assert "Continue Watching Movies" in home
             assert "Continue Watching TV Shows" in home
             assert "nav-number" not in home
             assert 'list="library-title-suggestions"' not in library
-            assert "data-collection-live-input" in library
-            assert 'name="content_type"' in library
-            assert ">Series</option>" in library
-            assert ">Movies</option>" in library
-            assert "No titles match these filters." in library
-            assert (
-                "<legend>Where should we look?</legend>"
-                in client.get("/plus/discover?mode=recommend").text
-            )
+            assert "No anime here yet" in library
+            assert 'name="content_type"' not in library  # nothing to filter yet
+            where = client.get("/plus/discover?mode=recommend").text
+            assert '<legend class="sr-only">Where to look</legend>' in where
         finally:
             os.environ.pop("OMAKASE_PLUS_INVITE", None)
-
-    def test_product_css_avoids_gradient_and_glass_effects(self, client):
-        css = client.get("/plus/static/dashboard.css").text
-        product_css = css.split("Omakase Plus product shell", maxsplit=1)[1]
-
-        assert "linear-gradient" not in product_css
-        assert "backdrop-filter" not in product_css
-        assert "--p-vermilion: #ed6246" in product_css
-        assert "@media (max-width: 900px)" in product_css
 
     def test_activity_times_are_converted_to_the_viewers_timezone(self, client):
         script = client.get("/plus/static/dashboard.js").text
@@ -651,7 +636,6 @@ class TestProductShell:
         for name in (
             "activity.html",
             "discover.html",
-            "health.html",
             "request_detail.html",
             "title.html",
         ):
@@ -729,10 +713,10 @@ class TestProductShell:
         try:
             _signup_and_login(client)
             defaults = client.get("/plus/settings/downloads").text
-            assert "Video quality &amp; downloads" in defaults
-            assert "Advanced download rules" in defaults
+            assert "Video quality and downloads" in defaults
+            assert "Download rules" in defaults
             assert "1080p → 2160p → 720p" in defaults
-            assert "Policy revision" in defaults
+            assert "Availability" in defaults and "Maximum size" in defaults
 
             response = client.post(
                 "/plus/settings",
@@ -799,7 +783,7 @@ class TestProductShell:
             _signup_and_login(client)
             downloads_html = client.get("/plus/settings/downloads").text
             assert 'name="reset_acquisition_policy" value="1" formnovalidate' in downloads_html
-            assert '<span class="privacy-stamp">All media</span>' in downloads_html
+            assert "For anime, movies and TV." in downloads_html
 
             bad_policy = client.post(
                 "/plus/settings",
@@ -818,7 +802,7 @@ class TestProductShell:
             assert bad_policy.headers["location"].startswith("/plus/settings/downloads?error=")
             err_page = client.get(bad_policy.headers["location"]).text
             assert 'role="alert"' in err_page
-            assert '<details class="settings-advanced" open>' in err_page
+            assert '<details class="more" open>' in err_page
             assert "1080p → 2160p → 720p" in err_page
 
             bad_sources = client.post(
@@ -851,7 +835,7 @@ class TestProductShell:
             assert good_sources.status_code == 302
             assert good_sources.headers["location"].startswith("/plus/settings/sources?saved=")
             sources_saved = client.get(good_sources.headers["location"]).text
-            assert "<b>Stored</b>" in sources_saved
+            assert "Stored" in sources_saved
             assert 'name="delete_prowlarr_indexer_ids" value="1" formnovalidate' in sources_saved
 
             from omakase.plus.secrets import read_secret
@@ -1050,7 +1034,7 @@ class TestProductShell:
 
             completed = client.get("/plus/library?lifecycle=completed")
             assert 'name="monitor_id"' in completed.text
-            assert "Clean up selected media" in completed.text
+            assert "Review selected" in completed.text
             without_csrf = client.post(
                 "/plus/library/completed/cleanup/preview",
                 data={"monitor_id": str(monitor_id)},
@@ -1123,8 +1107,8 @@ class TestProductShell:
             dossier = client.get(f"/plus/library/{monitor_id}")
             assert dossier.status_code == 200
             assert "Hell&#39;s Paradise Season 2" in dossier.text
-            assert "Playback and media help" in dossier.text
-            assert "Check the title and season match" in dossier.text
+            assert "Look for missing episodes" in dossier.text
+            assert "Check the match" in dossier.text
             assert client.get(f"/plus/library/{stranger_monitor_id}").status_code == 404
 
             rejected = client.post(
@@ -1139,7 +1123,7 @@ class TestProductShell:
             )
             assert preview.status_code == 200
             assert "Title and season check" in preview.text
-            assert "No download, file, or Plex library has changed" in preview.text
+            assert "This is a preview: no download, file or Plex library ha" in preview.text
         finally:
             os.environ.pop("OMAKASE_PLUS_INVITE", None)
 
@@ -1163,10 +1147,7 @@ class TestTitleRemovalRoutes:
 
             assert dossier.status_code == confirmation.status_code == 200
             assert f'href="/plus/library/{monitor_id}/remove"' in dossier.text
-            assert "Library actions" in dossier.text
-            assert dossier.text.index(
-                f'href="/plus/library/{monitor_id}/remove"'
-            ) < dossier.text.index('<details class="title-technical-details"')
+            assert "Delete copy…" in dossier.text
             assert "Type Solo Leveling to confirm" in confirmation.text
             assert "AniList" in confirmation.text
             assert "Removing media never changes AniList" in confirmation.text
@@ -1224,8 +1205,10 @@ class TestTitleRemovalRoutes:
                 ).fetchone()
             assert tuple(after) == (0, "quarantined", "COMPLETED", "awaiting_plex")
             pending_page = client.get(f"/plus/library/{monitor_id}")
-            assert "Removing from Plex" in pending_page.text
-            assert "Playback and media help" not in pending_page.text
-            assert "Retry now" not in pending_page.text
+            assert "Queued, waiting for Plex" in pending_page.text
+            assert "being removed" in pending_page.text
+            assert "still downloading" not in pending_page.text
+            assert "Look for missing episodes" not in pending_page.text
+            assert f'action="/plus/library/{monitor_id}/retry"' not in pending_page.text
         finally:
             os.environ.pop("OMAKASE_PLUS_INVITE", None)

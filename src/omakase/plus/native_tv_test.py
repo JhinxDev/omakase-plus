@@ -266,6 +266,14 @@ def _digest(value):
     return hashlib.sha256(value.encode("ascii")).hexdigest()
 
 
+def _own_cloud_copy(source) -> bool:
+    """Is the viewer playing from their own Real-Debrid account, not a file on this server?"""
+    return (
+        isinstance(source, DebridTitleSource)
+        and source.cloud.account != local_library.LOCAL_ACCOUNT
+    )
+
+
 def _hls_database():
     return closing(_connect_runtime())
 
@@ -295,6 +303,8 @@ class TestPass:
     resume_receipt: tuple[int, float, float] | None = None
     resume_last_save: float | None = None
     resume_barrier: int = 0
+    # The last checkpoint that lost to a newer position. It and older ones stay refused.
+    resume_refused_seq: int = 0
     watch_credited: bool = False
     # Set when the client asked for the original file itself. The pass then has no
     # generated timeline at all: the client plays provider ranges directly.
@@ -1743,7 +1753,13 @@ def create_native_tv_test_router(
         )
         grant.expires, grant.token_digest = clock() + ttl, _digest(token)
         passes[media_id] = grant
-        store.upsert_native_hold(db, media_id=media_id, target=target, expires_at=time.time() + ttl)
+        store.upsert_native_hold(
+            db,
+            media_id=media_id,
+            target=target,
+            expires_at=time.time() + ttl,
+            own_copy=_own_cloud_copy(grant.source),
+        )
         db.commit()
         if grant.hls or grant.direct or grant.native_key:
             asyncio.get_running_loop().call_later(ttl, drop_pass, media_id)
@@ -3754,6 +3770,23 @@ def create_native_tv_test_router(
             db.commit()
         return JSONResponse({"allowed": True}, headers=NO_STORE)
 
+    def _resume_conflict(db, grant, seq):
+        """Say what is saved now, and let this pass save again after it.
+
+        Without the new marker every later checkpoint of the pass would lose too.
+        The refused checkpoint is older than what is saved, so it is never written.
+        A changed watch status keeps refusing the pass: its barrier stays as it was.
+        """
+        grant.resume_refused_seq = seq
+        detail = {"detail": "Playback position changed"}
+        if saved := store.get_resume(db, target=grant.target):
+            grant.resume_cursor = (saved["revision"], saved["updated_at"])
+            detail |= {
+                "position_seconds": saved["position_seconds"],
+                "saved_at": saved["updated_at"],
+            }
+        return JSONResponse(detail, status_code=409, headers=NO_STORE)
+
     @router.post(LIBRARY_API + "/media/{media_id}/resume")
     async def save_resume(
         request: Request, media_id: str, body: ResumeCheckpoint, db=Depends(get_db)
@@ -3776,6 +3809,8 @@ def create_native_tv_test_router(
             if not grant.watch_credited:
                 await _replay_credit(db, grant)
             return JSONResponse({"saved_at": receipt[2]}, headers=NO_STORE)
+        if body.seq <= grant.resume_refused_seq:
+            raise HTTPException(409, "Stale resume checkpoint", headers=NO_STORE)
         now = clock()
         if grant.resume_last_save is not None and now - grant.resume_last_save < 0.25:
             raise HTTPException(429, "Try again shortly", headers=NO_STORE)
@@ -3799,6 +3834,7 @@ def create_native_tv_test_router(
                         media_id=media_id,
                         target=grant.target,
                         expires_at=time.time() + PASS_TTL,
+                        own_copy=_own_cloud_copy(grant.source),
                     )
                 if not grant.watch_credited:
                     # Movie and television history is plain SQL, so it joins this
@@ -3846,7 +3882,7 @@ def create_native_tv_test_router(
                                 now=int(time.time()),
                             )
         except store.PlaybackStoreError:
-            raise HTTPException(409, "Playback position changed", headers=NO_STORE) from None
+            return _resume_conflict(db, grant, body.seq)
         grant.resume_cursor = (saved["revision"], saved["updated_at"])
         grant.resume_receipt = (body.seq, body.position_seconds, saved["updated_at"])
         grant.resume_last_save = now

@@ -54,7 +54,7 @@ def _owner_monitor(db: sqlite3.Connection, *, email: str, anilist_id: int) -> tu
     return user_id, monitor_id
 
 
-@pytest.mark.parametrize("score", [0, 11, True, 7.5, "8"])
+@pytest.mark.parametrize("score", [0, 0.5, 11, True, 7.4, float("nan"), "8"])
 def test_completion_score_rejected_before_any_watch_mutation(db, score):
     owner_id, monitor_id = _owner_monitor(db, email="score@example.com", anilist_id=151807)
     with pytest.raises(WatchServiceError, match="score"):

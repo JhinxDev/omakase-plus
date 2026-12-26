@@ -179,6 +179,7 @@ class TestSignupAndLogin:
                     "email": "newuser@example.com",
                     "password": "secret123",
                     "confirm_password": "secret123",
+                    "invite_code": "test123",
                 },
                 follow_redirects=False,
             )
@@ -213,6 +214,13 @@ class TestSignupAndLogin:
         resp = client.get("/plus/signup", follow_redirects=False)
         assert resp.status_code == 302
         assert resp.headers["location"] == "/plus/login"
+        assert "/plus/signup" not in client.get("/plus/login").text
+
+        os.environ["OMAKASE_PLUS_INVITE"] = "code"
+        try:
+            assert "/plus/signup" in client.get("/plus/login").text
+        finally:
+            os.environ.pop("OMAKASE_PLUS_INVITE", None)
 
     def test_login_bad_password(self, client):
         """Login with wrong credentials re-renders the form with error."""
@@ -276,6 +284,7 @@ class TestSignupAndLogin:
                     "email": "logouttest@example.com",
                     "password": "secret123",
                     "confirm_password": "secret123",
+                    "invite_code": "test123",
                 },
                 follow_redirects=False,
             )
@@ -305,6 +314,7 @@ class TestSignupAndLogin:
                     "email": "csrf@example.com",
                     "password": "secret123",
                     "confirm_password": "secret123",
+                    "invite_code": "test123",
                 },
                 follow_redirects=False,
             )
@@ -344,6 +354,7 @@ class TestSignupAndLogin:
                 "email": "cookie@example.com",
                 "password": "secret123",
                 "confirm_password": "secret123",
+                "invite_code": "test123",
             },
             follow_redirects=False,
         )

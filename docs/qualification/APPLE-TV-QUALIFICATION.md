@@ -397,7 +397,7 @@ sessions partly because cleanup and accounting were improvised.
    and a recorded PID and exit code. `scripts/qualify-tvos.ps1` does this
    internally (`UseShellExecute = false`, `CreateNoWindow = true`, finite
    deadline, killed with its tree on timeout). For anything outside it, use
-   `C:/Users/qazws/.dsh/bin/run-task.ps1` rather than a bare `Start-Process`, and
+   a wrapper with the same rules rather than a bare `Start-Process`, and
    never open a terminal window for qualification work.
 5. **Leave the tree as you found it.** Do not commit, push, merge, rebase, reset
    or check out during qualification. Remove only artifacts the run owns, and

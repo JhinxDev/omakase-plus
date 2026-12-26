@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 from contextlib import closing, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ from omakase.plus import (
     native_tv_hls,
     native_tv_library,
     native_tv_test,
+    server_files,
     web_playback_catalog,
     web_playback_navigation,
 )
@@ -34,6 +36,7 @@ from omakase.plus import web_playback_store as store
 from omakase.plus.auth import create_session, delete_session
 from omakase.plus.db import run_migrations
 from omakase.plus.deps import get_db
+from omakase.plus.home_layout import hide_continue_card, load_layout
 from omakase.plus.media_store import upsert_asset
 from omakase.plus.media_sync import _inventory_fingerprint
 from omakase.plus.native_tv_test import COOKIE, create_native_tv_test_router
@@ -381,6 +384,14 @@ def test_realdebrid_only_plays_named_titles_and_rechecks_removed_files(system, m
         prefix = API + "/media/" + media["media_id"]
         assert "00000.ts" in device.get(prefix + "/index.m3u8").text
         assert device.get(prefix + "/00000.ts").content == b"synthetic segment"
+        # A viewer's own Real-Debrid copy never holds a file on this server.
+        identity = media["identity"]
+        assert not server_files.watched_by_another(
+            db,
+            2,
+            domain=identity["domain"],
+            canonical_id=identity["canonical_id"],
+        )
     assert not preparing
     removed.update(names)
     for path in paths.values():
@@ -616,7 +627,7 @@ def test_live_test_pass_is_scoped_and_revocable_without_watch_writes(system):
     assert (stream.status_code, stream.content) == (206, b"abcd")
     revoked = owner.post(PAGE + "/revoke", data={"csrf_token": csrf})
     assert revoked.status_code == 200
-    assert "Link revoked" in revoked.text and link not in revoked.text
+    assert "Link cancelled" in revoked.text and link not in revoked.text
     assert native.get(media).status_code == 404
     assert db.execute("SELECT count(*) FROM web_playback_resumes").fetchone()[0] == 0
     assert db.execute("SELECT count(*) FROM watch_events").fetchone()[0] == 0
@@ -1836,11 +1847,10 @@ def test_devices_page_lists_and_revokes_only_the_selected_device(system, monkeyp
     assert "Apple TV connected" in tv_page.text
     second = link("", kind="iphone")
     devices_page = owner.get(DEVICES_PAGE)
-    assert "2 linked" in devices_page.text
+    assert len(re.findall(r'<li class="device">', devices_page.text)) == 2
     assert "iPhone connected" in devices_page.text
     assert first not in devices_page.text and second not in devices_page.text
-    assert "Awaiting first connection" in devices_page.text
-    assert "<dt>Masked IP</dt><dd>Unavailable</dd>" in devices_page.text
+    assert "Not used yet" in devices_page.text and "Network " not in devices_page.text
     assert "93.184.216.0/24" not in devices_page.text
     spoofed = {"CF-Connecting-IP": "1.1.1.1", "X-Forwarded-For": "8.8.8.8"}
     assert native.get(device_url, headers=spoofed).status_code == 401
@@ -1852,29 +1862,27 @@ def test_devices_page_lists_and_revokes_only_the_selected_device(system, monkeyp
         == 200
     )
     seen = owner.get(DEVICES_PAGE).text
-    first_row = next(row for row in seen.split("</li>") if "<strong>Living room</strong>" in row)
-    second_row = next(row for row in seen.split("</li>") if "<strong>iPhone</strong>" in row)
-    assert "Apple TV · Linked by you" in first_row
-    assert "iPhone · Linked by you" in second_row
-    assert "Living room profile · The Home Cinema" in first_row
-    assert "<dt>Last seen</dt><dd><time" in first_row
-    assert "<dt>Masked IP</dt><dd>93.184.216.0/24</dd>" in first_row
-    assert "Awaiting first connection" in second_row
+    first_row = next(row for row in seen.split("</li>") if "<b>Living room</b>" in row)
+    second_row = next(row for row in seen.split("</li>") if "<b>iPhone</b>" in row)
+    assert "Apple TV" in first_row and "iPhone" in second_row
+    assert "Last used <time" in first_row
+    assert "Network 93.184.216.0/24" in first_row
+    assert "Not used yet" in second_row
     assert all(host not in seen for host in ("93.184.216.34", "1.1.1.1", "8.8.8.8"))
     first_reference = re.search(r'name="device_reference" value="([a-f0-9]{32})"', first_row)[1]
     assert "iPhone connected" not in seen
     other_devices = other.get(DEVICES_PAGE).text
     assert all(
         label not in other_devices
-        for label in ("<strong>Living room</strong>", "The Home Cinema", "93.184.216.0/24")
+        for label in ("<b>Living room</b>", "The Home Cinema", "93.184.216.0/24")
     )
     revoke = {"action": "disconnect", "device_reference": first_reference}
     assert other.post(DEVICES_PAGE, data=revoke | {"csrf_token": other_csrf}).status_code == 200
     assert native.get(device_url, headers={"Authorization": "Bearer " + first}).status_code == 200
     assert owner.post(DEVICES_PAGE, data=revoke).status_code == 403
     result = owner.post(DEVICES_PAGE, data=revoke | {"csrf_token": csrf})
-    assert "Device disconnected." in result.text and "<strong>iPhone</strong>" in result.text
-    assert "<strong>Living room</strong>" not in result.text
+    assert "Device disconnected." in result.text and "<b>iPhone</b>" in result.text
+    assert "<b>Living room</b>" not in result.text
     assert native.get(device_url, headers={"Authorization": "Bearer " + first}).status_code == 401
     assert native.get(device_url, headers={"Authorization": "Bearer " + second}).status_code == 200
 
@@ -1887,7 +1895,7 @@ def test_devices_page_lists_and_revokes_only_the_selected_device(system, monkeyp
     for _ in range(2):
         response = native.post(unlink_url, headers={"Authorization": "Bearer " + second})
         assert response.status_code == 200 and response.json() == {"unlinked": True}
-    assert "No devices linked" in owner.get(DEVICES_PAGE).text
+    assert "No devices yet." in owner.get(DEVICES_PAGE).text
 
     response = owner.post(
         DEVICES_PAGE, data={"action": "issue", "csrf_token": csrf}, follow_redirects=False
@@ -1959,30 +1967,28 @@ def test_household_device_sharing_identifies_the_member_without_granting_access(
             data={"action": action, "device_reference": ref, "csrf_token": csrf},
         )
 
-    assert "Device is visible to the household owner." in change(member, member_csrf, "share").text
+    assert (
+        "The household owner can now see this device." in change(member, member_csrf, "share").text
+    )
     _, phone = link(member, member_csrf, "Morgan’s phone", kind="iphone")
     _, office = link(peer, peer_csrf, "Office TV")
     change(member, member_csrf, "share", phone)
     change(peer, peer_csrf, "share", office)
     shared = owner.get(DEVICES_PAGE)
     assert "Household devices" in shared.text
-    assert "3 shared" in shared.text
-    groups = re.findall(r'<section class="device-member-group".*?</section>', shared.text, re.S)
-    assert len(groups) == 2 and all(
-        "Morgan <span>· Home cinema</span>" in group for group in groups
-    )
-    assert all(
-        name in groups[0] for name in ("Den screen", "Morgan’s phone", "<span>iPhone</span>")
-    )
+    groups = re.findall(r'<h3 class="device-member">.*?</ul>', shared.text, re.S)
+    assert len(groups) == 2 and all("Morgan · Home cinema</h3>" in group for group in groups)
+    assert sum(group.count('<li class="device">') for group in groups) == 3
+    assert all(name in groups[0] for name in ("Den screen", "Morgan’s phone", "iPhone"))
     assert "Office TV" in groups[1] and "Office TV" not in groups[0]
-    assert "<dt>Masked IP</dt><dd>93.184.216.0/24</dd>" in shared.text
+    assert "Network 93.184.216.0/24" in shared.text
     assert "Disconnect Den screen" not in shared.text
     assert "Rename Den screen" not in shared.text
     assert all(value not in shared.text for value in (token, reference, "93.184.216.34"))
     assert shared.headers["cache-control"] == "private, no-store"
     assert "Den screen" not in peer.get(DEVICES_PAGE).text
     assert "already disconnected" in change(owner, owner_csrf, "disconnect").text
-    assert "Device sharing is unavailable" in change(peer, peer_csrf, "unshare").text
+    assert "Sharing is not possible" in change(peer, peer_csrf, "unshare").text
     rename = {"action": "rename", "device_reference": reference, "device_name": "Cabin TV"}
     assert member.post(DEVICES_PAGE, data=rename).status_code == 403
     assert (
@@ -1990,12 +1996,13 @@ def test_household_device_sharing_identifies_the_member_without_granting_access(
         in owner.post(DEVICES_PAGE, data=rename | {"csrf_token": owner_csrf}).text
     )
     renamed = member.post(DEVICES_PAGE, data=rename | {"csrf_token": member_csrf})
-    assert "Device name updated." in renamed.text and "Shared with owner" in renamed.text
-    assert "<strong>Cabin TV</strong>" in owner.get(DEVICES_PAGE).text
+    assert "Device name updated." in renamed.text and "Shown to the household owner" in renamed.text
+    assert "<b>Cabin TV</b>" in owner.get(DEVICES_PAGE).text
     assert native.get(device_url, headers=headers).status_code == 200
 
     assert (
-        "Device is hidden from the household owner." in change(member, member_csrf, "unshare").text
+        "The household owner no longer sees this device."
+        in change(member, member_csrf, "unshare").text
     )
     assert "Cabin TV" not in owner.get(DEVICES_PAGE).text
     change(member, member_csrf, "share")
@@ -3286,3 +3293,156 @@ def test_native_unified_watchlist_all_remove_and_catalog_view(system, monkeypatc
     after = device.get(LIBRARY_API + "/watchlist/all")
     assert after.status_code == 200
     assert after.json()["rows"] == []
+
+
+_SAVED_POSITION = "SELECT position_seconds FROM web_playback_resumes"
+
+
+def test_a_pass_that_lost_to_a_newer_position_can_save_again(system, monkeypatch):
+    native, db, options, _media, resume = _anime_pass(system, monkeypatch)
+    assert native.post(resume, json={"seq": 1, "position_seconds": 100}).status_code == 200
+    # Another player saves a later position.
+    db.execute("UPDATE web_playback_resumes SET position_seconds=700, revision=revision+1")
+    db.commit()
+    options.now += 6
+
+    lost = native.post(resume, json={"seq": 2, "position_seconds": 110})
+
+    assert lost.status_code == 409
+    assert lost.json()["position_seconds"] == 700
+    # The refused checkpoint is not written when the app sends it again.
+    options.now += 6
+    assert native.post(resume, json={"seq": 2, "position_seconds": 110}).status_code == 409
+    assert db.execute(_SAVED_POSITION).fetchone()[0] == 700
+    assert native.post(resume, json={"seq": 3, "position_seconds": 720}).status_code == 200
+    assert db.execute(_SAVED_POSITION).fetchone()[0] == 720
+
+
+def test_a_changed_watch_status_keeps_refusing_the_old_pass(system, monkeypatch):
+    native, db, options, _media, resume = _anime_pass(system, monkeypatch)
+    assert native.post(resume, json={"seq": 1, "position_seconds": 100}).status_code == 200
+    saved = db.execute("SELECT canonical_id, season_number FROM web_playback_resumes").fetchone()
+    db.execute(
+        """INSERT OR IGNORE INTO watch_entries
+           (user_id, anilist_id, season_number, status, progress_episodes, last_source,
+            confidence, last_observed_at)
+           VALUES (1, ?, ?, 'watching', 0, 'manual', 'manual', '2026-12-01T00:00:00Z')""",
+        (int(saved[0]), saved[1]),
+    )
+    entry = db.execute(
+        "SELECT id FROM watch_entries WHERE user_id=1 AND anilist_id=? AND season_number=?",
+        (int(saved[0]), saved[1]),
+    ).fetchone()[0]
+    db.execute(
+        """INSERT INTO watch_events
+           (watch_entry_id, user_id, source, event_key, kind, disposition, observed_at)
+           VALUES (?, 1, 'manual', 'synthetic-reset', 'correction', 'accepted',
+                   '2026-12-01T00:00:00Z')""",
+        (entry,),
+    )
+    db.commit()
+
+    for seq in (2, 3):
+        options.now += 6
+        assert native.post(resume, json={"seq": seq, "position_seconds": 200}).status_code == 409
+
+    assert db.execute(_SAVED_POSITION).fetchone()[0] == 100
+
+
+def test_a_movie_removed_from_continue_watching_stays_away_from_the_movies_tab(system):
+    _, db, _, _ = system
+    before, hidden_at, after = 1_796_000_000, datetime(2026, 12, 25, tzinfo=UTC), 1_798_300_000
+    for actor in (1, 2):
+        library = personal_scope(db, actor).library_id
+        for imdb_id, tmdb, played in (("tt0000001", 1, before), ("tt0000002", 2, before + 60)):
+            db.execute(
+                """INSERT INTO movie_catalog(user_id,imdb_id,tmdb_id,title,updated_at)
+                   VALUES(?,?,?,?,'fixture')""",
+                (actor, imdb_id, tmdb, f"Film {tmdb}"),
+            )
+            db.execute(
+                """INSERT INTO movie_requests(user_id,imdb_id,code,detail,created_at,updated_at)
+                   VALUES(?,?,'requested','fixture','fixture','fixture')""",
+                (actor, imdb_id),
+            )
+            db.execute(
+                """INSERT INTO web_playback_resumes(
+                       target_key,user_id,library_id,domain,canonical_id,season_number,
+                       episode_number,media_version,duration_seconds,position_seconds,updated_at
+                   ) VALUES (?,?,?,'movie',?,0,0,?,1200,300,?)""",
+                (f"{actor}-{imdb_id}", actor, library, imdb_id, "f" * 64, played),
+            )
+    db.commit()
+
+    def movies(actor=1):
+        reply = native_tv_library.collection(db, personal_scope(db, actor), "movie", 0)
+        featured = reply["featured"] if reply["featured_recent"] else None
+        return {row["id"] for row in reply["continue_watching"]}, featured and featured["id"]
+
+    assert movies() == ({"tt0000001", "tt0000002"}, "tt0000002")
+
+    hide_continue_card(db, 1, domain="movie", card_id="tt0000002", now=hidden_at)
+
+    assert movies() == ({"tt0000001"}, "tt0000001")
+    assert movies(2) == ({"tt0000001", "tt0000002"}, "tt0000002")
+    # Watching it again brings it back, as on Home.
+    db.execute(
+        "UPDATE web_playback_resumes SET updated_at=? WHERE target_key='1-tt0000002'", (after,)
+    )
+    db.commit()
+    assert movies() == ({"tt0000001", "tt0000002"}, "tt0000002")
+
+
+def test_a_series_removed_from_continue_watching_stays_away_from_the_anime_tab(system, monkeypatch):
+    _, db, _, _ = system
+    scope = personal_scope(db, 1)
+    card = {
+        "id": 41,
+        "anilist_id": 100,
+        "title": "Fixture series",
+        "format": "TV",
+        "season_number": 1,
+        "play_url": "/plus/watch/41/3",
+        "play_episode": 3,
+        "progress_episodes": 2,
+        "lifecycle": "in_progress",
+        "lifecycle_label": "Watching",
+        "progress_percent": 20,
+        "native_resume_at": "2026-12-01T00:00:00Z",
+    }
+    monkeypatch.setattr(native_tv_library, "_anime", lambda *_args, **_options: [card])
+
+    def anime():
+        reply = native_tv_library.collection(db, scope, "anime", 0)
+        return [row["id"] for row in reply["continue_watching"]]
+
+    assert anime() == ["41"]
+
+    hide_continue_card(db, 1, domain="anime", card_id="41", now=datetime(2026, 12, 25, tzinfo=UTC))
+
+    assert anime() == []
+    card["native_resume_at"] = "2026-12-26T00:00:00Z"
+    assert anime() == ["41"]
+
+
+def test_a_card_on_the_cloud_tab_can_be_removed_from_continue_watching(system, monkeypatch):
+    app, db, sessions, _ = system
+    monkeypatch.setenv("OMAKASE_NATIVE_TV_LIBRARY", "1")
+    owner, csrf = browser(app, sessions[1])
+    device = TestClient(app, base_url=ORIGIN)
+    issued = owner.post(LIBRARY_PAGE, data={"csrf_token": csrf, "action": "issue"})
+    link = re.search(r"https://testserver#library-([A-F0-9]{20})", issued.text)[1]
+    paired = device.post(LIBRARY_API + "/redeem", json={"code": link})
+    device.headers["Authorization"] = "Bearer " + paired.json()["token"]
+
+    reply = device.post(
+        LIBRARY_API + "/home/continue/hide", json={"domain": "cloud", "card_id": "t-ABC123-1"}
+    )
+
+    assert reply.status_code == 200, reply.text
+    assert list(load_layout(db, 1)["hidden_continue"]) == ["cloud:t-ABC123-1"]
+    assert load_layout(db, 2)["hidden_continue"] == {}
+    spotlight = device.post(
+        LIBRARY_API + "/home/layout", json={"action": "spotlight", "target": "cloud"}
+    )
+    assert spotlight.status_code == 422

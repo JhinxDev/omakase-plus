@@ -34,9 +34,9 @@ install -d -m 0750 /srv/omakase/library
 cd /opt/omakase
 ```
 
-Clone the private release while Plus remains private, or copy a release archive
-whose SHA-256 you verified. Do not mix the public recommendation-only branch
-with a private Plus deployment.
+Clone `https://github.com/JhinxDev/omakase-plus`, or copy a release archive
+whose SHA-256 you verified. Do not mix the public recommendation-only app
+with a Plus deployment.
 
 Copy the examples:
 
@@ -94,7 +94,6 @@ file. Plan the exact library topology:
 ```bash
 docker compose --env-file .env.local -f compose.local.yaml exec -T omakase-plus \
   omakase plus plan-plex-setup \
-  --plex-url "$OMAKASE_PLEX_URL" \
   --request /home/omakase/data/plex-request.json \
   --plan /home/omakase/data/plex-plan.json
 ```
@@ -105,7 +104,6 @@ delete a section. Apply using the printed hash:
 ```bash
 docker compose --env-file .env.local -f compose.local.yaml exec -T omakase-plus \
   omakase plus apply-plex-setup \
-  --plex-url "$OMAKASE_PLEX_URL" \
   --plan /home/omakase/data/plex-plan.json \
   --expected-plan-hash <64-character-hash>
 ```
@@ -116,6 +114,7 @@ Plex remains a separate optional service. This profile starts the official Plex
 container; it does not install Docker, mount a NAS, claim an account or create a
 ready media library for you. First prepare the directories and `.env.local`
 configuration above. For this profile, set `OMAKASE_PLEX_URL=http://plex:32400`
+and `OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true`
 so the app can reach Plex over the Compose network (the browser uses the
 published address instead). Review and start explicitly:
 
@@ -130,7 +129,7 @@ access route. If you choose the official image's claim-token flow instead,
 put `PLEX_CLAIM` only in `.env.local.secrets` for the first claim and remove it
 once Plex is owned. Do not paste claim tokens into commands or the Omakase guide.
 Create libraries pointing at Plex's `/data` paths, add your Plex URL and token
-in Omakase **Settings → Connections**, and explicitly **Test connection**.
+in Omakase **Settings → Connections**, and explicitly choose **Test Plex**.
 Keep movie and TV libraries distinct; the bundled server does not add automatic
 TV acquisition to Omakase.
 
@@ -174,9 +173,10 @@ omakase plus apply-local-import \
 ```
 
 Planning hashes every file but changes nothing. Apply re-hashes the inventory,
-creates a validated SQLite backup, runs bounded `ffprobe`, and either imports
-the exact bytes or keeps the file out of the library with a plain-language
-reason. Paths cannot escape the configured root;
+creates a validated SQLite backup, runs bounded `ffprobe`, and either records
+the file as an episode you have or quarantines it with a plain-language
+reason. Nothing is copied or moved, and the browser plays only files under the
+library root. Paths cannot escape the configured root;
 symlink escapes, content changes, identity ambiguity, and cross-title hash
 collisions fail closed.
 
@@ -217,8 +217,9 @@ docker compose --env-file .env.local -f compose.local.yaml \
 ```
 
 Open `http://127.0.0.1:9696` from the host, add only sources you are authorized
-to use, and copy the API key from **Settings → General**. In Omakase
-**Settings → Search more places**, save:
+to use, and copy the API key from **Settings → General**. In Omakase, save the
+address and key under **Settings → Connections → Prowlarr**; source IDs and
+categories are under **Settings → Source filters**:
 
 - Address: `http://prowlarr:9696`
 - API key: the Prowlarr API key
@@ -228,9 +229,9 @@ to use, and copy the API key from **Settings → General**. In Omakase
 
 The key is encrypted in the Omakase database and is never returned to the
 browser. Omakase sends it only in the `X-Api-Key` header. It records a
-secret-free success/failure receipt for each catalog on Health, merges and
+secret-free success/failure receipt for each catalog on System health, merges and
 deduplicates results, applies the owner-validated policy shown under
-**Settings → Download criteria**, and stops searching lower-ranked files after
+**Settings → Video quality and downloads**, and stops searching lower-ranked files after
 a complete verified release is found. Restore tested defaults there if a custom
 resolution, seeder, size, subtitle, trusted-group, or batch preference makes
 troubleshooting unclear.
@@ -253,8 +254,8 @@ qBittorrent 4.6.1+ prints a temporary WebUI password on first start. Sign in,
 replace it, and put the chosen API username/password only in
 `.env.local.secrets`. Omakase creates/uses one exact `omakase` category rooted
 at `/downloads/omakase`. It refuses matching torrents outside that category.
-Deletion is off by default; even an explicitly enabled delete removes the
-torrent job with `deleteFiles=false`.
+When the server owner deletes a title's files, its downloads and their files are
+removed from qBittorrent too, including downloads Radarr or Sonarr added there.
 
 The Compose profile gives qBittorrent `network_mode: service:gluetun`, publishes
 the WebUI through Gluetun, and gives qBittorrent no direct host ports. Doctor

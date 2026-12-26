@@ -5,6 +5,7 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from omakase import __version__
 from omakase.plus import update_service
 from omakase.plus.connections import private_connections_enabled
 from omakase.plus.middleware import require_user
@@ -37,7 +38,7 @@ def create_updates_router(templates, context_factory=None):
             {
                 **context,
                 "csrf_token": csrf_token(request),
-                "installed_version": update_service.PRODUCT_VERSION,
+                "installed_version": __version__,
                 "build_revision": os.getenv("OMAKASE_REVISION", "")[:64],
                 "updates": update_service.checker.status,
                 "checks_enabled": update_service.checks_enabled(),

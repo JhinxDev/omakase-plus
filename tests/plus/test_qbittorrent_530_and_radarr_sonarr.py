@@ -6,6 +6,7 @@ import asyncio
 import sqlite3
 
 import httpx
+import pytest
 
 from omakase.plus import connections, local_publisher
 from omakase.plus.db import run_migrations
@@ -94,8 +95,8 @@ def test_radarr_and_sonarr_clients_request_and_delete(monkeypatch):
 
     async def run():
         transport = httpx.MockTransport(handler)
-        radarr = RadarrClient("http://192.168.50.140:7878", "arr-secret", transport=transport)
-        sonarr = SonarrClient("http://192.168.50.140:8989", "arr-secret", transport=transport)
+        radarr = RadarrClient("http://192.168.1.40:7878", "arr-secret", transport=transport)
+        sonarr = SonarrClient("http://192.168.1.40:8989", "arr-secret", transport=transport)
         assert (await radarr.status())["version"] == "5.0.0"
         await radarr.request_movie("tt7917178", tmdb_id=759507)
         assert await radarr.delete_movie_by_imdb("tt7917178") is True
@@ -128,12 +129,14 @@ def test_local_publisher_hardlinks_and_writes_receipt(tmp_path, monkeypatch):
     )
     conn.commit()
     try:
-        res = local_publisher.publish_local_download(
-            conn,
-            user_id=1,
-            monitor_id=5,
-            source_paths=[ep1],
-            torrent_sources=[{"btih": "f" * 40, "torrent_name": "[SubsPlease] Frieren - 01"}],
+        res = asyncio.run(
+            local_publisher.publish_local_download(
+                conn,
+                user_id=1,
+                monitor_id=5,
+                source_paths=[ep1],
+                torrent_sources=[{"btih": "f" * 40, "torrent_name": "[SubsPlease] Frieren - 01"}],
+            )
         )
         assert res["published"] == 1
         assert res["receipt"]["status"] == "active"
@@ -142,6 +145,45 @@ def test_local_publisher_hardlinks_and_writes_receipt(tmp_path, monkeypatch):
     finally:
         conn.close()
     assert len(connections._INTEGRATIONS) == 9
+
+
+@pytest.mark.parametrize("folder", ["omakase/Show", "Show"])
+def test_a_finished_download_is_found_in_the_category_folder(tmp_path, monkeypatch, folder):
+    """The Compose file mounts "<import>" as "/downloads", and Omakase saves in "/downloads/omakase"."""
+    from omakase.plus import media_sync
+
+    imports, library = tmp_path / "import", tmp_path / "library"
+    episode = imports / folder / "Show - 01.mkv"
+    episode.parent.mkdir(parents=True)
+    library.mkdir()
+    episode.write_bytes(b"video")
+    monkeypatch.setenv("OMAKASE_IMPORT_ROOT", str(imports))
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(library))
+    monkeypatch.setenv("OMAKASE_QBITTORRENT_SAVE_ROOT", "/downloads/omakase")
+    published = []
+
+    async def publish(db, **said):
+        published.append(said)
+
+    monkeypatch.setattr(local_publisher, "publish_local_download", publish)
+    monkeypatch.setattr(media_sync, "_monitor_withdrawn", lambda *_: False)
+
+    asyncio.run(
+        media_sync._publish_local_downloaded_asset(
+            None,
+            {"id": 5, "user_id": 1},
+            storage_locator="Show",
+            torrent_hash="f" * 40,
+            source_title="Show - 01",
+            quality="1080p",
+            provider_kind="qbittorrent",
+            provider_asset_id="f" * 40,
+            usable={1},
+            now="2026-12-25T00:00:00Z",
+        )
+    )
+
+    assert [said["source_paths"] for said in published] == [[episode.resolve()]]
 
 
 def test_local_connections_save_and_test_with_households_enabled(tmp_path, monkeypatch):
@@ -170,9 +212,9 @@ def test_local_connections_save_and_test_with_households_enabled(tmp_path, monke
     transport = httpx.MockTransport(handler)
     try:
         for integration, url, key in (
-            ("qbittorrent", "http://192.168.50.140:8080", "admin:pw"),
-            ("radarr", "http://192.168.50.140:7878", "radarr-key"),
-            ("sonarr", "http://192.168.50.140:8989", "sonarr-key"),
+            ("qbittorrent", "http://192.168.1.40:8080", "admin:pw"),
+            ("radarr", "http://192.168.1.40:7878", "radarr-key"),
+            ("sonarr", "http://192.168.1.40:8989", "sonarr-key"),
         ):
             connections.save_connection(conn, 1, integration, url=url, api_key=key)
             res = asyncio.run(

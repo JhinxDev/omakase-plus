@@ -20,9 +20,9 @@ Preserve existing databases, encryption keys, mounts, ports and backups; never d
 For a fresh install, create dedicated writable app data and a local master encryption key; write the key directly to the protected secret file without printing it or sending it to chat, logs or Git.
 Validate the chosen Compose configuration, then build/start the documented services; use compose.standalone.yaml alone for app-only use and never run competing apps against one database.
 Keep default loopback/private access and existing authentication, CSRF and URL-validation protections; do not open public access or alter credentials without my direction.
-Do not add paid inference, provider accounts, downloads or media acquisition without my direction; app-only needs no provider account, and movie/TV catalog search requires optional Seerr.
+Do not add paid inference, provider accounts, downloads or media acquisition without my direction; app-only needs no provider account, and movie/TV catalog search needs a free TMDB key or optional Seerr.
 Verify container health with the documented checks and the app's /plus/health endpoint; after signing in, confirm readiness with GET /plus/api/setup/status (or `omakase plus agent --data-dir /home/omakase/data --user-id 1 setup-status`); give me the correct browser URL for this host and private access route.
-Have me create/sign in to my own account in the browser and complete Choose, Connect, Review, Enjoy; do not request passwords or API keys in chat or treat setup as permission to acquire media.
+Have me create/sign in to my own account in the browser and complete Choose a path, Connect, Track and pair, Finish; do not request passwords or API keys in chat or treat setup as permission to acquire media.
 Check the selected setup's result without acquiring media, then report the source revision, URL, status, start/stop commands, data location and secure backup/restore, rollback and update steps.
 If a required check fails, stop the affected step, preserve the working state and report the exact error and next action; do not invent success or unsupported installation methods.
 ```

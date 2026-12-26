@@ -14,10 +14,12 @@ from omakase.plus.deps import get_db
 from omakase.plus.middleware import require_user
 from omakase.plus.request_limits import bounded_form_route
 from omakase.plus.secrets import secret_is_unreadable, store_secret
+from omakase.plus.static_delivery import not_modified
 from omakase.plus.web_security import csrf_token, require_csrf
 
 _PRIVATE_HEADERS = {"Cache-Control": "private, no-store"}
-_MAX_FORM_BYTES = avatar.MAX_INPUT_BYTES + 65536
+MAX_FORM_BYTES = avatar.MAX_INPUT_BYTES + 65536
+TOO_LARGE = "Choose a picture smaller than 8 MiB"
 _NOTICES = {
     "saved": "Your profile picture was saved.",
     "name_saved": "Your display name was saved.",
@@ -31,9 +33,7 @@ def _private_deployment() -> None:
         raise HTTPException(status_code=404, detail="Not found")
 
 
-_AvatarRoute = bounded_form_route(
-    _MAX_FORM_BYTES, "Choose a picture smaller than 8 MiB", guard=_private_deployment
-)
+_AvatarRoute = bounded_form_route(MAX_FORM_BYTES, TOO_LARGE, guard=_private_deployment)
 
 
 async def _form(request: Request):
@@ -141,21 +141,25 @@ def create_avatar_router(templates, context_factory=None) -> APIRouter:
     router.include_router(profile_router)
 
     @router.get("/account/avatar")
-    async def image(user=Depends(require_user), db=Depends(get_db)):
+    async def image(request: Request, user=Depends(require_user), db=Depends(get_db)):
         current = avatar.get_avatar(db, user.id)
         if current is None:
             raise HTTPException(
                 status_code=404, detail="No profile picture", headers=_PRIVATE_HEADERS
             )
-        return Response(
-            current.image_bytes,
-            media_type=current.content_type,
-            headers={
-                **_PRIVATE_HEADERS,
-                "Vary": "Cookie",
-                "X-Content-Type-Options": "nosniff",
-                "Content-Disposition": 'inline; filename="avatar.png"',
-            },
-        )
+        etag = f'"{current.revision}"'
+        headers = {
+            **_PRIVATE_HEADERS,
+            "ETag": etag,
+            "Vary": "Cookie",
+            "X-Content-Type-Options": "nosniff",
+        }
+        # A link that names this exact picture may be kept, by this browser only.
+        if request.query_params.get("v") == current.revision:
+            headers["Cache-Control"] = "private, max-age=31536000, immutable"
+        if not_modified(request, etag):
+            return Response(status_code=304, headers=headers)
+        headers["Content-Disposition"] = 'inline; filename="avatar.png"'
+        return Response(current.image_bytes, media_type=current.content_type, headers=headers)
 
     return router

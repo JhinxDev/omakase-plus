@@ -196,7 +196,7 @@ def test_setup_status_api_and_onboarding_realdebrid_only(tmp_path, monkeypatch):
         assert prefs.status_code == 200
         assert "Test connection" in prefs.text
         assert "/plus/settings/anilist/test" in prefs.text
-        assert "For You shelves work from your AniList history alone" in prefs.text
+        assert "For You works without them." in prefs.text
 
         onboard = client.get("/plus/onboarding?step=1")
         assert onboard.status_code == 200
@@ -205,13 +205,12 @@ def test_setup_status_api_and_onboarding_realdebrid_only(tmp_path, monkeypatch):
 
         onboard2 = client.get("/plus/onboarding?step=2")
         assert onboard2.status_code == 200
-        assert "OMAKASE_PLUS_WEB_PLAYER_ENABLED=true" in onboard2.text
-        assert "Plex, Jellyfin, or Emby" in onboard2.text
+        assert "OMAKASE_PLUS_WEB_PLAYER_ENABLED=true" in onboard2.text.replace("<wbr>", "")
+        assert "Plex, Jellyfin or Emby" in onboard2.text
         assert "tmdb.svg" in onboard2.text
 
         overview = client.get("/plus/settings")
         assert overview.status_code == 200
-        assert "Setup checklist" in overview.text
-        assert "Off on this host" in overview.text
+        assert "Off on this server" in overview.text
     finally:
         conn.close()

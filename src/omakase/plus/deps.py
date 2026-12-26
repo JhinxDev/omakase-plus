@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from omakase.plus.db import _connect_runtime
+from omakase.plus.db import IncompatibleSchemaError, _connect_runtime
 
 
 def get_db() -> sqlite3.Connection:
@@ -19,6 +19,19 @@ def get_db() -> sqlite3.Connection:
     and closes it when the request completes.
     """
     conn = _connect_runtime()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def get_db_or_none() -> sqlite3.Connection | None:
+    """The same for a page that has to open without a usable database, such as Sign in."""
+    try:
+        conn = _connect_runtime()
+    except (IncompatibleSchemaError, sqlite3.Error, OSError):
+        yield None
+        return
     try:
         yield conn
     finally:

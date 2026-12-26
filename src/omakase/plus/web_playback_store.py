@@ -281,6 +281,20 @@ def watch_barrier(db, *, user_id, anilist_id, season_number):
     ).fetchone()[0]
 
 
+def watch_barriers(db, *, user_id) -> dict[tuple[int, int], int]:
+    """``watch_barrier`` for every show at once. A show that is missing has barrier 0."""
+    return {
+        (row[0], row[1]): row[2]
+        for row in db.execute(
+            "SELECT w.anilist_id, w.season_number, MAX(e.id) FROM watch_events e "
+            "JOIN watch_entries w ON w.id=e.watch_entry_id WHERE e.user_id=? "
+            "AND w.season_number IS NOT NULL AND e.disposition='accepted' "
+            "AND e.kind IN ('correction','reopened') GROUP BY w.anilist_id, w.season_number",
+            (user_id,),
+        )
+    }
+
+
 def resume_watch_barrier(db, target):
     if target.domain != "anime":
         return 0
@@ -568,7 +582,7 @@ def _valid_media_id(media_id: object) -> str:
 
 
 def upsert_native_hold(
-    db, *, media_id: str, target: ResolvedTarget, expires_at: float, now=None
+    db, *, media_id: str, target: ResolvedTarget, expires_at: float, own_copy=False, now=None
 ) -> None:
     """Persist a durable playback hold for an active native Apple TV or iPhone stream."""
     mid = _valid_media_id(media_id)
@@ -579,13 +593,14 @@ def upsert_native_hold(
         db.execute(
             """INSERT INTO native_playback_holds(
                    media_id, user_id, library_id, domain, canonical_id,
-                   season_number, episode_number, media_version, last_seen, expires_at
-               ) VALUES(?,?,?,?,?,?,?,?,?,?)
+                   season_number, episode_number, media_version, last_seen, expires_at, own_copy
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(media_id) DO UPDATE SET
                    last_seen = excluded.last_seen,
                    expires_at = MAX(native_playback_holds.expires_at, excluded.expires_at),
                    episode_number = excluded.episode_number,
-                   media_version = excluded.media_version""",
+                   media_version = excluded.media_version,
+                   own_copy = excluded.own_copy""",
             (
                 mid,
                 target.user_id,
@@ -597,6 +612,7 @@ def upsert_native_hold(
                 target.media_version,
                 seen,
                 expiry,
+                int(bool(own_copy)),
             ),
         )
 

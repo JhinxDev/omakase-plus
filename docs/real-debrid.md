@@ -2,7 +2,7 @@
 
 Omakase Plus can use a personal Real-Debrid account as an optional Bring Your Own Media (BYOM) source. No Plex server or NAS is required, and Plex can stay connected as an optional source for a mixed setup.
 
-> **Software-only notice:** Omakase Plus distributes application software only. It includes no bundled or pre-downloaded media files, indexers, or accounts. Connect only your own Real-Debrid credentials and access files you own or are authorized to stream.
+> **Software-only notice:** Omakase Plus distributes application software only. It includes no bundled or pre-downloaded media files or accounts. Anime search has one built-in public source, Nyaa. Connect only your own Real-Debrid credentials and access files you own or are authorized to stream.
 
 ## Connect
 
@@ -10,7 +10,7 @@ Omakase Plus can use a personal Real-Debrid account as an optional Bring Your Ow
 2. Open **Settings → Connections** in the web app.
 3. Paste a Real-Debrid API token created in your Real-Debrid account.
 4. Optional for Movie and TV search without a media server: add a free **TMDB** v3 API key or v4 Read Access Token under **Settings → Connections → TMDB** (or set `OMAKASE_TMDB_API_KEY`). Seerr is optional and requires its own Plex, Jellyfin, or Emby server.
-5. Set **Playback source** to **Real-Debrid only**, **Plex only**, or **Auto**.
+5. Set **Playback source** to **Real-Debrid**, **Plex**, or **Automatic**.
 
 Credentials stay encrypted on your server. The token is never sent to the Apple
 TV or another browser.
@@ -23,7 +23,7 @@ playback only when a matching video file exists. Confirmed matches are resolved
 to one exact file, so playback does not guess between random copies.
 
 Cloud files that are not matched to a title remain available under
-**Settings → Connections → Browse Cloud files**. They play in the main web player
+**Settings → Connections → Browse cloud files**. They play in the main web player
 with the same progress and resume behavior as the rest of the library.
 
 ## TV requests

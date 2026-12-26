@@ -280,7 +280,8 @@
       var bounds = panel.getBoundingClientRect();
       var below = anchor.bottom + 4;
       var top = below + bounds.height <= window.innerHeight - 8 ? below : anchor.top - bounds.height - 4;
-      panel.style.left = Math.max(8, Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - 8)) + 'px';
+      var left = menu.dataset.align === 'start' ? anchor.left : anchor.right - bounds.width;
+      panel.style.left = Math.max(8, Math.min(left, window.innerWidth - bounds.width - 8)) + 'px';
       panel.style.top = Math.max(8, top) + 'px';
     }, true);
     document.addEventListener('click', function (event) {

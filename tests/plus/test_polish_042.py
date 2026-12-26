@@ -77,7 +77,12 @@ def _signup(client, email: str = "owner@example.com", password: str = "long-enou
     try:
         return client.post(
             "/plus/signup",
-            data={"email": email, "password": password, "confirm_password": password},
+            data={
+                "email": email,
+                "password": password,
+                "confirm_password": password,
+                "invite_code": "test123",
+            },
             follow_redirects=False,
         )
     finally:
@@ -118,7 +123,7 @@ class TestBrandedErrors:
         assert response.headers["location"] == "/plus/login?signed_out=1"
         page = client.get("/plus/login?signed_out=1")
         assert page.status_code == 200
-        assert "You have been signed out." in page.text
+        assert "You are signed out." in page.text
 
 
 class TestSignupPolicy:
@@ -131,6 +136,7 @@ class TestSignupPolicy:
                     "email": "short@example.com",
                     "password": "short",
                     "confirm_password": "short",
+                    "invite_code": "test123",
                 },
             )
         finally:

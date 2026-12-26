@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -30,8 +31,18 @@ _SDH_CHARACTERISTICS = (
 )
 
 
+def _open(path: Path):
+    """Open a file that FFmpeg may be replacing. Only Windows refuses that, for a moment."""
+    for _ in range(4):
+        try:
+            return path.open("rb")
+        except PermissionError:
+            time.sleep(0.02)
+    return path.open("rb")
+
+
 def _read(path: Path, limit: int) -> str:
-    with path.open("rb") as stream:
+    with _open(path) as stream:
         body = stream.read(limit + 1)
     if len(body) > limit:
         raise DeliveryError("Apple TV captions unavailable.", 404)

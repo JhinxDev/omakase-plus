@@ -426,7 +426,12 @@
         list.replaceChildren(...items.map(renderTransferItem));
       }
       const idle = screen.querySelector('[data-transfers-idle]');
-      if (idle) idle.hidden = items.length > 0 || Boolean(mig.active);
+      if (idle) idle.hidden = items.length > 0 || Boolean(mig.active) || Boolean(data.unreachable_message);
+      const unreachable = screen.querySelector('[data-transfers-unreachable]');
+      if (unreachable) {
+        unreachable.hidden = !data.unreachable_message;
+        setText(unreachable.querySelector('[data-transfers-unreachable-text]'), data.unreachable_message || '');
+      }
       applyTxFilter();
       updateTitleSpeedBadges(data.by_title);
     }

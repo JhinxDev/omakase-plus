@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
+from omakase import __version__
 from omakase.plus import update_service as updates
 from omakase.plus.auth import create_session
 from omakase.plus.db import run_migrations
@@ -20,20 +21,19 @@ from omakase.plus.deps import get_db
 from omakase.plus.update_routes import create_updates_router
 from omakase.plus.web_security import csrf_token
 
-NEXT_VERSION = ".".join(
-    [*updates.PRODUCT_VERSION.split(".")[:-1], str(int(updates.PRODUCT_VERSION.split(".")[-1]) + 1)]
-)
+NEXT_VERSION = f"{int(__version__.split('.')[0])}.{int(__version__.split('.')[1]) + 1}.0"
 
 
 def metadata(**changes):
+    """GitHub's answer for the newest release, with a few of the fields the app ignores."""
     return {
-        "schema_version": 1,
-        "product": "omakase-plus",
-        "channel": "stable",
-        "version": NEXT_VERSION,
-        "released_at": "2026-10-28T12:00:00Z",
-        "notes_url": updates.NOTES_URL,
-        "summary": "A polished new release.",
+        "tag_name": f"v{NEXT_VERSION}",
+        "draft": False,
+        "prerelease": False,
+        "published_at": "2026-12-28T12:00:00Z",
+        "html_url": "https://evil.invalid/release",
+        "body": "### Added\n\n- Something new.",
+        "assets": [],
         **changes,
     }
 
@@ -58,45 +58,34 @@ def fresh_checker(monkeypatch):
 
 @pytest.mark.parametrize(
     "version,newer",
-    [
-        (NEXT_VERSION, True),
-        (updates.PRODUCT_VERSION, False),
-        ("2026.10.26.9", False),
-        (
-            ".".join(
-                [
-                    *updates.PRODUCT_VERSION.split(".")[:-1],
-                    str(int(updates.PRODUCT_VERSION.split(".")[-1]) + 1),
-                ]
-            ),
-            True,
-        ),
-    ],
+    [(NEXT_VERSION, True), (__version__, False), ("0.9.99", False), ("999.0.0", True)],
 )
 def test_valid_release_comparison(version, newer):
-    assert updates.parse_release(json.dumps(metadata(version=version)).encode()).newer is newer
+    release = updates.parse_release(json.dumps(metadata(tag_name=f"v{version}")).encode())
+    assert release.newer is newer
+    # The link is made here; the address in the answer is never used.
+    assert release.notes_url == f"{updates.NOTES_URL}{version}"
+
+
+def test_versions_compare_as_numbers_and_not_as_text():
+    assert updates.version_key("1.10.0") > updates.version_key("1.9.9")
 
 
 @pytest.mark.parametrize(
     "changes",
     [
-        {"version": "v2026.10.28.1"},
-        {"version": "2026.02.30.1"},
-        {"version": 42},
-        {"schema_version": True},
-        {"schema_version": 2},
-        {"product": "other"},
-        {"channel": "beta"},
-        {"released_at": "2026-02-30T00:00:00Z"},
-        {"released_at": "2026-10-28T12:00:00+00:00"},
-        {"summary": ""},
-        {"summary": "x" * 1001},
-        {"summary": "bad\ntext"},
-        {"notes_url": "https://jhinx.dev.evil.test/work/omakase-plus"},
-        {"notes_url": "https://user@jhinx.dev/work/omakase-plus"},
-        {"notes_url": "http://jhinx.dev/work/omakase-plus"},
-        {"notes_url": "https://private.example.invalid/plus"},
-        {"extra": "unknown"},
+        {"tag_name": NEXT_VERSION},
+        {"tag_name": "v1.2"},
+        {"tag_name": "v1.2.3-beta"},
+        {"tag_name": "v1.2.3/../../evil"},
+        {"tag_name": 42},
+        {"tag_name": None},
+        {"draft": True},
+        {"draft": None},
+        {"prerelease": True},
+        {"published_at": "2026-02-30T00:00:00Z"},
+        {"published_at": "2026-10-28T12:00:00+00:00"},
+        {"published_at": None},
     ],
 )
 def test_malformed_metadata_rejected(changes):
@@ -104,9 +93,10 @@ def test_malformed_metadata_rejected(changes):
         updates.parse_release(json.dumps(metadata(**changes)).encode())
 
 
-def test_duplicate_fields_rejected():
+@pytest.mark.parametrize("body", [b"[]", b"null", b'"v9.9.9"', b"not json"])
+def test_an_answer_that_is_no_release_is_rejected(body):
     with pytest.raises(ValueError):
-        updates.parse_release(b'{"schema_version":1,"schema_version":1}')
+        updates.parse_release(body)
 
 
 def test_fixed_public_get_privacy_and_cache(monkeypatch):
@@ -124,7 +114,7 @@ def test_fixed_public_get_privacy_and_cache(monkeypatch):
     req = seen[0]
     assert str(req.url) == updates.FEED_URL and req.method == "GET" and not req.content
     assert not req.url.query and "cookie" not in req.headers and "authorization" not in req.headers
-    assert updates.PRODUCT_VERSION not in str(req.headers)
+    assert __version__ not in str(req.headers)
     assert options[0]["follow_redirects"] is False and options[0]["trust_env"] is False
     assert options[0]["timeout"] == 5.0
 
@@ -218,9 +208,9 @@ def test_auth_private_boundary_and_cold_get(browser, monkeypatch):
 
     monkeypatch.setattr(updates.httpx, "AsyncClient", forbidden)
     response = client.get("/plus/settings/updates")
-    assert response.status_code == 200 and updates.PRODUCT_VERSION in response.text
+    assert response.status_code == 200 and f"Version {__version__}" in response.text
     assert (
-        "No check has been made" in response.text
+        "Not since Omakase started" in response.text
         and response.headers["cache-control"] == "private, no-store"
     )
     monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "false")
@@ -255,19 +245,22 @@ def test_explicit_check_rendering_cache_and_disabled(browser, monkeypatch):
 
     def handler(request):
         seen.append(request)
-        return httpx.Response(200, json=metadata(summary="<script>alert(1)</script>"))
+        return httpx.Response(200, json=metadata(body="<script>alert(1)</script>"))
 
     transport(monkeypatch, handler)
     result = client.post("/plus/settings/updates/check", data={"csrf_token": token})
     assert result.status_code == 200 and "Update available" in result.text
-    assert "&lt;script&gt;" in result.text and "<script>alert(1)</script>" not in result.text
-    assert updates.NOTES_URL in result.text
+    assert "alert(1)" not in result.text and "evil.invalid" not in result.text
+    assert f'href="{updates.NOTES_URL}{NEXT_VERSION}"' in result.text
     cached = client.post("/plus/settings/updates/check", data={"csrf_token": token})
     assert cached.status_code == 429 and int(cached.headers["retry-after"]) >= 899
     assert len(seen) == 1
     monkeypatch.setenv("OMAKASE_UPDATE_CHECKS", "false")
     disabled = client.post("/plus/settings/updates/check", data={"csrf_token": token})
-    assert disabled.status_code == 200 and "disabled by this host" in disabled.text
+    assert (
+        disabled.status_code == 200
+        and "turned off by this server&#39;s administrator" in disabled.text.replace("'", "&#39;")
+    )
     assert len(seen) == 1
 
 
@@ -279,7 +272,7 @@ def test_stream_limit_stops_consuming_and_closes(monkeypatch):
         async def __aiter__(self):
             for index in range(100):
                 consumed.append(index)
-                yield b"x" * 4096
+                yield b"x" * 32768
 
         async def aclose(self):
             closed.append(True)
@@ -309,33 +302,3 @@ def test_concurrent_requests_share_one_network_attempt(monkeypatch):
 
     results = asyncio.run(run())
     assert len(seen) == 1 and results[0][1] == 0 and results[1][1] >= 899
-
-
-@pytest.mark.parametrize("codepoint", [0xD800, 0xDFFF])
-def test_lone_surrogate_feed_rejected_without_poisoning_page(browser, monkeypatch, codepoint):
-    client, db = browser
-    token = login(client, db)
-    body = json.dumps(metadata(summary="Bad scalar " + chr(codepoint))).encode("ascii")
-    with pytest.raises(ValueError):
-        updates.parse_release(body)
-    transport(
-        monkeypatch,
-        lambda request: httpx.Response(
-            200, content=body, headers={"content-type": "application/json"}
-        ),
-    )
-    checked = client.post("/plus/settings/updates/check", data={"csrf_token": token})
-    assert checked.status_code == 200
-    assert "Update check unavailable" in checked.text
-    assert "Bad scalar" not in checked.text
-    assert updates.checker.status.release is None
-    subsequent = client.get("/plus/settings/updates")
-    assert subsequent.status_code == 200
-    assert "Update check unavailable" in subsequent.text
-    assert "Bad scalar" not in subsequent.text
-
-
-def test_valid_unicode_scalar_summary_remains_supported():
-    summary = "New release " + chr(0x1F363)
-    body = json.dumps(metadata(summary=summary)).encode("ascii")
-    assert updates.parse_release(body).summary == summary

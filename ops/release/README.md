@@ -14,9 +14,9 @@ and a cutover is refused unless every guard passes.
 
 | Old path | New path |
 | --- | --- |
-| `E:\Temp\qazws\omakase-rd-complete-20261111\release.py` with `base_tag` plus `changed = ("debrid_stream.py",)` | `build_image.py` builds the whole tree at a commit, no base tag and no file list |
+| A one-off `release.py` with `base_tag` plus `changed = ("debrid_stream.py",)` | `build_image.py` builds the whole tree at a commit, no base tag and no file list |
 | Revision derived from a hand maintained file map | Revision derived from the tree of `src/omakase/plus` |
-| `E:\Temp\qazws\omakase-tv-seek-overlap-20261111\promote.py` with hard coded image ids, revisions, schema names and expected file hashes | `promote.py` takes those from the signed release manifest and verified live state |
+| A one-off `promote.py` with hard coded image ids, revisions, schema names and expected file hashes | `promote.py` takes those from the signed release manifest and verified live state |
 | No drift detection | `check_drift.py` compares live container files and the revision label against a commit |
 | Manual, undocumented release steps | `.github/workflows/deploy.yml` and this document |
 
@@ -216,6 +216,13 @@ Promote requires a manifest from `build_image.py` for the commit that was
 reviewed. The manifest is the only accepted source of the revision and the
 expected file hashes.
 
+The tool needs the public address of the server it promotes. The address is not
+written in this repository. Set it once per shell, or pass `--origin`:
+
+```powershell
+$env:OMAKASE_LIVE_ORIGIN = "https://media.example.com"
+```
+
 The default is a dry run:
 
 ```powershell
@@ -306,7 +313,7 @@ current database and keep ingress and writers fenced during recovery.
 | `--expect-last-migration NAME` | Refuse unless the live schema ends with this migration |
 | `--reserve-bytes` | Free space that must remain after the backup, default 8 GiB |
 | `--backup-bytes` | Conservative backup size for the pre backup gate, default 26 MiB |
-| `--origin` | Public HTTPS origin used for authorization checks |
+| `--origin` | Public HTTPS origin used for authorization checks. Defaults to `OMAKASE_LIVE_ORIGIN`; required except with `--check` |
 | `--local` | Run on this host, only when already on the Docker host |
 
 The quiet-window guard is mandatory for cutover. The current native service

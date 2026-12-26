@@ -1,47 +1,44 @@
 {% extends "base.html" %}
-{% from "_home_components.html" import edit_home_dialog %}
+{% from "_ui.html" import icon with context %}
+{% from "_foryou_parts.html" import kind_tabs with context %}
+{% from "_home_parts.html" import edit_rows_dialog with context %}
+{% set tab_label = {'anime': 'anime', 'movies': 'movies', 'tv': 'TV shows'}.get(discover_kind, 'anime') %}
 {% block title %}For You · Omakase{% endblock %}
-{% block eyebrow %}Discovery{% endblock %}
-{% block page_title %}For You{% endblock %}
-{% block page_intro %}<p class="page-intro">Find something to watch.</p>{% endblock %}
-{% block page_actions %}
-{% set tab_label = {'anime': 'Anime', 'movies': 'Movies', 'tv': 'TV Shows'}.get(discover_kind, 'Anime') %}
-{% if not filtered_movies %}
-<button class="button button-secondary app-edit-home" type="button" data-edit-home-open aria-label="Edit For You {{ tab_label }}" title="Edit For You" aria-haspopup="dialog" aria-controls="edit-for-you"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 20h4l10-10-4-4L4 16z"/><path d="m14 6 4 4"/></svg><span>Edit For You</span></button>
-{% endif %}
-<a class="button button-secondary" href="/plus/discover?mode=recommend&amp;kind={{ discover_kind }}">AI Picks</a>
+{% block page_css %}
+  <link rel="stylesheet" href="/plus/static/stage.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/foryou.css?v={{ asset_version }}">
 {% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="/plus/static/discover-hub.css?v={{ asset_version }}">
-<script src="/plus/static/discover-hub.js?v={{ asset_version }}" defer></script>
-<script src="/plus/static/request-timeline.js?v={{ asset_version }}" defer></script>
+  <script src="/plus/static/discover-hub.js?v={{ asset_version }}" defer></script>
+  <script src="/plus/static/request-timeline.js?v={{ asset_version }}" defer></script>
 {% endblock %}
+{% block notices %}{% endblock %}
 {% block content %}
-<div class="discover-hub">
-  <p class="sr-only" role="status" tabindex="-1" data-hub-status></p>
-  <nav class="hub-divisions" aria-label="For You categories">
-    {% for key, label in [('anime', 'Anime'), ('movies', 'Movies'), ('tv', 'TV Shows')] %}
-    <a href="/plus/discover{% if key != 'anime' %}?kind={{ key }}{% endif %}"{% if key == discover_kind %} aria-current="page"{% endif %}>{{ label }}</a>
-    {% endfor %}
-  </nav>
-  {% set kind = discover_kind %}
+<div class="discover-hub for-you">
+  <header class="fy-head">
+    <h1>For You</h1>
+    {{ kind_tabs(discover_kind) }}
+    <div class="fy-tools">
+      {% if discover_kind == 'movies' and not filtered_movies %}<a class="btn btn--quiet" href="/plus/discover?kind=movies&amp;sort=popular">{{ icon('filter') }}<span>Browse by genre</span></a>{% endif %}
+      {% if not filtered_movies %}<button class="btn btn--quiet" type="button" data-edit-home-open aria-haspopup="dialog" aria-controls="edit-for-you" aria-label="Edit For You, {{ tab_label }}">{{ icon('edit') }}<span>Edit For You</span></button>{% endif %}
+    </div>
+  </header>
+  {% include "_notices.html" %}
+  <p class="toast" role="status" tabindex="-1" data-hub-status></p>
   {% if filtered_movies %}
-    {% include "_movie_discovery_results.html" %}
+  {% include "_movie_discovery_results.html" %}
   {% else %}
-  {% set heading = 'Top Picks for You' %}
-  <div data-hub-rows="{{ kind }}" aria-busy="true">
-    <section class="hub-shelf" aria-label="{{ heading }}">
-      <h2>{{ heading }}</h2>
-      <div class="media-rail hub-rail" aria-hidden="true">
-        {% for _ in range(6) %}<div class="hub-skeleton"></div>{% endfor %}
-      </div>
-      <p role="status" class="sr-only">Loading {{ heading }}</p>
+  <div class="fy-rows" data-hub-rows="{{ discover_kind }}" aria-busy="true">
+    <section class="stage stage--wait" aria-hidden="true"></section>
+    <section class="shelf" aria-label="Top picks for you">
+      <header class="shelf-head"><h2>Top picks for you</h2></header>
+      <div class="rail rail--lead" aria-hidden="true">{% for _ in range(10) %}<div class="poster"><span class="art poster-art"></span></div>{% endfor %}</div>
+      <p role="status" class="sr-only">Loading your suggestions</p>
     </section>
   </div>
-  <noscript><p>Turn on JavaScript to load recommendations, or use <a href="/plus/search">Search</a>.</p></noscript>
+  <noscript><p>Turn on JavaScript to load suggestions, or use <a class="link" href="/plus/search">Search</a>.</p></noscript>
   {% if discover_layout_rows %}
-    {% set tab_label = {'anime': 'Anime', 'movies': 'Movies', 'tv': 'TV Shows'}.get(kind, 'Anime') %}
-    {{ edit_home_dialog(discover_layout_rows, discover_layout_rows, csrf_token, action_url='/plus/discover/layout', heading='Edit For You · ' ~ tab_label, subtitle='Reorder or hide shelves for ' ~ tab_label ~ '. Saved per profile.', dialog_id='edit-for-you', extra_fields=[('kind', kind)]) }}
+  {{ edit_rows_dialog(discover_layout_rows, discover_layout_rows, csrf_token, action_url='/plus/discover/layout', heading='Edit For You', subtitle='Choose the rows you see for ' ~ tab_label ~ ' and their order. Saved for your profile.', dialog_id='edit-for-you', extra_fields=[('kind', discover_kind)]) }}
   {% endif %}
   {% endif %}
 </div>

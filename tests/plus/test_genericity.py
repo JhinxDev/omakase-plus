@@ -188,6 +188,8 @@ PROVIDER_ID_MODULES: Mapping[str, str] = {
     "omakase/plus/product_views.py": "provider filter and provider kind projection",
     "omakase/plus/series_adoption.py": "Real-Debrid adoption path",
     "omakase/plus/templates/connections.html": "connection state branch in the settings template",
+    "omakase/plus/templates/_season_picker.html": "wording of where an episode's copy is",
+    "omakase/plus/templates/library.html": "source filter of the anime list",
     "omakase/plus/templates/setup.html": "setup guidance branch per integration",
     "omakase/plus/title_removal.py": "removal safety check for Real-Debrid assets",
     "omakase/plus/viewing_history.py": "watched status source",

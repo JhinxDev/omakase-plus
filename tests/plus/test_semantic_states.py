@@ -1,7 +1,7 @@
 """Real route errors and explicit tracking state variants, using disposable data only."""
 
+import re
 import sqlite3
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -45,11 +45,8 @@ def semantic_client(tmp_path, monkeypatch):
 
 def assert_error(response, detail):
     assert response.status_code == 200
-    assert (
-        'class="product-notice notice-danger semantic-notice--error" role="alert"' in response.text
-    )
-    assert detail in response.text
-    assert "/plus/static/semantic-states.css" in response.text
+    notice = response.text.split('<div class="note note--bad" role="alert">', 1)[1]
+    assert detail in notice.split("</div>", 1)[0]
 
 
 def test_failed_login_real_route_is_an_error_not_success(semantic_client):
@@ -86,9 +83,11 @@ def test_real_tracking_route_marks_disconnected_states_neutral(semantic_client):
     )
     response = client.get("/plus/settings/tracking")
     assert response.status_code == 200
-    assert 'class="state-tag semantic-state--disconnected">Disconnected' in response.text
-    assert 'class="state-tag semantic-state--disconnected">Not configured' in response.text
-    assert "semantic-state--connected" not in response.text
+    # Not connected is plain text, never the red of a fault or the green of a link.
+    states = re.findall(r'<span class="mark" data-tone="([^"]*)">([^<]*)', response.text)
+    assert {"Not linked", "Not set up"} <= {words.strip() for _, words in states}
+    assert "Linked" not in {words.strip() for _, words in states}
+    assert not [tone for tone, _ in states if "bad" in tone or "good" in tone]
     assert 'name="csrf_token"' in response.text
 
 
@@ -99,17 +98,9 @@ def test_tracking_fragment_uses_explicit_connection_variants(connected):
         apple_tv_integration=SimpleNamespace(enabled=connected, key_id="fixture-key"),
         apple_tv_watch_enabled=False,
     )
-    assert ('semantic-state--connected">AniList linked' in rendered) == connected
-    bridge = "Ingestion disabled" if connected else "Not configured"
-    assert f'semantic-state--disconnected">{bridge}' in rendered
+    states = [
+        w.strip() for w in re.findall(r'<span class="mark" data-tone="[^"]*">([^<]*)', rendered)
+    ]
+    assert ("Linked" in states) == connected
+    assert ("Not linked" in states) == (not connected)
     assert ('formaction="/plus/integrations/anilist/disconnect"' in rendered) == connected
-
-
-def test_semantic_styles_define_independent_error_and_connection_colors():
-    root = Path(routes.__file__).parent
-    css = (root / "static/semantic-states.css").read_text(encoding="utf-8")
-    assert ".product-notice.notice-danger" in css
-    assert "background: #321e27" in css
-    assert "color: #f7c3c8" in css
-    assert "color: #c2cad8" in css
-    assert "color: #a6e8c6" in css

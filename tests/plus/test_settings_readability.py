@@ -48,8 +48,8 @@ def render_updates(state="normal"):
 @pytest.mark.parametrize(
     "state,copy",
     [
-        ("normal", "No check has been made"),
-        ("disabled", "Update checks are disabled"),
+        ("normal", "Not since Omakase started"),
+        ("disabled", "Update checks are turned off"),
         ("error", "Could not check release information."),
         ("newer", "Update available"),
         ("current", "No newer release found"),
@@ -92,8 +92,8 @@ def test_agent_examples_remain_exact_and_keyboard_reachable():
         in html
     )
     assert (
-        "docker exec -i omakase-local-app omakase plus agent --data-dir /home/omakase/data --user-id 42 status"
+        "docker exec -i omakase-plus omakase plus agent --data-dir /home/omakase/data --user-id 42 status"
         in html
     )
-    assert html.count('class="agent-command" tabindex="0"') == 2
+    assert html.count('aria-label="Agent command"') == 2
     assert "--allow-write preferences" in html and "--allow-write monitors" in html

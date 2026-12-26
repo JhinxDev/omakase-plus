@@ -11,7 +11,7 @@ anyio==4.14.2 \
     --hash=sha256:9f505dda5ac9f0c8309b5e8bd445a8c2bf7246f3ce950121e45ea15bc41d1494 \
     --hash=sha256:cfa139f3ed1a23ee8f88a145ddb5ac7605b8bbfd8592baacd7ce3d8bb4313c7f
     # via
-    #   -r E:/Temp/qazws/requirements-subtitles.in
+    #   -r requirements-subtitles.in
     #   httpx2
 appdirs==1.4.4 \
     --hash=sha256:7d5d0167b2b1ba821647616af46a749d1c653740dd0d2415100fe26e27afdf41 \
@@ -163,7 +163,7 @@ ctranslate2==4.9.0 \
     # via faster-whisper
 faster-whisper==1.2.1 \
     --hash=sha256:79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7
-    # via -r E:/Temp/qazws/requirements-subtitles.in
+    # via -r requirements-subtitles.in
 filelock==4.3.0 \
     --hash=sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1 \
     --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
@@ -345,7 +345,7 @@ packaging==26.3 \
 pgsrip==0.3.0 \
     --hash=sha256:1e6aa8411fce36dc695521f969d1d01ba9682474eddb2a007a3888a6b1492d28 \
     --hash=sha256:78181de4feb7843c7e98d47fd1cd7e9a2bdcbfd53ba3f6302f19089a6ec208c7
-    # via -r E:/Temp/qazws/requirements-subtitles.in
+    # via -r requirements-subtitles.in
 pillow==13.0.0 \
     --hash=sha256:02464da86f561f410e13b061ec37c3068a9cb557a095494157742d07b3c24a27 \
     --hash=sha256:04a63720f79e22fd54d897c233a68314c50ca0603360f54ce2bd5db8f0f43782 \
@@ -721,7 +721,7 @@ typing-extensions==4.15.0 \
     --hash=sha256:0cea48d173cc12fa28ecabc3b837ea3cf6f38c6d1136f85cbaaf598984861466 \
     --hash=sha256:f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548
     # via
-    #   -r E:/Temp/qazws/requirements-subtitles.in
+    #   -r requirements-subtitles.in
     #   anyio
     #   httpx2
     #   huggingface-hub
