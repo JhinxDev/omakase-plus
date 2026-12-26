@@ -266,6 +266,14 @@ def _digest(value):
     return hashlib.sha256(value.encode("ascii")).hexdigest()
 
 
+def _own_cloud_copy(source) -> bool:
+    """Is the viewer playing from their own Real-Debrid account, not a file on this server?"""
+    return (
+        isinstance(source, DebridTitleSource)
+        and source.cloud.account != local_library.LOCAL_ACCOUNT
+    )
+
+
 def _hls_database():
     return closing(_connect_runtime())
 
@@ -1743,7 +1751,13 @@ def create_native_tv_test_router(
         )
         grant.expires, grant.token_digest = clock() + ttl, _digest(token)
         passes[media_id] = grant
-        store.upsert_native_hold(db, media_id=media_id, target=target, expires_at=time.time() + ttl)
+        store.upsert_native_hold(
+            db,
+            media_id=media_id,
+            target=target,
+            expires_at=time.time() + ttl,
+            own_copy=_own_cloud_copy(grant.source),
+        )
         db.commit()
         if grant.hls or grant.direct or grant.native_key:
             asyncio.get_running_loop().call_later(ttl, drop_pass, media_id)
@@ -3799,6 +3813,7 @@ def create_native_tv_test_router(
                         media_id=media_id,
                         target=grant.target,
                         expires_at=time.time() + PASS_TTL,
+                        own_copy=_own_cloud_copy(grant.source),
                     )
                 if not grant.watch_credited:
                     # Movie and television history is plain SQL, so it joins this
