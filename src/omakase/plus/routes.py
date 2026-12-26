@@ -2063,6 +2063,19 @@ async def watch_exact_episode(
     return _watch_action_redirect(monitor_id, message, completed=result.entry.status == "completed")
 
 
+def _watch_score(text: str) -> float | None:
+    """A score from a form: blank, or 1 to 10 in half steps. A whole score stays an int."""
+    if not text.strip():
+        return None
+    try:
+        score = float(text)
+    except ValueError:
+        score = 0.0
+    if not 1 <= score <= 10 or score * 2 != int(score * 2):
+        raise ValueError("Score must be from 1 to 10 in half steps")
+    return int(score) if score.is_integer() else score
+
+
 @router.post("/library/{monitor_id}/watch/complete")
 async def watch_mark_complete(
     request: Request,
@@ -2080,9 +2093,7 @@ async def watch_mark_complete(
     _require_csrf(request, csrf_token)
     try:
         note = title_reviews.clean_comment(comment) if comment is not None else None
-        score = int(score_ten) if score_ten.strip() else None
-        if score is not None and not 1 <= score <= 10:
-            raise ValueError("Score must be from 1 to 10")
+        score = _watch_score(score_ten)
         if completion_policy_present == "1":
             set_keep_completed_in_plex(
                 db, user_id=user.id, monitor_id=monitor_id, keep=keep_completed_in_plex == "1"
@@ -2496,9 +2507,10 @@ async def remove_title_media(
             if decision == "delete":  # before the rating is saved, so a refusal changes nothing
                 require_readable_connections(db, user.id)
             note = title_reviews.clean_comment(comment) if comment is not None else None
-            score = int(score_ten) if score_ten.strip() else None
-            if score is not None and not 1 <= score <= 10:
-                raise TitleRemovalError("Score must be from 1 to 10")
+            try:
+                score = _watch_score(score_ten)
+            except ValueError as exc:
+                raise TitleRemovalError(str(exc)) from None
             comment_changed = note is not None and (note != "" or bool(review_state["comment"]))
             if score is not None:
                 result = ingest_watch_event(

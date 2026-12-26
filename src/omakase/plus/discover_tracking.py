@@ -274,7 +274,6 @@ async def save_discover_track(
                 )
                 entry_id = cursor.lastrowid
             if entry_status == "completed":
-                event_score = int(round(score)) if score is not None else None
                 db.execute(
                     """INSERT INTO watch_events
                        (watch_entry_id, user_id, source, event_key, kind, episode, confidence,
@@ -288,7 +287,7 @@ async def save_discover_track(
                         prog,
                         observed_at,
                         json.dumps({"title": title}),
-                        event_score,
+                        score,
                     ),
                 )
             elif prog > 0:

@@ -647,7 +647,7 @@ def test_completion_dispatches_only_its_new_anilist_work(client, monkeypatch):
     assert sync.call_args.kwargs == {"outbox_id": last_id}
 
 
-@pytest.mark.parametrize("score", ["0", "11", "8.5", "nan"])
+@pytest.mark.parametrize("score", ["0", "11", "8.3", "nan", "great"])
 def test_invalid_completion_score_does_not_change_progress(client, score):
     _signup(client)
     monitor_id = _seed_continue_title(client)
@@ -664,6 +664,26 @@ def test_invalid_completion_score_does_not_change_progress(client, score):
             ).fetchone()[0]
             == "watching"
         )
+
+
+def test_a_half_point_score_is_saved_shown_and_queued(client, monkeypatch):
+    monkeypatch.setenv("OMAKASE_PLUS_REVIEW_MODE", "true")
+    _signup(client)
+    monitor_id = _seed_continue_title(client)
+    page = client.get(f"/plus/library/{monitor_id}").text
+    token = re.search(r'name="csrf_token" value="([0-9a-f]{64})"', page).group(1)
+
+    response = client.post(
+        f"/plus/library/{monitor_id}/watch/complete",
+        data={"csrf_token": token, "score_ten": "8.5"},
+    )
+
+    assert response.status_code == 200
+    assert "Your rating <strong>8.5 / 10</strong>" in response.text
+    with _connect(client) as db:
+        for table in ("watch_events", "tracker_sync_outbox"):
+            saved = db.execute(f"SELECT score_ten FROM {table} ORDER BY id DESC").fetchone()
+            assert saved[0] == 8.5
 
 
 def test_completion_offers_score_and_cleanup_without_deleting_media(client, monkeypatch):

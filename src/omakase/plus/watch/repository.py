@@ -240,7 +240,7 @@ def insert_watch_event(
     event: WatchEvent,
     decision: WatchDecision,
     observed_at: str,
-    score_ten: int | None = None,
+    score_ten: float | None = None,
     previous_completion: WatchEntry | None = None,
 ) -> int:
     payload = {}
@@ -340,7 +340,7 @@ def insert_tracker_outbox(
     event_id: int,
     action: str,
     progress_episodes: int,
-    score_ten: int | None = None,
+    score_ten: float | None = None,
 ) -> int:
     cursor = db.execute(
         """INSERT INTO tracker_sync_outbox
