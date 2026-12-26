@@ -1666,3 +1666,26 @@ def test_anime_detail_places_delete_in_top_utility_bar_and_home_hides_cover_tras
     assert "om-card-quick-delete" not in (root / "_home_components.html").read_text(
         encoding="utf-8"
     )
+
+
+def test_a_title_kept_while_the_automatic_cleanup_asks_keeps_its_copy(db, monkeypatch):
+    from omakase.plus.server_files import keep_anime
+
+    _, monitor, account = _automatic_cleanup(db, monkeypatch, plex=False)
+    ask = account.get_torrent
+
+    async def owner_keeps_it_meanwhile(torrent_id, **options):
+        item = await ask(torrent_id, **options)
+        keep_anime(db, monitor)
+        return item
+
+    account.get_torrent = owner_keeps_it_meanwhile
+    asyncio.run(
+        process_provider_removals(
+            db, provider_factory=lambda _: None, completed_at="2026-07-28T08:07:00Z"
+        )
+    )
+
+    assert account.deleted == []
+    outcomes = db.execute("SELECT outcome FROM media_title_removal_assets").fetchall()
+    assert [row[0] for row in outcomes] == ["retained"]

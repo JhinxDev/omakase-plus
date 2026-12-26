@@ -28,6 +28,7 @@ from omakase.plus import (
     movies_store,
     package_receipts,
     server_files,
+    title_matching,
     title_removal,
 )
 from omakase.plus.db import run_migrations
@@ -1039,6 +1040,9 @@ def test_deleting_a_movie_leaves_the_others_in_its_folder(house):
         "Show - 01 (OVA).mkv",
         "Show - 01-24.mkv",
         "Show S01E12-E24.mkv",
+        "Show S01E12-E24 1080p.mkv",
+        "Show.S01E01.OVA.1080p.BluRay.x264-GRP.mkv",
+        "Show - 01 2nd Season 1080p.mkv",
     ],
 )
 def test_another_season_is_recognised_by_how_its_files_are_called(house, other):
@@ -1107,7 +1111,43 @@ def test_omakase_can_delete_its_download_after_the_season_was_counted_again(hous
     assert names_left(lib) == ["Show - 01.mkv"]
 
 
-@pytest.mark.parametrize("folder", ["Specials", "Part 2", "Show OVA", "Season 00", "BD Season 2"])
+@pytest.mark.parametrize(
+    ("files", "followed", "delete_id", "left"),
+    [
+        (["Show!/Show! - 01"], [2], 2, ["Show! - 01"]),
+        (["Show! (2016)/Show! - 01"], [2], 2, ["Show! - 01"]),
+        (["Show/Show - 01"], [2], 2, ["Show - 01"]),
+        (["Show!/Show! - 01", "Show!!/Show!! - 01"], [2], 2, ["Show! - 01"]),
+        (["Show! (2016)/Show! - 01", "Show! (2016)/Show!! - 01"], [1, 2], 1, ["Show!! - 01"]),
+        (["Show!! (2017)/Show - 01"], [1], 1, ["Show - 01"]),
+    ],
+)
+def test_seasons_that_differ_only_in_signs(house, files, followed, delete_id, left):
+    db, lib = house
+    for file in files:
+        put(lib, f"anime/{file}.mkv")
+    for number in followed:
+        follow(db, number, "Show" + "!" * number, season=number)
+        title_matching.record_release_year(db, number, 2015 + number)
+    db.commit()
+
+    delete_twice(db, delete_id)
+    assert names_left(lib) == [f"{name}.mkv" for name in left]
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "Specials",
+        "Part 2",
+        "Show OVA",
+        "Season 00",
+        "BD Season 2",
+        "Show Zero",
+        "Final Season",
+        "Second Season",
+    ],
+)
 def test_a_tagged_folder_keeps_its_folders_for_something_else(house, folder):
     db, lib = house
     put(lib, "anime/Show {anilist-1}/Season 01/Whatever - 01.mkv")

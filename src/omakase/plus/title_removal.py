@@ -1153,7 +1153,7 @@ _AUTOMATIC_DETAIL = {
 
 
 async def _remove_completed_realdebrid_asset(db, removal, asset, binding):
-    """Recheck ownership, watch state, account, and media identity before deletion."""
+    """Recheck the title, ownership, watch state, account, and media identity before deletion."""
     from omakase.plus.btih import normalize_btih
     from omakase.plus.completion_cleanup import has_active_playback_hold, remove_from_realdebrid
     from omakase.plus.debrid_library import account_binding, account_token
@@ -1188,6 +1188,7 @@ async def _remove_completed_realdebrid_asset(db, removal, asset, binding):
         return (
             token
             if completed
+            and _still_to_delete(db, asset["id"])
             and remove_from_realdebrid(db, user_id=user_id)
             and account_binding(token) == binding
             else None

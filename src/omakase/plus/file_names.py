@@ -7,6 +7,7 @@ file whose name does not fit stays on the server.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import NamedTuple
 
 from omakase.plus.title_matching import name_tokens
@@ -21,9 +22,8 @@ _CHECKSUM = re.compile(r"\s*[0-9a-f]{8}\s*", re.IGNORECASE)
 _SEASON = re.compile(
     r"(?<!\S)(?:(?:s|season )(\d{1,3})|(\d{1,2})(?:st|nd|rd|th) season)(?!\S)", re.IGNORECASE
 )
-_THROUGH = re.compile(
-    r"\s?[-~&+]\s?(?:s(\d{1,3})\s?)?(?:ep?)?(\d{1,4})(?=\s*(?:$|[\[(._]))", re.IGNORECASE
-)
+# The signs that tell "Show!" from "Show!!". name_tokens() leaves them out.
+_SIGNS = re.compile(r"[!?'°★☆♥♪†]")
 # Something else than the episodes of a season.
 _ELSE = frozenset(
     "special specials sp ova ovas oad oads ona extra extras movie movies film films part cour pv "
@@ -39,6 +39,12 @@ _DETAIL = (
     r"|dual|multi|audio|dub(?:s|bed)?|sub(?:s|bed)?|multisubs?|english|eng|japanese|jpn|proper"
     r"|repack|remastered|uncensored|uncut|amzn|nf|dsnp|cr|hulu|atvp|batch|complete|v[2-9]"
 )
+_THROUGH = re.compile(
+    r"(?:\s?[-~&+]\s?(?:s(\d{1,3})\s?)?(?:ep?)?|ep?)(\d{1,4})"
+    rf"(?=\s*(?:$|[\[(._~&+-]|ep?\d)|\s+(?:{_QUALITY})(?!\w))",
+    re.IGNORECASE,
+)
+_FIRST_QUALITY = re.compile(rf"(?<!\S)(?:{_QUALITY})(?!\S)")
 _DETAILS = re.compile(rf"(?:{_DETAIL})(?: (?:{_DETAIL}))*")
 _RELEASE = re.compile(rf"(?:{_QUALITY})(?: (?:{_DETAIL}))*")
 
@@ -48,6 +54,11 @@ class Reading(NamedTuple):
     seasons: frozenset[int] = frozenset()  # the seasons it names besides the title
     something_else: bool = False  # it speaks of a special, a movie, a part and the like
     without_season: bool = False  # "Show" for a title that is called "Show Season 2"
+
+
+def signs(text: str) -> str:
+    """The "!!" of "Show!!", which is another season than "Show!"."""
+    return "".join(_SIGNS.findall(unicodedata.normalize("NFKC", text).replace("’", "'")))
 
 
 def _take_seasons(words: tuple[str, ...]) -> tuple[str, set[int]]:
@@ -130,19 +141,23 @@ def read_name(text: str, names: Names, years: frozenset[int], base: Names = froz
 def read_after_number(text: str, episode: int) -> tuple[Reading, int]:
     """Read what follows an episode number, and the last episode the file holds.
 
-    An episode's own title is free text. Notes in brackets are not, and neither is a
-    single word such as in "Show - 01 OVA".
+    An episode's own title is free text. Notes in brackets are not, and neither are one or
+    two words such as in "Show - 01 OVA 1080p", or a first word that names a special.
     """
     seasons: set[int] = set()
     something_else = False
-    through = episode
-    if match := _THROUGH.match(text):
-        through = int(match[2])
+    through, end = episode, 0
+    while match := _THROUGH.match(text, end):
         seasons |= {int(match[1])} if match[1] else set()
-        something_else = through <= episode  # "Show - 2 - 01" is not a range
-    notes = [name_tokens(one or two) for one, two in _BRACKETS.findall(text)]
-    plain = name_tokens(_BRACKETS.sub(" ", text))
-    for words in (*notes, *((plain,) if len(plain) <= 2 else ())):
+        something_else |= int(match[2]) <= through  # "Show - 2 - 01" is not a range
+        through, end = int(match[2]), match.end()
+    for one, two in _BRACKETS.findall(text):
+        words = name_tokens(one or two)
         seasons |= _take_seasons(words)[1]
         something_else |= bool(_ELSE & set(words))
+    plain = " ".join(name_tokens(_BRACKETS.sub(" ", text[end:])))
+    seasons |= _take_seasons(tuple(plain.split()))[1]
+    said, _, details = _FIRST_QUALITY.sub("\n", plain, count=1).partition("\n")
+    words = said.split()
+    something_else |= bool(_ELSE & {*words[: 2 if len(words) <= 2 else 1], *details.split()})
     return Reading(not something_else, frozenset(seasons), something_else), through

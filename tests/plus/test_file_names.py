@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from omakase.plus.file_names import read_after_number, read_name
+from omakase.plus.file_names import read_after_number, read_name, signs
 from omakase.plus.title_matching import title_names
 
 SHOW = title_names("Show")
@@ -104,8 +104,26 @@ def test_a_name_without_its_season_is_told_apart():
         (" (OVA)", False, set(), 5),
         (" OVA", False, set(), 5),
         (" - 01", False, set(), 1),
+        (" OVA 1080p x265", False, set(), 5),
+        (".OVA.1080p.BluRay.x264-GRP", False, set(), 5),
+        (" Special BD 1080p", False, set(), 5),
+        (" Special Episode of Summer 1080p", False, set(), 5),
+        (" BD Special", False, set(), 5),
+        (" 2nd Season 1080p", True, {2}, 5),
+        ("-E24 1080p", True, set(), 24),
+        ("E06", True, set(), 6),
+        ("-E06-E07", True, set(), 7),
+        (" - 1080p", True, set(), 5),
     ],
 )
 def test_what_follows_the_episode_number(after, fits, seasons, through):
     reading, last = read_after_number(after, 5)
     assert (reading.fits, reading.seasons, last) == (fits, seasons, through)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("Show!!", "!!"), ("Show！", "!"), ("Show", ""), ("Show’s Way?", "'?"), ("Show.S01", "")],
+)
+def test_signs_tell_seasons_with_the_same_words_apart(name, expected):
+    assert signs(name) == expected
