@@ -1,0 +1,32 @@
+{% extends "_settings_frame.html" %}
+{% from "_next.html" import icon, csrf, page_head with context %}
+{% from "_settings_parts.html" import group, state %}
+{% set set_section = 'signin' %}
+{% block title %}Sign-in · Omakase{% endblock %}
+
+{% block settings %}
+{{ page_head('Sign-in methods', intro='How you get into your private library.') }}
+<div class="set-one set-col">
+  {% call group('Email and password', 'password') %}
+  <ul class="lines">
+    <li><a class="line" href="/plus/settings/security"><span class="line-text"><b>Change your password</b><span>Your password always works, with or without Google.</span></span><span></span>{{ icon('right') }}</a></li>
+  </ul>
+  {% endcall %}
+
+  {% call group('Google', 'google') %}
+  <div class="row-state">{{ state('Linked' if google_linked else 'Not linked') }}</div>
+  <p class="group-text">{% if google_linked and google_enabled %}Your Google account and your password open the same private library.{% elif google_linked %}Your Google account is linked. Use your password while Google sign-in is turned off on this server.{% elif google_enabled %}Link Google to this account to sign in with it too.{% else %}Google sign-in is not set up on this server. Keep using your email and password.{% endif %}</p>
+  {% if google_linked %}
+  <form class="group-actions" method="post" action="/plus/auth/google/unlink">
+    {{ csrf(csrf_token) }}
+    <button class="btn" type="submit">Remove Google sign-in</button>
+  </form>
+  {% elif google_enabled %}
+  <form class="group-actions" method="post" action="/plus/auth/google/link">
+    {{ csrf(csrf_token) }}
+    <button class="btn btn--play" type="submit">Link Google account</button>
+  </form>
+  {% endif %}
+  {% endcall %}
+</div>
+{% endblock %}

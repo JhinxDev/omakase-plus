@@ -1,0 +1,272 @@
+{% extends "next_base.html" %}
+{% from "_next.html" import icon, csrf, page_head, note with context %}
+{% block title %}Requests · Omakase{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/next/requests.css?v={{ asset_version }}">{% endblock %}
+{% block extra_head %}<script src="/plus/static/requests.js?v={{ asset_version }}" defer></script>{% endblock %}
+
+{# 1.4 TB, 850 GB: the way a disk is sold. #}
+{% macro disk_size(bytes) -%}
+{%- if bytes >= 1099511627776 %}{{ '%g' | format((bytes / 1099511627776) | round(1)) }} TB{% else %}{{ (bytes / 1073741824) | round | int }} GB{% endif -%}
+{%- endmacro %}
+
+{# The downloader's "4m 10s" or "00:04:10", said in words. #}
+{% macro time_left(eta) -%}
+{%- if ':' in eta -%}
+  {%- set parts = eta.split(':') -%}
+  {%- set days = parts[0].split('.')[0] | int if '.' in parts[0] else 0 -%}
+  {%- set hours = parts[0].split('.')[-1] | int -%}
+  {%- set minutes = parts[1] | int -%}
+  {%- if days %}about {{ days }} days left{% elif hours %}about {{ hours }} h {{ minutes }} min left{% elif minutes > 1 %}about {{ minutes }} minutes left{% else %}about a minute left{% endif -%}
+{%- else -%}
+  {%- set parts = eta.split(' ') -%}
+  {%- set number = parts[0][:-1] | int -%}
+  {%- if parts[0].endswith('d') %}about {{ number }} {{ 'day' if number == 1 else 'days' }} left{% elif parts[0].endswith('h') %}about {{ number }} h {{ parts[1][:-1] | int }} min left{% elif parts[0].endswith('m') %}about {{ 'a minute' if number == 1 else number ~ ' minutes' }} left{% else %}under a minute left{% endif -%}
+{%- endif -%}
+{%- endmacro %}
+
+{# One request. `group` is attention, active or history. #}
+{% macro request_row(item, group, tx_items, by_title) -%}
+{% set tnorm = title_norm(item.title) if title_norm is defined else '' %}
+{% set live_hit = by_title.get(tnorm) if tnorm else none %}
+{% set queued = tx_items | selectattr('title_key', 'equalto', tnorm) | list if tnorm else [] %}
+{% set film = item.kind == 'movie' or (item.progress and item.progress.is_movie) %}
+{% set loading = queued[0] if group == 'active' and film and queued | length == 1 and queued[0].state_code == 'downloading' else none %}
+{% set airing = item.anime_progress_meta if item.anime_progress_meta else none %}
+{% set premiere = airing.next_airing_at if airing and group == 'active' and not airing.aired_episodes else none %}
+{% set weekly = airing.next_airing_at if airing and group == 'active' and item.progress and item.progress.ready > 0 else none %}
+{% set arrived = group == 'history' and (not item.progress or item.progress.is_movie) %}
+{% set has_open = item.resolved or (item.progress and item.progress.ready > 0) %}
+{% set open_label = 'Open anime' if item.kind == 'anime' else ('Open series' if item.kind == 'tv' else ('Watch movie' if item.state == 'ready' else 'Open movie')) %}
+{% set retry_label = 'Retry request' if (local_playback | default(false)) or item.kind != 'tv' else 'Send to Riven' %}
+{% if has_open and group != 'attention' %}{% set primary = 'open' %}{% elif item.can_retry %}{% set primary = 'retry' %}{% elif item.can_check %}{% set primary = 'check' %}{% elif has_open %}{% set primary = 'open' %}{% else %}{% set primary = 'details' %}{% endif %}
+<li class="req" data-request-row="{{ item.identity }}" data-live-title="{{ item.title }}"{% if loading %} data-showing="download"{% elif premiere %} data-showing="premiere"{% elif weekly %} data-showing="weekly"{% elif arrived %} data-showing="arrived"{% endif %}>
+  <a class="req-art art poster-frame" href="{{ item.detail_href }}" tabindex="-1" aria-hidden="true">
+    <span class="art-name">{{ item.title[:1] }}</span>
+    {% if item.poster_href %}<img src="{{ item.poster_href }}" alt="" width="128" height="192" loading="lazy" decoding="async" data-poster>{% endif %}
+  </a>
+  <div class="req-body">
+    <h3><a href="{{ item.detail_href }}">{{ item.title }}</a></h3>
+    <p class="req-facts">
+      <span>{{ 'TV show' if item.media_kind == 'tv' else item.media_kind | title }}{% if item.season is not none %} · Season {{ item.season }}{% elif item.release_year %} · {{ item.release_year }}{% endif %}{% if group == 'history' and item.last_confirmed_at %} · arrived <time datetime="{{ item.last_confirmed_at }}" data-local-datetime="{{ item.last_confirmed_at }}" data-local-datetime-day>{{ item.last_confirmed_at[:10] }}</time>{% endif %}</span>
+      {% set live_tone = ('downloading' if live_hit.speed_bps > 0 else ('danger' if live_hit.zero_seeder else ('attention' if live_hit.stalled else ('downloading' if live_hit.downloading else 'queued')))) if live_hit else 'queued' %}
+      <span class="request-live-speed" data-request-live-speed data-live-tone="{{ live_tone }}"{% if not live_hit %} hidden{% endif %}>
+        {%- if live_hit -%}
+          {%- if live_hit.speed_bps > 0 -%}
+            ↓ {{ live_hit.speed_label }} · {{ live_hit.downloading }} downloading{% if live_hit.queued %} · {{ live_hit.queued }} queued{% endif %}
+          {%- elif live_hit.zero_seeder -%}
+            {{ live_hit.zero_seeder }} stalled (0 seeders){% if live_hit.downloading %} · {{ live_hit.downloading }} active{% endif %}{% if live_hit.queued %} · {{ live_hit.queued }} queued{% endif %}
+          {%- elif live_hit.stalled -%}
+            {{ live_hit.stalled }} stalled in queue{% if live_hit.queued %} · {{ live_hit.queued }} queued{% endif %}
+          {%- elif live_hit.downloading -%}
+            {{ live_hit.downloading }} active in queue{% if live_hit.queued %} · {{ live_hit.queued }} queued{% endif %}
+          {%- else -%}
+            {{ live_hit.count }} queued in downloader
+          {%- endif -%}
+        {%- endif -%}
+      </span>
+    </p>
+    <p class="req-state">
+      <span class="hub-request-label req-dot" data-request-status data-status-tone="{{ item.display_tone }}">{{ item.display_label }}</span>
+      {% if loading %}<span class="req-now">Downloading · {{ loading.percent | round | int }}%{% if loading.eta_label %} · {{ time_left(loading.eta_label) }}{% endif %}</span>{% endif %}
+      {% if premiere %}<span class="req-now">Waiting to air · premieres <time datetime="{{ premiere }}" data-local-datetime="{{ premiere }}" data-local-datetime-day>{{ premiere[:10] }}</time></span>{% endif %}
+      {% if weekly %}<span class="req-now">{{ item.progress.ready }} of {{ item.progress.expected }} episodes ready · next one <time datetime="{{ weekly }}" data-local-datetime="{{ weekly }}" data-local-datetime-day>{{ weekly[:10] }}</time></span>{% endif %}
+      <span class="req-detail" data-request-detail>{{ item.display_detail }}</span>
+    </p>
+    <p class="requests-subline" data-request-subline-wrap{% if not item.display_subline %} hidden{% endif %}><span data-request-subline>{{ item.display_subline }}</span></p>
+    {% if loading %}<progress class="om-progress req-bar" max="100" value="{{ loading.percent }}" aria-label="{{ item.title }} download progress"></progress>{% endif %}
+    <div class="request-episode-progress" data-request-progress{% if not item.progress %} hidden{% endif %}>
+      {% if group != 'history' %}<progress class="om-progress req-bar" max="{{ item.progress.expected if item.progress else 100 }}" value="{{ item.progress.ready if item.progress else 0 }}" aria-label="{{ item.title }} episode progress" data-request-progress-bar></progress>{% endif %}
+      <span class="sr-only" data-request-progress-text>{% if item.progress %}{{ item.progress.ready }} / {{ item.progress.expected }} episodes{% if group != 'history' %} · {{ item.progress.percent }}%{% endif %}{% endif %}</span>
+    </div>
+    {% if not item.can_check and not item.can_retry and item.next_action %}<p class="req-next" data-request-next>{{ item.next_action.label }}</p>{% endif %}
+  </div>
+
+  <div class="req-actions">
+    {% if primary == 'open' %}
+      <a class="btn req-main req-open" href="{{ item.href }}">{{ icon('play') }}<span class="req-open-text">{{ open_label }}</span><span class="sr-only">: {{ item.title }}</span></a>
+    {% elif primary == 'retry' %}
+      <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/retry" data-busy-form data-single-flight>{{ csrf(csrf_token) }}<button class="btn req-main{{ ' btn--play' if group == 'attention' }}" type="submit" data-busy-label="{{ 'Retrying…' if (local_playback | default(false)) or item.kind != 'tv' else 'Sending…' }}"{% if item.next_action and item.next_action.kind == 'retry' %} data-request-next{% endif %}>{{ retry_label }}<span class="sr-only"> for {{ item.title }}</span></button></form>
+    {% elif primary == 'check' %}
+      <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/check" data-busy-form data-single-flight>{{ csrf(csrf_token) }}<button class="btn req-main{{ ' btn--play' if group == 'attention' }}" type="submit" data-busy-label="Checking…"{% if item.next_action and item.next_action.kind == 'check' %} data-request-next{% endif %}>Check status<span class="sr-only"> for {{ item.title }}</span></button></form>
+    {% else %}
+      <a class="btn req-main" href="{{ item.detail_href }}">Details<span class="sr-only"> for {{ item.title }}</span></a>
+    {% endif %}
+
+    <details class="menu om-card-menu">
+      <summary class="icon-btn" aria-label="More for {{ item.title }}">{{ icon('dots') }}</summary>
+      <div class="om-card-menu-panel">
+        <a class="menu-item" href="{{ item.detail_href }}" aria-label="Request details for {{ item.title }}">{{ icon('info') }}Details</a>
+        {% if has_open and primary != 'open' %}<a class="menu-item" href="{{ item.href }}">{{ icon('play') }}{{ open_label }}</a>{% endif %}
+        {% if item.can_check and primary != 'check' %}
+          <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/check" data-busy-form data-single-flight>{{ csrf(csrf_token) }}<button class="menu-item" type="submit" data-busy-label="Checking…"{% if item.next_action and item.next_action.kind == 'check' %} data-request-next{% endif %}>Check status{{ icon('refresh') }}<span class="sr-only"> for {{ item.title }}</span></button></form>
+        {% endif %}
+        {% if item.can_retry and primary != 'retry' %}
+          <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/retry" data-busy-form data-single-flight>{{ csrf(csrf_token) }}<button class="menu-item" type="submit" data-busy-label="{{ 'Retrying…' if (local_playback | default(false)) or item.kind != 'tv' else 'Sending…' }}"{% if item.next_action and item.next_action.kind == 'retry' %} data-request-next{% endif %}>{{ retry_label }}{{ icon('refresh') }}<span class="sr-only"> for {{ item.title }}</span></button></form>
+        {% endif %}
+        <p class="requests-checked"{% if not item.last_checked_at %} hidden{% endif %}>Last checked {% if item.last_checked_at %}<time datetime="{{ item.last_checked_at }}" data-local-datetime="{{ item.last_checked_at }}" data-local-datetime-compact data-request-checked>{{ item.last_checked_at }}</time>{% else %}<span data-request-checked>not yet</span>{% endif %}</p>
+        <div class="menu-rule"></div>
+        <details class="request-delete-menu">
+          <summary class="menu-item menu-item--danger">{{ icon('trash') }}<span class="when-closed">Delete request…<span class="sr-only"> for {{ item.title }}</span></span><span class="when-open">Delete the request for {{ item.title }}?</span></summary>
+          <div class="request-delete-popover">
+            <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
+              {{ csrf(csrf_token) }}
+              <input type="hidden" name="delete_files" value="0">
+              <button class="btn" type="submit" data-busy-label="Removing…">Keep the files</button>
+              <p>Only the request is removed. Anything downloaded stays.</p>
+            </form>
+            <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
+              {{ csrf(csrf_token) }}
+              <input type="hidden" name="delete_files" value="1">
+              <button class="btn btn--danger" type="submit" data-busy-label="Deleting…">Delete the files too</button>
+              <p>Partial and downloaded files are removed as well.</p>
+            </form>
+            <button type="button" class="btn btn--quiet" data-close-delete-menu>Cancel</button>
+          </div>
+        </details>
+      </div>
+    </details>
+  </div>
+</li>
+{%- endmacro %}
+
+{% block content %}
+{% set transfers = live_transfers | default({}) %}
+{% set summary = transfers.summary | default({}) %}
+{% set mig = transfers.migration | default({}) %}
+{% set storage = transfers.storage | default({}) %}
+{% set disk = storage.disk | default(none) %}
+{% set by_title = transfers.by_title | default({}) %}
+{% set tx_items = transfers['items'] | default([]) %}
+{% set waiting = (counts.active | default(0)) + (counts.attention | default(0)) %}
+{% set nothing = not (waiting + (counts.history | default(0))) %}
+
+<div class="requests-screen" data-requests-screen data-requests-status="/plus/requests/status">
+  {% call page_head('Requests') %}
+    <a class="btn" href="/plus/receipts">{{ icon('receipts') }}Receipts</a>
+    {% if not nothing %}<a class="btn" href="/plus/discover">{{ icon('plus') }}Request something</a>{% endif %}
+  {% endcall %}
+
+  {% if notice == 'deleted' %}
+    {% call note('good', 'check') %}Request and local files removed.{% endcall %}
+  {% elif notice == 'kept' %}
+    {% call note('good', 'check') %}Request removed. Downloaded files were kept.{% endcall %}
+  {% elif notice == 'failed' %}
+    {% call note('warn', 'warn') %}Request removed, but some of its files may still be there. Check your storage, and Radarr or Sonarr if you use them.{% endcall %}
+  {% endif %}
+
+  <div class="requests-views" data-requests-tabs data-live-transfers data-transfers-url="/plus/api/transfers/live">
+    <div class="bar">
+      <div class="tabs" role="tablist" focusgroup="tablist nomemory" aria-label="Requests view">
+        <button class="tab" type="button" role="tab" id="tab-requests-titles" aria-controls="panel-requests-titles" aria-selected="true" focusgroupstart data-view-tab="titles">Titles <small>{{ waiting }}</small></button>
+        <button class="tab" type="button" role="tab" id="tab-requests-torrents" aria-controls="panel-requests-torrents" aria-selected="false" tabindex="-1" data-view-tab="torrents">Downloads <small data-transfers-tab-count>{{ tx_items | length }}</small></button>
+      </div>
+      {% if disk and disk.total_bytes %}
+      <div class="req-storage">
+        <progress max="100" value="{{ disk.percent }}" aria-label="Storage used"></progress>
+        <span><b>{{ disk_size(disk.free_bytes) }}</b> free of {{ disk_size(disk.total_bytes) }}</span>
+      </div>
+      {% endif %}
+    </div>
+
+    <section class="req-migration" data-transfers-migration{% if not mig.present %} hidden{% endif %} aria-label="Library transfer">
+      <div class="req-migration-head">
+        <h2>Moving your library from Real-Debrid</h2>
+        <span data-migration-rate>{% if mig.present %}{{ mig.speed_label }} · {{ mig.percent }}%{% endif %}</span>
+      </div>
+      <progress class="om-progress" max="100" value="{{ mig.percent | default(0) }}" aria-label="Library transfer progress" data-migration-bar></progress>
+      <p data-migration-counts>{% if mig.present %}{{ mig.completed_titles }} / {{ mig.total_titles }} titles · {{ mig.completed_files }} / {{ mig.total_files }} files · {{ mig.transferred_label }} / {{ mig.total_label }}{% endif %}</p>
+      <p data-migration-current>{% if mig.present %}{% if mig.current_file %}Current: {% if mig.current_title %}{{ mig.current_title }} · {% endif %}{{ mig.current_file }}{% elif mig.active %}Transferring files to local storage…{% else %}Status: {{ mig.status }}{% endif %}{% if mig.eta_label %} · ETA {{ mig.eta_label }}{% endif %}{% if mig.failed_count %} · {{ mig.failed_count }} unavailable upstream files skipped{% endif %}{% endif %}</p>
+    </section>
+
+    <div id="panel-requests-titles" role="tabpanel" aria-labelledby="tab-requests-titles" data-view-panel="titles" tabindex="0">
+      {% if nothing %}
+      <div class="empty">
+        <h2>Nothing requested yet</h2>
+        <p>Ask for a title and follow it here until it is ready to watch.</p>
+        <a class="btn btn--play" href="/plus/discover">Find something to watch</a>
+      </div>
+      {% endif %}
+      {# Lists with something in them first, the one that needs you on top. Empty ones say so in one line. #}
+      {% for filled in [true, false] %}
+        {% for key, heading in [('attention', 'Needs attention'), ('active', 'On the way'), ('history', 'Arrived')] %}
+          {% set category = categories | selectattr('key', 'equalto', key) | first %}
+          {% if category and (category.requests | length > 0) == filled %}
+          <section class="req-group{{ ' is-empty' if not category.requests }}" data-request-category="{{ key }}" data-request-count="{{ category.requests | length }}" aria-labelledby="requests-{{ key }}"{% if nothing %} hidden{% endif %}>
+            {% if category.requests %}
+              <h2 id="requests-{{ key }}">{{ heading }} <span class="count">{{ category.requests | length }}</span></h2>
+              <ul class="req-list req-list--{{ key }}">{% for item in category.requests %}{{ request_row(item, key, tx_items, by_title) }}{% endfor %}</ul>
+            {% else %}
+              <h2 class="sr-only" id="requests-{{ key }}">{{ heading }}</h2>
+              <p class="req-none">{% if key == 'attention' %}{% if unreadable_settings and unreadable_settings.pauses_background_work %}Open requests wait until your saved settings can be read.{% else %}Nothing needs your attention.{% endif %}{% elif key == 'active' %}Nothing is on the way right now.{% else %}Nothing has arrived yet.{% endif %}</p>
+            {% endif %}
+          </section>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+      <p class="req-more"><a class="link" href="/plus/activity?view=collection">Collection activity</a></p>
+    </div>
+
+    <div id="panel-requests-torrents" role="tabpanel" aria-labelledby="tab-requests-torrents" data-view-panel="torrents" hidden="until-found">
+      {% set unchecked = ['qBittorrent', 'Radarr', 'Sonarr'] | select('in', unreadable_settings.items) | list if unreadable_settings else [] %}
+      {% if unchecked %}{% call note('warn', 'warn') %}These figures leave out {{ unchecked | join(', ') }} until your saved settings can be read.{% endcall %}{% endif %}
+
+      <dl class="req-stats">
+        <div><dt>Download</dt><dd data-transfers-dl-speed>{{ summary.download_label | default('0 B/s') }}</dd></div>
+        <div><dt>Upload</dt><dd data-transfers-ul-speed>{{ summary.upload_label | default('0 B/s') }}</dd></div>
+        <div><dt>In the queue</dt><dd data-transfers-queue-count>{{ summary.active_count | default(0) }} {{ 'item' if (summary.active_count | default(0)) == 1 else 'items' }}</dd></div>
+        <div><dt>Local storage</dt><dd data-transfers-disk>{% if disk %}{{ disk.used_label }} used · {{ (disk.free_percent if disk.free_percent is defined else (100 - disk.percent)) | round | int }}% free{% elif storage.mounted %}Mounted{% else %}Not mounted{% endif %}</dd></div>
+      </dl>
+
+      <div class="req-filters">
+        <div class="tabs" role="group" aria-label="Filter the queue">
+          <button type="button" class="tab" aria-pressed="true" data-tx-filter="all">All <small data-tx-count="all">{{ tx_items | length }}</small></button>
+          <button type="button" class="tab" aria-pressed="false" data-tx-filter="downloading">Downloading <small data-tx-count="downloading">{{ summary.downloading_count | default(0) }}</small></button>
+          <button type="button" class="tab" aria-pressed="false" data-tx-filter="queued">Queued <small data-tx-count="queued">{{ summary.queued_count | default(0) }}</small></button>
+          <button type="button" class="tab" aria-pressed="false" data-tx-filter="stalled">Stalled <small data-tx-count="stalled">{{ summary.stalled_count | default(0) }}</small></button>
+        </div>
+        {% set stalled_only = (summary.stalled_count | default(0)) > 0 and (summary.download_bps | default(0)) == 0 %}
+        <p class="req-pulse" data-transfers-badge data-live-tone="{{ 'attention' if stalled_only else ('downloading' if summary.downloading_count else 'idle') }}">
+          <span class="transfers-live-dot{% if stalled_only %} is-stalled{% elif summary.active_count %} is-active{% endif %}" aria-hidden="true"></span>
+          <span data-transfers-active-count>
+            {%- if stalled_only -%}
+              {{ summary.stalled_count }} stalled{% if summary.downloading_count %} · {{ summary.downloading_count }} downloading{% endif %}{% if summary.queued_count %} · {{ summary.queued_count }} queued{% endif %}
+            {%- elif summary.downloading_count -%}
+              {{ summary.downloading_count }} downloading · {{ summary.queued_count | default(0) }} queued
+            {%- else -%}
+              {{ summary.active_count | default(0) }} queued
+            {%- endif -%}
+          </span>
+        </p>
+      </div>
+
+      <ul class="transfer-items-list" data-transfers-list{% if not tx_items %} hidden{% endif %}>
+        {% for item in tx_items %}
+        <li class="transfer-item-row" data-transfer-id="{{ item.id }}" data-state-code="{{ item.state_code | default('downloading') }}"{% if item.seeder_health %} data-seeder-health="{{ item.seeder_health }}"{% endif %}>
+          <img class="transfer-source-logo" src="/plus/static/services/{{ item.source }}.png" alt="" width="30" height="30" data-hide-on-error>
+          <div class="transfer-item-body">
+            <div class="transfer-item-head">
+              <strong class="transfer-item-title">{{ item.title }}</strong>
+              <span class="hub-request-label" data-status-tone="{{ item.state_tone }}">{{ item.state }}</span>
+            </div>
+            <div class="transfer-item-progress-wrap">
+              <progress class="om-progress" max="100" value="{{ item.percent | default(0) }}"></progress>
+              <span class="transfer-item-metrics">{{ item.percent }}% · {{ item.downloaded_label }}{% if item.total_label %} / {{ item.total_label }}{% endif %}{% if item.speed_label %} · ↓ {{ item.speed_label }}{% endif %}{% if item.eta_label %} · ETA {{ item.eta_label }}{% endif %}{% if item.meta %} · {{ item.meta }}{% endif %}</span>
+            </div>
+            {% if item.seeders_total is not none or item.leechers_total is not none or (item.availability is not none and item.availability < 0.999) %}
+            <div class="transfer-peer-chips">
+              {% if item.seeders_total is not none %}<span class="transfer-peer-chip" data-seeder-health="{{ item.seeder_health | default('dead') }}">{{ item.seeders_connected }}/{{ item.seeders_total }} seeders</span>{% endif %}
+              {% if item.leechers_total is not none %}<span class="transfer-peer-chip" data-peer-kind="leechers">{{ item.leechers_connected }}/{{ item.leechers_total }} leechers</span>{% endif %}
+              {% if item.availability is not none and item.availability < 0.999 %}<span class="transfer-peer-chip" data-peer-kind="availability">{{ (item.availability * 100) | round | int }}% swarm available</span>{% endif %}
+            </div>
+            {% endif %}
+            {% if item.problem_reason %}<p class="transfer-problem-reason" data-problem-tone="{{ 'danger' if item.seeder_health == 'dead' else 'attention' }}">{{ item.problem_reason }}</p>{% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+
+      <p class="req-none" data-transfers-idle{% if tx_items or mig.active %} hidden{% endif %}>Nothing is downloading or queued. Requests sent to qBittorrent, Radarr or Sonarr show up here while they run.</p>
+    </div>
+  </div>
+</div>
+{% endblock %}

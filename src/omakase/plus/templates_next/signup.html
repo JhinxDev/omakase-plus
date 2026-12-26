@@ -1,0 +1,14 @@
+{% extends "_next_auth.html" %}
+{% block title %}Create account · Omakase{% endblock %}
+{% block panel %}
+  <h1 id="door-heading">Create your account</h1>
+  <p>It belongs to this Omakase server only.</p>
+  {% if error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ error }}</div></div>{% endif %}
+  <form method="post" action="/plus/signup" class="auth-form">
+    <label class="field"><span>Email</span><input class="input" type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required autofocus></label>
+    <label class="field"><span>Password, at least 8 characters</span><input class="input" type="password" id="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label class="field"><span>Password again</span><input class="input" type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" minlength="8" required></label>
+    <button type="submit" class="btn btn--play btn--big">Create account</button>
+  </form>
+{% endblock %}
+{% block foot %}Already have one? <a class="link" href="/plus/login">Sign in</a>{% endblock %}

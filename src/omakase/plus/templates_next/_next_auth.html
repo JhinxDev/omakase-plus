@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+{% from "_next.html" import icon with context %}
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d0b12">
+  <title>{% block title %}Omakase{% endblock %}</title>
+  <link rel="preload" href="/plus/static/next/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" type="image/svg+xml" href="/plus/static/omakase-icon.svg?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/next/core.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/next/door.css?v={{ asset_version }}">
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="door">
+  <div id="navigation-loading" class="navigation-loading" role="status" aria-live="polite" aria-atomic="true" hidden><span class="navigation-loading-track" aria-hidden="true"></span><span class="navigation-loading-label sr-only">Loading…</span></div>
+  <header class="door-brand"><img src="/plus/static/omakase-seal.svg?v={{ asset_version }}" alt="" width="34" height="34"><span>Omakase <em>Plus</em></span></header>
+  <main class="door-panel" aria-labelledby="door-heading">{% block panel %}{% endblock %}</main>
+  <p class="door-foot">{% block foot %}{% endblock %}</p>
+</body>
+</html>

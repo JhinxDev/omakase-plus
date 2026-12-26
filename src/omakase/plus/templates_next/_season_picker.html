@@ -1,0 +1,67 @@
+{# The season button and its list (owner decision: one "Season X" button above the
+   episodes). listbox.js makes it live and goes straight to the chosen season; without
+   scripts the native select below does the same job. #}
+
+{# A calendar date in words. Air dates are plain days, so they are never moved into the
+   viewer's time zone, which would show them a day early. #}
+{% macro day_words(value) -%}
+{%- set text = value | default('', true) | string -%}
+{%- if text | length >= 10 and text[4] == '-' and text[7] == '-' -%}
+{{ ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][text[5:7] | int - 1] }} {{ text[8:10] | int }}, {{ text[:4] }}
+{%- else -%}{{ text }}{%- endif -%}
+{%- endmacro %}
+
+{% macro season_name(season) -%}
+{{ season.name or ('Specials' if season.season_number == 0 else 'Season ' ~ season.season_number) }}
+{%- endmacro %}
+
+{# Watched and available, saying only what is known. `kind` is 'storage', 'debrid' or
+   'plex'; `have` holds the (season, episode) pairs found, or none when that could not
+   be checked. `partial` means some files are still unchecked. #}
+{% macro season_counts(season, have=none, kind='', partial=false) -%}
+{%- set number = season.season_number -%}
+{%- set rows = season.episodes | default([], true) -%}
+{%- set total = season.episode_count or (rows | length) -%}
+{%- set seen = rows | selectattr('watched') | list | length -%}
+{%- set place = {'storage': 'on local storage', 'debrid': 'on Real-Debrid', 'plex': 'in Plex'}.get(kind, '') -%}
+{%- set words = [] -%}
+{%- if total and rows -%}{%- set _ = words.append(seen ~ ' of ' ~ total ~ ' watched') -%}
+{%- elif total -%}{%- set _ = words.append(total ~ (' episode' if total == 1 else ' episodes')) -%}
+{%- elif season.air_date and not season.released -%}{%- set _ = words.append('Expected ' ~ day_words(season.air_date)) -%}
+{%- else -%}{%- set _ = words.append('No episodes listed yet') -%}{%- endif -%}
+{%- if kind in ['storage', 'debrid'] and have is not none -%}
+{%- set found = have | selectattr('0', 'equalto', number) | list | length -%}
+{%- if found -%}{%- set _ = words.append(found ~ ' ' ~ place) -%}
+{%- elif total and season.released and not partial -%}{%- set _ = words.append('none ' ~ place) -%}{%- endif -%}
+{%- elif kind == 'plex' -%}
+{%- set found = rows | selectattr('in_plex') | list | length -%}
+{%- if found -%}{%- set _ = words.append(found ~ ' ' ~ place) -%}{%- endif -%}
+{%- endif -%}
+{{ words | join(' · ') }}
+{%- endmacro %}
+
+{% macro season_picker(card, chosen, have=none, kind='', partial=false) %}
+<form class="tv-season-picker" method="get" action="/plus/tv/{{ card.tmdb_id }}#tv-seasons">
+  <div class="season-picker-field" data-listbox data-value="{{ chosen }}"
+       data-listbox-navigate="/plus/tv/{{ card.tmdb_id }}?season={value}#tv-seasons">
+    <span class="season-picker-label sr-only" id="tv-season-label">Season</span>
+    <button type="button" class="season-picker-trigger" id="tv-season-trigger"
+            data-listbox-trigger aria-haspopup="listbox" aria-expanded="false"
+            aria-labelledby="tv-season-label tv-season-trigger" aria-controls="tv-season-list">
+      <span data-listbox-text>{% for season in card.seasons if chosen == season.season_number %}{{ season_name(season) }}{% endfor %}</span>
+      <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+    </button>
+    <ul class="app-listbox-list season-picker-list" id="tv-season-list" role="listbox"
+        aria-labelledby="tv-season-label" data-listbox-list hidden>
+      {% for season in card.seasons %}
+      <li role="option" id="tv-season-option-{{ loop.index }}" data-value="{{ season.season_number }}"
+          aria-selected="{{ 'true' if chosen == season.season_number else 'false' }}" tabindex="-1">
+        <span class="season-option-name">{{ season_name(season) }}</span>
+        <span class="season-option-counts">{{ season_counts(season, have, kind, partial) }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  <noscript><label class="field"><span>Season</span><select name="season">{% for season in card.seasons %}<option value="{{ season.season_number }}" {% if chosen == season.season_number %}selected{% endif %}>{{ season_name(season) }} · {{ season_counts(season, have, kind, partial) }}</option>{% endfor %}</select></label><button class="btn" type="submit">View season</button></noscript>
+</form>
+{% endmacro %}

@@ -1,0 +1,39 @@
+{% from "_saved_unreadable.html" import saved_unreadable with context %}
+{% from "_settings_parts.html" import group, state, when %}
+{% set backend_labels = {'openai':'OpenAI','anthropic':'Anthropic','gemini':'Google Gemini','deepseek':'DeepSeek','openrouter':'OpenRouter','groq':'Groq','together':'Together AI','ollama':'Ollama','codex':'Codex subscription'} %}
+<div class="set-one">
+  {% call group('Personalized suggestions', 'suggestions', '', 'preferences') %}
+  <div>
+    <div>
+      <label class="row">
+        <span class="row-name">AniList username</span>
+        <span class="row-help">Read-only. Your history shapes For You and hides what you have watched.{{ saved_unreadable('anilist_username') }}</span>
+        <input type="search" id="anilist_username" name="anilist_username" value="{{ anilist_username }}" placeholder="Your AniList username" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true">
+      </label>
+      {% if anilist_status is defined and anilist_status %}
+      {% set tone = 'bad' if anilist_status.code == 'unreadable' else 'good' if anilist_status.state == 'connected' else '' if anilist_status.code == 'unverified' or anilist_status.state == 'not_connected' else 'warn' %}
+      <div class="row-state">
+        {{ state(anilist_status.label, tone) }}
+        {% if anilist_status.checked_at %}<span class="set-note">Checked {{ when(anilist_status.checked_at) }}</span>{% endif %}
+        <button class="btn btn--small" type="submit" formaction="/plus/settings/anilist/test" formnovalidate data-busy-label="Testing…">Test connection</button>
+      </div>
+      {% if anilist_status.detail %}<p class="set-note">{{ anilist_status.detail }}</p>{% endif %}
+      {% endif %}
+      <p class="group-text">To write finished episodes back to AniList, sign in with AniList under <a href="/plus/settings/tracking">Watch history</a>.</p>
+    </div>
+    <div>
+      <label class="row">
+        <span class="row-name">AI provider</span>
+        <span class="row-help">Only for an AI menu you ask for. For You works without one.</span>
+        <select id="llm_backend" name="llm_backend">{% if not stored_backend %}<option value="" selected>Choose a provider</option>{% endif %}{% for backend in backends %}<option value="{{ backend }}" {% if backend == stored_backend %}selected{% endif %}>{{ backend_labels.get(backend, backend | title) }}</option>{% endfor %}</select>
+      </label>
+      {% if ai_status is defined and ai_status %}
+      <div class="row-state">
+        {{ state(ai_status.label, 'bad' if 'unreadable' in ai_status.label | lower else 'warn' if ai_status.state == 'needs_attention' else '') }}
+        <a class="link" href="/plus/settings/ai">{{ 'Add an API key' if ai_status.state == 'not_connected' else 'Manage the API key' }}</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endcall %}
+</div>

@@ -1,0 +1,57 @@
+{% extends "next_base.html" %}
+{% from "_next.html" import icon, csrf, note with context %}
+{% from "_rating_picker.html" import rating_picker %}
+{% set completed = review.is_completed | default(true) %}
+{% set heading = 'Rate & manage copy' if completed else 'Delete media copy' %}
+{% block title %}{{ heading }} · {{ review.title }} · Omakase{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/next/show.css?v={{ asset_version }}">{% endblock %}
+{% block content %}
+<div class="show-narrow">
+<a class="show-back" href="{{ review.back_href }}" data-nav-back autofocus>{{ icon('back') }}Back to {{ review.kind_label }}</a>
+<header class="show-head">
+  {% if review.artwork_url %}<span class="show-cover"><span aria-hidden="true">{{ review.title[:1] }}</span><img src="{{ review.artwork_url }}" alt="" width="96" height="144" decoding="async" data-poster></span>{% endif %}
+  <div>
+    <h1>{{ heading }}</h1>
+    <p>{{ review.title }}{% if review.year %} · {{ review.year }}{% endif %} · Nothing has been deleted yet.</p>
+  </div>
+</header>
+
+{% if error %}{% call note('bad', 'warn') %}{{ error }}{% endcall %}{% endif %}
+
+<form method="post" action="{{ review.post_href }}" data-busy-form>
+  {{ csrf(csrf_token) }}
+  {% if review.confirmation %}<input type="hidden" name="confirmation" value="{{ review.confirmation }}">{% endif %}
+  <div class="show-decide">
+    <section class="panel show-block" aria-labelledby="removal-what">
+      <h2 id="removal-what">What gets deleted</h2>
+      {% if review.files %}
+      <p>{{ 'These files on your local storage:' if review.local_playback else 'This Real-Debrid copy:' }}</p>
+      <ul class="show-list show-files">{% for f in review.files %}<li>{{ f.filename }}{% if f.size_label %} <small>{{ f.size_label }}</small>{% endif %}</li>{% endfor %}</ul>
+      {% elif review.can_delete and not review.cloud_playback %}
+      <p>A verified Plex and Real-Debrid copy, which is queued for removal.</p>
+      {% elif review.blocked_reason %}
+      <p role="status">{{ review.blocked_reason }}</p>
+      {% else %}
+      <p role="status">No removable copy was found to delete. You can still save your rating and keep everything as is.</p>
+      {% endif %}
+      <p class="show-stays"><strong>Your watch status, progress and ratings stay saved.</strong> A Package Receipt is saved so you can re-download anytime.</p>
+    </section>
+
+    <section class="panel show-block show-form" aria-labelledby="removal-choice">
+      <h2 id="removal-choice">Rate it, then choose</h2>
+      <div class="rating-field-group">
+        <span class="rating-field-label">Your rating out of 10 (optional)</span>
+        {{ rating_picker('rating', review.rating if review.rating is not none else '', 'completion-rating', allow_half=true, placeholder='Optional (1 to 10)') }}
+      </div>
+      <label class="field"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ review.comment | default('') }}</textarea></label>
+      <p id="removal-help">Nothing is deleted until you press “OK, delete copy”.</p>
+      <div class="show-actions-row">
+        <button class="btn show-delete" type="submit" name="decision" value="delete" data-busy-label="Deleting copy…" aria-describedby="removal-help" {% if not review.can_delete %}disabled{% endif %}>OK, delete copy</button>
+        <button class="btn" type="submit" name="decision" value="keep" data-busy-label="Saving…">Save rating &amp; keep copy</button>
+        <a class="btn btn--quiet" href="{{ review.back_href }}">Back</a>
+      </div>
+    </section>
+  </div>
+</form>
+</div>
+{% endblock %}

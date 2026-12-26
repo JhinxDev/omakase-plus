@@ -1,0 +1,27 @@
+{# Small pieces shared by the settings, account, setup and shared-library pages. #}
+
+{# A server setting name. It may only break after an underscore. #}
+{% macro env(name) -%}<code class="env">{{ name | replace('_', '_<wbr>' | safe) }}</code>{%- endmacro %}
+
+{# A state in plain words. A dot colour only when something is really in that state. #}
+{% macro state(label, tone='') -%}<span class="mark" data-tone="{{ tone }}">{{ label }}</span>{%- endmacro %}
+
+{# A group: a heading, one sentence at most, then its rows. #}
+{% macro group(title, key, lead='', id='', cls='') -%}
+<section class="group{% if cls %} {{ cls }}{% endif %}"{% if id %} id="{{ id }}"{% endif %} aria-labelledby="g-{{ key }}">
+  <header class="group-head"><h2 id="g-{{ key }}">{{ title }}</h2>{% if lead %}<p>{{ lead }}</p>{% endif %}</header>
+  {{ caller() }}
+</section>
+{%- endmacro %}
+
+{# Enter in a text field presses the first submit button of its form. This one comes
+   first, so Enter saves instead of removing a key or restoring defaults. #}
+{% macro enter_saves(label='Save') -%}<button class="sr-only" type="submit" tabindex="-1" aria-hidden="true">{{ label }}</button>{%- endmacro %}
+
+{# The one Save of a form. #}
+{% macro save_bar(label, hint='', attrs='') -%}
+<div class="set-save"><button class="btn btn--play" type="submit" {{ attrs | safe }}>{{ label }}</button>{% if hint %}<p>{{ hint }}</p>{% endif %}</div>
+{%- endmacro %}
+
+{# A time shown in the reader's own zone. #}
+{% macro when(value, form='compact') -%}<time datetime="{{ value }}" data-local-datetime="{{ value }}"{% if form == 'day' %} data-local-datetime-day{% elif form == 'compact' %} data-local-datetime-compact{% endif %}>{{ (value or '') | replace('T', ' ') | replace('Z', ' UTC') }}</time>{%- endmacro %}

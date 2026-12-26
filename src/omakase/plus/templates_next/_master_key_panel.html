@@ -1,0 +1,31 @@
+{# The full explanation behind the notice about saved settings. Nothing here runs without the person. #}
+{% from "_next.html" import csrf %}
+<section id="master-key" class="unreadable" aria-labelledby="master-key-heading">
+  <h2 id="master-key-heading">Saved settings can't be read</h2>
+  <p>{% if unreadable_settings.key_configured %}This server's master key doesn't match the one that encrypted these settings.{% else %}This server was started without its master key, so it can't open these settings.{% endif %} They are still saved. Nothing was changed or deleted.</p>
+  <ul aria-label="Settings that can't be read">
+    {% for item in unreadable_settings.items %}<li>{{ item }}</li>{% endfor %}
+  </ul>
+  {% if unreadable_settings.waiting %}<p>Until this is fixed, {% if playback_selection and playback_selection.unreadable %}titles can't be played and {% endif %}{{ unreadable_settings.waiting }} for this account. Your library, history and ratings are not affected.</p>{% endif %}
+  <div class="unreadable-ways">
+    <div>
+      <h3>Put the original key back</h3>
+      <p>Recommended. Whoever runs this server sets <code class="env">OMAKASE_<wbr>PLUS_<wbr>MASTER_<wbr>KEY</code> to its earlier value and starts Omakase again. Everything then works as before.</p>
+      <p>With Docker Compose, repeat the full command that started it, such as <code>docker compose --env-file .env.local up -d</code> after the quick installer. <code>docker compose restart</code> keeps the old key.</p>
+      <p>If the key looks right, check it for missing characters, extra spaces and quotation marks.</p>
+      {% if unreadable_settings.key_configured and unreadable_settings.some_readable %}<p>Settings saved since the key changed need to be entered again afterwards.</p>{% endif %}
+    </div>
+    {% if unreadable_settings.key_configured %}
+    <div>
+      <h3>Or clear them and start again</h3>
+      <p>Only if the original key is lost. This deletes the settings listed above from your account so you can enter them again. It can't be undone.{% if unreadable_settings.pauses_background_work %} Copies still waiting to be removed from those services may stay there.{% endif %}</p>
+      {% if unreadable_shared_libraries %}<p>It also disconnects {{ unreadable_shared_libraries | join(', ') }} from those services and cancels queued requests there.</p>{% endif %}
+      <form method="post" action="/plus/settings/connections/clear-unreadable">
+        {{ csrf(csrf_token) }}
+        <label class="tick"><input type="checkbox" name="confirm" value="1" required><span>The original key is lost</span></label>
+        <button type="submit" class="btn btn--danger">Clear unreadable settings</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</section>

@@ -452,7 +452,7 @@ def seed_library_fixture(db, *, user_id: int, state: str):
         )
 
 
-def create_showcase(data: Path, catalog, *, library_state="personal"):
+def create_showcase(data: Path, catalog, *, library_state="personal", design="current"):
     environment = prepare_environment(data)
     sys.path.insert(0, str(ROOT / "src"))
     prohibit_outbound()
@@ -467,6 +467,10 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
     from omakase.plus.watch.models import WatchEvent
     from omakase.plus.watch.service import ingest_watch_event
 
+    if design != "current":
+        import design_preview
+
+        design_preview.prepare_catalog(catalog)
     db = _connect()
     uid = db.execute(
         "INSERT INTO users(email,password_hash) VALUES(?,?)",
@@ -586,14 +590,25 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         (uid, "anilist", "sample-layout-fixture", json.dumps(picks), STAMP),
     ).lastrowid
     db.commit()
+    if design != "current":
+        design_preview.seed(db, uid, catalog)
+        db.commit()
     session = create_session(db, uid)
     db.close()
     from fastapi import Depends, HTTPException
-    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+    from fastapi.concurrency import run_in_threadpool
+    from fastapi.responses import (
+        FileResponse,
+        HTMLResponse,
+        JSONResponse,
+        RedirectResponse,
+        Response,
+    )
     from fastapi.routing import APIRoute
     from jinja2 import ChoiceLoader, DictLoader
 
     from omakase.plus import product_views, routes
+    from omakase.plus.artwork_delivery import optimized_artwork, wide_artwork_kind
     from omakase.plus.catalog_search import AnimeCatalogSearch, CatalogSearchError
     from omakase.plus.middleware import require_user
     from omakase.plus.movie_discovery import MovieDiscoveryService
@@ -1080,11 +1095,20 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         0, APIRoute("/plus/demo/states/{journey}/{state}", fixture_state, methods=["GET"])
     )
 
-    def art_for(kind, identifier, variant):
+    def art_for(kind, identifier, variant, size=""):
         row = catalog[kind].get(identifier)
         if row is None or variant not in {"poster", "banner", "backdrop"}:
             raise HTTPException(404, "Cached demo artwork not found")
-        target = row["banner" if variant in {"banner", "backdrop"} else "poster"]
+        wide = variant in {"banner", "backdrop"}
+        target = row["banner" if wide else "poster"]
+        if design != "current":
+            # The preview measures loading, so it serves what the app serves.
+            body, media_type = optimized_artwork(
+                Path(target).read_bytes(), kind=wide_artwork_kind(size) if wide else "poster"
+            )
+            return Response(
+                body, media_type=media_type, headers={"Cache-Control": "public, max-age=3600"}
+            )
         return FileResponse(
             target,
             media_type=mimetypes.guess_type(target)[0],
@@ -1092,16 +1116,16 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         )
 
     async def anime_poster(anilist_id: int):
-        return art_for("anime", anilist_id, "poster")
+        return await run_in_threadpool(art_for, "anime", anilist_id, "poster")
 
-    async def anime_banner(anilist_id: int):
-        return art_for("anime", anilist_id, "banner")
+    async def anime_banner(anilist_id: int, size: str = ""):
+        return await run_in_threadpool(art_for, "anime", anilist_id, "banner", size)
 
-    async def tv_art(tmdb_id: int, variant: str = "poster"):
-        return art_for("tv", tmdb_id, variant)
+    async def tv_art(tmdb_id: int, variant: str = "poster", size: str = ""):
+        return await run_in_threadpool(art_for, "tv", tmdb_id, variant, size)
 
-    async def movie_art(imdb_id: str, variant: str = "poster"):
-        return art_for("movies", imdb_id, variant)
+    async def movie_art(imdb_id: str, variant: str = "poster", size: str = ""):
+        return await run_in_threadpool(art_for, "movies", imdb_id, variant, size)
 
     for path, endpoint in (
         ("/plus/media/{anilist_id}/poster", anime_poster),
@@ -1124,6 +1148,10 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         ):
             raise RuntimeError("Showcase dotenv isolation failed")
 
+    if design != "current":
+        design_preview.configure(app, routes, catalog, uid, templates=design == "next")
+    extra_paths, extra_prefixes = design_preview.reachable() if design != "current" else (set(), ())
+
     assert_isolated()
     app.state.showcase_check_environment = assert_isolated
 
@@ -1133,6 +1161,14 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         if request.url.hostname not in {"127.0.0.1", "localhost", "testserver"}:
             return JSONResponse({"detail": "Loopback showcase only"}, 421)
         if request.method not in {"GET", "HEAD"}:
+            if design == "next" and "text/html" in request.headers.get("accept", ""):
+                return design_preview.closed_page(
+                    routes.templates,
+                    request,
+                    "Nothing was changed",
+                    "This is a design preview with sample data, so buttons that save or delete are switched off.",
+                    405,
+                )
             return JSONResponse(
                 {"detail": "Demo is read-only. External actions are disabled."}, 405
             )
@@ -1174,8 +1210,18 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
                 "/plus/demo/",
                 "/plus/catalog/anime/",
                 "/plus/discover/title/",
+                *extra_prefixes,
             )
         )
+        allowed = allowed or path in extra_paths
+        if design == "next" and path.startswith("/plus/watch/"):
+            return design_preview.closed_page(
+                routes.templates,
+                request,
+                "The player would open here",
+                "This is a design preview with sample data, so there is no video behind the play button.",
+                200,
+            )
         if not allowed:
             return JSONResponse({"detail": "Outside the sample-account showcase"}, 404)
         if path.startswith("/plus/") and request.cookies.get("omakase_session") != session:
@@ -1342,12 +1388,16 @@ def main():
     parser.add_argument("--art-dir", type=Path, required=True)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--library-state", choices=LIBRARY_STATES, default="personal")
+    # "sample" is the current design with the richer sample data of the next one.
+    parser.add_argument("--design", choices=("current", "sample", "next"), default="current")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Use an unprivileged local port")
     catalog = load_manifest(args.manifest, args.art_dir)
     with tempfile.TemporaryDirectory(prefix="omakase-sample-showcase-") as temporary:
-        app = create_showcase(Path(temporary), catalog, library_state=args.library_state)
+        app = create_showcase(
+            Path(temporary), catalog, library_state=args.library_state, design=args.design
+        )
         if args.check:
             check(app, catalog)
         else:

@@ -1,0 +1,26 @@
+{% from "_next.html" import icon, poster_card, count_of %}
+<form class="bar fy-filters" method="get" action="/plus/discover" aria-label="Movie filters" data-busy-form>
+  <input type="hidden" name="kind" value="movies">
+  <label class="field"><span id="movie-filter-genre">Genre</span><select name="genre_id" aria-labelledby="movie-filter-genre"><option value="">All genres</option>{% for genre in filtered_movies.genres %}<option value="{{ genre.id }}"{% if genre.id == filtered_movies.genre_id %} selected{% endif %}>{{ genre.name }}</option>{% endfor %}</select></label>
+  <label class="field"><span id="movie-filter-sort">Show first</span><select name="sort" aria-labelledby="movie-filter-sort">{% for value, label in [('personalized', 'Best for you'), ('popular', 'Popular'), ('top_rated', 'Top rated'), ('newest', 'Newest')] %}<option value="{{ value }}"{% if filtered_movies.sort == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label class="switch"><span>Include watched</span><input type="checkbox" name="include_completed" value="true"{% if filtered_movies.include_completed %} checked{% endif %}></label>
+  <button class="btn btn--play" type="submit" data-busy-label="Finding movies…">Show movies</button>
+  <a class="btn btn--quiet" href="/plus/discover?kind=movies">Back to your picks</a>
+</form>
+{% if filtered_movies.notice %}<div class="note" role="status">{{ icon('info') }}<div>{{ filtered_movies.notice }}</div></div>{% endif %}
+{% if filtered_movies.error %}<div class="note note--warn" role="status">{{ icon('warn') }}<div>{{ filtered_movies.error }}</div></div>
+{% elif filtered_movies.cards %}
+<header class="shelf-head"><h2>{{ (filtered_movies.genres | selectattr('id', 'equalto', filtered_movies.genre_id) | first).name if filtered_movies.genre_id else 'All genres' }} <span class="count">{{ filtered_movies.cards | length }}</span></h2></header>
+<section class="posters catalog-poster-grid">
+  {% for card in filtered_movies.cards %}
+  {% set display = card.display | default({}, true) %}
+  {% set history = card.history or {} %}
+  {% set have = card.plex_present or card.state == 'ready' or card.local_match or card.cloud_match %}
+  {% set facts = [card.year, 'You rated it ' ~ history.rating if history.rating else 'Watched' if history.status == 'completed' else '', 'In your library' if have else ''] | select | join(' · ') %}
+  {% set attrs %}data-collection-search="{{ (card.title ~ ' ' ~ (card.year | default(''))) | lower }}"{% endset %}
+  {{ poster_card(card.title, '/plus/movies/' ~ card.imdb_id if card.imdb_id else '/plus/search?kind=movie&q=' ~ (card.title | urlencode), '/plus/movies/' ~ card.imdb_id ~ '/artwork' if card.imdb_id and card.poster_url else none, facts, attrs=attrs, percent=card.watched_percent if card.watched_percent and card.watched_percent < 100 else none) }}
+  {% endfor %}
+</section>
+{% else %}
+<div class="empty"><h2>No movies match</h2><p>Try another genre, or include the ones you already watched.</p></div>
+{% endif %}

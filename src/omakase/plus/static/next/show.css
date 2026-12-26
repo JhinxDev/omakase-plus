@@ -1,0 +1,194 @@
+/* TV shows, films and the pages around them: saved copies, deleting and requests.
+ * Sits on stage.css and title.css; only what those do not have is here. */
+
+/* A long synopsis shows its opening lines; the rest is one press away. */
+.show-story-clamp > p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.show-story-clamp:has(details[open]) > p:first-child { display: none; }
+.show-story-note { color: var(--text-3); font-size: var(--t-sm); margin-top: 8px; max-width: 64ch; }
+
+/* Lets a script add a button to the row without a box of its own. */
+.show-actions, .show-page { display: contents; }
+.show-actions > .button { min-height: 50px; padding: 0 24px; font-size: var(--t-lg); }
+
+/* Shared pickers ------------------------------------------------------------ */
+.watch-status-field { display: grid; gap: 7px; position: relative; min-width: 0; }
+.watch-status-label { color: var(--text-2); font-size: var(--t-sm); font-weight: 560; }
+.watch-status-trigger { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; padding: 0 12px 0 14px; border-radius: var(--r-md); background: var(--fill-2); font-size: var(--t-md); font-weight: 520; text-align: left; white-space: nowrap; }
+.watch-status-trigger > * { pointer-events: none; }
+.watch-status-trigger svg { width: 16px; height: 16px; color: var(--text-3); flex: none; }
+@media (hover: hover) { .watch-status-trigger:hover { background: var(--fill-3); } }
+.watch-status-list { position: absolute; z-index: var(--z-sheet); inset: calc(100% + 6px) 0 auto 0; max-height: 300px; overflow: auto; padding: 6px; border-radius: var(--r-lg); background: var(--bg-2); box-shadow: var(--shadow); }
+.watch-status-list [role="option"] { display: flex; align-items: center; min-height: 42px; padding: 8px 12px; border-radius: var(--r-sm); font-size: var(--t-md); cursor: pointer; }
+.watch-status-list [role="option"].is-active { background: var(--fill-2); }
+.watch-status-list [role="option"][aria-selected="true"] { background: var(--violet-soft); color: #fff; font-weight: 620; }
+
+/* The season button and its list. */
+.show-season { margin-top: 36px; }
+.show-season-head { row-gap: 8px; }
+.show-season-head > :last-child:not(h2) { margin-left: 0; }
+.tv-season-picker { position: relative; }
+.season-picker-field { position: relative; }
+.season-picker-trigger { display: inline-flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px 0 18px; border-radius: var(--r-md); background: var(--fill-2); font-size: var(--t-lg); font-weight: 660; white-space: nowrap; }
+.season-picker-trigger > * { pointer-events: none; }
+.season-picker-trigger svg { color: var(--text-3); transition: transform var(--calm) var(--ease); }
+.season-picker-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (hover: hover) { .season-picker-trigger:hover { background: var(--fill-3); } }
+.season-picker-list { width: max-content; min-width: min(300px, calc(100vw - 2 * var(--gutter))); max-height: min(420px, 60vh); }
+.season-picker-list [role="option"] { display: grid; justify-content: stretch; gap: 2px; }
+.season-option-name { font-weight: 620; }
+.season-option-counts { color: var(--text-3); font-size: var(--t-xs); font-weight: 450; }
+.show-season-facts { color: var(--text-3); font-size: var(--t-sm); }
+html:not(.js) .season-picker-field { display: none; }
+.tv-season-picker noscript { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.show-season-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 14px; color: var(--text-2); font-size: var(--t-sm); }
+.show-season-note p { max-width: 70ch; }
+
+/* The round check keeps its size while it saves. */
+.ep-check:disabled { opacity: 0.35; }
+.ep-check.is-busy { font-size: 0; }
+.ep-check.is-busy::after { content: ""; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--lilac); animation: show-turn 0.8s linear infinite; }
+@keyframes show-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .ep-check.is-busy::after { animation: none; } }
+
+/* Strips ------------------------------------------------------------------ */
+.strip-form > .strip-two { width: 100%; }
+.show-strip-lead { color: var(--text-2); max-width: 64ch; }
+.show-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.show-rate-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--text-2); font-size: var(--t-sm); }
+.show-rate-links a { display: inline-block; padding: 6px 0; }
+
+/* Label over value, as many columns as fit: nothing is stretched apart. */
+.show-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 14px 24px; }
+.show-facts > div { min-width: 0; }
+.show-facts dt { color: var(--text-3); font-size: var(--t-xs); }
+.show-facts dd { font-size: var(--t-md); overflow-wrap: anywhere; }
+
+.show-sub { display: grid; gap: 10px; }
+.show-sub > summary { color: var(--text-2); font-weight: 560; font-size: var(--t-sm); padding: 6px 0; }
+.show-sub[open] > summary { color: var(--text); }
+.show-sub > :not(summary) { margin-top: 6px; }
+.show-fine { color: var(--text-3); font-size: var(--t-xs); max-width: 70ch; }
+/* What the save script answers under a form. */
+.strip-form > .feedback-status { color: var(--text-2); font-size: var(--t-sm); }
+.strip-form > .feedback-status[data-state="error"] { color: var(--bad); }
+.strip-two > .field, .strip-two > .rating-field-group { align-content: start; }
+.strip-form > .watch-status-field { width: 100%; }
+.more-like-this-slot > .shelf { margin-top: 32px; }
+.movie-detail-status { display: grid; gap: 4px; justify-items: start; }
+.movie-detail-status p { color: var(--text-2); max-width: 62ch; }
+.movie-request-progress { display: grid; gap: 10px; justify-items: start; }
+.movie-request-progress h3 { font-size: var(--t-md); }
+.movie-request-progress .request-timeline { width: 100%; }
+.show-note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 10px; }
+#movie-after-watch:focus { outline: none; }
+.movie-plex-result:empty { display: none; }
+.movie-plex-result { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--text-2); font-size: var(--t-sm); }
+
+/* Status words with a dot, coloured only when there is something real to report. */
+.show-status { display: inline-flex; align-items: center; gap: 9px; font-weight: 640; font-size: var(--t-lg); line-height: 1.3; }
+.show-status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); flex: none; }
+.show-status[data-status-tone="ready"]::before, [data-status-tone="ready"] > .show-status::before { background: var(--good); }
+.show-status[data-status-tone="attention"]::before, .show-status[data-status-tone="blocked"]::before, [data-status-tone="attention"] > .show-status::before, [data-status-tone="blocked"] > .show-status::before { background: var(--warn); }
+.show-status[data-status-tone="progress"]::before, .show-status[data-status-tone="searching"]::before, .show-status[data-status-tone="pending"]::before, [data-status-tone="pending"] > .show-status::before { background: var(--meter); }
+
+/* Request timeline: a short rail of what happened. */
+.request-timeline { display: grid; gap: 0; }
+.request-timeline li { position: relative; display: grid; grid-template-columns: 11px minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; padding: 7px 0; font-size: var(--t-sm); color: var(--text-2); }
+.request-timeline li:not(:last-child)::after { content: ""; position: absolute; left: 4.5px; top: 22px; bottom: -8px; width: 2px; background: var(--line-2); }
+.request-timeline-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--text-3); transform: translateY(1px); }
+.request-timeline li[aria-current="step"] { color: var(--text); font-weight: 560; }
+.request-timeline li[aria-current="step"] .request-timeline-dot { background: var(--meter); }
+.request-timeline li[data-state="done"] .request-timeline-dot { background: var(--good); }
+.request-timeline li[data-state="stopped"] .request-timeline-dot { background: var(--warn); }
+.request-timeline li[data-state="pending"], .request-timeline li[data-state="unknown"] { color: var(--text-3); }
+.request-timeline li[data-state="pending"] .request-timeline-dot, .request-timeline li[data-state="unknown"] .request-timeline-dot { background: transparent; box-shadow: inset 0 0 0 2px var(--line-2); }
+.request-timeline time, .request-timeline [data-request-stage-time] { color: var(--text-3); font-size: var(--t-xs); text-align: right; }
+
+/* Delete, clean up and request pages --------------------------------------- */
+.show-back { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; margin-left: -10px; padding: 0 12px 0 10px; border-radius: var(--r-md); color: var(--text-2); font-size: var(--t-sm); font-weight: 560; }
+.show-back .icon { width: 18px; height: 18px; }
+@media (hover: hover) { .show-back:hover { background: var(--fill-2); color: var(--text); } }
+.show-head { display: flex; align-items: center; gap: 20px; margin: 14px 0 26px; }
+.show-head > div { min-width: 0; }
+.show-head h1 { overflow-wrap: anywhere; }
+.show-head p { margin-top: 6px; color: var(--text-2); }
+.show-cover { position: relative; flex: 0 0 96px; aspect-ratio: 2 / 3; border-radius: var(--r-md); overflow: hidden; background: var(--bg-1); }
+.show-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.show-cover > span { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); font-size: var(--t-2xl); font-weight: 700; }
+
+/* What happens on the left, the decision on the right. */
+.show-decide { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; max-width: 1180px; }
+.show-narrow { max-width: 1180px; }
+.show-decide > :only-child { max-width: 760px; }
+.show-block > form > .btn { justify-self: start; }
+.show-block { display: grid; gap: 16px; align-content: start; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.show-block h2 { font-size: var(--t-xl); }
+.show-block p { color: var(--text-2); max-width: 62ch; }
+.show-block .show-stays { color: var(--text); }
+.show-list { display: grid; gap: 14px; }
+.show-list li { position: relative; display: grid; gap: 2px; padding-left: 22px; overflow-wrap: anywhere; }
+.show-list li::before { content: ""; position: absolute; left: 2px; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+.show-list small { color: var(--text-3); font-size: var(--t-sm); }
+.show-files li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding-left: 22px; }
+.show-files small { white-space: nowrap; }
+.show-form { display: grid; gap: 16px; justify-items: stretch; }
+.show-form .field-hint, .show-form > p { max-width: 62ch; }
+.show-form h3 { font-size: var(--t-md); }
+.show-actions-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.show-delete { background: var(--bad-solid); color: #fff; }
+@media (hover: hover) { .show-delete.btn:hover { background: var(--bad-solid); filter: brightness(1.14); } }
+.show-rows { display: grid; }
+.show-rows > article { display: grid; gap: 3px; padding: 12px 0; border-top: 1px solid var(--line); }
+.show-rows > article:first-child { border-top: 0; padding-top: 0; }
+.show-rows p { font-size: var(--t-sm); }
+.show-rows small { color: var(--warn); font-size: var(--t-xs); }
+.show-wide { grid-column: 1 / -1; }
+.show-tech summary { color: var(--text-3); font-size: var(--t-sm); padding: 8px 0; }
+.show-tech p { font-size: var(--t-sm); color: var(--text-3); overflow-wrap: anywhere; }
+
+/* Request details */
+.show-request { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 16px; align-items: start; }
+.show-column { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.show-request progress { height: 6px; }
+.show-progress-text { color: var(--text-3); font-size: var(--t-xs); margin-top: 6px; display: block; }
+.request-live-transfers { display: grid; gap: 10px; }
+.request-live-transfer-row { display: grid; gap: 5px; padding: 10px 0 0; border-top: 1px solid var(--line); }
+.request-live-transfer-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; font-size: var(--t-sm); }
+.request-live-transfer-name { overflow-wrap: anywhere; min-width: 0; }
+.request-live-transfer-state, .request-live-transfer-meta { color: var(--text-3); font-size: var(--t-xs); }
+.request-delete-menu[open] { flex: 1 0 100%; }
+.request-delete-menu > summary { display: inline-flex; color: oklch(0.8 0.115 24); }
+.request-delete-popover { display: grid; gap: 12px; margin-top: 8px; padding: 14px 16px; border-radius: var(--r-md); background: var(--bad-soft); }
+.request-delete-popover p { color: var(--text); }
+.show-group { border-top: 1px solid var(--line); padding-top: 12px; }
+.show-group:first-child { border-top: 0; padding-top: 0; }
+.show-group > summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; min-height: 40px; align-items: center; font-weight: 600; }
+.show-group > summary small { color: var(--text-3); font-size: var(--t-xs); font-weight: 450; }
+.show-episodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 0 20px; margin-top: 8px; }
+.show-episodes li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-size: var(--t-sm); }
+.show-episodes li span:last-child { color: var(--text-3); text-align: right; }
+.show-episodes li span[data-status-tone="ready"] { color: var(--good); }
+.show-candidates { display: grid; gap: 0; margin-top: 8px; }
+.show-candidates li { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid var(--line); font-size: var(--t-sm); }
+.show-candidates li > :first-child { overflow-wrap: anywhere; }
+.show-candidates li[data-candidate-accepted="false"] > :first-child { color: var(--text-2); }
+.show-candidates li span + span { color: var(--text-3); font-size: var(--t-xs); }
+.requests-unknown { color: var(--text-3); }
+.show-request [hidden] { display: none; }
+.requests-diagnostics > summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; min-height: 28px; font-weight: 640; font-size: var(--t-lg); }
+.requests-diagnostics > summary small { color: var(--text-3); font-size: var(--t-xs); font-weight: 450; }
+.requests-diagnostics > .show-block { margin-top: 16px; }
+.requests-diagnostics section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; }
+.requests-diagnostics section > ol, .requests-diagnostics section > details { width: 100%; }
+.requests-diagnostics h2 { font-size: var(--t-md); }
+
+@media (max-width: 859px) {
+  .stage--title .show-actions > .btn:not(.btn--play) { flex: 1 1 auto; }
+  .stage--title .show-actions > form { flex: 1 0 100%; display: grid; }
+  .show-season-head .show-season-facts { flex: 1 0 100%; }
+  .show-head { gap: 16px; }
+  .show-cover { flex-basis: 72px; }
+  .show-actions-row > .btn, .show-actions-row > form, .show-actions-row > form > .btn { flex: 1 0 100%; }
+  .request-timeline li { grid-template-columns: 11px minmax(0, 1fr); }
+  .request-timeline time, .request-timeline [data-request-stage-time] { grid-column: 2; text-align: left; }
+}

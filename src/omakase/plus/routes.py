@@ -57,7 +57,7 @@ from omakase.plus.anilist import (
     with_valid_token,
 )
 from omakase.plus.anime_synopsis import ensure_anime_synopsis
-from omakase.plus.artwork_delivery import optimized_artwork
+from omakase.plus.artwork_delivery import optimized_artwork, wide_artwork_kind
 from omakase.plus.auth import (
     change_password,
     create_session,
@@ -1378,7 +1378,7 @@ async def anime_banner(anilist_id: int, size: str = "", user=Depends(require_use
     try:
         payload, content_type = await banner_bytes(anilist_id)
         payload, content_type = await run_in_threadpool(
-            optimized_artwork, payload, kind="card" if size == "card" else "banner"
+            optimized_artwork, payload, kind=wide_artwork_kind(size)
         )
     except PosterUnavailable:
         return Response(

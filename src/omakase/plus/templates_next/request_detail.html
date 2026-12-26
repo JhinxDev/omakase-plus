@@ -1,0 +1,173 @@
+{% extends "next_base.html" %}
+{% from "_next.html" import icon, csrf, note with context %}
+{% from "_request_timeline.html" import request_timeline %}
+{% block title %}{{ item.title }} request · Omakase{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/next/show.css?v={{ asset_version }}">{% endblock %}
+{% block extra_head %}<script src="/plus/static/request-timeline.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block content %}
+{% macro when(value, missing='Not yet') -%}
+{% if value %}<time datetime="{{ value }}" data-local-datetime="{{ value }}">{{ value }}</time>{% else %}{{ missing }}{% endif %}
+{%- endmacro %}
+<div class="show-narrow">
+<a class="show-back" href="/plus/requests" data-nav-back>{{ icon('back') }}All requests</a>
+<header class="show-head">
+  <span class="show-cover"><span aria-hidden="true">{{ item.title[:1] }}</span>{% if item.poster_href %}<img src="{{ item.poster_href }}" alt="" width="96" height="144" fetchpriority="high" decoding="async" data-poster>{% endif %}</span>
+  <div>
+    <h1>{{ item.title }}</h1>
+    <p><span data-domain="{{ item.media_kind }}">{{ 'TV Show' if item.media_kind == 'tv' else item.media_kind | title }}</span>{% if item.release_year %} · {{ item.release_year }}{% endif %}{% if item.season is not none %} · Season {{ item.season }}{% endif %}</p>
+  </div>
+</header>
+{% if notice == 'checked' %}{% call note('', 'info') %}Status refreshed.{% endcall %}{% elif notice == 'retried' %}{% call note('', 'info') %}Existing request refreshed.{% endcall %}{% endif %}
+
+<article class="show-request" data-request-identity="{{ item.identity }}"{% if item.category != 'history' %} data-request-refresh="{{ '/plus/movies/' ~ item.title_id ~ '/request-status' if item.kind == 'movie' else '/plus/requests/status' }}"{% endif %}>
+  <div class="show-column">
+    <section class="panel show-block" aria-labelledby="request-status-heading">
+      <h2 id="request-status-heading" class="sr-only">Current status</h2>
+      <div class="movie-detail-status">
+        <strong class="show-status" data-request-label data-request-status data-status-tone="{{ item.display_tone }}" role="status">{{ item.display_label }}</strong>
+        <p data-request-detail>{{ item.display_detail }}</p>
+      </div>
+      <div data-request-progress{% if not item.progress %} hidden{% endif %}>
+        <progress max="{{ item.progress.expected if item.progress else 100 }}" value="{{ item.progress.ready if item.progress else 0 }}" aria-label="{{ item.title }} progress" data-request-progress-bar></progress>
+        <span class="show-progress-text" data-request-progress-text>{% if item.progress %}{% if item.progress.is_movie %}{{ item.progress.ready }} / 1 film · {{ item.progress.percent }}%{% else %}{{ item.progress.ready }} / {{ item.progress.expected }} episodes · {{ item.progress.percent }}%{% if item.progress.aired and item.progress.aired < item.progress.expected %} ({{ item.progress.aired }} aired){% endif %}{% endif %}{% endif %}</span>
+      </div>
+      <div class="request-live-transfers" data-request-live-transfers data-live-title="{{ item.title }}" data-live-aliases="{{ (item.search_titles | default([])) | join('|') }}" data-transfers-url="/plus/api/transfers/live" hidden></div>
+      <p data-request-subline-wrap{% if not item.display_subline %} hidden{% endif %}><span data-request-subline>{{ item.display_subline }}</span></p>
+      <p data-request-next{% if not item.next_action or item.next_action.kind == 'check' %} hidden{% endif %}><strong>Next step:</strong> <span data-request-next-text>{% if item.next_action %}{{ item.next_action.label }}{% if item.next_action.reason %} · {{ item.next_action.reason }}{% endif %}{% endif %}</span></p>
+
+      <div class="show-actions-row">
+        {% if item.resolved or (item.progress and item.progress.ready > 0) %}
+        <a class="btn btn--play" href="{{ item.href }}">{{ 'Open anime' if item.kind == 'anime' else ('Open series' if item.kind == 'tv' else ('Watch movie' if item.state == 'ready' else 'Open movie')) }}</a>
+        {% endif %}
+        <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/check" data-request-check data-busy-form data-single-flight{% if not item.can_check %} hidden{% endif %}>
+          {{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Checking…">{{ icon('refresh') }}Check status</button>
+        </form>
+        <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/retry" data-request-retry data-busy-form data-single-flight{% if not item.can_retry %} hidden{% endif %}>
+          {{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="{{ 'Retrying…' if (local_playback | default(false)) else ('Sending…' if item.kind == 'tv' else 'Retrying…') }}">{{ 'Retry request' if (local_playback | default(false)) or item.kind != 'tv' else 'Send to Riven' }}</button>
+        </form>
+        <details class="request-delete-menu">
+          <summary class="btn btn--quiet">{{ icon('trash') }}Delete request</summary>
+          <div class="request-delete-popover">
+            <p>Remove this request and any partial or downloaded files?</p>
+            <div class="show-actions-row">
+              <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
+                {{ csrf(csrf_token) }}<input type="hidden" name="delete_files" value="1">
+                <button class="btn show-delete" type="submit" data-busy-label="Deleting…">Delete request &amp; files</button>
+              </form>
+              <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
+                {{ csrf(csrf_token) }}<input type="hidden" name="delete_files" value="0">
+                <button class="btn" type="submit" data-busy-label="Removing…">Request only</button>
+              </form>
+            </div>
+          </div>
+        </details>
+        <span data-request-no-action hidden></span>
+      </div>
+
+      <dl class="show-facts">
+        <div><dt>Last checked</dt><dd data-request-checked>{{ when(item.last_checked_at) }}</dd></div>
+        <div><dt>Last confirmed update</dt><dd data-request-confirmed>{{ when(item.last_confirmed_at) }}</dd></div>
+        {% if item.anime_progress_meta and item.anime_progress_meta.release_status %}<div><dt>Release status</dt><dd>{{ item.anime_progress_meta.release_status }}</dd></div>{% endif %}
+        {% if item.anime_progress_meta and item.anime_progress_meta.next_airing_at %}<div><dt>Next episode airs</dt><dd>{{ when(item.anime_progress_meta.next_airing_at) }}</dd></div>{% endif %}
+        {% if item.tv_provider %}
+        <div><dt>Source</dt><dd>{{ 'Sonarr + Local storage' if (local_playback | default(false)) else 'Riven + Cloud Fallback' }}</dd></div>
+        {% if item.tv_provider.seasons %}<div><dt>Requested seasons</dt><dd>{{ item.tv_provider.seasons | join(', ') }}</dd></div>{% endif %}
+        {% if item.tv_provider.origin == 'assistant' %}<div><dt>Submitted by</dt><dd>Assistant</dd></div>{% endif %}
+        {% endif %}
+      </dl>
+    </section>
+  </div>
+
+  <div class="show-column">
+    {% set seasons = [] %}
+    {% if item.anime_episodes %}
+      {% set ready_total = item.progress.ready if item.progress else 0 %}
+      {% set expected_total = item.progress.expected if item.progress else (item.anime_episodes | length) %}
+      {% set _ = seasons.append((item.season or 1, ready_total, expected_total, item.progress.percent if item.progress else 0, item.anime_episodes, false)) %}
+    {% endif %}
+    {% if item.tv_provider and item.tv_provider.snapshot and item.tv_provider.snapshot.seasons %}
+      {% for season in item.tv_provider.snapshot.seasons %}
+        {% set season_total = season.episodes | length %}
+        {% set season_ready = season.ready | default(0) %}
+        {% set _ = seasons.append((season.season, season_ready, season_total, ((season_ready * 100) // season_total) if season_total > 0 else 0, season.episodes, true)) %}
+      {% endfor %}
+    {% endif %}
+    {% if seasons %}
+    <section class="panel show-block" aria-labelledby="request-episodes-heading">
+      <h2 id="request-episodes-heading">Episode progress</h2>
+      <div>
+        {% for number, ready, expected, percent, episodes, from_tv in seasons %}
+        <details class="requests-evidence show-group"{% if ready < expected %} open{% endif %}>
+          <summary><span>Season {{ number }}</span><small>{{ ready }} / {{ expected }} ready ({{ percent }}%)</small></summary>
+          <progress max="100" value="{{ percent }}" aria-hidden="true"></progress>
+          <ol class="show-episodes">
+            {% for episode in episodes %}
+            <li><span>Episode {{ episode.episode }}</span><span{% if episode.available %} data-status-tone="ready"{% endif %}>{{ 'Ready to watch' if from_tv and episode.available else episode.status }}</span></li>
+            {% endfor %}
+          </ol>
+        </details>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <details class="panel requests-diagnostics"{% if item.stopped_at or notice == 'checked' %} open{% endif %}>
+      <summary><span>Source &amp; Release Diagnostics</span><small>{% if request_search.candidates %}{{ request_search.candidates | length }} release{{ 's' if request_search.candidates | length != 1 else '' }} logged{% else %}Pipeline details{% endif %}</small></summary>
+      <div class="show-block">
+        {% if item.kind == 'movie' or request_search.checked_at %}
+        <section aria-labelledby="request-search-heading" data-request-search="{{ 'on' if request_search.enabled else 'off' }}" data-request-evidence-at="{{ request_search.checked_at or '' }}">
+          <h2 id="request-search-heading">Indexer search{% if item.tv_provider and item.tv_provider.snapshot and item.tv_provider.snapshot.fallback_episode %} · S{{ item.tv_provider.snapshot.fallback_episode[0] }} E{{ item.tv_provider.snapshot.fallback_episode[1] }}{% endif %}</h2>
+          <p data-request-search-headline>{{ request_search.headline }}</p>
+          <p data-request-search-time{% if not request_search.checked_at %} hidden{% endif %}>Searched <span data-request-search-checked>{% if request_search.checked_at %}{{ when(request_search.checked_at) }}{% endif %}</span></p>
+          <p data-request-transfer{% if not item.fallback_transfer %} hidden{% endif %}>{{ item.fallback_transfer.headline if item.fallback_transfer else '' }}</p>
+          <a class="link" href="{{ item.detail_href }}" data-request-evidence-reload hidden>Load latest release details</a>
+          {% if request_search.enabled and request_search.candidates %}
+          <details class="requests-evidence show-sub" open>
+            <summary>Review {{ request_search.candidates | length }} release{{ 's' if request_search.candidates | length != 1 else '' }}</summary>
+            <ul class="show-candidates" aria-label="Candidates found">
+              {% for candidate in request_search.candidates %}
+              <li data-candidate-accepted="{{ 'true' if candidate.accepted else 'false' }}">
+                <span>{{ candidate.title }}</span>
+                <span>{% if candidate.accepted %}{{ candidate.text if candidate.text and candidate.text != 'no reason was recorded' else 'Passed release checks' }}{% else %}{{ candidate.text }}{% endif %}</span>
+                {% if candidate.seeders is not none or candidate.indexer %}<span>{% if candidate.indexer %}{{ candidate.indexer }}{% endif %}{% if candidate.indexer and candidate.seeders is not none %} · {% endif %}{% if candidate.seeders is not none %}{{ candidate.seeders }} seeding{% endif %}</span>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+        </section>
+        {% endif %}
+
+        {% if not item.tv_provider %}
+        <section aria-labelledby="request-stages-heading">
+          <h2 id="request-stages-heading">{{ 'Riven and library stages' if item.kind == 'movie' else 'Request stages' }}</h2>
+          <ol class="request-timeline" aria-label="Request stages">
+            {% for stage in item.stages %}
+            <li data-stage="{{ stage.stage }}" data-state="{{ stage.state }}"{% if stage.state == 'current' %} aria-current="step"{% endif %}>
+              <span class="request-timeline-dot" aria-hidden="true"></span>
+              <span class="request-timeline-label">{{ stage.label }}</span>
+              <span data-request-stage-time>{% if stage.occurred_at %}{{ when(stage.occurred_at) }}{% elif stage.state == 'pending' %}not yet{% elif stage.state == 'unknown' %}not confirmed{% endif %}</span>
+            </li>
+            {% endfor %}
+          </ol>
+        </section>
+        {% endif %}
+
+        <section aria-labelledby="request-stop-heading" data-stopped-at="{{ item.stopped_at or '' }}"{% if not item.stopped_at %} hidden{% endif %}>
+          <h2 id="request-stop-heading">Where it stopped</h2>
+          <strong data-request-stop-label>{{ item.stage_label }}</strong>
+          <p class="{{ 'requests-unknown' if item.unknown_reason else '' }}" data-request-stop-reason{% if item.unknown_reason %} data-unknown-reason{% else %} data-verified-reason{% endif %}>{{ (item.reason_text if item.unknown_reason else item.reason) or '' }}</p>
+          <p data-request-rejections{% if not item.candidates_rejected %} hidden{% endif %}>{% if item.candidates_rejected %}The acquisition service rejected {{ item.candidates_rejected }} candidate{{ 's' if item.candidates_rejected != 1 else '' }} before it stopped.{% endif %}</p>
+        </section>
+
+        <details class="show-sub request-progress" data-request-milestones{% if not item.timeline %} hidden{% endif %}>
+          <summary>Provider milestones</summary>
+          {% if item.timeline %}{{ request_timeline(item) }}{% else %}<ol class="request-timeline" aria-label="Request timeline"></ol>{% endif %}
+          <p class="show-fine">These are the confirmed provider events the server observed. Intermediate events are bounded and may expire.</p>
+        </details>
+      </div>
+    </details>
+  </div>
+</article>
+</div>
+{% endblock %}

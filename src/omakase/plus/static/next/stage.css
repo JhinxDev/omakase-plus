@@ -1,0 +1,44 @@
+/* The stage: artwork to the edge, the title and one clear action over it.
+ * Used by Home (which can change what is on it) and by every title page. */
+.stage { position: relative; margin: calc((var(--top) + 12px) * -1) calc(var(--gutter) * -1) 0; }
+.stage-panel { position: absolute; inset: 0; }
+.stage-art { position: absolute; inset: 0 0 0 auto; width: min(100%, 1500px); overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent 4%, oklch(0 0 0 / 0.26) 32%, oklch(0 0 0 / 0.46) 46%, #000 70%), linear-gradient(0deg, transparent 0, #000 46%); mask-composite: intersect; }
+.stage-art img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 24%; }
+.js .stage-panel:not([data-fit]) .stage-art img { opacity: 0; }
+.stage-art img { transition: opacity 320ms linear; }
+.stage-copy { position: absolute; left: var(--gutter); bottom: 26px; display: grid; justify-items: start; width: min(640px, 58%); }
+.stage :is(h1, .stage-title) { font-size: var(--t-4xl); line-height: 1.06; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0.08em; }
+.stage-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; margin-top: 10px; color: var(--text); font-size: var(--t-lg); }
+.stage-meta { --dot: 24px; }
+.stage-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.stage-place { display: flex; align-items: center; gap: 14px; width: min(100%, 420px); margin-top: 16px; color: var(--text-2); font-size: var(--t-sm); white-space: nowrap; }
+.stage-place progress { height: 5px; }
+
+/* Only a poster exists: stand it up on the right instead of stretching it. */
+.stage-panel[data-fit="tall"] .stage-art { inset: calc(var(--top) + 14px) var(--gutter) 34px auto; width: auto; aspect-ratio: 2 / 3; border-radius: var(--r-lg); mask-image: none; }
+.stage-panel[data-fit="tall"] .stage-art img { object-position: 50% 50%; }
+.stage-panel[data-fit="none"] .stage-art { display: none; }
+
+/* Cross-fade: pictures overlap, words do not. */
+.stage-panel .stage-art { transition: opacity 340ms linear; }
+.stage-panel .stage-copy { transition: opacity 180ms linear 130ms; }
+.stage-panel.is-waiting .stage-art, .stage-panel.is-waiting .stage-copy { opacity: 0; }
+.stage-panel.is-leaving { pointer-events: none; }
+.stage-panel.is-leaving .stage-art { opacity: 0; }
+.stage-panel.is-leaving .stage-copy { opacity: 0; transition: opacity 100ms linear; }
+
+@media (min-width: 1500px) { .stage :is(h1, .stage-title) { font-size: var(--t-5xl); } .stage-copy { width: min(760px, 58%); } }
+@media (max-width: 859px) {
+  .stage { height: auto !important; }
+  .stage-panel { position: relative; }
+  .stage-art, .stage-panel[data-fit="tall"] .stage-art { position: relative; inset: auto; width: 100%; height: 296px; aspect-ratio: auto; border-radius: 0; mask-image: linear-gradient(0deg, transparent 3%, #000 62%, #000 72%, oklch(0 0 0 / 0.08) 100%); mask-composite: add; }
+  .stage-panel[data-fit="tall"] .stage-art img { object-position: 50% 18%; }
+  .stage-copy { position: relative; left: auto; bottom: auto; width: auto; margin: -84px var(--gutter) 0; justify-items: stretch; }
+  .stage-panel[data-fit="none"] .stage-copy { margin-top: calc(var(--top) + 24px); }
+  .stage :is(h1, .stage-title) { font-size: 1.875rem; }
+  .stage-meta { font-size: var(--t-md); margin-top: 8px; }
+  .stage-place { margin-top: 12px; width: 100%; }
+  .stage-actions { margin-top: 16px; }
+  .stage-actions .btn--play { flex: 1 1 200px; }
+}

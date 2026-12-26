@@ -1,0 +1,96 @@
+{% from "_next.html" import stage_img, icon, csrf, title_text, count_of %}
+
+{# The four ways into For You. `hub-divisions` is how the scripts know which tab was open. #}
+{% macro kind_tabs(kind, ai=false) -%}
+<nav class="tabs hub-divisions" aria-label="For You categories">
+  {% for key, label in [('anime', 'Anime'), ('movies', 'Movies'), ('tv', 'TV shows')] %}<a class="tab" href="/plus/discover{% if key != 'anime' %}?kind={{ key }}{% endif %}"{% if key == kind and not ai %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  <a class="tab" href="/plus/discover?mode=recommend{% if kind != 'anime' %}&amp;kind={{ kind }}{% endif %}"{% if ai %} aria-current="page"{% endif %}>AI picks</a>
+</nav>
+{%- endmacro %}
+
+{% macro score_of(card) -%}
+{% if card.score %}<span class="score" title="{{ card.score_label or 'Public' }} score">{{ icon('star') }}<span class="sr-only">{{ card.score_label or 'Public' }} score </span>{{ '%.1f' | format(card.score / 10) }}</span>{% endif %}
+{%- endmacro %}
+
+{# 12 episodes, Film, or nothing when the tab already says it. #}
+{% macro length_of(card, short=false) -%}
+{%- if card.episodes and card.episodes > 1 %}{{ card.episodes }} {{ 'eps' if short else 'episodes' }}{% elif card.kind == 'anime' and card.format %}{{ 'Film' if card.format == 'Anime film' else 'Series' if card.format == 'Anime series' else card.format }}{% elif not short %}{{ card.format or '' }}{% endif -%}
+{%- endmacro %}
+
+{# Who a card is about, in the words the feedback and tracking scripts use. #}
+{% macro identity(card) -%}
+{% set number = card.tmdb_id if card.tmdb_id is defined and card.tmdb_id else card.id %}
+data-kind="{{ card.kind }}" data-media-id="{{ card.id if card.kind == 'anime' else number }}" data-imdb-id="{{ card.id if card.kind == 'movie' else '' }}" data-title="{{ card.title }}"
+{%- endmacro %}
+
+{% macro request_form(card, csrf_token, button_class='menu-item', big=false) -%}
+<form method="post" action="/plus/discover/requests/submit" data-busy-form data-single-flight data-download-confirm data-confirm-title="{{ card.title }}" data-confirm-kind="{{ {'movie': 'Movie', 'tv': 'TV show'}.get(card.kind, 'Anime') }}" data-confirm-meta="{{ [card.year, length_of(card) | trim] | select | join(' · ') }}" data-confirm-poster="{{ card.poster or '' }}" data-confirm-action="{{ {'movie': 'Download movie', 'tv': 'Download show'}.get(card.kind, 'Download anime') }}">
+  {{ csrf(csrf_token) }}<input type="hidden" name="kind" value="{{ card.kind }}"><input type="hidden" name="title_id" value="{{ card.id }}">
+  <button class="{{ button_class }}" type="submit" aria-label="Download {{ card.title }}" data-busy-label="Starting download…">{{ icon('download') }}Download</button>
+</form>
+{%- endmacro %}
+
+{# The wide picture of a title, when the app can serve one. The poster is always the fallback. #}
+{% macro wide_art(card) -%}
+{%- if card.kind == 'anime' %}/plus/media/{{ card.id }}/banner{% elif card.poster and '/artwork' in card.poster %}{{ card.poster.split('?')[0] }}?variant=backdrop{% endif -%}
+{%- endmacro %}
+
+{# One pick on the stage. Resting on a poster in the first row puts it here. #}
+{% macro pick_stage(card, csrf_token, personal, eager=false) -%}
+{% set art = [wide_art(card) | trim, card.poster] | select | list %}
+{% set href = card.href ~ ('&' if '?' in card.href else '?') ~ 'from=discover' %}
+<div class="stage-panel" data-stage-panel="pick-{{ card.kind }}-{{ card.id }}">
+  <div class="stage-art" data-stage-art data-sources="{{ art[1:] | join('|') }}">{{ stage_img(art, eager) }}</div>
+  <div class="stage-copy">
+    <h2 class="stage-title"><a href="{{ href }}">{{ title_text(card.title) }}</a></h2>
+    <p class="stage-meta">
+      {% if card.score %}{{ score_of(card) }}{% endif %}
+      {% if card.year %}<span>{{ card.year }}</span>{% endif %}
+      {% if length_of(card) | trim %}<span>{{ length_of(card) }}</span>{% endif %}
+      {% if card.airing %}<span>Airing now</span>{% endif %}
+      {% if card.genres %}<span>{{ card.genres[:3] | join(', ') }}</span>{% endif %}
+    </p>
+    {% if card.summary %}<p class="stage-summary">{{ card.summary }}</p>{% endif %}
+    <div class="stage-actions feedback-actions" {{ identity(card) }} data-source="{{ 'anilist' if card.kind == 'anime' else card.kind }}">
+      {% if card.owned %}<a class="btn btn--play btn--big" href="{{ href }}">Open in your library</a>
+      {% elif personal and card.can_request %}{{ request_form(card, csrf_token, 'btn btn--play btn--big') }}{% endif %}
+      {% if not card.owned and not card.saved %}<button type="button" class="btn btn--big btn-plan" {{ identity(card) }}>Save to watchlist</button>{% endif %}
+      {% if not card.owned %}<a class="btn btn--big" href="{{ href }}">Details</a>{% endif %}
+      {% if card.trailer %}<button type="button" class="btn btn--big" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">{{ icon('video') }}Trailer</button>{% endif %}
+    </div>
+    {% if personal and card.request %}<p class="stage-request">{{ icon('clock') }}{{ card.request.label }}</p>{% endif %}
+  </div>
+</div>
+{%- endmacro %}
+
+{# A suggested title: poster, one mark, one line. The + saves it for later; the menu has the rest. #}
+{% macro pick_card(card, row, csrf_token, personal, on_stage=false, eager=false) -%}
+{% set number = card.tmdb_id if card.tmdb_id is defined and card.tmdb_id else card.id %}
+{% set source = 'anilist' if card.kind == 'anime' else card.kind %}
+{% set href = card.href ~ ('&' if '?' in card.href else '?') ~ 'from=discover' %}
+{% set going_on = row.key == 'continue' %}
+{% set word = card.badge or (card.request.label if personal and card.request else '') or ('Airing' if card.airing and row.key != 'airing' else '') %}
+<article class="poster suggest" data-hub-item="{{ number }}" data-hub-source="{{ source }}"{% if card.kind == 'anime' and not going_on %} data-hub-anime="{{ card.id }}"{% endif %}{% if on_stage %} data-stage-for="pick-{{ card.kind }}-{{ card.id }}"{% endif %}>
+  <div class="poster-cover">
+    <a class="poster-link poster-card-link" href="{{ href }}" tabindex="-1" aria-hidden="true"><span class="art poster-art poster-frame hub-poster"><span class="art-name" aria-hidden="true">{{ card.title }}</span>{% if card.poster %}<img src="{{ card.poster }}" width="342" height="513" alt="" loading="{{ 'eager' if eager else 'lazy' }}" decoding="async" data-poster>{% endif %}{% if word %}<span class="mark hub-badge" data-tone="{{ 'busy' if card.saved or card.request else '' }}">{{ word }}</span>{% endif %}</span></a>
+    {% if not going_on and not card.owned and not card.saved %}<button class="poster-play poster-save" type="button" data-save-card {{ identity(card) }} data-done-label="{{ card.title }} is on your watchlist" aria-label="Save {{ card.title }} to your watchlist" title="Save to watchlist">{{ icon('plus') }}{{ icon('check') }}</button>{% endif %}
+  </div>
+  {% if not going_on %}
+  <details class="menu om-card-menu">
+    <summary class="icon-btn" aria-label="More for {{ card.title }}">{{ icon('dots') }}</summary>
+    <div class="om-card-menu-panel feedback-actions" {{ identity(card) }} data-source="{{ source }}">
+      {% if personal and card.can_request %}{{ request_form(card, csrf_token) }}{% endif %}
+      {% if not card.owned and not card.saved %}<button type="button" class="menu-item btn-plan" {{ identity(card) }}>{{ icon('plus') }}Save to watchlist</button>{% endif %}
+      {% if card.trailer %}<button type="button" class="menu-item" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">{{ icon('video') }}Watch trailer</button>{% endif %}
+      <button type="button" class="menu-item" data-track-open {{ identity(card) }} data-episodes="{{ card.episodes or '' }}" data-status="{{ 'planned' if card.saved else '' }}">{{ icon('star') }}Seen it, or rate it…</button>
+      <div class="menu-rule"></div>
+      <button type="button" class="menu-item btn-feedback" data-feedback="not_for_me">{{ icon('hide') }}Not for me</button>
+    </div>
+  </details>
+  {% endif %}
+  <div class="poster-text">
+    <h3 class="poster-title"><a href="{{ href }}">{{ card.title }}</a></h3>
+    <p class="poster-meta">{{ score_of(card) }}{% set line = [card.year, length_of(card, true) | trim] | select | join(' · ') %}{% if line %}<span>{{ line }}</span>{% endif %}</p>
+  </div>
+</article>
+{%- endmacro %}

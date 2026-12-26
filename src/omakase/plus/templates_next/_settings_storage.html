@@ -1,0 +1,79 @@
+{% from "_next.html" import icon, count_of with context %}
+{% from "_settings_parts.html" import group, state %}
+{% set summary = storage_summary | default({}) %}
+{% set disk = summary.disk | default(none) %}
+{% set counts = summary.counts | default({}) %}
+{% set receipts = summary.receipts | default({}) %}
+{% set unreadable_items = unreadable_settings.items if unreadable_settings else [] %}
+
+<div class="set-cols">
+  <div class="set-col">
+    {% call group('Playing from ' ~ summary.active_label | default('Local storage' if storage_local_configured else 'automatic selection'), 'active') %}
+    <p class="group-text">{% if summary.unreadable %}{{ summary.unreadable }} Omakase does not switch to another source by itself.{% elif summary.is_local %}Straight from your mounted library, in the web app and on Apple TV. Plex and Real-Debrid are optional.{% elif summary.is_cloud %}Straight from the Real-Debrid cloud cache.{% else %}Choose a playback source in Connections, or set up local storage.{% endif %}</p>
+    {% if disk %}
+    <div class="disk">
+      <p class="disk-line"><span><b>{{ disk.used_label }}</b> used</span><span>{{ disk.free_label }} free of {{ disk.total_label }} · {{ disk.free_percent | default(100 - disk.percent) | round | int }}% free</span></p>
+      <progress max="100" value="{{ [disk.percent, 100] | min }}" aria-label="Storage used"></progress>
+    </div>
+    {% elif summary.mounted %}
+    <p class="group-text">Free space could not be read.</p>
+    {% endif %}
+    {% if summary.mounted %}
+    <dl class="facts">
+      <div><dt>Media files</dt><dd>{{ counts.total_files | default(0) }}</dd></div>
+      <div><dt>Anime · movies · TV</dt><dd>{{ counts.anime | default(0) }} · {{ counts.movies | default(0) }} · {{ counts.tv | default(0) }}</dd></div>
+      {% if receipts %}<div><dt>Package receipts</dt><dd>{{ receipts.active | default(0) }} active · {{ receipts.deleted | default(0) }} recoverable</dd></div>{% endif %}
+      {% if summary.library_path %}<div><dt>Library folder</dt><dd><code>{{ summary.library_path }}</code></dd></div>{% endif %}
+    </dl>
+    {% endif %}
+    <div class="group-actions">
+      <a class="btn btn--small" href="/plus/settings/connections#connection-playback-source">Change playback source</a>
+      <a class="btn btn--small" href="/plus/requests">Live downloads</a>
+      <a class="btn btn--small" href="/plus/receipts">Package receipts{% if receipts.total %} ({{ receipts.total }}){% endif %}</a>
+    </div>
+    {% endcall %}
+  </div>
+
+  <div class="set-col">
+    {% call group('Ways to get media', 'ways') %}
+    <ul class="lines">
+      <li><a class="line" href="/plus/onboarding?step=1">
+        <span class="line-text"><b>Local or NAS storage</b><span>Your disk or share, with a receipt for every download so you can get it again.</span></span>
+        {{ state('Mounted and in use' if summary.mounted and summary.is_local else 'Folder set on the server' if storage_local_configured else 'For local installs') }}{{ icon('right') }}
+      </a></li>
+      <li><a class="line" href="/plus/settings/connections#connection-qbittorrent">
+        <span class="line-text"><b>Download automation</b><span>qBittorrent, Radarr and Sonarr, behind your VPN, straight into local storage.</span></span>
+        {% if 'qBittorrent' in unreadable_items %}{{ state("Saved, can't be read", 'bad') }}{% else %}{{ state('Download server set' if storage_download_configured else 'Not set up') }}{% endif %}{{ icon('right') }}
+      </a></li>
+      <li><a class="line" href="/plus/settings/connections#connection-realdebrid">
+        <span class="line-text"><b>Cloud downloads and cache</b><span>Real-Debrid, optional. A cloud cache is not a permanent backup.</span></span>
+        {% if 'Real-Debrid' in unreadable_items %}{{ state("Saved, can't be read", 'bad') }}{% else %}{{ state(('Key saved · optional' if summary.is_local else 'Key saved') if storage_cloud_configured else 'Optional') }}{% endif %}{{ icon('right') }}
+      </a></li>
+    </ul>
+    <details class="more"><summary>How local storage works{{ icon('down') }}</summary>
+      <div class="more-body">
+        <ol>
+          <li>Mount your library and download folders into Omakase with the deployment's environment settings.</li>
+          <li>Connect qBittorrent, Radarr, Sonarr, Prowlarr and Seerr in <a class="link" href="/plus/settings/connections">Connections</a>.</li>
+          <li>Play in the web app or on Apple TV. Plex and Real-Debrid are not needed.</li>
+        </ol>
+        <p>Host credentials and mount settings stay on the server.</p>
+      </div>
+    </details>
+    {% endcall %}
+
+    {% if summary.services %}
+    {% call group('Services in the chain', 'chain') %}
+    <ul class="lines">
+      {% for svc in summary.services %}
+      <li><a class="line line--logo" href="/plus/settings/connections#connection-{{ svc.id }}">
+        <img src="/plus/static/services/{{ svc.logo | default(svc.id ~ '.png') }}" alt="" width="28" height="28" data-hide-on-error>
+        <span class="line-text"><b>{{ svc.name }}</b></span>
+        {{ state(svc.label, 'bad' if svc.health.state in ['error', 'unreadable'] else 'warn' if svc.health.state in ['degraded', 'incomplete', 'rate_limited'] else '') }}{{ icon('right') }}
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% endcall %}
+    {% endif %}
+  </div>
+</div>

@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from starlette.concurrency import run_in_threadpool
 
 from omakase.plus import local_library, title_reviews
-from omakase.plus.artwork_delivery import optimized_artwork
+from omakase.plus.artwork_delivery import optimized_artwork, wide_artwork_kind
 from omakase.plus.connections import movie_connections
 from omakase.plus.debrid_catalog import movie_ids
 from omakase.plus.debrid_library import DebridLibraryError, catalog_library
@@ -313,11 +313,7 @@ def create_movies_router(
         field = "backdrop_url" if variant == "backdrop" else "poster_url"
         if not movie or not movie.get(field):
             raise HTTPException(404, "Artwork unavailable")
-        kind_name = (
-            "card"
-            if variant == "backdrop" and size == "card"
-            else ("banner" if variant == "backdrop" else "poster")
-        )
+        kind_name = wide_artwork_kind(size) if variant == "backdrop" else "poster"
         try:
             payload, kind = await movie_artwork(movie[field])
             payload, kind = await run_in_threadpool(optimized_artwork, payload, kind=kind_name)

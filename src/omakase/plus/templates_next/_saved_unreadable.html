@@ -1,0 +1,6 @@
+{# For a field that is empty because its saved value cannot be opened. Import "with context". #}
+{% macro saved_unreadable(key_name, keep='Leave this empty to keep it.') -%}
+{% if unreadable_settings and key_name in unreadable_settings.names %}
+<span class="set-warn">Saved, but this server can't read it. {{ keep }}</span>
+{% endif %}
+{%- endmacro %}

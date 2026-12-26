@@ -1,0 +1,44 @@
+{% from "_next.html" import csrf %}
+{% from "_settings_parts.html" import group %}
+<div class="set-cols">
+  <div class="set-col">
+    {% call group('Password', 'password', 'Changing it signs out every other session.', 'security') %}
+    <form method="post" action="/plus/settings/security/password" autocomplete="off" data-form-type="other">
+      {{ csrf(csrf_token) }}
+      <div>
+        <label class="row">
+          <span class="row-name">Current password</span>
+          <input type="password" id="current_password" name="current_password" autocomplete="current-password" required>
+        </label>
+        <label class="row">
+          <span class="row-name">New password</span>
+          <span class="row-help">At least 8 characters.</span>
+          <input type="password" id="new_password" name="new_password" autocomplete="new-password" minlength="8" maxlength="1024" required>
+        </label>
+        <label class="row">
+          <span class="row-name">Confirm new password</span>
+          <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" minlength="8" maxlength="1024" required>
+        </label>
+      </div>
+      <div class="group-actions"><button class="btn btn--play" type="submit">Update password</button></div>
+    </form>
+    {% endcall %}
+  </div>
+
+  <div class="set-col">
+    {% call group('Signed-in sessions', 'sessions') %}
+    <form method="post" action="/plus/settings/security/sessions">
+      {{ csrf(csrf_token) }}
+      <div class="row">
+        <span class="row-name">Other sessions</span>
+        <span class="row-help">{% if other_session_count %}{{ other_session_count }} other signed-in {{ 'session' if other_session_count == 1 else 'sessions' }} on other devices or browsers.{% else %}No other signed-in sessions.{% endif %}</span>
+        <div class="row-control"><button class="btn" type="submit" {% if not other_session_count %}disabled{% endif %}>Sign out other sessions</button></div>
+      </div>
+    </form>
+    {% endcall %}
+
+    {% call group('Forgot your password?', 'forgot', 'Whoever runs this server can set a new one with this command.') %}
+    <pre class="cmd cmd--wrap"><code>python -m omakase.plus.admin set-password --email {{ account_email }}</code></pre>
+    {% endcall %}
+  </div>
+</div>

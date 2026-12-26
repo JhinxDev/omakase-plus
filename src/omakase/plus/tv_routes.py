@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from starlette.concurrency import run_in_threadpool
 
 from omakase.plus import local_library, title_reviews
-from omakase.plus.artwork_delivery import optimized_artwork
+from omakase.plus.artwork_delivery import optimized_artwork, wide_artwork_kind
 from omakase.plus.connections import movie_connections
 from omakase.plus.debrid_catalog import tv_episode_ids, tv_ids
 from omakase.plus.debrid_library import DebridLibrary, DebridLibraryError, catalog_library
@@ -359,11 +359,7 @@ def create_tv_router(
         url = (metadata or {}).get("backdrop_url" if variant == "backdrop" else "poster_url")
         if not url:
             raise HTTPException(404, "Artwork unavailable")
-        kind_name = (
-            "card"
-            if variant == "backdrop" and size == "card"
-            else ("banner" if variant == "backdrop" else "poster")
-        )
+        kind_name = wide_artwork_kind(size) if variant == "backdrop" else "poster"
         try:
             payload, kind = await movie_artwork(url)
             payload, kind = await run_in_threadpool(optimized_artwork, payload, kind=kind_name)

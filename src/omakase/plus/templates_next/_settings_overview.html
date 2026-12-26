@@ -1,0 +1,103 @@
+{# Is everything working? Connection and service states in one place each, problems
+   first, and nothing called fine or broken that was never checked. #}
+{% from "_next.html" import icon, page_head, count_of with context %}
+{% from "_settings_parts.html" import state, group, when %}
+
+{% set cards = setup_status.connections if setup_status is defined and setup_status else [] %}
+{% set checklist = setup_status.checklist if setup_status is defined and setup_status else [] %}
+{% set words = {'connected': ('Connected', ''), 'degraded': ('Needs attention', 'warn'), 'error': ('Check failed', 'bad'), 'rate_limited': ('Paused', 'warn'), 'configured': ('Not checked yet', ''), 'incomplete': ('Finish setup', 'warn'), 'unreadable': ("Saved, can't be read", 'bad')} %}
+{% set ns = namespace(broken=[], unchecked=[], working=[], unused=[], rows=[], trouble=0) %}
+
+{% for card in cards %}
+  {% if card.raw_state == 'disconnected' and card.state == 'connected' %}{% set ns.working = ns.working + [(card, ("Uses the server's key", ''))] %}
+  {% elif card.raw_state == 'disconnected' %}{% set ns.unused = ns.unused + [card] %}
+  {% else %}
+    {% set word = words.get(card.raw_state, (card.label, '')) %}
+    {% if word[1] %}{% set ns.broken = ns.broken + [(card, word)] %}{% set ns.trouble = ns.trouble + 1 %}
+    {% elif card.raw_state == 'configured' %}{% set ns.unchecked = ns.unchecked + [(card, word)] %}
+    {% else %}{% set ns.working = ns.working + [(card, word)] %}{% endif %}
+  {% endif %}
+{% endfor %}
+
+{% set not_checked = ns.unchecked | length %}
+{% for item in checklist %}
+  {% if item.id == 'anilist' and setup_status.anilist.code == 'unverified' %}{% set word = ('Not checked yet', '') %}{% set not_checked = not_checked + 1 %}
+  {% elif item.state == 'needs_attention' %}{% set word = (item.label, 'bad' if 'unreadable' in item.label | lower else 'warn') %}{% if item.id in ['playback', 'anilist', 'ai'] %}{% set ns.trouble = ns.trouble + 1 %}{% endif %}
+  {% elif item.state == 'connected' %}{% set word = (item.label, '') %}
+  {% elif item.state == 'disabled_by_host' %}{% set word = ('Off on this server', '') %}
+  {% else %}{% set word = ('Not connected' if item.id == 'playback' else 'Not set up', '') %}{% endif %}
+  {% set ns.rows = ns.rows + [(item, word)] %}
+{% endfor %}
+
+{% if ns.trouble %}{% set summary = count_of(ns.trouble, 'thing needs a look', 'things need a look') ~ '. Each one is marked and links to where you fix it.' %}
+{% elif not (ns.working or ns.unchecked) %}{% set summary = 'No services are connected yet.' %}
+{% else %}{% set summary = 'Everything that has been checked is working.' %}{% endif %}
+{% if not_checked %}{% set summary = summary ~ ' ' ~ count_of(not_checked, 'connection has', 'connections have') ~ ' not been checked yet.' %}{% endif %}
+{{ page_head('Settings', intro=summary) }}
+
+<div class="set-cols">
+  <div class="set-col">
+    {% if ns.rows %}
+    {% call group('Watching', 'watching') %}
+    <ul class="lines">
+      {% for item, word in ns.rows %}
+      <li><a class="line" href="{{ item.href }}">
+        <span class="line-text"><b>{{ 'AI menu' if item.id == 'ai' else item.title }}</b><span>{{ 'Optional. ' if item.id == 'ai' and item.state != 'connected' }}{% if item.id == 'ai' %}{{ 'Your key is saved.' if item.state == 'connected' else 'For You works without it.' if item.state == 'not_connected' else item.detail }}{% else %}{{ item.detail | replace('_', '_<wbr>' | safe) }}{% endif %}</span></span>
+        {{ state(word[0], word[1]) }}{{ icon('right') }}
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% endcall %}
+    {% endif %}
+
+    {% call group('This server', 'server') %}
+    <ul class="lines">
+      <li><a class="line" href="/plus/settings/updates">
+        <span class="line-text"><b>Omakase Plus {{ app_version | default('') }}</b><span>{% if update_available %}Version {{ update_available.version }} is ready. See what changed.{% else %}Releases are checked only when you ask.{% endif %}</span></span>
+        {{ state('Update ready' if update_available else 'Updates') }}{{ icon('right') }}
+      </a></li>
+      <li><a class="line" href="/plus/onboarding">
+        <span class="line-text"><b>Run the setup guide</b><span>Storage, services, watch sync and your Apple devices, one step at a time.</span></span>
+        <span></span>{{ icon('right') }}
+      </a></li>
+    </ul>
+    {% endcall %}
+  </div>
+
+  <div class="set-col">
+    {% call group('Services', 'services') %}
+    {% set used = ns.broken + ns.unchecked + ns.working %}
+    {% if used %}
+    <ul class="lines">
+      {% for card, word in used %}
+      <li><a class="line line--logo" href="{{ card.fix_url }}">
+        <img src="/plus/static/services/{{ card.id }}.png" alt="" width="28" height="28" data-hide-on-error>
+        <span class="line-text"><b>{{ card.name }}</b><span>{{ (card.detail if word[1] or card.raw_state == 'configured' else card.unlocks) | replace('_', '_<wbr>' | safe) }}{% if card.checked_at %} Checked {{ when(card.checked_at, 'day') }}.{% endif %}</span></span>
+        {{ state(word[0], word[1]) }}{{ icon('right') }}
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if ns.unused %}
+    <p class="group-text"><span>Not set up: {% for card in ns.unused %}<a href="{{ card.fix_url }}">{{ card.name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</span></p>
+    {% endif %}
+    <div class="group-actions"><a class="btn btn--small" href="/plus/settings/connections">Manage connections</a></div>
+    {% endcall %}
+
+    {% if storage_summary is defined %}
+    {% set disk = storage_summary.disk | default(none) %}
+    {% set counts = storage_summary.counts | default({}) %}
+    {% call group('Storage', 'storage') %}
+    {% if storage_summary.unreadable %}
+    <p class="group-text">{{ storage_summary.unreadable }} Omakase does not switch to another source by itself.</p>
+    {% else %}
+    <div class="disk">
+      <p class="disk-line"><span><b>{{ storage_summary.active_label }}</b>{% if storage_summary.mounted %} · {{ count_of(counts.total_files | default(0), 'file') }}{% endif %}</span>{% if disk %}<span>{{ disk.used_label }} used of {{ disk.total_label }} · {{ disk.free_percent | default(100 - disk.percent) | round | int }}% free</span>{% elif storage_summary.mounted %}<span>Free space could not be read</span>{% endif %}</p>
+      {% if disk %}<progress max="100" value="{{ [disk.percent, 100] | min }}" aria-label="Storage used"></progress>{% endif %}
+    </div>
+    {% endif %}
+    <div class="group-actions"><a class="btn btn--small" href="/plus/settings/storage">Storage and downloads</a><a class="btn btn--small" href="/plus/receipts">Package receipts</a></div>
+    {% endcall %}
+    {% endif %}
+  </div>
+</div>

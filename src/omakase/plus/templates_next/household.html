@@ -1,0 +1,243 @@
+{% extends "_settings_frame.html" %}
+{% from "_next.html" import icon, csrf, page_head, count_of with context %}
+{% from "_settings_parts.html" import group, state, when %}
+{% set set_section = 'household' %}
+{% block title %}Household · Omakase{% endblock %}
+{% block extra_head %}<script src="/plus/static/household.js?v={{ asset_version }}" defer></script>{% endblock %}
+
+{% block settings %}
+{% set intro = 'Share a media library. Everyone keeps their own list, watching and ratings.' %}
+{% if household_page == 'create' %}{{ page_head('Create a household', intro='Titles and availability can be shared. History, ratings, trackers, preferences and keys stay personal.') }}
+{% elif household_page == 'join' %}{{ page_head('Join a household', intro=intro) }}
+{% elif not household %}{{ page_head('Household', intro=intro) }}
+{% else %}{{ page_head(household.name, intro=('You own this household. ' if household.role == 'owner' else 'You are a member of this household. ') ~ 'The library is shared; your watching and ratings are yours.') }}{% endif %}
+{% if household_error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ household_error }}</div></div>{% endif %}
+
+{% if household_page == 'create' %}
+<form method="post" action="/plus/settings/household/create">
+  {{ csrf(csrf_token) }}<input type="hidden" name="preview_digest" value="{{ promotion.digest }}">
+  <div class="set-cols">
+    <div class="set-col">
+      {% call group('The shared library', 'library') %}
+      <label class="row">
+        <span class="row-name">Household name</span>
+        <input id="household-name" name="name" maxlength="80" required autocomplete="off">
+      </label>
+      <fieldset class="choices">
+        <legend class="sr-only">Starting library</legend>
+        <label class="choice"><input type="radio" name="starting_library" value="empty" checked><b>Start an empty shared library</b><span>Your current personal library stays separate.</span></label>
+        <label class="choice"><input type="radio" name="starting_library" value="promote"><b>Share my current library</b><span>The titles below become shared. You get an empty personal library; your history and ratings stay.</span></label>
+      </fieldset>
+      <details class="more">
+        <summary>Review {{ count_of(promotion.count, 'title') }} before sharing{{ icon('down') }}</summary>
+        <div class="more-body">
+          <p>Only saved media, followed titles and requests. Titles that are only in your history or tracker are not included, and a saved check does not promise that something plays.</p>
+          {% if promotion['items'] %}
+          <ul class="people">{% for title in promotion['items'] %}<li><div><b>{{ title.title }}</b><span>{{ 'TV' if title.domain == 'tv' else title.domain | title }} · {{ title.evidence }}</span></div></li>{% endfor %}</ul>
+          {% else %}<p>There is no saved media or request to share.</p>{% endif %}
+        </div>
+      </details>
+      {% endcall %}
+    </div>
+    <div class="set-col">
+      {% call group('What members can do', 'permissions', 'Members start with viewing access.') %}
+      <div>
+        <label class="row switch"><span class="row-name">Add shared titles</span><span class="row-help">What they add is visible to every member.</span><input type="checkbox" name="members_can_add" value="1"></label>
+        <label class="row switch"><span class="row-name">Ask for downloads</span><span class="row-help">Needs supported services. It does not turn on automatic TV downloads.</span><input type="checkbox" name="acquisition_requests" value="1"></label>
+      </div>
+      {% endcall %}
+    </div>
+  </div>
+  <div class="set-save"><button class="btn btn--play" type="submit">Create household</button><a class="btn btn--quiet" href="/plus/settings/household">Cancel</a></div>
+</form>
+
+{% elif household_page == 'join' %}
+<div class="set-one">
+  {% if invite_preview %}
+  {% call group('Join ' ~ invite_preview.name ~ '?', 'join') %}
+  <p class="group-text">You will join as a member. You see the shared titles; your personal library, history, ratings and connections stay private. This does not give Plex access.</p>
+  <p class="group-text"><span>Invitation expires <time data-household-expiry="{{ invite_preview.expires_at }}">soon</time>.</span></p>
+  <form method="post" action="/plus/households/join">
+    {{ csrf(csrf_token) }}<input type="hidden" id="preview-library-id" name="preview_library_id" value="{{ invite_preview.library_id }}"><input type="hidden" name="invite_token" value="{{ invite_preview.token }}">
+    <label class="row">
+      <span class="row-name">Name shown in this household</span>
+      <span class="row-help">Optional.</span>
+      <input id="household-member-name" name="display_name" maxlength="80" placeholder="Such as Alex" autocomplete="nickname">
+    </label>
+    <div class="group-actions"><button class="btn btn--play" type="submit">Join household</button><a class="btn btn--quiet" href="/plus/settings/household">Cancel</a></div>
+  </form>
+  {% endcall %}
+  {% else %}
+  {% call group('Accept an invitation', 'accept', 'Paste the code shared with you. You see where it leads before anything changes.') %}
+  <form method="post" action="/plus/households/invitation/preview">
+    {{ csrf(csrf_token) }}
+    <label class="row">
+      <span class="row-name">Invitation code</span>
+      <span class="row-help">43 characters, used once.</span>
+      <input type="text" id="household-invite" name="invite_token" maxlength="43" minlength="43" required autocomplete="off" autocapitalize="none" spellcheck="false">
+    </label>
+    <div class="group-actions"><button class="btn btn--play" type="submit">Review invitation</button><a class="btn btn--quiet" href="/plus/settings/household">Cancel</a></div>
+  </form>
+  {% endcall %}
+  {% endif %}
+</div>
+
+{% elif not household %}
+<div class="set-cols">
+  <div class="set-col">
+    {% call group('Share a library, keep your own history', 'share', 'Invite people to your household. Each person signs in with their own account.') %}
+    <dl class="facts">
+      <div><dt>Shared</dt><dd>Titles and availability in the household library</dd></div>
+      <div><dt>Yours alone</dt><dd>History, ratings, trackers and private connections</dd></div>
+    </dl>
+    <p class="group-text">You choose whether to share your current library or start a separate one.</p>
+    <div class="group-actions"><a class="btn btn--play" href="/plus/settings/household/create">Create household</a><a class="btn" href="/plus/households/join">Accept an invitation</a></div>
+    {% endcall %}
+  </div>
+</div>
+
+{% else %}
+{% set owner = household.role == 'owner' %}
+{% if created_invite %}
+{% call group('Your one-use invitation', 'invite-new', 'Share this code privately. It is shown only now.', '', 'set-one') %}
+<p class="group-text">The other person signs in to their own account, opens Household, chooses Accept an invitation, and confirms.</p>
+<div class="row">
+  <label class="row-name" for="created-invite-code">Invitation code</label>
+  <span class="row-help">Expires <time data-household-expiry="{{ created_invite.expires_at }}">in 24 hours</time>.</span>
+  <div class="row-control"><input type="text" id="created-invite-code" value="{{ created_invite.token }}" readonly autocomplete="off" spellcheck="false"><button class="btn" type="button" data-copy-household-code>Copy code</button></div>
+</div>
+<p class="set-note" data-household-copy-status role="status"></p>
+{% endcall %}
+{% endif %}
+
+<div class="set-cols">
+  <div class="set-col">
+    {% call group('Members', 'members', 'Joining does not give Plex access.', 'household-members') %}
+    <ul class="people">
+      {% for member in members %}
+      <li>
+        <div>
+          <b>{{ member.label }}</b>
+          <span>{{ member.role | title }} · joined {{ when(member.joined_at, 'day') }}{% if member.role == 'member' %} · can watch{% if member.can_request_titles %}, request{% endif %}{% if member.can_add_titles %}, add{% endif %}{% endif %}</span>
+        </div>
+        {% if owner and member.role == 'member' %}
+        <details class="more">
+          <summary aria-label="Permissions for {{ member.label }}">Permissions{{ icon('down') }}</summary>
+          <div class="more-body">
+            <form method="post" action="/plus/settings/household/{{ household.id }}/members/{{ member.member_id }}/permissions">
+              {{ csrf(csrf_token) }}
+              <fieldset>
+                <legend class="sr-only">Access for {{ member.label }}</legend>
+                <label class="tick"><input type="checkbox" name="can_request" value="1"{% if member.can_request_titles %} checked{% endif %}><span>Ask for titles, for you to approve</span></label>
+                <label class="tick"><input type="checkbox" name="can_add" value="1"{% if member.can_add_titles %} checked{% endif %}><span>Add titles to the shared library</span></label>
+                {% if household.acquisition_requests %}<p>Members who can add titles can also use the downloads this household has turned on.</p>{% endif %}
+              </fieldset>
+              <button type="submit" class="btn btn--small">Save permissions</button>
+            </form>
+            <form method="post" action="/plus/settings/household/{{ household.id }}/members/{{ member.member_id }}/revoke">
+              {{ csrf(csrf_token) }}
+              <button type="submit" class="btn btn--small btn--risk btn--edge">Remove member</button>
+            </form>
+          </div>
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% if household.role == 'member' %}
+    <form method="post" action="/plus/settings/household/{{ household.id }}/leave">
+      {{ csrf(csrf_token) }}
+      <p class="group-text">Leaving ends your access to the shared library at once. Your history and ratings stay. Requests already sent to a service may still finish.</p>
+      <div class="group-actions"><button type="submit" class="btn btn--small btn--risk btn--edge">Leave household</button></div>
+    </form>
+    {% endif %}
+    {% endcall %}
+
+    {% call group('Title requests' if owner else 'Your title requests', 'requests', 'Approving adds the title to the shared library. Downloading it is a separate step.' if owner else '') %}
+    {% if not owner %}
+      {% if household.can_request_titles %}
+      <p class="group-text">Find a title and choose Request title, then watch this list for the owner's answer.</p>
+      <form class="group-actions" method="post" action="/plus/settings/household/select">
+        {{ csrf(csrf_token) }}<input type="hidden" name="library_id" value="{{ household.id }}"><input type="hidden" name="next" value="/plus/search">
+        <button class="btn" type="submit">{{ icon('search') }}Find a title</button>
+      </form>
+      {% else %}
+      <p class="group-text">The owner has turned off new requests for your account.</p>
+      {% endif %}
+    {% endif %}
+    {% if title_requests %}
+    <ul class="people">
+      {% for title_request in title_requests %}
+      <li id="request-{{ title_request.id }}" tabindex="-1">
+        <div>
+          <b>{{ title_request.title }}</b>
+          <p>{{ 'TV' if title_request.domain == 'tv' else title_request.domain | title }}{% if title_request.season_number %} · Season {{ title_request.season_number }}{% endif %}{% if owner %} · asked by {{ title_request.requester }}{% endif %}</p>
+        </div>
+        {% if owner and title_request.state == 'pending' %}
+        <form class="people-act" method="post" action="/plus/settings/household/{{ household.id }}/requests/{{ title_request.id }}/decision">
+          {{ csrf(csrf_token) }}
+          <button type="submit" name="decision" value="approve" class="btn btn--small" aria-label="Approve {{ title_request.title }}">Approve</button>
+          <button type="submit" name="decision" value="decline" class="btn btn--small btn--quiet" aria-label="Decline {{ title_request.title }}">Decline</button>
+        </form>
+        {% else %}
+        <span class="mark" data-tone="{{ 'warn' if title_request.state == 'pending' else '' }}" data-state="{{ title_request.state }}">{{ title_request.state | title }}</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="group-text">{{ 'No title requests yet.' if owner else "You haven't asked for any titles yet." }}</p>
+    {% endif %}
+    {% endcall %}
+  </div>
+
+  <div class="set-col">
+    {% if owner %}
+    {% call group('Invitations', 'invitations') %}
+    <form class="group-actions" method="post" action="/plus/settings/household/{{ household.id }}/invite">{{ csrf(csrf_token) }}<button type="submit" class="btn btn--play">Create invitation</button></form>
+    {% if invitations %}
+    <ul class="people">
+      {% for invitation in invitations %}
+      <li>
+        <div><b>{{ 'Revoked' if invitation.revoked_at else 'Used' if invitation.consumed_at else 'Expired' if invitation.expires_at <= household_now else 'One-use invitation' }}</b><span>Expires <time data-household-expiry="{{ invitation.expires_at }}">{{ invitation.expires_at }}</time></span></div>
+        {% if not invitation.consumed_at and not invitation.revoked_at and invitation.expires_at > household_now %}
+        <form class="people-act" method="post" action="/plus/settings/household/{{ household.id }}/invite/{{ invitation.id }}/revoke">{{ csrf(csrf_token) }}<button class="btn btn--small btn--risk" type="submit">Revoke invitation</button></form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% endcall %}
+
+    {% call group('Library permissions', 'policy', 'Changing these cancels requests that have not started yet.') %}
+    <form method="post" action="/plus/settings/household/{{ household.id }}/policy">
+      {{ csrf(csrf_token) }}
+      <div>
+        <label class="row switch"><span class="row-name">Members can add shared titles</span><input type="checkbox" name="members_can_add" value="1" {% if household.members_can_add %}checked{% endif %}></label>
+        <label class="row switch"><span class="row-name">Allow download requests</span><span class="row-help">TV downloads are not supported. Requests already sent keep their real outcome.</span><input type="checkbox" name="acquisition_requests" value="1" {% if household.acquisition_requests %}checked{% endif %}></label>
+      </div>
+      <div class="group-actions"><button class="btn" type="submit">Save library permissions</button></div>
+    </form>
+    {% endcall %}
+    {% endif %}
+
+    {% call group('Shared services', 'services', 'Saved checks only, not a fresh service or playback test.') %}
+    {% if shared_services %}
+    <dl class="facts">{% for service in shared_services %}<div><dt>{{ {'realdebrid': 'Real-Debrid'}.get(service.integration, service.integration | title) }}</dt><dd>{{ 'Saved, unreadable' if service.state == 'unreadable' else service.state | replace('_', ' ') | capitalize }}</dd></div>{% endfor %}</dl>
+    {% else %}<p class="group-text">The owner has not shared a service.</p>{% endif %}
+    {% if owner %}
+    <form method="post" action="/plus/settings/household/{{ household.id }}/connections">
+      {{ csrf(csrf_token) }}
+      <label class="row">
+        <span class="row-name">Share one of your connections</span>
+        <span class="row-help">Keys are never copied to members. Replacing or disconnecting it affects your own library too.</span>
+        <select id="shared-service" name="integration"><option value="plex">Plex</option><option value="realdebrid">Real-Debrid</option><option value="prowlarr">Prowlarr</option><option value="riven">Riven</option><option value="seerr">Seerr</option></select>
+      </label>
+      <div class="group-actions"><button class="btn" type="submit">Save service reference</button><a class="btn btn--quiet" href="/plus/settings/connections">Review your connections</a></div>
+    </form>
+    {% endif %}
+    {% endcall %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
