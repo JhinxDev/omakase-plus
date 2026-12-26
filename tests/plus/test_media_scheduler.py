@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import sqlite3
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -17,6 +17,7 @@ from omakase.plus.media_sync import (
     schedule_monitor,
 )
 from omakase.plus.media_types import MediaSyncResult, MediaTarget
+from omakase.plus.provider_limits import ProviderRateLimit
 from omakase.plus.providers.contracts import (
     ProviderCapabilities,
     ProviderHealth,
@@ -348,3 +349,98 @@ def test_media_sync_systemd_units_are_hardened(unit_name, required_lines):
     for required_line in required_lines:
         assert required_line in text
     assert "REALDEBRID_API_KEY=" not in text
+
+
+_CLEANUP_STEPS = (
+    ("omakase.plus.completion_cleanup.process_deferred_completion_cleanup", "finished titles"),
+    ("omakase.plus.title_removal.process_provider_removals", "removed titles"),
+    ("omakase.plus.movie_cleanup_worker.process_movie_cleanup_jobs", "removed movies"),
+    ("omakase.plus.tv_provider_requests.refresh_pending", "TV requests"),
+    ("omakase.plus.movie_fallback.refresh_pending", "movie requests"),
+    ("omakase.plus.media_sync._maintain_web_playback", "players"),
+)
+
+
+def _run_timer(db):
+    return asyncio.run(
+        run_media_sync(
+            db,
+            entrypoint="timer",
+            now="2026-07-15T08:00:00Z",
+            lease_owner="scheduler-owner",
+            identity_resolver=lambda value, _season: _target(int(value)),
+            rd_factory=lambda _user_id: object(),
+        )
+    )
+
+
+@pytest.mark.parametrize(("target", "step"), _CLEANUP_STEPS)
+def test_a_failing_cleanup_step_does_not_stop_episode_checks(
+    db, user_id, monkeypatch, target, step
+):
+    monitor_id = _monitor(db, user_id, 1)
+    monkeypatch.setattr(target, Mock(side_effect=KeyError("synthetic-private-detail")))
+    reconcile = AsyncMock(return_value=_sync_result(monitor_id))
+    monkeypatch.setattr("omakase.plus.media_sync.reconcile_monitor", reconcile)
+
+    receipt = _run_timer(db)
+
+    assert receipt.monitor_results == (SchedulerMonitorResult(monitor_id, "complete", "complete"),)
+    assert receipt.outcome == "degraded"
+    assert len(receipt.cleanup_failures) == 1
+    assert receipt.cleanup_failures[0].startswith(f"{step}: KeyError")
+    assert "synthetic-private-detail" not in receipt.cleanup_failures[0]
+
+
+def test_a_pause_asked_for_during_cleanup_is_kept(db, user_id, monkeypatch):
+    monitor_id = _monitor(db, user_id, 1)
+
+    async def limited(db, **_kwargs):
+        db.execute("UPDATE media_monitors SET last_result = 'PAUSE_MARKER'")
+        raise ProviderRateLimit(60)
+
+    monkeypatch.setattr("omakase.plus.movie_cleanup_worker.process_movie_cleanup_jobs", limited)
+    reconcile = AsyncMock(return_value=_sync_result(monitor_id))
+    monkeypatch.setattr("omakase.plus.media_sync.reconcile_monitor", reconcile)
+    scheduled = Mock()
+    monkeypatch.setattr("omakase.plus.media_sync.schedule_monitor", scheduled)
+
+    receipt = _run_timer(db)
+
+    assert receipt.cleanup_failures == ("removed movies: the provider asked for a pause",)
+    assert db.execute("SELECT last_result FROM media_monitors").fetchone()[0] == "PAUSE_MARKER"
+    reconcile.assert_awaited_once()
+
+
+def test_a_run_that_lost_its_lease_still_stops(db, user_id, monkeypatch):
+    _monitor(db, user_id, 1)
+
+    async def taken_over(db, *, heartbeat):
+        db.execute("UPDATE media_sync_lease SET owner = 'another-run'")
+        db.commit()
+        heartbeat()
+
+    monkeypatch.setattr("omakase.plus.movie_cleanup_worker.process_movie_cleanup_jobs", taken_over)
+    reconcile = AsyncMock()
+    monkeypatch.setattr("omakase.plus.media_sync.reconcile_monitor", reconcile)
+
+    with pytest.raises(RuntimeError, match="lease lost"):
+        _run_timer(db)
+
+    reconcile.assert_not_awaited()
+
+
+def test_a_failed_check_keeps_its_reason_without_the_message(db, user_id, monkeypatch):
+    monitor_id = _monitor(db, user_id, 1)
+    failure = RuntimeError("synthetic-private-detail")
+    failure.http_status = 503
+    monkeypatch.setattr("omakase.plus.media_sync.reconcile_monitor", AsyncMock(side_effect=failure))
+
+    _run_timer(db)
+
+    outcome, detail = db.execute(
+        "SELECT outcome, detail FROM media_sync_runs WHERE monitor_id = ?", (monitor_id,)
+    ).fetchone()
+    assert outcome == "degraded"
+    assert detail.startswith("The check could not finish: RuntimeError 503")
+    assert "synthetic-private-detail" not in detail

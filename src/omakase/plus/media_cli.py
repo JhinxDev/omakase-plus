@@ -6,10 +6,12 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import sqlite3
 import tempfile
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,7 +29,7 @@ from omakase.plus.media_adoption import (
     build_existing_movie_adoption_plan,
 )
 from omakase.plus.media_probe import ExternalSubtitle
-from omakase.plus.media_sync import SchedulerReceipt, run_media_sync
+from omakase.plus.media_sync import SchedulerReceipt, _failure_reason, run_media_sync
 from omakase.plus.plex import PlexClient
 from omakase.plus.plex_setup import (
     PlexLibrarySpec,
@@ -50,25 +52,52 @@ _PLEX_REQUEST_SCHEMA = "plex-setup-request-v1"
 _SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
 
 
+def _note_failure(step: str, exc: Exception, failures: list[str]) -> None:
+    reason = _failure_reason(exc)
+    logging.getLogger(__name__).warning("Sync of %s did not finish: %s", step, reason)
+    failures.append(f"{step}: {reason}")
+
+
 def sync_media_once() -> SchedulerReceipt:
     """Reconcile every due monitor under the shared database lease."""
     from omakase.plus.watch.anilist_sync import process_tracker_outbox
 
+    # A step that runs before the episode checks must not stop them when it fails.
+    failures: list[str] = []
     if os.getenv("OMAKASE_PLUS_REVIEW_MODE", "").lower() != "true":
         # Retry only work already submitted by the live watch controls. Do not
         # replay the dormant historical outbox as a side effect of this release.
-        process_tracker_outbox(get_db(), attempted_only=True)
+        outbox_db = get_db()
+        try:
+            process_tracker_outbox(outbox_db, attempted_only=True)
+        except Exception as exc:
+            outbox_db.rollback()
+            _note_failure("watch updates", exc, failures)
     from omakase.plus.tracker_bridge_worker import sync_trackers_once
 
     # Independent opt-in tracker work; no household acquisition is activated.
-    sync_trackers_once()
+    try:
+        sync_trackers_once()
+    except Exception as exc:
+        _note_failure("trackers", exc, failures)
 
     async def reconcile_once():
         from omakase.plus.household_requests import consume_shared_anime_queue
 
         db = get_db()
-        await consume_shared_anime_queue(db)
-        return await run_media_sync(db, entrypoint="cli")
+        try:
+            await consume_shared_anime_queue(db)
+        except Exception as exc:
+            db.rollback()
+            _note_failure("household requests", exc, failures)
+        receipt = await run_media_sync(db, entrypoint="cli")
+        if failures:
+            receipt = replace(
+                receipt,
+                outcome="degraded",
+                cleanup_failures=(*failures, *receipt.cleanup_failures),
+            )
+        return receipt
 
     return asyncio.run(reconcile_once())
 

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import os
 import re
 import secrets
 import sqlite3
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -77,6 +80,8 @@ from omakase.plus.title_matching import record_release_year
 
 _QUERY_VERSION = "catalog-v2"
 _STALLED_STATUSES = frozenset({"queued", "downloading"})
+# Copies that are finished or on the way, and so are not given up after one failed look.
+_HELD_STATUSES = _STALLED_STATUSES | {"downloaded"}
 _MEDIA_SUFFIXES = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mp4", ".ts"})
 _TRAILING_SEASON_PHRASE_RE = re.compile(
     r"(?:[\s:\u2013\u2014-]+)?(?:\bseason[\s._-]*\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\s+season\b)\s*$",
@@ -202,8 +207,14 @@ def _keep_withdrawn_inactive(db: sqlite3.Connection, monitor_id: int) -> bool:
     return monitoring_excluded(db, monitor_id)
 
 
-async def _download_access_error(provider, external_id: str) -> str:
-    """Optional provider access check; transport errors are not policy blocks."""
+async def _download_access_error(
+    provider, external_id: str, *, raise_failures: bool = False
+) -> str:
+    """Optional provider access check; transport errors are not policy blocks.
+
+    With ``raise_failures`` a check that could not be made is raised, so the caller
+    can tell it from an app that answered "no access".
+    """
     method = getattr(provider, "verify_download", None)
     if method is None:
         return ""
@@ -218,6 +229,8 @@ async def _download_access_error(provider, external_id: str) -> str:
             or getattr(exc, "error_code", "") in {"35", "infringing_file"}
         ):
             return "PROVIDER_DOWNLOAD_BLOCKED"
+        if raise_failures:
+            raise
         return "DOWNLOAD_ACCESS_UNVERIFIED"
 
 
@@ -233,6 +246,50 @@ class SchedulerReceipt:
     outcome: str
     monitor_results: tuple[SchedulerMonitorResult, ...]
     recovered_owner_hash: str = ""
+    cleanup_failures: tuple[str, ...] = ()
+
+
+class _SyncLeaseLost(RuntimeError):
+    """Another run owns the schedule now, so this one has to stop."""
+
+
+def _failure_reason(exc: BaseException) -> str:
+    """Name an error without its message, which can carry addresses or keys."""
+    reason = type(exc).__name__
+    status = getattr(exc, "http_status", None) or getattr(
+        getattr(exc, "response", None), "status_code", None
+    )
+    if isinstance(status, int):
+        reason += f" {status}"
+    ours = [
+        frame
+        for frame in traceback.extract_tb(exc.__traceback__)
+        if "omakase" in Path(frame.filename).parts
+    ]
+    if ours:
+        reason += f" in {Path(ours[-1].filename).name} line {ours[-1].lineno}"
+    return reason
+
+
+async def _cleanup_step(
+    db: sqlite3.Connection, step: str, run: Callable[[], object], failures: list[str]
+) -> None:
+    """Run one piece of housekeeping. Its failure never stops the episode checks."""
+    try:
+        outcome = run()
+        if inspect.isawaitable(outcome):
+            await outcome
+        db.commit()
+    except _SyncLeaseLost:
+        raise
+    except ProviderRateLimit:
+        db.commit()  # keeps the pause that the provider asked for
+        failures.append(f"{step}: the provider asked for a pause")
+    except Exception as exc:
+        db.rollback()
+        reason = _failure_reason(exc)
+        logging.getLogger(__name__).warning("Cleanup of %s did not finish: %s", step, reason)
+        failures.append(f"{step}: {reason}")
 
 
 def _monitor_value(monitor: sqlite3.Row, key: str, default=None):
@@ -502,6 +559,60 @@ def _refresh_shared_references(db: sqlite3.Connection, torrent_hash: str) -> Non
     )
 
 
+# A release that is another title or season.
+_IDENTITY_REASONS = (
+    "AMBIGUOUS_TARGET_IDENTITY",
+    "CONFLICTING_SEASON",
+    "TARGET_TITLE_MISMATCH",
+    "WRONG_SEASON",
+)
+# Decisions that only say why a release was passed over. No reader looks them up by date or
+# needs a fresh copy, so an unchanged one is not written again. Without this the log grows by
+# megabytes a day for an airing show, and its rows cannot be deleted.
+_PASSED_OVER = frozenset(
+    {"INELIGIBLE", "NOT_INSTANT", "SEARCH_CAP_REACHED", "SKIPPED_PREVIOUS_PROVIDER_BLOCK"}
+)
+
+
+def _unchanged_attempt(
+    db: sqlite3.Connection,
+    *,
+    monitor_id: int,
+    candidate: MediaCandidate,
+    search_alias: str,
+    decision: str,
+    reason: str,
+    rd_outcome: str,
+    asset_id: int | None,
+) -> int | None:
+    """Return the last row for this release if it already says the same.
+
+    Seeder counts and rank move on every search and are left out of the comparison.
+    """
+    row = db.execute(
+        """SELECT id, decision, reason, rd_outcome, asset_id, quality, source_title,
+                  catalog_kind, proposed_coverage_json
+           FROM media_candidate_attempts
+           WHERE monitor_id = ? AND torrent_hash = ? AND search_alias = ?
+           ORDER BY id DESC LIMIT 1""",
+        (monitor_id, candidate.torrent_hash.strip().upper(), search_alias),
+    ).fetchone()
+    said = (
+        decision,
+        reason,
+        rd_outcome,
+        asset_id,
+        candidate.quality,
+        candidate.source_title,
+        candidate.catalog_kind,
+    )
+    if row is None or tuple(row)[1:8] != said:
+        return None
+    if json.loads(row["proposed_coverage_json"]) != sorted(set(candidate.coverage)):
+        return None
+    return int(row["id"])
+
+
 def _record_attempt(
     db: sqlite3.Connection,
     *,
@@ -517,13 +628,30 @@ def _record_attempt(
     instant_checked: bool = False,
     instant_available: bool = False,
     asset_id: int | None = None,
+    repeated: list[str] | None = None,
 ) -> int:
+    search_alias = _candidate_alias(candidate, searched_aliases)
+    if decision in _PASSED_OVER:
+        earlier = _unchanged_attempt(
+            db,
+            monitor_id=monitor_id,
+            candidate=candidate,
+            search_alias=search_alias,
+            decision=decision,
+            reason=reason,
+            rd_outcome=rd_outcome,
+            asset_id=asset_id,
+        )
+        if earlier is not None:
+            if repeated is not None:
+                repeated.append(reason)
+            return earlier
     return record_candidate_attempt(
         db,
         monitor_id=monitor_id,
         sync_run_id=run_id,
         asset_id=asset_id,
-        search_alias=_candidate_alias(candidate, searched_aliases),
+        search_alias=search_alias,
         source_title=candidate.source_title,
         torrent_hash=candidate.torrent_hash,
         candidate_rank=rank,
@@ -1169,6 +1297,8 @@ async def _reconcile_candidates_active(
         return remaining
 
     ranked = rank_candidates(tuple(candidates), policy=policy)
+    # Rejections that were logged by an earlier check, still counted for this one.
+    passed_over: list[str] = []
     eligible: list[MediaCandidate] = []
     hardsub_fallbacks: list[MediaCandidate] = []
 
@@ -1202,6 +1332,7 @@ async def _reconcile_candidates_active(
                 decision="INELIGIBLE",
                 reason=rejection,
                 rd_outcome="not_attempted",
+                repeated=passed_over,
                 now=now,
             )
         else:
@@ -1471,14 +1602,9 @@ async def _reconcile_candidates_active(
         ).fetchone()[0]
         identity_rejections = db.execute(
             """SELECT COUNT(*) FROM media_candidate_attempts
-               WHERE sync_run_id = ? AND reason IN (
-                   'AMBIGUOUS_TARGET_IDENTITY',
-                   'CONFLICTING_SEASON',
-                   'TARGET_TITLE_MISMATCH',
-                   'WRONG_SEASON'
-               )""",
-            (run_id,),
-        ).fetchone()[0]
+               WHERE sync_run_id = ? AND reason IN (SELECT value FROM json_each(?))""",
+            (run_id, json.dumps(_IDENTITY_REASONS)),
+        ).fetchone()[0] + sum(reason in _IDENTITY_REASONS for reason in passed_over)
         if provider_blocks:
             detail += f"; provider blocked {provider_blocks} candidate(s)"
         if identity_rejections:
@@ -1533,6 +1659,35 @@ def _provider_observation_status(status: str) -> str:
     if status in {"downloading", "downloaded"}:
         return status
     return "error"
+
+
+def _could_be_a_passing_failure(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    external_id: str = "",
+    listed: set[str] | None = None,
+) -> bool:
+    """Whether one failed look is too little to give up a finished or running copy.
+
+    A download app that lists other items but not this one confirms that it is gone,
+    and one that still lists it shows that it is not. An empty list proves nothing,
+    because an app that is not answering can look the same, so then the previous
+    check has to have missed the copy too.
+    """
+    if row["status"] not in _HELD_STATUSES:
+        return False
+    if listed:
+        return external_id in listed or str(row["torrent_hash"]).upper() in listed
+    previous = db.execute(
+        """SELECT observation.rd_status
+           FROM media_asset_observations AS observation
+           JOIN media_sync_runs AS run ON run.id = observation.sync_run_id
+           WHERE observation.asset_id = ? AND run.completed_at IS NOT NULL
+           ORDER BY observation.observed_at DESC, observation.id DESC
+           LIMIT 1""",
+        (row["id"],),
+    ).fetchone()
+    return previous is None or previous["rd_status"] != "error"
 
 
 def _excluded_asset_episodes(row: sqlite3.Row) -> frozenset[int]:
@@ -1767,6 +1922,8 @@ async def _refresh_existing_assets(
     except Exception:
         provider_summaries = []
     _guard_withdrawal(db, monitor_id)
+    listed = {item.external_id for item in provider_summaries if item.external_id}
+    listed |= {item.content_hash.upper() for item in provider_summaries if item.content_hash}
     current_by_hash = {
         item.content_hash: item
         for item in provider_summaries
@@ -1852,14 +2009,18 @@ async def _refresh_existing_assets(
             observations.append((int(row["id"]), "error", 0, float(row["progress"] or 0)))
             continue
         external_id = str(row["provider_asset_id"] or row["rd_torrent_id"])
+        answered = True
         try:
             if heartbeat is not None:
                 heartbeat()
             item = await get_item(rd, external_id)
         except ProviderRateLimit:
             raise
+        except ProviderBlock:
+            item = None
         except Exception:
             item = None
+            answered = False
         _guard_withdrawal(db, monitor_id)
         rebound_id = ""
         if item is None:
@@ -1871,12 +2032,21 @@ async def _refresh_existing_assets(
                     item = await get_item(rd, current.external_id)
                 except ProviderRateLimit:
                     raise
+                except ProviderBlock:
+                    item = None
                 except Exception:
                     item = None
+                    answered = False
                 _guard_withdrawal(db, monitor_id)
                 if item is not None:
                     rebound_id = current.external_id
         if item is None:
+            # A question that failed says nothing about the copy: leave it as it was.
+            if not answered:
+                continue
+            if _could_be_a_passing_failure(db, row, external_id, listed):
+                observations.append((int(row["id"]), "error", 0, float(row["progress"] or 0)))
+                continue
             upsert_asset(
                 db,
                 monitor_id=monitor_id,
@@ -1897,12 +2067,22 @@ async def _refresh_existing_assets(
         if item.status == "downloaded":
             # Already verified healthy assets keep their existing evidence. New
             # downloads and failed attempts must prove access before coverage.
-            access_error = (
-                await _download_access_error(rd, item.external_id)
-                if row["status"] != "downloaded" or row["requires_strict_inventory"]
-                else ""
-            )
+            checked = True
+            try:
+                access_error = (
+                    await _download_access_error(rd, item.external_id, raise_failures=True)
+                    if row["status"] != "downloaded" or row["requires_strict_inventory"]
+                    else ""
+                )
+            except ProviderRateLimit:
+                raise
+            except Exception:
+                access_error, checked = "DOWNLOAD_ACCESS_UNVERIFIED", False
             _guard_withdrawal(db, monitor_id)
+            # A check that could not be made has to fail twice.
+            if not checked and _could_be_a_passing_failure(db, row):
+                observations.append((int(row["id"]), "error", 0, float(row["progress"] or 0)))
+                continue
             if access_error:
                 upsert_asset(
                     db,
@@ -2837,7 +3017,7 @@ async def run_media_sync(
             heartbeat_at=heartbeat_at,
             expires_at=expires_at,
         ):
-            raise RuntimeError("media sync lease lost")
+            raise _SyncLeaseLost("media sync lease lost")
         db.commit()
 
     if identity_resolver is None:
@@ -2871,26 +3051,42 @@ async def run_media_sync(
         provider_factory = default_provider_factory
 
     results: list[SchedulerMonitorResult] = []
+    cleanup_failures: list[str] = []
     try:
         from omakase.plus.completion_cleanup import process_deferred_completion_cleanup
 
         # Completion may precede the end of an active player. The normal sync
         # lease also owns bounded retries after its final session expires.
-        process_deferred_completion_cleanup(db)
-        db.commit()
+        await _cleanup_step(
+            db,
+            "finished titles",
+            lambda: process_deferred_completion_cleanup(db),
+            cleanup_failures,
+        )
         if monitor_ids is None:
-            from omakase.plus import movie_fallback
+            from omakase.plus import movie_fallback, tv_provider_requests
             from omakase.plus.movie_cleanup_worker import process_movie_cleanup_jobs
             from omakase.plus.title_removal import process_provider_removals
-            from omakase.plus.tv_provider_requests import refresh_pending
 
-            await process_provider_removals(
-                db, provider_factory=provider_factory, completed_at=started_at
-            )
-            await process_movie_cleanup_jobs(db, heartbeat=heartbeat)
-            await refresh_pending(db, heartbeat=heartbeat)
-            await movie_fallback.refresh_pending(db, heartbeat=heartbeat)
-        _maintain_web_playback(db)
+            for step, run in (
+                (
+                    "removed titles",
+                    lambda: process_provider_removals(
+                        db, provider_factory=provider_factory, completed_at=started_at
+                    ),
+                ),
+                ("removed movies", lambda: process_movie_cleanup_jobs(db, heartbeat=heartbeat)),
+                (
+                    "TV requests",
+                    lambda: tv_provider_requests.refresh_pending(db, heartbeat=heartbeat),
+                ),
+                (
+                    "movie requests",
+                    lambda: movie_fallback.refresh_pending(db, heartbeat=heartbeat),
+                ),
+            ):
+                await _cleanup_step(db, step, run, cleanup_failures)
+        await _cleanup_step(db, "players", lambda: _maintain_web_playback(db), cleanup_failures)
         # "Cannot read the connection" is not "disconnected": these accounts keep their
         # schedule, provider health and failure counts until the right key is back.
         waiting = paused_accounts(db)
@@ -2971,7 +3167,10 @@ async def run_media_sync(
                     continue
                 season_number = monitor["season_number"]
                 season_hint = f"Season {season_number}" if season_number else ""
-                target = identity_resolver(str(monitor["anilist_id"]), season_hint)
+                # AniList can take seconds, and this also runs inside the web server.
+                target = await asyncio.to_thread(
+                    identity_resolver, str(monitor["anilist_id"]), season_hint
+                )
                 _guard_withdrawal(db, monitor_id)
                 effective_aired = (
                     max(target.aired_episodes, int(monitor["aired_episodes"] or 0))
@@ -3046,30 +3245,35 @@ async def run_media_sync(
                         monitor_id, "provider_rate_limited", "Provider requested a pause."
                     )
                 )
-            except Exception:
+            except Exception as exc:
+                reason = _failure_reason(exc)
+                logging.getLogger(__name__).warning(
+                    "Episode check of monitor %s did not finish: %s", monitor_id, reason
+                )
+                record_sync_run(
+                    db,
+                    monitor_id=monitor_id,
+                    outcome="degraded",
+                    detail=f"The check could not finish: {reason}.",
+                    completed_at=started_at,
+                )
                 if recheck is None:
                     _schedule_monitor_failure(
                         db, monitor_id=monitor_id, now=started_at, detail="SYNC_FAILED"
                     )
                 else:
-                    record_sync_run(
-                        db,
-                        monitor_id=monitor_id,
-                        outcome="degraded",
-                        detail="SYNC_FAILED",
-                        completed_at=started_at,
-                    )
                     db.execute(
                         "UPDATE media_monitors SET last_checked_at=?,last_result='SYNC_FAILED' WHERE id=?",
                         (started_at, monitor_id),
                     )
                 db.commit()
                 results.append(SchedulerMonitorResult(monitor_id, "degraded", "SYNC_FAILED"))
-        outcome = "degraded" if any(item.outcome == "degraded" for item in results) else "complete"
+        degraded = cleanup_failures or any(item.outcome == "degraded" for item in results)
         return SchedulerReceipt(
-            outcome=outcome,
+            outcome="degraded" if degraded else "complete",
             monitor_results=tuple(results),
             recovered_owner_hash=lease.recovered_owner_hash,
+            cleanup_failures=tuple(cleanup_failures),
         )
     finally:
         released_at = fixed_now or _utc_now()

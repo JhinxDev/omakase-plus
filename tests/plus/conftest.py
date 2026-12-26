@@ -12,3 +12,11 @@ def cached_title_synopses_only(monkeypatch):
         return cached_synopsis(db, anilist_id)
 
     monkeypatch.setattr(routes, "ensure_anime_synopsis", fixture_synopsis)
+
+
+@pytest.fixture(autouse=True)
+def fresh_signup_limit():
+    """Every test client has one address, so start each test with no sign-up attempts."""
+    from omakase.plus.routes import _signup_attempts
+
+    _signup_attempts.clear()

@@ -283,3 +283,26 @@ def test_profile_name_form_is_authenticated_csrf_protected_bounded_and_private(
         ).status_code
         == 404
     )
+
+
+def test_an_unchanged_picture_is_kept_by_the_browser_or_answered_with_304(browser):
+    client, db = browser
+    login(client, db)
+    avatar.save_avatar(db, 1, picture())
+    revision = avatar.get_avatar(db, 1).revision
+
+    named = client.get(f"/plus/account/avatar?v={revision}")
+    held = {"If-None-Match": named.headers["etag"]}
+    again = client.get("/plus/account/avatar", headers=held)
+
+    assert named.headers["cache-control"] == "private, max-age=31536000, immutable"
+    assert named.headers["vary"] == "Cookie"
+    assert (again.status_code, again.content) == (304, b"")
+    assert again.headers["cache-control"] == "private, no-store"
+    # A link to another picture is not kept, and a new picture is sent in full.
+    assert client.get("/plus/account/avatar?v=old").headers["cache-control"] == "private, no-store"
+    avatar.save_avatar(db, 1, picture("blue"))
+    assert client.get("/plus/account/avatar", headers=held).status_code == 200
+    # Holding the tag does not open the picture to another account.
+    login(client, db, 2)
+    assert client.get("/plus/account/avatar", headers=held).status_code == 404

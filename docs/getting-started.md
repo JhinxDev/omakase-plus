@@ -103,10 +103,14 @@ substitute for a reviewed storage mount.
 
 After the container is healthy, open `/plus` at your configured app address and
 choose **Create account**. A private deployment lets the first account bootstrap
-the instance; after that, account creation is closed until an administrator sets
-an invitation code in `OMAKASE_PLUS_INVITE`. New people type that code on the
-sign-up page. Public BYOK/Lite deployments need the code from the start. Use your own email and a unique
-password. Google sign-in is available only when the administrator configured it.
+the instance without a code; after that, account creation is closed until an
+administrator sets `OMAKASE_PLUS_INVITE`. Everyone who creates an account then has
+to enter that code. You can send a link ending
+`/plus/signup?invite=CODE`, with your code in place of `CODE`, to fill the field in.
+Treat the link like a password, and remove the setting when the people you invited
+have joined. Public BYOK/Lite deployments need the code from the first account on.
+Use your own email and a unique password. Google sign-in is available only when
+the administrator configured it.
 
 Keep the app private. Setting private mode enables the authenticated product and
 its private features; it is not open registration, a network firewall or a

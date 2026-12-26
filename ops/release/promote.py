@@ -58,7 +58,9 @@ IMAGE_REPOSITORY = "omakase-plus"
 DEFAULT_STACK_DIR = Path("/opt/stacks/omakase-plus")
 DEFAULT_SERVICE = "omakase-plus"
 DEFAULT_HOST = "omakase-ct"
-DEFAULT_ORIGIN = "https://anime.jhinx.dev"
+# The public address is not written down here; this repository is public.
+ORIGIN_VARIABLE = "OMAKASE_LIVE_ORIGIN"
+NO_ORIGIN = f"give the public address with --origin or set {ORIGIN_VARIABLE}"
 DEFAULT_HEALTH_URL = "http://127.0.0.1:8766/plus/health"
 DEFAULT_RESERVE_BYTES = 8 * 1024**3
 DEFAULT_BACKUP_BYTES = 26 * 1024**2
@@ -1255,7 +1257,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--service", default=DEFAULT_SERVICE, help="compose service and container name"
     )
-    parser.add_argument("--origin", default=DEFAULT_ORIGIN, help="public HTTPS origin")
+    parser.add_argument(
+        "--origin", default=None, help=f"public HTTPS origin; or set {ORIGIN_VARIABLE}"
+    )
     parser.add_argument("--health-url", default=DEFAULT_HEALTH_URL, help="local health endpoint")
     parser.add_argument("--db-path", default=None, help="SQLite database path")
     parser.add_argument(
@@ -1297,7 +1301,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="run on this host instead of over ssh, only when already on the Docker host",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not args.origin:
+        args.origin = os.environ.get(ORIGIN_VARIABLE, "").strip()
+    return args
 
 
 def main(argv: list[str] | None = None, manifest: dict[str, object] | None = None) -> int:
@@ -1314,6 +1321,9 @@ def main(argv: list[str] | None = None, manifest: dict[str, object] | None = Non
                 "automatic rollback is disabled; follow fenced current-data recovery"
             )
         _require_execution_fence(args)
+        if not args.origin:
+            # Refuse before anything is changed, not at the check after the cutover.
+            raise ReleaseError(NO_ORIGIN)
         release = manifest if manifest is not None else load_manifest(args.manifest)
         validate_manifest(release, args.commit)
         with acquire_lock(settings.stack_dir / LOCK_NAME, create=args.execute):
@@ -1344,6 +1354,11 @@ def dispatch_remote(argv: list[str]) -> int:
         )
         return 1
     if not parsed.check:
+        if not parsed.origin:
+            print(f"promote failed: {NO_ORIGIN}", file=sys.stderr)
+            return 1
+        # The host does not see this computer's environment, so send the address along.
+        argv = [*argv, "--origin", parsed.origin]
         try:
             manifest = load_manifest(parsed.manifest)
         except ReleaseError as error:

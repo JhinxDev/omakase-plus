@@ -15,6 +15,7 @@ import httpx
 from omakase.plus import discover_hub
 from omakase.plus.anilist import AniListWriteError, save_media_list_entry, with_valid_token
 from omakase.plus.connections import movie_connections
+from omakase.plus.db import in_worker_thread
 from omakase.plus.feedback import save_feedback
 from omakase.plus.movies import MovieError, MovieService
 from omakase.plus.secrets import read_secret_for_display, secret_is_unreadable
@@ -221,13 +222,6 @@ async def save_discover_track(
             or effective_progress is not None
             or score is not None
         ):
-            prog = effective_progress if effective_progress is not None else 0
-            entry_status = (
-                "completed"
-                if status == "completed"
-                else ("watching" if (status == "watching" or prog > 0) else "unwatched")
-            )
-            completed_at = observed_at if entry_status == "completed" else None
             existing_entry = db.execute(
                 """SELECT id, episode_total, progress_episodes
                    FROM watch_entries
@@ -235,10 +229,21 @@ async def save_discover_track(
                    ORDER BY (season_number = 0) DESC, (monitor_id IS NOT NULL) DESC, id DESC LIMIT 1""",
                 (user_id, media_id),
             ).fetchone()
+            # A request without a progress keeps the saved one.
+            if effective_progress is not None:
+                prog = effective_progress
+            else:
+                prog = int(existing_entry["progress_episodes"] or 0) if existing_entry else 0
+            entry_status = (
+                "completed"
+                if status == "completed"
+                else ("watching" if (status == "watching" or prog > 0) else "unwatched")
+            )
+            completed_at = observed_at if entry_status == "completed" else None
             final_total = effective_total or (
                 existing_entry["episode_total"] if existing_entry else None
             )
-            if status == "completed" and prog == 0 and final_total:
+            if status == "completed" and (effective_progress is None or prog == 0) and final_total:
                 prog = final_total
             if final_total is not None and prog > final_total:
                 final_total = None
@@ -274,7 +279,6 @@ async def save_discover_track(
                 )
                 entry_id = cursor.lastrowid
             if entry_status == "completed":
-                event_score = int(round(score)) if score is not None else None
                 db.execute(
                     """INSERT INTO watch_events
                        (watch_entry_id, user_id, source, event_key, kind, episode, confidence,
@@ -288,10 +292,10 @@ async def save_discover_track(
                         prog,
                         observed_at,
                         json.dumps({"title": title}),
-                        event_score,
+                        score,
                     ),
                 )
-            elif prog > 0:
+            elif effective_progress is not None and prog > 0:
                 db.execute(
                     """INSERT INTO watch_events
                        (watch_entry_id, user_id, source, event_key, kind, episode, confidence,
@@ -338,14 +342,17 @@ async def save_discover_track(
             client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
             base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
             redirect_uri = f"{base_url}/plus/integrations/anilist/callback"
-            try:
-                with w_lease(db, user_id) as lease:
-                    credential = fingerprint_fn(db, user_id)
-                    req_cred(db, user_id, credential)
-                    req_lease(db, user_id, lease)
-                    with valid_tok(db, user_id, client_id, client_secret, redirect_uri) as token:
-                        req_lease(db, user_id, lease)
-                        req_cred(db, user_id, credential)
+
+            def write_to_anilist(connection):
+                with w_lease(connection, user_id) as lease:
+                    credential = fingerprint_fn(connection, user_id)
+                    req_cred(connection, user_id, credential)
+                    req_lease(connection, user_id, lease)
+                    with valid_tok(
+                        connection, user_id, client_id, client_secret, redirect_uri
+                    ) as token:
+                        req_lease(connection, user_id, lease)
+                        req_cred(connection, user_id, credential)
                         save_entry(
                             token,
                             media_id,
@@ -353,6 +360,9 @@ async def save_discover_track(
                             progress=effective_progress,
                             score_ten=score,
                         )
+
+            try:
+                await in_worker_thread(db, write_to_anilist)
                 tracker_status = "synced"
                 detail = f"Saved to AniList ({anilist_status.title()}) and Omakase."
             except (BridgeError, AniListWriteError, httpx.HTTPError, ValueError):

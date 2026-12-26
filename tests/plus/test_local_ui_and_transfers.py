@@ -88,6 +88,7 @@ def _signup_local(client: TestClient) -> int:
             "email": "owner@example.com",
             "password": "secret123",
             "confirm_password": "secret123",
+            "invite_code": "test123",
         },
         follow_redirects=False,
     )
@@ -408,6 +409,47 @@ def test_collect_live_transfers_deduplicates_matching_arr_hash_and_maps_by_title
     assert "Sonarr · WEBDL-1080p" in data["items"][0]["meta"]
     assert data["by_title"]["ray donovan"]["speed_label"] == "1.0 MB/s"
     assert data["by_title"]["ray donovan"]["downloading"] == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (httpx.Response(200, json=[]), ""),
+        (httpx.Response(502), "Can't reach qBittorrent and Sonarr right now."),
+        (httpx.Response(200, text="<html>Sign in</html>"), "Can't reach qBittorrent right now."),
+    ],
+)
+def test_an_app_that_does_not_answer_is_not_reported_as_idle(client, answer, message):
+    uid = _signup_local(client)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/auth/login":
+            return httpx.Response(204, headers={"Set-Cookie": "SID=abc; path=/"})
+        if request.url.path == "/api/v2/torrents/info":
+            return answer
+        if request.url.path == "/api/v2/transfer/info":
+            return httpx.Response(200, json={})
+        if answer.status_code != 200:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"records": []})
+
+    with sqlite3.connect(client.db_path) as db:
+        db.row_factory = sqlite3.Row
+        connections.save_connection(
+            db, uid, "qbittorrent", url="http://192.0.2.10:8080", api_key="admin:" + "testpass"
+        )
+        connections.save_connection(
+            db, uid, "sonarr", url="http://192.0.2.10:8989", api_key="test-" + "key-1"
+        )
+        data = asyncio.run(
+            transfer_activity.collect_live_transfers(
+                db, uid, transport=httpx.MockTransport(handler)
+            )
+        )
+
+    assert data["items"] == []
+    assert data["unreachable_message"] == message
+    assert bool(data["unreachable"]) == bool(message)
 
 
 def test_library_titles_hides_user_removed_inactive_monitors_from_home(client):

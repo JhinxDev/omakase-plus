@@ -77,7 +77,12 @@ def _signup(client, email: str = "owner@example.com", password: str = "long-enou
     try:
         return client.post(
             "/plus/signup",
-            data={"email": email, "password": password, "confirm_password": password},
+            data={
+                "email": email,
+                "password": password,
+                "confirm_password": password,
+                "invite_code": "test123",
+            },
             follow_redirects=False,
         )
     finally:
@@ -131,6 +136,7 @@ class TestSignupPolicy:
                     "email": "short@example.com",
                     "password": "short",
                     "confirm_password": "short",
+                    "invite_code": "test123",
                 },
             )
         finally:

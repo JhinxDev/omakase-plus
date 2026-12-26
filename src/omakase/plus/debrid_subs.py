@@ -110,6 +110,28 @@ _LANGUAGE = re.compile(r"[a-z]{2,3}")
 # A SubRip cue timing line accepts any hour value. The earlier parser required
 # "00:" and silently dropped every cue past the first hour of a film.
 _SRT_TIMING = re.compile(r"\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}")
+_MAX_VTT_BYTES = 8 * 1024 * 1024
+# What ffmpeg prints when its input stopped early, even though it then exits with success.
+_CUT_SHORT = (
+    b"ends prematurely",
+    b"ended prematurely",
+    b"partial file",
+    b"error during demuxing",
+    b"input/output error",
+    b"i/o error",
+)
+
+
+def _cut_short(errors: bytes | None) -> bool:
+    text = (errors or b"").lower()
+    return any(marker in text for marker in _CUT_SHORT)
+
+
+def _write_whole(path: Path, data: bytes) -> None:
+    """A reader sees the finished file or none, never half of one."""
+    part = path.with_name(path.name + ".part")
+    part.write_bytes(data)
+    part.replace(path)
 
 
 def _local_model_path(root, model_name):
@@ -250,7 +272,7 @@ class SubtitleCache:
         """Count usable WebVTT files already on disk for this source version."""
         try:
             return sum(
-                1 for path in workdir.glob("*.vtt") if 0 < path.stat().st_size <= 8 * 1024 * 1024
+                1 for path in workdir.glob("*.vtt") if 0 < path.stat().st_size <= _MAX_VTT_BYTES
             )
         except OSError:
             return 0
@@ -450,7 +472,7 @@ class SubtitleCache:
                 *prefix,
                 *command,
                 stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
             )
         except OSError:
             return False
@@ -463,13 +485,13 @@ class SubtitleCache:
                 await self._terminate(process)
                 return False
             try:
-                await asyncio.wait_for(process.communicate(), timeout)
+                _, errors = await asyncio.wait_for(process.communicate(), timeout)
             except TimeoutError:
                 await self._terminate(process)
                 return False
         finally:
             self.processes.discard(process)
-        return process.returncode == 0
+        return process.returncode == 0 and not _cut_short(errors)
 
     @staticmethod
     async def _terminate(process):
@@ -533,7 +555,7 @@ class SubtitleCache:
                 track = SubtitleTrack(int(stream["index"]), language, name)
                 job.tracks.append(track)
             vtt = workdir / f"ocr-{number}.vtt"
-            if vtt.is_file() and 0 < vtt.stat().st_size <= 8 * 1024 * 1024:
+            if vtt.is_file() and 0 < vtt.stat().st_size <= _MAX_VTT_BYTES:
                 track.data = vtt.read_bytes()
                 ok += 1
                 continue
@@ -569,8 +591,8 @@ class SubtitleCache:
                 continue
             data = self._srt_vtt(produced[0].read_bytes())
             if data:
-                vtt.write_bytes(data)
-            if not data or len(data) > 8 * 1024 * 1024:
+                _write_whole(vtt, data)
+            if not data or len(data) > _MAX_VTT_BYTES:
                 continue
             track.language = language
             track.name = name
@@ -657,7 +679,7 @@ class SubtitleCache:
             return
         vtt = workdir / "asr.vtt"
         language = "en"
-        if vtt.is_file() and 0 < vtt.stat().st_size <= 8 * 1024 * 1024:
+        if vtt.is_file() and 0 < vtt.stat().st_size <= _MAX_VTT_BYTES:
             data = vtt.read_bytes()
         else:
             try:
@@ -674,7 +696,7 @@ class SubtitleCache:
             data = self._vtt_from_segments(rows)
             if not data:
                 return
-            vtt.write_bytes(data)
+            _write_whole(vtt, data)
         code = _OCR_LANGUAGES.get(str(language).lower(), str(language).lower()[:2] or "en")
         job.tracks = [
             SubtitleTrack(0, code, _LANGUAGE_NAMES.get(code, code.upper()) + " (ASR)", data)
@@ -726,7 +748,7 @@ class SubtitleCache:
         for number, track in enumerate(job.tracks):
             path = workdir / f"{number}.vtt"
             try:
-                if 0 < path.stat().st_size <= 8 * 1024 * 1024:
+                if 0 < path.stat().st_size <= _MAX_VTT_BYTES:
                     track.data = path.read_bytes()
                     continue
             except OSError:
@@ -739,7 +761,7 @@ class SubtitleCache:
         for number, track in enumerate(job.tracks):
             path = workdir / f"{number}.vtt"
             try:
-                if 0 < path.stat().st_size <= 8 * 1024 * 1024:
+                if 0 < path.stat().st_size <= _MAX_VTT_BYTES:
                     track.data = path.read_bytes()
                     continue
             except OSError:
@@ -769,38 +791,51 @@ class SubtitleCache:
                     f"0:{job.tracks[number].index}",
                     "-f",
                     "webvtt",
-                    *(["-fs", str(8 * 1024 * 1024)] if self.embedded_only else []),
-                    str(workdir / f"{number}.vtt"),
+                    *(["-fs", str(_MAX_VTT_BYTES)] if self.embedded_only else []),
+                    str(workdir / f"{number}.vtt.part"),
                 ]
             )
         try:
-            process = await asyncio.create_subprocess_exec(
-                *args,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
             try:
-                await asyncio.wait_for(
-                    process.communicate(), 60 if self.embedded_only else _EXTRACT_TIMEOUT
+                process = await asyncio.create_subprocess_exec(
+                    *args,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE,
                 )
-            except TimeoutError:
-                process.kill()
-                await process.wait()
-                job.error = "timeout"
-                return
-        except OSError:
-            job.error = "ffmpeg_unavailable"
-            return
-        if process.returncode != 0:
-            job.error = "ffmpeg_failed"
-            return
-        for number, track in enumerate(job.tracks):
-            path = workdir / f"{number}.vtt"
-            try:
-                if 0 < path.stat().st_size <= 8 * 1024 * 1024:
-                    track.data = path.read_bytes()
+                try:
+                    _, errors = await asyncio.wait_for(
+                        process.communicate(), 60 if self.embedded_only else _EXTRACT_TIMEOUT
+                    )
+                except TimeoutError:
+                    process.kill()
+                    await process.wait()
+                    job.error = "timeout"
+                    return
             except OSError:
-                continue
+                job.error = "ffmpeg_unavailable"
+                return
+            if process.returncode != 0:
+                job.error = "ffmpeg_failed"
+                return
+            # ffmpeg ends successfully even when the download stopped half way.
+            if _cut_short(errors):
+                job.error = "source_incomplete"
+                warn(_LOG, "subtitle_job", job.error, "provider", job.diagnostic_id)
+                return
+            for number in pending:
+                part = workdir / f"{number}.vtt.part"
+                try:
+                    size = part.stat().st_size
+                    # "-fs" stops at the limit, so a file that reached it is cut off too.
+                    if not 0 < size <= _MAX_VTT_BYTES - int(self.embedded_only):
+                        continue
+                    path = part.replace(workdir / f"{number}.vtt")
+                    job.tracks[number].data = path.read_bytes()
+                except OSError:
+                    continue
+        finally:
+            for number in pending:
+                (workdir / f"{number}.vtt.part").unlink(missing_ok=True)
         self._prune(workdir)
 
     def _prune(self, keep):

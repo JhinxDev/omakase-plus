@@ -714,6 +714,32 @@ def test_removed_detail_clears_stale_verified_assets_and_plex_receipts(db):
     assert len(archived["other_assets"]) == 1
 
 
+def test_a_removal_receipt_does_not_bring_removed_titles_back(db):
+    """A receipt on one title must not change which other titles are listed."""
+    from omakase.plus.households import ensure_personal_library
+
+    user_id = _user(db, "removed@example.test")
+    library_id = ensure_personal_library(db, user_id=user_id)
+    first = upsert_monitor(db, user_id=user_id, anilist_id=501, title="A kept copy")
+    upsert_monitor(db, user_id=user_id, anilist_id=502, title="B taken off the list")
+    db.execute(
+        """INSERT INTO media_title_removals
+        (user_id,monitor_id,anilist_id,title,requested_at,status,scope)
+        VALUES(?,?,501,'A kept copy','2026-10-27T18:00:00Z','awaiting_plex','plex_only')""",
+        (user_id, first),
+    )
+    db.execute(
+        "INSERT INTO library_items(id,state,library_id,domain,canonical_id,season_number,title,"
+        "created_by,created_at) VALUES(?,'removed',?,'anime','502',0,'B',?,'2026-10-27T18:00:00Z')",
+        ("c" * 32, library_id, user_id),
+    )
+    db.commit()
+
+    listed = library_titles(db, user_id=user_id, lifecycle="all")
+
+    assert [card["title"] for card in listed] == ["A kept copy"]
+
+
 def test_activity_view_hides_orphaned_running_and_superseded_attention_runs(db):
     from omakase.plus.media_store import (
         acquire_sync_lease,
