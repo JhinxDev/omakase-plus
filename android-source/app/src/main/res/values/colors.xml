@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The page colour of DESIGN.md, for the window before Compose draws. -->
+    <color name="background">#FF0B0A0F</color>
+    <color name="icon_background">#FF10121B</color>
+</resources>

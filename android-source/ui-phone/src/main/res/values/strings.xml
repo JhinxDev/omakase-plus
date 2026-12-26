@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_opening">Opening…</string>
+
+    <string name="phone_address_title">Connect your server</string>
+    <string name="phone_address_help">Enter the server’s HTTPS address, without a page path.</string>
+    <string name="phone_address_label">Server address</string>
+    <string name="phone_show_code">Show sign-in code</string>
+    <string name="phone_getting_code">Getting a code…</string>
+
+    <string name="phone_code_title">Approve this phone</string>
+    <string name="phone_code_help">Open the approval page on your Omakase Plus server and confirm this code:</string>
+    <string name="phone_code_spoken">Code %1$s</string>
+    <string name="phone_open_page">Open approval page</string>
+    <string name="phone_code_settings">You can also enter the code in Settings → Devices.</string>
+    <string name="phone_code_waiting">Waiting for approval</string>
+    <string name="phone_code_offline">Can’t reach the server right now. Still trying.</string>
+
+    <string name="phone_cancel">Cancel</string>
+    <string name="phone_new_code">Get a new code</string>
+    <string name="phone_change_server">Change server</string>
+
+    <string name="phone_saving">Saving your sign-in…</string>
+    <string name="phone_signed_in">Signed in</string>
+    <string name="phone_loading_profile">Checking your sign-in…</string>
+    <string name="phone_library_later">Your library isn’t in this app yet. It comes in a later version.</string>
+    <string name="phone_try_again">Try again</string>
+    <string name="phone_sign_out">Sign out</string>
+    <string name="phone_sign_out_question">Sign out of this phone?</string>
+    <string name="phone_sign_out_help">You’ll need a new code to sign in again.</string>
+    <string name="phone_signing_out">Signing out…</string>
+    <string name="phone_forget">Forget sign-in</string>
+</resources>

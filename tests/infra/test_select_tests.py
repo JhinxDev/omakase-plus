@@ -25,6 +25,9 @@ def test_docs_and_native_changes_skip_python_and_web_ci():
         [
             "tv-source/OmakasePlusTV/HomeScreen.swift",
             "ios-source/OmakasePlusPhone/PhoneHomeView.swift",
+            "android-source/core/src/main/kotlin/dev/omakase/plus/android/core/Pairing.kt",
+            "android-source/app/src/main/AndroidManifest.xml",
+            ".github/workflows/android.yml",
         ]
     )
     assert native["run_python"] is False

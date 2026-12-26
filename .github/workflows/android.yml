@@ -1,0 +1,57 @@
+name: Android app
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/android.yml"
+      - "android-source/**"
+      - "contracts/native-app/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/android.yml"
+      - "android-source/**"
+      - "contracts/native-app/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  debug-build:
+    name: Test and build the debug app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android-source
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            android-source/**/*.gradle.kts
+            android-source/gradle/libs.versions.toml
+            android-source/gradle/wrapper/gradle-wrapper.properties
+      # The runner brings the Android SDK; settings.gradle.kts includes the app modules when it is there.
+      - name: Test the core module
+        run: bash gradlew --no-daemon :core:test
+      - name: Lint, test and build the app
+        run: bash gradlew --no-daemon lintDebug testDebugUnitTest assembleDebug
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: omakase-plus-android-debug-${{ github.sha }}
+          path: android-source/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

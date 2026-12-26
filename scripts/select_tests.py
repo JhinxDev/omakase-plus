@@ -170,7 +170,9 @@ def is_version_only_diff(path: str, base: str, head: str, *, repo_root: Path = R
 
 
 def _is_native_only_file(path: str) -> bool:
-    if path.startswith(("ios-source/", "tv-source/")):
+    if path.startswith(("ios-source/", "tv-source/", "android-source/")):
+        return True
+    if path == ".github/workflows/android.yml":
         return True
     if path in {"scripts/build-tvos.sh", "scripts/capture-apple-simulators.sh"}:
         return True

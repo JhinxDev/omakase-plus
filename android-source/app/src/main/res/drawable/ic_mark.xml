@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- static/omakase-seal.svg: the mark without its square, for use inside the app. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M84.863,47.862 A36,36 0 1 1 57.098,15.923"
+        android:strokeColor="#FFF5F3FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="13" />
+    <path
+        android:pathData="M71,19h22 M82,8v22"
+        android:strokeColor="#FFBDA6FF"
+        android:strokeLineCap="round"
+        android:strokeWidth="8" />
+</vector>

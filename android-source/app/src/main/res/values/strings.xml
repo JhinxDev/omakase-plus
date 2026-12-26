@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Omakase Plus</string>
+
+    <string name="notice_invalid_address">Enter the server’s HTTPS address, without a page path.</string>
+    <string name="notice_code_expired">The code expired. Get a new code to continue.</string>
+    <string name="notice_save_failed">This device couldn’t save the sign-in. Get a new code to try again.</string>
+    <string name="notice_linking_failed">Couldn’t finish linking. Get a new code to try again.</string>
+    <string name="notice_no_code">Couldn’t get a code. Check the address and your connection.</string>
+    <string name="notice_link_ended">Session expired or device was unlinked. Reconnect your server.</string>
+    <string name="notice_sign_out_unconfirmed">Disconnected here. The server could not confirm sign-out.</string>
+    <string name="notice_certificate">This device doesn’t trust the server’s certificate. Check the address and the certificate.</string>
+    <string name="notice_not_offered">This server doesn’t offer app sign-in at this address. Use the address your server is set up with.</string>
+    <string name="notice_server_too_old">This server can’t sign in Android devices yet. Update the server, then try again.</string>
+    <string name="notice_busy">Too many tries. Wait a minute, then try again.</string>
+
+    <string name="no_browser">No browser found. Open the page on another device.</string>
+
+    <string name="problem_restore">Couldn’t read your saved sign-in. Try again, or forget it and sign in again.</string>
+    <string name="problem_offline">Couldn’t reach your server. Check your connection and try again. You’re still signed in.</string>
+    <string name="problem_certificate">This device doesn’t trust the server’s certificate. You’re still signed in.</string>
+    <string name="problem_server">The server didn’t answer as expected. Try again. You’re still signed in.</string>
+</resources>
