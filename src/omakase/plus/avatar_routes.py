@@ -17,7 +17,8 @@ from omakase.plus.secrets import secret_is_unreadable, store_secret
 from omakase.plus.web_security import csrf_token, require_csrf
 
 _PRIVATE_HEADERS = {"Cache-Control": "private, no-store"}
-_MAX_FORM_BYTES = avatar.MAX_INPUT_BYTES + 65536
+MAX_FORM_BYTES = avatar.MAX_INPUT_BYTES + 65536
+TOO_LARGE = "Choose a picture smaller than 8 MiB"
 _NOTICES = {
     "saved": "Your profile picture was saved.",
     "name_saved": "Your display name was saved.",
@@ -31,9 +32,7 @@ def _private_deployment() -> None:
         raise HTTPException(status_code=404, detail="Not found")
 
 
-_AvatarRoute = bounded_form_route(
-    _MAX_FORM_BYTES, "Choose a picture smaller than 8 MiB", guard=_private_deployment
-)
+_AvatarRoute = bounded_form_route(MAX_FORM_BYTES, TOO_LARGE, guard=_private_deployment)
 
 
 async def _form(request: Request):

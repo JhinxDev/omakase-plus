@@ -45,6 +45,7 @@ from omakase.engine import EmptyHistoryError, LLMOutputParseError
 from omakase.engine import run as run_pipeline
 from omakase.llm import list_backends
 from omakase.types import DEFAULT_URLS, MODEL_PRESETS, OmakaseConfig, resolve_model_preset
+from omakase.web.body_limit import BodyLimitMiddleware
 from omakase.web.outbound import OutboundURLError, validate_user_outbound_url
 
 # Hard cap on the uploaded MAL export. A 5000-entry list compresses to
@@ -133,6 +134,31 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+
+
+def _body_limits() -> dict:
+    """Name the paths that take more than a form, and what each one takes."""
+    # The public product sends a MyAnimeList export as base64 inside JSON.
+    limits: dict = {
+        "path_limits": {
+            "/api/recommend": (
+                _MAX_EXPORT_BYTES * 4 // 3 + 1024 * 1024,
+                f"Export file is too large. The limit is {_MAX_EXPORT_BYTES // (1024 * 1024)} MB.",
+            )
+        }
+    }
+    if _PLUS_MOUNTED:
+        from omakase.plus import avatar_routes
+
+        limits["path_limits"]["/plus/settings/profile"] = (
+            avatar_routes.MAX_FORM_BYTES,
+            avatar_routes.TOO_LARGE,
+        )
+    return limits
+
+
+# Added first so it sits closest to the routes and its answers get the security headers.
+app.add_middleware(BodyLimitMiddleware, **_body_limits())
 
 _allowed_hosts = [
     host.strip() for host in os.getenv("OMAKASE_ALLOWED_HOSTS", "").split(",") if host.strip()
