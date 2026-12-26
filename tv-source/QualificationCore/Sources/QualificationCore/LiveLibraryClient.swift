@@ -619,10 +619,14 @@ public struct LiveLibraryClient: Sendable {
         return replacement
     }
 
+    /// Opening a copy is the one slow request: the server spends up to 60 seconds finding
+    /// it and then up to 12 more on the other source, so the client has to outwait both.
+    static let openTimeout: TimeInterval = 80
+
     private func play(path: String, engine: PlaybackEngine) async throws -> LiveTestPass {
         let body = try JSONEncoder().encode(Play(watch_path: path, engine: engine.rawValue))
         let data = try await send(
-            scoped(Self.endpoint(origin, "play")), method: "POST", body: body, timeout: 30
+            scoped(Self.endpoint(origin, "play")), method: "POST", body: body, timeout: Self.openTimeout
         )
         let pass = try LiveTestPass(reply: JSONDecoder().decode(LiveTestReply.self, from: data),
                                     origin: origin, watchPath: path)

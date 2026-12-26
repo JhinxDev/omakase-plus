@@ -482,6 +482,17 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests(host: "episodes").count, 3)
     }
 
+    func testOpeningATitleOutwaitsTheServer() async throws {
+        let session = StubProtocol.session(host: "opening") { _ in .init(status: 503, body: "{}") }
+        let entry = LiveLibraryEntry(homeTitleID: "7", title: "Film", note: "", watchPath: "/plus/watch/7")
+        do {
+            _ = try await client(host: "opening", session: session, lifetime: 3600).play(entry)
+            XCTFail("A refused open has no pass")
+        } catch FixtureConnectionError.requestRejected {}
+        let sent = try XCTUnwrap(StubProtocol.requests(host: "opening").first)
+        XCTAssertGreaterThan(sent.timeout, 72, "the server may take 60 seconds and then 12")
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))
@@ -500,7 +511,13 @@ private final class StubProtocol: URLProtocol {
             self.headers = headers
         }
     }
-    struct Seen { let method: String; let url: URL; let authorization: String?; let body: Data? }
+    struct Seen {
+        let method: String
+        let url: URL
+        let authorization: String?
+        let body: Data?
+        let timeout: TimeInterval
+    }
 
     private static let lock = NSLock()
     private nonisolated(unsafe) static var handlers: [String: @Sendable (URLRequest) -> Reply] = [:]
@@ -536,7 +553,8 @@ private final class StubProtocol: URLProtocol {
         Self.lock.withLock {
             Self.histories[host, default: []].append(
                 Seen(method: request.httpMethod ?? "GET", url: url,
-                     authorization: request.value(forHTTPHeaderField: "Authorization"), body: Self.body(of: request))
+                     authorization: request.value(forHTTPHeaderField: "Authorization"), body: Self.body(of: request),
+                     timeout: request.timeoutInterval)
             )
         }
         let reply = handler(request)
