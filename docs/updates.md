@@ -1,53 +1,39 @@
-# About & updates
+# Updates
 
-Omakase Plus has its own date-based product release identifier in
-`src/omakase/plus/update_service.py`. The [changelog](../CHANGELOG.md) tracks the
-numbered source package, and the [Apple TV guide](apple-tv.md) explains native
-build receipts. Update the product constant for a Plus update-feed release.
+Omakase Plus has one version number: the one in the [changelog](../CHANGELOG.md),
+the menu, the GitHub release and the container image. The
+[Apple TV guide](apple-tv.md) explains the native build receipts.
 
-Authenticated users of a private Plus deployment can open Settings → About &
-updates (`/plus/settings/updates`). Opening the page never contacts the internet.
+Authenticated users of a private Plus deployment can open Settings → Updates
+(`/plus/settings/updates`). Opening the page never contacts the internet.
 The explicit CSRF-protected Check for updates action makes one bounded HTTPS GET
-request to `https://jhinx.dev/updates/omakase-plus.json`. No user, account, library,
-credential, installation ID or installed-version data is sent. The public server
-necessarily receives the host IP and a fixed generic user agent. There is no
-background polling or telemetry. Disable all checks with
-`OMAKASE_UPDATE_CHECKS=false`; viewing the installed version still works.
+request to `https://api.github.com/repos/JhinxDev/omakase-plus/releases/latest`,
+where every release is published. No user, account, library, credential,
+installation ID or installed-version data is sent. GitHub necessarily receives the
+host IP and a fixed generic user agent. There is no background polling or
+telemetry. Disable all checks with `OMAKASE_UPDATE_CHECKS=false`; viewing the
+installed version still works.
 
 This feature only displays release information. It never pulls source, executes
-commands, downloads software, changes settings or installs anything. The case
-study at `https://jhinx.dev/work/omakase-plus` is release context, not a hosted
-application. Source publication status and the intended source destination are
-stated in the repository README. Administrators follow the manually qualified
+commands, downloads software, changes settings or installs anything. Administrators follow the manually qualified
 [current-data update/recovery procedure](current-data-recovery.md) and
 [release checklist](release-checklist.md). Legacy automatic upgrade/rollback
 helpers are disabled; checking for updates does not authorize restoring an older
 database or enabling unrestricted old writers.
 
-## Public metadata contract
+## What the check reads
 
-```json
-{
-  "schema_version": 1,
-  "product": "omakase-plus",
-  "channel": "stable",
-  "version": "2026.10.29.1",
-  "released_at": "2026-10-29T06:00:00Z",
-  "notes_url": "https://jhinx.dev/work/omakase-plus",
-  "summary": "Private Omakase Plus release information."
-}
-```
+Only `tag_name` (`vX.Y.Z`), `published_at` (a valid UTC time), `draft` and
+`prerelease` (both must be `false`). Versions are compared as numbers. The link to
+the release is built from the checked version, so an address or text in the answer
+is never shown or followed.
 
-The exact seven fields are required; unknown or duplicate fields are rejected.
-Versions use `YYYY.MM.DD.N` with a real calendar date and a positive numeric
-revision (one to six digits). Comparison is numeric, including the revision.
-Timestamps use a valid UTC `YYYY-MM-DDTHH:MM:SSZ`. Summaries are plain text,
-1–1000 characters, without ASCII control characters or surrogate code points, and are HTML-escaped on
-render. The notes URL is exactly allowlisted to the public HTTPS case-study URL;
-URLs with credentials, alternate hosts, ports, queries or fragments are rejected.
+Versions up to 1.0.13 read `https://jhinx.dev/updates/omakase-plus.json` instead
+and only understand date numbers such as `2026.10.29.5`. That file stays online
+for them.
 
 Transport accepts only HTTP 200 application/json, no redirects or compressed
-response, with a five-second HTTP timeout, ten-second overall deadline and 32 KiB
+response, with a five-second HTTP timeout, ten-second overall deadline and 256 KiB
 streamed response limit. Environment proxies are disabled. Transport, schema and
 upstream errors use a fixed safe message without upstream bodies or exceptions.
 The process-local shared cache retains the last successful release and labels it
@@ -62,4 +48,3 @@ another application worker has its own cache. There are no automatic retries.
 uses only mocked HTTP transports and verifies release comparison, strict parsing,
 redirect/oversize/offline failures, caching and Retry-After, private authentication,
 CSRF/body limits, safe rendering, cold GET and disabled-check privacy behavior.
-Public-feed publication and actual deployed UI checks are separate release gates.

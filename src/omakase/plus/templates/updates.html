@@ -18,12 +18,11 @@
       <span class="set-note">{% if updates.error %}Last successful result · {% endif %}Version {{ updates.release.version }} · released {{ when(updates.release.released_at, 'day') }}</span>
     </div>
     <div class="group-text">
-      <p>{{ updates.release.summary }}</p>
-      <p><a href="{{ updates.release.notes_url }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Read release information on jhinx.dev</a></p>
+      <p><a href="{{ updates.release.notes_url }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">What is new in {{ updates.release.version }}, on GitHub</a></p>
     </div>
     {% endif %}
     <dl class="facts">
-      <div><dt>This server runs</dt><dd>{{ installed_version }} · stable channel</dd></div>
+      <div><dt>This server runs</dt><dd>Version {{ installed_version }}</dd></div>
       {% if build_revision %}<div><dt>Build</dt><dd><code>{{ build_revision }}</code></dd></div>{% endif %}
       <div><dt>Last check</dt><dd>{% if updates.checked_at %}{{ when(updates.checked_at) }}{% else %}Not since Omakase started{% endif %}</dd></div>
     </dl>
@@ -34,7 +33,7 @@
     </form>
     {% endif %}
     <details class="more"><summary>What happens when you check?{{ icon('down') }}</summary>
-      <div class="more-body"><p>Only pressing Check for updates contacts jhinx.dev. No account, library, sign-in or installed version data is sent. The public server sees your server's network address. Results are kept for at least 15 minutes, and nothing checks in the background.</p></div>
+      <div class="more-body"><p>Only pressing Check for updates contacts GitHub, where the releases are published. No account, library, sign-in or installed version data is sent. GitHub sees your server's network address. Results are kept for at least 15 minutes, and nothing checks in the background.</p></div>
     </details>
     {% endcall %}
   </div>

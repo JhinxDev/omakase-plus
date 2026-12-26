@@ -15,8 +15,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
+from omakase import __version__
 from omakase.plus.discovery import DiscoveryRequest, save_preferences, saved_preferences
-from omakase.plus.update_service import PRODUCT_VERSION
 from omakase.plus.web_security import private_plus_enabled
 
 SCHEMA = "omakase-agent-v1"
@@ -117,7 +117,7 @@ class AgentService:
                 ).fetchone()[0]
         return {
             "schema_version": SCHEMA,
-            "product_version": PRODUCT_VERSION,
+            "product_version": __version__,
             "account_id": self.user_id,
             "write_scopes": sorted(self.write_scopes),
             "counts": counts,

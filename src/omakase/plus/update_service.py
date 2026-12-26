@@ -9,15 +9,17 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 import httpx
 
-PRODUCT_VERSION = "2026.10.29.5"
-FEED_URL = "https://jhinx.dev/updates/omakase-plus.json"
-NOTES_URL = "https://jhinx.dev/work/omakase-plus"
-MAX_BYTES = 32 * 1024
+from omakase import __version__
+
+FEED_URL = "https://api.github.com/repos/JhinxDev/omakase-plus/releases/latest"
+NOTES_URL = "https://github.com/JhinxDev/omakase-plus/releases/tag/v"
+# The answer carries the release notes, which this page does not show.
+MAX_BYTES = 256 * 1024
 MIN_INTERVAL = 15 * 60
 MAX_RETRY_AFTER = 24 * 60 * 60
 
@@ -26,69 +28,44 @@ def checks_enabled() -> bool:
     return os.getenv("OMAKASE_UPDATE_CHECKS", "true").strip().lower() != "false"
 
 
-def version_key(value: str) -> tuple[int, int, int, int]:
-    if not isinstance(value, str) or not re.fullmatch(
-        r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]{0,5}", value
-    ):
+def version_key(value: str) -> tuple[int, int, int]:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,5}(\.[0-9]{1,5}){2}", value):
         raise ValueError("Invalid release version")
-    year, month, day, revision = map(int, value.split("."))
-    date(year, month, day)
-    return year, month, day, revision
+    major, minor, patch = map(int, value.split("."))
+    return major, minor, patch
 
 
 @dataclass(frozen=True)
 class Release:
     version: str
     released_at: str
-    summary: str
     notes_url: str
 
     @property
     def newer(self) -> bool:
-        return version_key(self.version) > version_key(PRODUCT_VERSION)
+        return version_key(self.version) > version_key(__version__)
 
 
 def parse_release(body: bytes) -> Release:
-    def unique_object(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate metadata field")
-            result[key] = value
-        return result
-
-    data = json.loads(body.decode("utf-8"), object_pairs_hook=unique_object)
-    if not isinstance(data, dict) or set(data) != {
-        "schema_version",
-        "product",
-        "channel",
-        "version",
-        "released_at",
-        "notes_url",
-        "summary",
-    }:
+    """The few fields this page needs from GitHub's answer; everything else is left alone."""
+    data = json.loads(body.decode("utf-8"))
+    if not isinstance(data, dict) or data.get("draft") is not False:
         raise ValueError("Invalid release metadata")
-    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
-        raise ValueError("Unsupported release metadata")
-    if data["product"] != "omakase-plus" or data["channel"] != "stable":
-        raise ValueError("Wrong product or channel")
-    version_key(data["version"])
-    stamp = data["released_at"]
+    if data.get("prerelease") is not False:
+        raise ValueError("Not a stable release")
+    tag = data.get("tag_name")
+    if not isinstance(tag, str) or not tag.startswith("v"):
+        raise ValueError("Invalid release version")
+    version = tag[1:]
+    version_key(version)
+    stamp = data.get("published_at")
     if not isinstance(stamp, str) or not re.fullmatch(
         r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp
     ):
         raise ValueError("Invalid release timestamp")
     datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
-    summary = data["summary"]
-    if (
-        not isinstance(summary, str)
-        or not 1 <= len(summary.strip()) <= 1000
-        or any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) <= 0xDFFF for c in summary)
-    ):
-        raise ValueError("Invalid release summary")
-    if data["notes_url"] != NOTES_URL:
-        raise ValueError("Invalid release notes URL")
-    return Release(data["version"], stamp, summary.strip(), NOTES_URL)
+    # Built here, so an address in the answer is never shown or followed.
+    return Release(version, stamp, NOTES_URL + version)
 
 
 def retry_seconds(value: str) -> int:
@@ -138,7 +115,7 @@ class UpdateChecker:
                         follow_redirects=False,
                         trust_env=False,
                         headers={
-                            "Accept": "application/json",
+                            "Accept": "application/vnd.github+json",
                             "Accept-Encoding": "identity",
                             "User-Agent": "Omakase-Plus-Update-Check",
                         },
