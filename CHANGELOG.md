@@ -35,7 +35,7 @@ The web app has a new design, deleting files is safer, and a long list of faults
 ### Fixed
 
 - **Deleting files.** A file is never deleted while another account is playing it, in the browser or in an app, and Omakase writes down what it is about to delete before it deletes it, so an interrupted removal can be finished or explained. If qBittorrent had already deleted something before a removal stopped, the page says so.
-- **Deleting one season** of an anime leaves the other seasons in the same folder alone, also when you delete it a second time, and deleting a show leaves the downloads of other titles with that name alone. The page says how many files stay because nobody can tell whose they are.
+- **Deleting one season** of an anime leaves the other seasons in the same folder alone, also when you delete it a second time, and deleting a show leaves the downloads of other titles with that name alone. The page says how many files stay because nobody can tell whose they are. An anime file is only deleted when a tag such as `{anilist-123}` or its own name says that it belongs to the title. The same goes for several films in one folder.
 - When a deletion failed and you then keep the title or ask for it again, the old deletion is dropped. A file that changed in the meantime is reported as still there.
 - A disk that is not connected no longer counts as deleted files.
 - **Titles with the same name.** Two shows or films with one name, such as a remake, no longer share files. If Omakase cannot tell which one a folder belongs to, it deletes nothing and says how to name the folder.
