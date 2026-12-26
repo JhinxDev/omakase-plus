@@ -1,116 +1,60 @@
+{% from "_ui.html" import icon, csrf %}
+{% from "_foryou_parts.html" import pick_stage, pick_card %}
 {% from "_request_timeline.html" import request_timeline %}
-{% from "_watched_feedback.html" import watched_feedback %}
-{% macro shelf(row, active_kind, is_first_shelf=false) -%}
-<section class="hub-shelf" aria-labelledby="hub-{{ row.key }}">
-  <div class="hub-shelf-heading">
-    <h2 id="hub-{{ row.key }}">{{ row.title }}</h2>
-    {% if row.note %}<p>{{ row.note }}</p>{% endif %}
+{% set names = {'Top Picks for You': 'Top picks for you', 'Hidden Gems': 'Hidden gems', 'Airing This Season': 'Airing this season', 'Anime Films': 'Anime films', 'AI Tasting Menu': 'AI tasting menu', 'Top Rated & Acclaimed': 'Top rated', 'New Releases': 'New releases', 'Critically Acclaimed': 'Critically acclaimed', 'Trending & On Air': 'Popular right now', 'Continue Watching': 'Continue watching'} %}
+{% set shown = rows | selectattr('cards') | list %}
+{% set lead = shown | rejectattr('key', 'equalto', 'continue') | first | default(none) %}
+{% if lead %}
+<section class="stage" data-stage aria-label="Suggested for you">{{ pick_stage(lead.cards[0], csrf_token, personal_requests, eager=true) }}</section>
+{% for card in lead.cards %}<template data-stage-template="pick-{{ card.kind }}-{{ card.id }}">{{ pick_stage(card, csrf_token, personal_requests) }}</template>{% endfor %}
+{% endif %}
+{% if shown %}
+<div class="shelves">
+{% for row in shown %}
+<section class="shelf{% if lead and row.key == lead.key %} shelf--lead{% endif %}" aria-labelledby="hub-{{ row.key }}">
+  <header class="shelf-head"><h2 id="hub-{{ row.key }}">{{ names.get(row.title, row.title | replace('Because You Liked', 'Because you liked')) }}</h2>{% if row.note %}<p>{{ row.note }}</p>{% endif %}</header>
+  <div class="rail media-rail{% if lead and row.key == lead.key %} rail--lead{% endif %}" id="hub-rail-{{ row.key }}" role="group" aria-label="{{ row.title }}">
+    {% for card in row.cards %}{{ pick_card(card, row, csrf_token, personal_requests, on_stage=(lead and row.key == lead.key), eager=(loop.index <= 6 and lead and row.key == lead.key)) }}{% endfor %}
   </div>
-  <div id="hub-rail-{{ row.key }}" class="media-rail hub-rail" role="group" aria-label="{{ row.title }}">
-    {% for card in row.cards %}
-    {% set fb_source = 'anilist' if card.kind == 'anime' else card.kind %}
-    {% set fb_id = card.tmdb_id if card.tmdb_id is defined and card.tmdb_id else card.id %}
-    {% set card_href = (card.href ~ ('&' if '?' in card.href else '?') ~ 'from=discover') if card.href else '' %}
-    <div data-hub-item="{{ fb_id }}" data-hub-source="{{ fb_source }}"{% if card.kind == "anime" and row.key != "continue" %} data-hub-anime="{{ card.id }}"{% endif %}>
-      <article class="hub-card">
-        <a class="hub-card-link" href="{{ card_href }}">
-          <div class="hub-poster poster-frame">
-            {% if card.poster %}<img src="{{ card.poster }}" width="342" height="513" alt="" data-poster loading="{{ 'eager' if is_first_shelf and loop.index <= 6 else 'lazy' }}"{% if is_first_shelf and loop.index <= 2 %} fetchpriority="high"{% endif %} decoding="async">{% endif %}
-            {% if card.badge %}<span class="hub-badge">{{ card.badge }}</span>{% endif %}
-            {% if card.airing %}<span class="hub-airing-pill"><span class="hub-airing-dot" aria-hidden="true"></span>Airing</span>{% endif %}
-          </div>
-          <h3>{{ card.title }}</h3>
-        </a>
-        <p class="hub-meta hub-card-meta">{% if card.year %}<span>{{ card.year }}</span>{% endif %}{% if card.episodes and card.episodes > 1 %}<span class="hub-episode-count">{% if card.year %}· {% endif %}{{ card.episodes }} eps</span>{% elif card.format %}<span>{% if card.year %}· {% endif %}{{ card.format }}</span>{% endif %}{% if card.score %}<span class="hub-score">· {{ card.score }}%</span>{% endif %}</p>
-        {% if personal_requests and card.request %}
-        <p class="hub-request-label">{{ card.request.label }}</p>
-        {% endif %}
-        {% if row.key != "continue" %}
-        <details class="hub-options" name="recommendation-options">
-          <summary aria-label="Options for {{ card.title }}">Options <span aria-hidden="true">···</span></summary>
-          <div class="feedback-actions" data-title="{{ card.title }}" data-source="{{ fb_source }}" data-media-id="{{ fb_id }}" data-imdb-id="{{ card.id if card.kind == 'movie' else '' }}">
-            {% if personal_requests and card.can_request %}{{ request_form(card, "text-action") }}{% endif %}
-            {% if card.trailer %}
-            <button type="button" class="text-action" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">Watch trailer</button>
-            {% endif %}
-            <button type="button" class="text-action" data-track-open data-kind="{{ card.kind }}" data-media-id="{{ fb_id }}" data-imdb-id="{{ card.id if card.kind == 'movie' else '' }}" data-title="{{ card.title }}" data-episodes="{{ card.episodes or '' }}" data-status="{{ 'planned' if card.saved else '' }}">Track &amp; rate…</button>
-            {% if not card.owned and not card.saved %}
-            <button type="button" class="text-action btn-plan" data-kind="{{ card.kind }}" data-media-id="{{ card.id if card.kind == 'anime' else fb_id }}" data-imdb-id="{{ card.id if card.kind == 'movie' else '' }}" data-title="{{ card.title }}">Save to watchlist</button>
-            {% endif %}
-            {{ watched_feedback() }}
-            <button type="button" class="text-action btn-feedback" data-feedback="not_for_me">Not for me</button>
-          </div>
-        </details>
-        {% endif %}
-      </article>
-    </div>
-    {% endfor %}
-  </div>
-</section>
-{%- endmacro %}
-{% macro request_form(card, button_class) -%}
-<form
-  method="post"
-  action="/plus/discover/requests/submit"
-  data-busy-form
-  data-single-flight
-  data-download-confirm
-  data-confirm-title="{{ card.title }}"
-  data-confirm-kind="{{ 'Movie' if card.kind == 'movie' else ('TV Show' if card.kind == 'tv' else 'Anime') }}"
-  data-confirm-meta="{{ (card.year ~ ' · ' if card.year else '') ~ ((card.episodes ~ ' episodes') if card.episodes and card.episodes > 1 else (card.format or '')) }}"
-  data-confirm-poster="{{ card.poster or '' }}"
-  data-confirm-action="{{ 'Download movie' if card.kind == 'movie' else ('Download show' if card.kind == 'tv' else 'Download anime') }}"
->
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <input type="hidden" name="kind" value="{{ card.kind }}">
-  <input type="hidden" name="title_id" value="{{ card.id }}">
-  <button class="{{ button_class }}" type="submit" aria-label="Download {{ card.title }}" data-busy-label="Starting download…">Download</button>
-</form>
-{%- endmacro %}
-{% for row in rows %}{{ shelf(row, kind, loop.first) }}{% else %}
-<section class="hub-shelf hub-unavailable">
-  {% if history_unavailable %}
-  <h2>Your AniList history is temporarily unavailable</h2>
-  <p>{% if anilist_status is defined and anilist_status.detail %}{{ anilist_status.detail }} {% endif %}<a href="/plus/settings/preferences">Check your AniList connection</a> or <a href="/plus/discover">try again</a>.</p>
-  {% elif kind == "movies" %}
-  <h2>Movies for You</h2><p><a href="/plus/discover?kind=movies">Browse movie discovery</a>.</p>
-  {% elif kind == "tv" %}
-  <h2>TV Shows for You</h2><p><a href="/plus/tv">Browse your TV library</a>.</p>
-  {% elif kind == "anime" %}
-  <h2>Anime for You</h2>
-  <p>Recommendations are temporarily unavailable. <a href="/plus/search?kind=anime">Search anime</a>.</p>
-  {% else %}
-  <h2>Movies and TV</h2>
-  <p>Browse <a href="/plus/discover?kind=movies">movie discovery</a> or <a href="/plus/tv">your TV library</a>.</p>
-  {% endif %}
 </section>
 {% endfor %}
+</div>
+{% else %}
+<div class="empty">
+  {% if history_unavailable %}
+  <h2>Your AniList history can't be read right now</h2>
+  <p>{% if anilist_status is defined and anilist_status.detail %}{{ anilist_status.detail }} {% endif %}Suggestions wait until it is back, so you never get something you already watched.</p>
+  <div class="head-actions"><a class="btn btn--play" href="/plus/discover">Try again</a><a class="btn" href="/plus/settings/preferences">Check AniList</a></div>
+  {% elif kind == 'movies' %}
+  <h2>No movie suggestions yet</h2><p>Rate a few films and this page fills up. Until then you can look through everything by genre.</p>
+  <div class="head-actions"><a class="btn btn--play" href="/plus/discover?kind=movies&amp;sort=popular">Browse by genre</a><a class="btn" href="/plus/movies">Your movies</a></div>
+  {% elif kind == 'tv' %}
+  <h2>No TV suggestions yet</h2><p>Watch or rate a few shows and this page fills up.</p>
+  <div class="head-actions"><a class="btn btn--play" href="/plus/tv">Your TV shows</a><a class="btn" href="/plus/search?kind=tv">Search TV shows</a></div>
+  {% elif kind == 'anime' %}
+  <h2>Suggestions can't be loaded right now</h2><p>Nothing in your library is affected. You can still search for any anime.</p>
+  <div class="head-actions"><a class="btn btn--play" href="/plus/discover">Try again</a><a class="btn" href="/plus/search?kind=anime">Search anime</a></div>
+  {% else %}
+  <h2>Nothing to suggest yet</h2><p>Browse <a class="link" href="/plus/discover?kind=movies">movies</a> or <a class="link" href="/plus/tv">your TV shows</a>.</p>
+  {% endif %}
+</div>
+{% endif %}
 
 {% if personal_requests and requests %}
-<section class="hub-shelf hub-requests" aria-labelledby="hub-requests">
-  <h2 id="hub-requests">Your requests</h2>
-  <ul class="request-list">
+<section class="shelf fy-requests" aria-labelledby="hub-requests">
+  <header class="shelf-head"><h2 id="hub-requests">On the way</h2><a class="btn btn--quiet btn--small" href="/plus/requests">All requests</a></header>
+  <ul>
     {% for item in requests %}
-    <li class="request-card"{% if item.kind == "movie" and item.can_check %} data-request-refresh="/plus/movies/{{ item.title_id }}/request-status"{% endif %}>
-      <div class="request-card-heading">
+    <li class="fy-request"{% if item.kind == 'movie' and item.can_check %} data-request-refresh="/plus/movies/{{ item.title_id }}/request-status"{% endif %}>
+      <div class="fy-request-text">
         <h3><a href="{{ item.href }}">{{ item.title }}</a></h3>
-        <span class="hub-request-label" data-request-label aria-live="polite">{{ item.label }}</span>
+        <span class="mark" data-tone="busy" data-request-label aria-live="polite">{{ item.label }}</span>
+        <p data-request-detail>{{ item.detail }}</p>
       </div>
-      <p class="hub-meta" data-request-detail>{{ item.detail }}</p>
-      {% if item.timeline %}
-      <details class="request-progress" data-title-request="{{ item.kind }}:{{ item.title_id }}">
-        <summary>Request timeline<span class="sr-only"> for {{ item.title }}</span></summary>
-        {{ request_timeline(item) }}
-      </details>
-      {% endif %}
-      {% if item.can_check %}
-      <form method="post" action="/plus/discover/requests/check" data-busy-form data-single-flight data-request-check>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="kind" value="{{ item.kind }}">
-        <input type="hidden" name="title_id" value="{{ item.title_id }}">
-        <button class="text-action" type="submit" aria-label="Check status for {{ item.title }}" data-busy-label="Checking…">Check status</button>
-      </form>
-      {% endif %}
+      <div class="fy-request-tools">
+        {% if item.timeline %}<details class="request-progress" data-title-request="{{ item.kind }}:{{ item.title_id }}"><summary class="btn btn--quiet btn--small">Steps<span class="sr-only"> for {{ item.title }}</span>{{ icon('down') }}</summary>{{ request_timeline(item) }}</details>{% endif %}
+        {% if item.can_check %}<form method="post" action="/plus/discover/requests/check" data-busy-form data-single-flight data-request-check>{{ csrf(csrf_token) }}<input type="hidden" name="kind" value="{{ item.kind }}"><input type="hidden" name="title_id" value="{{ item.title_id }}"><button class="btn btn--small" type="submit" aria-label="Check status for {{ item.title }}" data-busy-label="Checking…">Check now</button></form>{% endif %}
+      </div>
     </li>
     {% endfor %}
   </ul>

@@ -1,52 +1,46 @@
 {% extends "base.html" %}
+{% from "_ui.html" import icon, page_head, note, count_of with context %}
 {% block title %}Cloud files · Omakase Plus{% endblock %}
-{% block page_title %}{{ 'Torrent files' if folder else 'Cloud files' }}{% endblock %}
-{% block extra_head %}
-<link rel="stylesheet" href="/plus/static/debrid-library.css?v={{ asset_version }}">
-{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/lists.css?v={{ asset_version }}">{% endblock %}
 {% block content %}
-<section class="cloud-library" aria-label="Real-Debrid files">
-{% if folder or error %}
-  <a class="cloud-back" href="/plus/cloud">← Cloud files</a>
+{% if folder or error %}<a class="list-back" href="/plus/cloud">{{ icon('back') }}Cloud files</a>{% endif %}
+{% set ready = not disconnected and not error %}
+{% call page_head('Files in this torrent' if folder else 'Cloud files', intro='' if folder else 'Everything in your Real-Debrid account.') %}
+{% if ready and not folder %}
+<form class="cloud-find" method="get" action="/plus/cloud" role="search" aria-label="Search Real-Debrid files">
+  <div class="filter">{{ icon('search') }}<input type="search" name="q" maxlength="120" placeholder="Search cloud files" aria-label="Search cloud files" value="{{ query }}"></div>
+  <button class="btn" type="submit">Search</button>
+</form>
 {% endif %}
+{% endcall %}
 {% if disconnected and unreadable %}
-  <p>Your Real-Debrid connection is still saved, but this server can't read it. Your files are untouched.</p>
-  <a class="button button-primary" href="/plus/settings/connections#master-key">See what to do</a>
+<div class="empty"><h2>This server can't read your connection</h2><p>Your Real-Debrid connection is still saved, but this server can't read it. Your files are untouched.</p><a class="btn btn--play" href="/plus/settings/connections#master-key">See what to do</a></div>
 {% elif disconnected %}
-  <p>Connect Real-Debrid to browse the files in your account.</p>
-  <a class="button button-primary" href="/plus/settings/connections#connection-realdebrid">Connect Real-Debrid</a>
+<div class="empty"><h2>Connect Real-Debrid</h2><p>Then you can browse and play the files in your account here.</p><a class="btn btn--play" href="/plus/settings/connections#connection-realdebrid">Connect Real-Debrid</a></div>
 {% elif error %}
-  <p role="alert">{{ error }}</p>
+<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ error }}</div></div>
+{% elif rows %}
+<ul class="cloud-rows" aria-label="Real-Debrid files">
+  {% for row in rows %}
+  {% set saved = resumes.get(row.id) if resumes else none %}
+  <li>
+    <span class="cloud-glyph" aria-hidden="true">{{ icon('list' if row.folder else 'video') }}</span>
+    <div class="cloud-name"><b>{{ row.title }}</b><span class="bits"><span>{{ row.note }}</span>{% if saved %}<span>Resume {{ saved.label }}</span>{% endif %}</span></div>
+    {% if row.folder %}
+    <a class="btn btn--small" href="/plus/cloud?folder={{ row.id }}" aria-label="Open {{ row.title }}">Open files</a>
+    {% elif row.playable %}
+    <a class="btn btn--small" href="/plus/watch/cloud/{{ row.id }}?play=1&amp;title={{ row.title | urlencode }}" aria-label="{{ 'Resume' if saved else 'Play' }} {{ row.title }}">{{ icon('play') }}{{ 'Resume' if saved else 'Play' }}</a>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
 {% else %}
-  {% if not folder %}
-  <form class="cloud-search" method="get" action="/plus/cloud" role="search" aria-label="Search Real-Debrid files">
-    <input type="search" name="q" maxlength="120" placeholder="Search cloud files" aria-label="Search cloud files" value="{{ query }}">
-    <button class="button button-secondary" type="submit">Search</button>
-  </form>
-  {% endif %}
-  {% if rows %}
-  <ul class="cloud-rows">
-    {% for row in rows %}
-    {% set saved = resumes.get(row.id) if resumes else none %}
-    <li>
-      <div><strong>{{ row.title }}</strong><span>{{ row.note }}</span>{% if saved %}<span class="cloud-resume">Resume {{ saved.label }}</span>{% endif %}</div>
-      {% if row.folder %}
-      <a class="button button-secondary" href="/plus/cloud?folder={{ row.id }}" aria-label="Open {{ row.title }}">Open files</a>
-      {% elif row.playable %}
-      <a class="button button-primary" href="/plus/watch/cloud/{{ row.id }}?play=1&amp;title={{ row.title | urlencode }}"{% if saved %} aria-label="Resume {{ row.title }}"{% else %} aria-label="Play {{ row.title }}"{% endif %}>{{ 'Resume' if saved else 'Play' }}</a>
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% else %}
-    <p>{{ 'No files match your search.' if query else 'No files here yet.' }}</p>
-  {% endif %}
-  {% if prev_offset is not none or next_offset is not none %}
-  <nav class="cloud-pagination" aria-label="Cloud file pages">
-    {% if prev_offset is not none %}<a href="/plus/cloud?offset={{ prev_offset }}&amp;q={{ query|urlencode }}&amp;folder={{ folder }}">Previous</a>{% endif %}
-    {% if next_offset is not none %}<a href="/plus/cloud?offset={{ next_offset }}&amp;q={{ query|urlencode }}&amp;folder={{ folder }}">Next</a>{% endif %}
-  </nav>
-  {% endif %}
+<div class="empty"><h2>{{ 'No files match your search' if query else 'No files here yet' }}</h2>{% if query %}<a class="btn" href="/plus/cloud">Show all files</a>{% endif %}</div>
 {% endif %}
-</section>
+{% if ready and (prev_offset is not none or next_offset is not none) %}
+<nav class="cloud-pages" aria-label="Cloud file pages">
+  {% if prev_offset is not none %}<a class="btn" href="/plus/cloud?offset={{ prev_offset }}&amp;q={{ query|urlencode }}&amp;folder={{ folder }}">{{ icon('left') }}Previous</a>{% endif %}
+  {% if next_offset is not none %}<a class="btn" href="/plus/cloud?offset={{ next_offset }}&amp;q={{ query|urlencode }}&amp;folder={{ folder }}">Next{{ icon('right') }}</a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}

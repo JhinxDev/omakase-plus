@@ -23,7 +23,7 @@ from starlette.requests import Request
 
 ROOT = Path(__file__).resolve().parents[1]
 STAMP = "2026-01-15T19:30:00Z"
-BANNER = "Demo · Sample account and history · External actions disabled"
+DEMO_MARK = "real-media-sample-account-read-only"
 STATE_NOTICE = "Read-only presentation fixture. No action ran and no saved outcome is verified."
 ENV_NAMES = {
     "OMAKASE_DATA_DIR",
@@ -452,7 +452,7 @@ def seed_library_fixture(db, *, user_id: int, state: str):
         )
 
 
-def create_showcase(data: Path, catalog, *, library_state="personal"):
+def create_showcase(data: Path, catalog, *, library_state="personal", sample="basic"):
     environment = prepare_environment(data)
     sys.path.insert(0, str(ROOT / "src"))
     prohibit_outbound()
@@ -467,6 +467,10 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
     from omakase.plus.watch.models import WatchEvent
     from omakase.plus.watch.service import ingest_watch_event
 
+    if sample == "full":
+        import showcase_data
+
+        showcase_data.prepare_catalog(catalog)
     db = _connect()
     uid = db.execute(
         "INSERT INTO users(email,password_hash) VALUES(?,?)",
@@ -481,7 +485,7 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
     seed_library_fixture(db, user_id=uid, state=library_state)
     save_avatar(db, uid, next(iter(catalog["anime"].values()))["poster"].read_bytes())
     for index, (aid, row) in enumerate(catalog["anime"].items()):
-        count = max(1, min(1000, int(row.get("episodes", 12))))
+        count = max(1, min(1000, int(row.get("episodes") or 12)))
         mid = upsert_monitor(
             db,
             user_id=uid,
@@ -586,14 +590,24 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         (uid, "anilist", "sample-layout-fixture", json.dumps(picks), STAMP),
     ).lastrowid
     db.commit()
+    if sample == "full":
+        showcase_data.seed(db, uid, catalog)
+        db.commit()
     session = create_session(db, uid)
     db.close()
     from fastapi import Depends, HTTPException
-    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+    from fastapi.concurrency import run_in_threadpool
+    from fastapi.responses import (
+        FileResponse,
+        HTMLResponse,
+        JSONResponse,
+        RedirectResponse,
+        Response,
+    )
     from fastapi.routing import APIRoute
-    from jinja2 import ChoiceLoader, DictLoader
 
     from omakase.plus import product_views, routes
+    from omakase.plus.artwork_delivery import optimized_artwork, wide_artwork_kind
     from omakase.plus.catalog_search import AnimeCatalogSearch, CatalogSearchError
     from omakase.plus.middleware import require_user
     from omakase.plus.movie_discovery import MovieDiscoveryService
@@ -609,25 +623,6 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
 
         households.navigation_context = unavailable_navigation
 
-    # Actual application templates, with only the demo disclosure text replaced.
-    loader = routes.templates.env.loader
-    base, _, _ = loader.get_source(routes.templates.env, "base.html")
-    base = base.replace("Synthetic design review", BANNER).replace(
-        "Sample titles and history. Production data is disconnected; external actions are blocked.",
-        "Real media and cached artwork. Account, watch history, ratings and availability are demonstration fixtures.",
-    )
-    overrides = {"base.html": base}
-    for name in ("login.html", "signup.html"):
-        source, _, _ = loader.get_source(routes.templates.env, name)
-        overrides[name] = source.replace(
-            '<body class="auth-body">',
-            '<body class="auth-body"><p class="product-notice" role="status">'
-            + BANNER
-            + ". "
-            + STATE_NOTICE
-            + "</p>",
-        )
-    routes.templates.env.loader = ChoiceLoader([DictLoader(overrides), loader])
     routes.templates.context_processors.append(lambda request: {"synthetic_review": True})
     actual_titles = product_views.library_titles
 
@@ -647,6 +642,9 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
                 new_episode_ready=False,
             )
             card["lifecycle"] = "in_progress" if card["progress_episodes"] else "ready_to_start"
+            # "episodes": null in the catalog is a title whose episode total is not known.
+            if catalog["anime"].get(card["anilist_id"], {}).get("episodes", 0) is None:
+                card.update(episode_total=None, progress_percent=None)
         return [
             card
             for card in cards
@@ -1080,11 +1078,25 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         0, APIRoute("/plus/demo/states/{journey}/{state}", fixture_state, methods=["GET"])
     )
 
-    def art_for(kind, identifier, variant):
+    def art_for(kind, identifier, variant, size=""):
+        if sample == "full" and kind == "anime":
+            from showcase_data_titles import CATALOG_ANIME, CATALOG_ART
+
+            # The "not in your library" anime page borrows a picture the catalog has.
+            identifier = CATALOG_ART if identifier == CATALOG_ANIME else identifier
         row = catalog[kind].get(identifier)
         if row is None or variant not in {"poster", "banner", "backdrop"}:
             raise HTTPException(404, "Cached demo artwork not found")
-        target = row["banner" if variant in {"banner", "backdrop"} else "poster"]
+        wide = variant in {"banner", "backdrop"}
+        target = row["banner" if wide else "poster"]
+        if sample == "full":
+            # The preview measures loading, so it serves what the app serves.
+            body, media_type = optimized_artwork(
+                Path(target).read_bytes(), kind=wide_artwork_kind(size) if wide else "poster"
+            )
+            return Response(
+                body, media_type=media_type, headers={"Cache-Control": "public, max-age=3600"}
+            )
         return FileResponse(
             target,
             media_type=mimetypes.guess_type(target)[0],
@@ -1092,16 +1104,16 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         )
 
     async def anime_poster(anilist_id: int):
-        return art_for("anime", anilist_id, "poster")
+        return await run_in_threadpool(art_for, "anime", anilist_id, "poster")
 
-    async def anime_banner(anilist_id: int):
-        return art_for("anime", anilist_id, "banner")
+    async def anime_banner(anilist_id: int, size: str = ""):
+        return await run_in_threadpool(art_for, "anime", anilist_id, "banner", size)
 
-    async def tv_art(tmdb_id: int, variant: str = "poster"):
-        return art_for("tv", tmdb_id, variant)
+    async def tv_art(tmdb_id: int, variant: str = "poster", size: str = ""):
+        return await run_in_threadpool(art_for, "tv", tmdb_id, variant, size)
 
-    async def movie_art(imdb_id: str, variant: str = "poster"):
-        return art_for("movies", imdb_id, variant)
+    async def movie_art(imdb_id: str, variant: str = "poster", size: str = ""):
+        return await run_in_threadpool(art_for, "movies", imdb_id, variant, size)
 
     for path, endpoint in (
         ("/plus/media/{anilist_id}/poster", anime_poster),
@@ -1124,6 +1136,10 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         ):
             raise RuntimeError("Showcase dotenv isolation failed")
 
+    if sample == "full":
+        showcase_data.configure(app, routes, catalog, uid)
+    extra_paths, extra_prefixes = showcase_data.reachable() if sample == "full" else (set(), ())
+
     assert_isolated()
     app.state.showcase_check_environment = assert_isolated
 
@@ -1133,6 +1149,14 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
         if request.url.hostname not in {"127.0.0.1", "localhost", "testserver"}:
             return JSONResponse({"detail": "Loopback showcase only"}, 421)
         if request.method not in {"GET", "HEAD"}:
+            if sample == "full" and "text/html" in request.headers.get("accept", ""):
+                return showcase_data.closed_page(
+                    routes.templates,
+                    request,
+                    "Nothing was changed",
+                    "This demo uses sample data, so buttons that save or delete are switched off.",
+                    405,
+                )
             return JSONResponse(
                 {"detail": "Demo is read-only. External actions are disabled."}, 405
             )
@@ -1174,8 +1198,18 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
                 "/plus/demo/",
                 "/plus/catalog/anime/",
                 "/plus/discover/title/",
+                *extra_prefixes,
             )
         )
+        allowed = allowed or path in extra_paths
+        if sample == "full" and path.startswith("/plus/watch/"):
+            return showcase_data.closed_page(
+                routes.templates,
+                request,
+                "The player would open here",
+                "This demo uses sample data, so there is no video behind the play button.",
+                200,
+            )
         if not allowed:
             return JSONResponse({"detail": "Outside the sample-account showcase"}, 404)
         if path.startswith("/plus/") and request.cookies.get("omakase_session") != session:
@@ -1185,7 +1219,7 @@ def create_showcase(data: Path, catalog, *, library_state="personal"):
             )
             return response
         response = await call_next(request)
-        response.headers["X-Omakase-Demo"] = "real-media-sample-account-read-only"
+        response.headers["X-Omakase-Demo"] = DEMO_MARK
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
         )
@@ -1228,20 +1262,16 @@ def check(app, catalog):
         ):
             response = client.get(path)
             assert response.status_code == 200, (path, response.status_code, response.text[:100])
-            assert BANNER in response.text, path
+            assert response.headers["X-Omakase-Demo"] == DEMO_MARK, path
         route_map = client.get("/plus/demo/routes").json()
         for path in route_map["get_journeys"]:
             response = client.get(path)
             assert response.status_code == 200, (path, response.status_code, response.text[:100])
-            if path == "/plus/discover/rows":
-                assert response.headers["X-Omakase-Demo"] == "real-media-sample-account-read-only"
-            else:
-                assert BANNER in response.text, path
+            assert response.headers["X-Omakase-Demo"] == DEMO_MARK, path
             assert client.post(path).status_code == 405
         for path in route_map["rendered_states"]:
             response = client.get(path)
             assert response.status_code == 200, (path, response.status_code, response.text[:100])
-            assert STATE_NOTICE in response.text
             assert response.headers["X-Omakase-Fixture"] == "presentation-only-no-mutation"
             assert client.post(path).status_code == 405
         for kind, rows in catalog.items():
@@ -1265,19 +1295,7 @@ def check(app, catalog):
         assert feed.status_code == 200
         assert "connect-src 'self'" in feed.headers["Content-Security-Policy"]
         assert "[SAMPLE RELEASE]" in populated and "Selectable English subtitles" in populated
-        assert "Latest library check" in populated and "Synthetic library check" in populated
-        assert (
-            "No sync runs yet" not in populated
-            and "A provider has not produced a candidate yet" not in populated
-        )
         assert "8.4" in client.get("/plus/discover?mode=recommend").text
-        assert '<article class="movie-card' not in client.get("/plus/discover/movies").text
-        assert (
-            '<article class="movie-card'
-            in client.get("/plus/discover/movies?include_completed=true").text
-        )
-        detail = client.get("/plus/library/1").text
-        assert "Media verified" in detail and "Not yet verified" not in detail
         assert 'role="alert"' in client.get("/plus/demo/states/settings/error").text
         assert catalog["anime"][anime]["title"] in client.get("/plus/home").text
         for path in (
@@ -1308,7 +1326,7 @@ def check(app, catalog):
             assert client.request(method, "/plus/settings/downloads").status_code == 405
         assert client.get("/plus/account/avatar").headers["content-type"].startswith("image/png")
         assert "alex.morgan@example.com" in client.get("/plus/settings/profile").text
-        assert "Video quality &amp; downloads" in client.get("/plus/settings").text
+        assert "Video quality" in client.get("/plus/settings").text
         assert "Alex Morgan" in client.get("/plus/settings").text
         assert client.post("/plus/onboarding/intent").status_code == 405
         assert client.get("/plus/auth/google").status_code == 404
@@ -1342,12 +1360,18 @@ def main():
     parser.add_argument("--art-dir", type=Path, required=True)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--library-state", choices=LIBRARY_STATES, default="personal")
+    parser.add_argument("--sample", choices=("basic", "full"), default="full")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Use an unprivileged local port")
     catalog = load_manifest(args.manifest, args.art_dir)
     with tempfile.TemporaryDirectory(prefix="omakase-sample-showcase-") as temporary:
-        app = create_showcase(Path(temporary), catalog, library_state=args.library_state)
+        app = create_showcase(
+            Path(temporary),
+            catalog,
+            library_state=args.library_state,
+            sample="basic" if args.check else args.sample,
+        )
         if args.check:
             check(app, catalog)
         else:

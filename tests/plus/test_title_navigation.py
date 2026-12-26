@@ -84,13 +84,8 @@ def test_home_episode_link_and_overview_share_the_most_recent_title_without_writ
     html = env.get_template("home.html").render(
         **context, email="fixture@example.test", active_page="home"
     )
-    actions = html.split('class="cinema-actions"', 1)[1].split("</div>", 1)[0]
+    actions = html.split('class="stage-actions"', 1)[1].split("</div>", 1)[0]
     assert f'href="/plus/library/{monitor}#overview"' in actions
-    assert "View episodes" in actions and "More info" in actions and "▶" not in actions
-    assert (
-        'class="button button-secondary app-library-updates" href="/plus/activity?view=system"'
-        not in html
-    )
-    assert "What are you in the mood for?" not in html
-    assert 'class="home-system-updates"' not in html
+    assert "View episodes" in actions and ">Details</a>" in actions
+    assert "<svg" not in actions  # nothing can play yet, so there is no play mark
     assert db.total_changes == before

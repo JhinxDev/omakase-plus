@@ -168,7 +168,7 @@ class TestSecurityPage:
         _add_other_session(client)
         page = client.get("/plus/settings/security")
         assert page.status_code == 200
-        assert "Password &amp; sessions" in page.text or "Password & sessions" in page.text
+        assert "<h1>Password and sessions" in page.text
         assert "owner@example.com" in page.text
         assert "1 other signed-in session" in page.text
         assert 'action="/plus/settings/security/password"' in page.text

@@ -281,6 +281,20 @@ def watch_barrier(db, *, user_id, anilist_id, season_number):
     ).fetchone()[0]
 
 
+def watch_barriers(db, *, user_id) -> dict[tuple[int, int], int]:
+    """``watch_barrier`` for every show at once. A show that is missing has barrier 0."""
+    return {
+        (row[0], row[1]): row[2]
+        for row in db.execute(
+            "SELECT w.anilist_id, w.season_number, MAX(e.id) FROM watch_events e "
+            "JOIN watch_entries w ON w.id=e.watch_entry_id WHERE e.user_id=? "
+            "AND w.season_number IS NOT NULL AND e.disposition='accepted' "
+            "AND e.kind IN ('correction','reopened') GROUP BY w.anilist_id, w.season_number",
+            (user_id,),
+        )
+    }
+
+
 def resume_watch_barrier(db, target):
     if target.domain != "anime":
         return 0

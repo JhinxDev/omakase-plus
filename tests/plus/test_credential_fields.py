@@ -1,6 +1,7 @@
 """Saved credential UI contracts use synthetic context; secrets are never rendered."""
 
 import argparse
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -71,7 +72,7 @@ def test_saved_key_is_only_a_boolean_state_with_empty_replacement(kind):
     password = [field for field in Inputs(html).inputs if field.get("type") == "password"]
     assert len(password) == 1 and not password[0].get("value")
     assert password[0]["name"] == ("api_key" if kind == "connections" else "llm_api_key")
-    assert 'type="button" class="button button-secondary" data-credential-cancel' in html
+    assert re.search(r'<button type="button"[^>]* data-credential-cancel', html)
     assert 'name="csrf_token" value="synthetic-credential-csrf"' in html
 
 

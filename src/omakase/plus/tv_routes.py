@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from starlette.concurrency import run_in_threadpool
 
 from omakase.plus import local_library, server_files, title_reviews
-from omakase.plus.artwork_delivery import optimized_artwork
+from omakase.plus.artwork_delivery import optimized_artwork, wide_artwork_kind
 from omakase.plus.connections import movie_connections
 from omakase.plus.debrid_catalog import tv_episode_ids, tv_ids
 from omakase.plus.debrid_library import DebridLibrary, DebridLibraryError, catalog_library
@@ -359,11 +359,7 @@ def create_tv_router(
         url = (metadata or {}).get("backdrop_url" if variant == "backdrop" else "poster_url")
         if not url:
             raise HTTPException(404, "Artwork unavailable")
-        kind_name = (
-            "card"
-            if variant == "backdrop" and size == "card"
-            else ("banner" if variant == "backdrop" else "poster")
-        )
+        kind_name = wide_artwork_kind(size) if variant == "backdrop" else "poster"
         try:
             payload, kind = await movie_artwork(url)
             payload, kind = await run_in_threadpool(optimized_artwork, payload, kind=kind_name)
@@ -867,6 +863,7 @@ def create_tv_router(
         cloud_playback = selection.cloud_route
         local_playback = selection.local_route
         files: list[dict] = []
+        staying = 0  # files nobody can tell apart, left on the server
         blocked_reason = ""
         can_delete = False
         if background_paused(db, user.id):
@@ -889,6 +886,7 @@ def create_tv_router(
                 blocked_reason = str(exc)
         elif local_playback:
             local_files, unclear = local_library.local_tv_deletion(db, user.id, tmdb_id)
+            staying = len(unclear) if local_files else 0
             files = [
                 {
                     "filename": f.relpath,
@@ -927,6 +925,7 @@ def create_tv_router(
                     "rating": card.get("rating"),
                     "comment": reviews.get(0, {}).get("comment", ""),
                     "files": files,
+                    "staying_count": staying,
                     "can_delete": can_delete,
                     "may_delete_files": server_files.may_delete(db, user.id),
                     "cloud_playback": cloud_playback,

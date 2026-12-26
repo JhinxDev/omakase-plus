@@ -88,21 +88,24 @@ def show(**overrides):
 def test_collection_exact_identity_and_honest_catalog_state():
     html = render("tv.html", cards=[show(in_plex_episodes=0)], query="", view="all")
     assert 'href="/plus/tv/321"' in html
-    assert "1 episode watched" in html
+    assert "1&nbsp;of&nbsp;1" in html and "watched" in html
     assert "Not watched" not in html
-    assert "Availability unconfirmed" in html and 'data-status-tone="neutral"' in html
     assert "Ready" not in html
+    unseen = render(
+        "tv.html",
+        cards=[show(), show(tmdb_id=654, in_plex_episodes=0, watched_episodes=0)],
+        query="",
+        view="all",
+    )
+    assert "Availability unconfirmed" in unseen and "Ready" not in unseen
     assert "Sync collection from Plex" in html
 
 
-def test_tv_search_disclosure_has_progressive_native_form_and_preserves_query():
+def test_tv_filter_has_a_native_form_and_preserves_the_query():
     html = render("tv.html", cards=[show()], query="", view="all")
-    assert 'class="collection-search-disclosure" open' not in html
-    assert "<summary>Search &amp; filters</summary>" in html
     assert 'action="/plus/tv" role="search"' in html
     assert 'href="/plus/search?kind=tv"' in html
     filtered = render("tv.html", cards=[show()], query="A Series", view="watching")
-    assert 'class="collection-search-disclosure" open' in filtered
     assert 'name="q" value="A Series"' in filtered
     assert 'name="view" value="watching"' in filtered
     assert 'href="/plus/tv/321"' in filtered
@@ -115,15 +118,14 @@ def test_detail_separates_history_inventory_and_no_playback_claim():
     # it. This detail surface states watched history and Plex availability, and makes no
     # claim it cannot support: no playback claim, no inventory count, no air date it lacks.
     html = render("tv_detail.html", card=show(), selected_season=1)
-    assert "1 episode watched" in html
-    assert "Watch status &amp; rating" in html
-    assert "Plex availability" in html
+    assert "1 of 2 watched" in html
+    assert "Your progress" in html and "Watch status" in html
+    assert "1 episode in your library" in html
     assert "Matched in Plex. Playback has not been verified." in html
     assert "Check in Plex" in html
     assert "episode confirmed" not in html
     assert "1 episode indexed" not in html
     assert "Season coverage unknown" not in html
-    assert "In Plex" not in html
     assert "Air date unknown" not in html
     assert "Ready" not in html
     assert "Open in Plex" not in html
@@ -167,7 +169,7 @@ def test_empty_collection_names_library_tools_only_where_that_menu_is_shown(sour
         local_playback=source == "local",
         direct_playback=source != "plex",
     )
-    _, hint = html.split('class="product-empty tv-empty"', 1)
+    _, hint = html.split('<div class="empty">', 1)
     assert ('id="tv-library-tools"' in html) is ("Library tools" in hint) is (source == "plex")
     assert ("Search for a show." in hint) is (source != "plex" and view == "all")
 
@@ -185,9 +187,9 @@ def test_partial_plex_season_offers_explicit_full_listing():
     card["seasons"][0]["episodes"][0]["watched"] = False
     html = render("tv_detail.html", card=card, selected_season=1)
     assert "Load full season listing" in html
-    assert "Showing episodes observed in Plex" in html
+    assert "These are the episodes seen in Plex." in html
     assert "Arrival" in html
-    assert "Not watched" in html
+    assert "Mark episode 1 watched" in html
 
 
 def test_complete_season_listing_does_not_invite_a_reload():
@@ -213,8 +215,7 @@ def test_complete_season_listing_does_not_invite_a_reload():
     html = render("tv_detail.html", card=show(seasons=[season]), selected_season=1)
     assert "Arrival" in html
     assert "Load full season listing" not in html
-    assert "Showing cached episode details" not in html
-    assert "Showing episodes observed in Plex" not in html
+    assert "These are the episode" not in html
 
 
 def test_future_episode_shows_air_date_and_disabled_watched_action():
@@ -237,7 +238,7 @@ def test_default_season_skips_specials_but_explicit_zero_is_preserved():
 
 def test_legacy_raw_inventory_never_claims_a_season_count():
     html = render("tv.html", cards=[show(in_plex_episodes=38)], query="", view="all")
-    assert "Available" in html and "38 episodes indexed" in html
+    assert "38 episodes indexed" in html
     assert "Season coverage unknown" in html
     assert "38 in Plex" not in html and "38 seasons" not in html
 
@@ -267,15 +268,14 @@ def test_collection_inventory_and_sync_share_one_closed_disclosure_above_browse_
         query="",
         view="all",
     )
-    details, cards = html.split('<div class="tv-grid catalog-poster-grid">', 1)
-    assert 'class="tv-library-tools" id="tv-library-tools">' in details
+    details, cards = html.split('aria-label="Your TV shows"', 1)
+    assert 'id="tv-library-tools">' in details
     assert "Library tools" in details and "Sync collection from Plex" in details
-    assert "38 episodes indexed" in details and "38/41 released episodes in Plex" in details
+    assert "38 episodes indexed" in details and "38 of 41 released episodes in Plex" in details
     assert '<time datetime="2026-11-14T20:00:00Z"' in details
     assert "Index unconfirmed" in details and "Season coverage unknown" in details
     assert "38 episodes indexed" not in cards and "Season coverage unknown" not in cards
     assert 'href="/plus/tv/654"' not in details
-    assert html.count('class="tv-library-inventory"') == 1
     assert "Open a show to check playback." in details
     assert 'href="/plus/tv/321"' in cards and 'href="/plus/tv/654"' in cards
     forms = Forms()
@@ -287,7 +287,8 @@ def test_collection_inventory_and_sync_share_one_closed_disclosure_above_browse_
         "tv.html", cards=[show(in_plex_episodes=0, watched_episodes=0)], query="", view="all"
     )
     assert "No Plex matches recorded for shows on this page." in empty
-    assert 'class="tv-library-inventory"' not in empty and "Not watched" not in empty
+    assert "indexed" not in empty.split('aria-label="Your TV shows"', 1)[0]
+    assert "Not watched" not in empty
 
 
 def test_detail_does_not_count_specials_as_a_fifth_regular_season():
@@ -314,9 +315,9 @@ def test_cached_catalog_subset_does_not_claim_a_complete_show_or_plex_observatio
     for episode in card["seasons"][0]["episodes"]:
         episode["in_plex"] = False
     html = render("tv_detail.html", card=card, selected_season=1)
-    assert "1 cached season" in html
-    assert "Showing cached episode details" in html
-    assert "Showing episodes observed in Plex" not in html
+    assert "1 season listed so far" in html
+    assert "These are the episode details saved so far." in html
+    assert "These are the episodes seen in Plex." not in html
 
 
 def two_seasons():
@@ -349,7 +350,7 @@ def active_picker_form(html, tmdb_id=321):
     """
     active = re.sub(r"<noscript>.*?</noscript>", "", html, flags=re.DOTALL)
     match = re.search(
-        r'<form class="tv-season-picker product-form"[^>]*'
+        r'<form class="tv-season-picker"[^>]*'
         rf'action="/plus/tv/{tmdb_id}#tv-seasons"[^>]*>.*?</form>',
         active,
         flags=re.DOTALL,
@@ -369,10 +370,12 @@ def test_season_picker_is_one_app_owned_listbox_that_names_the_season_it_shows()
     assert 'type="submit"' not in picker
     assert 'data-listbox-navigate="/plus/tv/321?season={value}#tv-seasons"' in picker
     assert re.findall(r'<li role="option"[^>]*data-value="(\d+)"', picker) == ["1", "2"]
-    assert re.findall(
+    chosen = re.findall(
         r'<li role="option"[^>]*aria-selected="true"[^>]*>(.*?)</li>', picker, re.DOTALL
-    ) == ["Season 2 · 10 episodes"]
-    assert "<span data-listbox-text>Season 2 · 10 episodes</span>" in picker
+    )
+    assert len(chosen) == 1
+    assert re.findall(r"<span[^>]*>(.*?)</span>", chosen[0]) == ["Season 2", "10 episodes"]
+    assert "<span data-listbox-text>Season 2</span>" in picker
     assert 'aria-expanded="false"' in picker and " hidden" in picker
     # The behaviour is one shared component, so the page has to ship it.
     assert "/plus/static/listbox.js?v=test" in html

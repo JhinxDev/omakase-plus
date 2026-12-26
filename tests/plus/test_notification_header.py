@@ -29,13 +29,12 @@ def test_header_contains_one_named_bell_and_nonmodal_reminder_region():
     assert 'role="dialog" aria-modal="false" aria-labelledby="notification-heading"' in html
     assert 'data-notification-badge aria-hidden="true" hidden' in html
     assert 'content="notification-fixture-csrf"' in html
-    assert 'class="header-utilities"' in html
     assert "data-account-menu" in html
     assert "/plus/static/notifications.js?v=notification-fixture" in html
 
 
 @pytest.mark.parametrize(
-    "name,mime", [("notifications.css", "text/css"), ("notifications.js", "application/javascript")]
+    "name,mime", [("core.css", "text/css"), ("notifications.js", "application/javascript")]
 )
 def test_notification_assets_are_served_by_the_real_allowlisted_route(name, mime):
     app = FastAPI()
@@ -85,7 +84,7 @@ def test_authenticated_home_route_renders_bell_with_real_session_and_no_provider
             response = client.get("/plus/home")
             assert response.status_code == 200
             assert response.text.count("data-notifications>") == 1
-            assert 'class="account-label" title="Jhinx">Jhinx</span>' in response.text
+            assert 'aria-label="Open account menu for Jhinx"' in response.text
             assert 'aria-label="Notifications"' in response.text
             assert 'name="csrf-token" content="' in response.text
             assert "/plus/static/notifications.js?v=" in response.text

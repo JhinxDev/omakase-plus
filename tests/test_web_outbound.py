@@ -26,7 +26,7 @@ def test_public_endpoint_accepts_only_global_http_resolution():
     [
         ("http://localhost:11434", "127.0.0.1"),
         ("http://metadata.internal", "169.254.169.254"),
-        ("http://router.internal", "192.168.50.1"),
+        ("http://router.internal", "192.168.1.1"),
         ("http://cluster.internal", "10.0.0.4"),
         ("http://ipv6.internal", "::1"),
     ],
@@ -60,10 +60,10 @@ def test_production_endpoint_rejects_unapproved_public_host():
 def test_private_self_hosted_endpoint_requires_explicit_override():
     assert (
         validate_user_outbound_url(
-            "http://192.168.50.139:1234",
+            "http://192.168.1.139:1234",
             allow_private=True,
         )
-        == "http://192.168.50.139:1234"
+        == "http://192.168.1.139:1234"
     )
 
 

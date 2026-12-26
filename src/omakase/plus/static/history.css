@@ -1,0 +1,65 @@
+/* History: what was watched, by day, in as many columns as fit. The other views are plain logs. */
+
+.history-days { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 30px 18px; margin-inline: -10px; container-type: inline-size; }
+.history-day h2 { margin-bottom: 10px; padding-inline: 10px; }
+
+/* Every entry is one column wide, so short days line up beside each other. */
+.watched-list { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.watched { width: 100cqi; min-width: 0; }
+@container (min-width: 700px) { .watched { width: calc((100cqi - 18px) / 2 - 0.5px); } }
+@container (min-width: 1300px) { .watched { width: calc((100cqi - 36px) / 3 - 0.5px); } }
+@container (min-width: 1800px) { .watched { width: calc((100cqi - 54px) / 4 - 0.5px); } }
+@container (min-width: 2500px) { .watched { width: calc((100cqi - 72px) / 5 - 0.5px); } }
+.watched > a { display: grid; grid-template-columns: 168px minmax(0, 1fr); align-items: center; gap: 16px; height: 100%; padding: 9px 10px; border-radius: 16px; transition: background-color var(--fast) linear; }
+@media (hover: hover) { .watched > a:hover { background: var(--fill); } }
+.watched-art { aspect-ratio: 16 / 9; }
+.watched-art img[data-artwork-scope="series"], .watched-art img.is-upright { object-position: 50% 22%; }
+.watched-blank { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); font-size: var(--t-lg); font-weight: 620; }
+.watched-text { display: grid; gap: 3px; min-width: 0; }
+.watched-text strong { font-size: var(--t-md); font-weight: 620; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 2; overflow: hidden; }
+.watched-what { color: var(--text-2); font-size: var(--t-sm); line-height: 1.4; overflow-wrap: anywhere; }
+.watched-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; color: var(--text-3); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+.watched-rating { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); }
+.watched-rating .icon { width: 13px; height: 13px; color: var(--lilac); }
+
+.history-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px; margin-top: 36px; }
+.history-pager .btn { gap: 6px; }
+.history-pager [aria-current="page"] { background: var(--fill-3); color: var(--text); }
+
+/* Outcome filter: quieter than the view tabs beside it. */
+.history-outcomes { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.history-outcomes a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: var(--r-md); color: var(--text-2); font-size: var(--t-sm); font-weight: 560; }
+@media (hover: hover) { .history-outcomes a:hover { background: var(--fill); color: var(--text); } }
+.history-outcomes a[aria-current="page"] { background: var(--fill-2); color: var(--text); }
+
+.history-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; margin-bottom: 4px; }
+.history-none { padding: 10px 0; color: var(--text-3); font-size: var(--t-sm); }
+.history-system { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; gap: 36px 56px; }
+.history-system.is-single { grid-template-columns: minmax(0, 1fr); }
+.history-aside { display: grid; gap: 36px; min-width: 0; }
+
+.log-row { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 24px; padding: 14px 0; border-top: 1px solid var(--line); }
+.log-row:first-child { border-top: 0; }
+.log-main { display: grid; gap: 3px; flex: 1 1 260px; min-width: 0; }
+.log-main > :is(a, strong) { justify-self: start; font-size: var(--t-md); font-weight: 620; line-height: 1.3; overflow-wrap: anywhere; }
+@media (hover: hover) { .log-main > a:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.log-main p { color: var(--text-3); font-size: var(--t-xs); line-height: 1.45; overflow-wrap: anywhere; }
+.log-state { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; color: var(--text-3); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+
+@container main (max-width: 900px) {
+  .history-system { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 859px) {
+  .history-outcomes { flex: 1 0 100%; margin-left: 0; }
+  .history-outcomes a { min-height: 44px; }
+}
+
+@media (max-width: 599px) {
+  .history-page .bar .tab { flex: 1; justify-content: center; }
+  .history-days { margin-inline: 0; }
+  .history-day h2 { padding-inline: 0; }
+  .watched-list { gap: 14px; }
+  .watched > a { grid-template-columns: 124px minmax(0, 1fr); gap: 12px; padding: 0; border-radius: var(--r-md); }
+  .log-state { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; column-gap: 14px; flex: 1 0 100%; }
+}

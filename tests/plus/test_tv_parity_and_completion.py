@@ -26,6 +26,7 @@ from omakase.plus.auth import create_session
 from omakase.plus.db import run_migrations
 from omakase.plus.deps import get_db
 from omakase.plus.routes import router as plus_router
+from omakase.plus.tv_service import TVService
 from omakase.plus.watch.repository import ensure_watch_entry
 from omakase.plus.web_playback_catalog import personal_scope
 from omakase.plus.web_security import csrf_token
@@ -250,6 +251,63 @@ def test_movies_domain_normalization_and_mark_watched_route(db, monkeypatch):
         ).fetchone()[0]
         == 0
     )
+
+
+def test_mark_watched_on_a_watchlist_card_completes_only_that_title(db, monkeypatch):
+    """A watchlist anime has no library number, so its AniList number must not be read as one."""
+    monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+
+    async def looked_up(self, user_id, tmdb_id):
+        saved = json.dumps({"tmdb_id": tmdb_id, "title": "Saved series"})
+        db.execute("INSERT INTO tv_catalog VALUES(?,?,?,'fixture')", (user_id, tmdb_id, saved))
+
+    # The series is not in the collection yet, and looking it up would need TMDB.
+    monkeypatch.setattr(TVService, "detail", looked_up)
+    monkeypatch.setattr(connections, "read_secret", lambda *args, **kwargs: "")
+    # Another show whose library number happens to equal the watchlist title's AniList number.
+    db.execute(
+        "INSERT INTO media_monitors(id, user_id, anilist_id, title, season_number, "
+        "expected_episodes, release_status) VALUES(5081, 2, 111, 'Unrelated show', 1, 12, 'FINISHED')"
+    )
+    db.execute(
+        "INSERT INTO anilist_plannings(user_id, anilist_id, title, status) "
+        "VALUES(2, 5081, 'Saved show', 'PLANNING')"
+    )
+    db.execute(
+        "INSERT INTO media_watchlist(user_id, kind, canonical_id, media_id, title, added_at) "
+        "VALUES(2, 'tv', '900', 900, 'Saved series', '2026-12-01T00:00:00Z')"
+    )
+    db.commit()
+    cards = {card["domain"]: card for card in home_shell._watchlist_cards(db, user_id=2)}
+    assert cards["anime"]["anilist_id"] == 5081
+
+    app = FastAPI()
+    app.include_router(plus_router)
+    app.dependency_overrides[get_db] = lambda: db
+    session_id = create_session(db, 2)
+    db.commit()
+    client = TestClient(app, base_url="https://testserver")
+    client.cookies.set("omakase_session", session_id)
+    token = csrf_token(SimpleNamespace(cookies={"omakase_session": session_id}))
+
+    def mark(domain, key):
+        return client.post(
+            "/plus/home/continue/mark-watched",
+            data={"domain": domain, "card_id": key, "csrf_token": token},
+            headers={"Accept": "application/json"},
+        )
+
+    assert mark("anime", cards["anime"]["key"]).status_code == 200
+    assert mark("tv", cards["tv"]["key"]).status_code == 200
+    # Neither a number nothing was saved under, nor another person's, is accepted.
+    assert mark("anime", "anilist:424242").status_code == 422
+    assert mark("anime", "anilist:x").status_code == 422
+
+    watched = db.execute("SELECT anilist_id, status FROM watch_entries WHERE user_id=2")
+    assert [tuple(row) for row in watched] == [(5081, "completed")]
+    series = db.execute("SELECT status FROM tv_history WHERE user_id=2 AND tmdb_id=900")
+    assert series.fetchone()[0] == "completed"
+    assert home_shell._watchlist_cards(db, user_id=2) == []
 
 
 def test_discover_track_normalizes_movies_and_uses_expected_episodes(db):

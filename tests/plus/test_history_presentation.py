@@ -98,17 +98,17 @@ def fixtures():
 
 def test_actual_history_template_distinguishes_series_completion_and_cover_fallback():
     pages = fixtures()
-    assert "Series completed" in pages["history"] and "Viewing progress" not in pages["history"]
+    assert "Whole series" in pages["history"] and "Viewing progress" not in pages["history"]
     assert 'data-history-fallback="/plus/media/21/poster"' in pages["history"]
     assert "Series artwork" in pages["history"]
-    assert pages["library"].count('aria-label="Collection views"') == 1
+    assert pages["library"].count('<nav class="tabs" aria-label="Show">') == 1
 
 
 def test_movie_identity_is_a_heading_and_episode_event_semantics_are_retained():
     history = fixtures()["history"]
-    assert re.search(r"<h3\b[^>]*>The Thing</h3>", history)
-    assert not re.search(r"<h3\b[^>]*>Movie</h3>", history)
-    assert "E10" in history and "S1 · E2" in history and "Series completed" in history
+    assert re.search(r"<strong>The Thing</strong>", history)
+    assert not re.search(r"<strong>Movie</strong>", history)
+    assert "Episode 10" in history and "S1 E2" in history and "Whole series" in history
     assert 'datetime="2026-10-28T10:00:00Z"' in history
     assert "Your rating" in history and "8/10" in history
 

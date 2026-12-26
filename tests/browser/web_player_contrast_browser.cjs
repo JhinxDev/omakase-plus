@@ -34,40 +34,51 @@ const assert=(ok,message)=>{if(!ok)throw new Error(message);};
    await page.locator('[data-player-container]').hover();
    await page.locator('.shaka-overflow-menu-button').focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');
    const state=await page.evaluate(()=>{
-    const rgb=value=>value.startsWith('#')
-      ? (value.slice(1).match(/.{2}/g)||[]).map(part=>parseInt(part,16))
-      : (value.match(/[\d.]+/g)||[]).map(Number);
+    const paint=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    /* Any CSS colour as sRGB, painted over `under` so see-through colours are mixed. */
+    const painted=(value,under)=>{paint.clearRect(0,0,1,1);if(under){paint.fillStyle='rgb('+under.join()+')';paint.fillRect(0,0,1,1);}paint.fillStyle=value;paint.fillRect(0,0,1,1);return paint.getImageData(0,0,1,1).data;};
+    const rgb=(value,under)=>[...painted(value,under)].slice(0,3);
     const luminance=color=>color.slice(0,3).map(value=>value/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4).reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
     const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
-    const backing=document.querySelector('.shaka-bottom-controls'),back=getComputedStyle(backing),bg=rgb(back.backgroundColor);
-    const controls=[...backing.querySelectorAll('button,.shaka-time-and-duration')].filter(node=>!node.classList.contains('shaka-spacer')&&node.getClientRects().length&&getComputedStyle(node).display!=='none').map(node=>{
+    /* The backing is the solid lower part of the gradient the stage draws under
+       the time bar and the buttons. */
+    const stage=document.querySelector('[data-player-container]'),shade=getComputedStyle(stage,'::before');
+    const probe=stage.appendChild(document.createElement('i'));
+    const resolve=css=>{probe.style.color=css;return getComputedStyle(probe).color;};
+    const ground=resolve('var(--bg)'),bg=rgb(ground);
+    const solid=shade.content!=='none'&&painted(ground)[3]===255&&shade.backgroundImage.startsWith('linear-gradient(to top, '+ground+' calc(100% - 48px)');
+    const solidTop=stage.getBoundingClientRect().bottom-(parseFloat(shade.height)-48);
+    const backing=document.querySelector('.shaka-bottom-controls');
+    const controls=[...backing.querySelectorAll('button,a,[data-player-clock]')].filter(node=>!node.classList.contains('shaka-spacer')&&node.getClientRects().length&&getComputedStyle(node).display!=='none').map(node=>{
       const style=getComputedStyle(node),rect=node.getBoundingClientRect();let opacity=1;for(let el=node;el;el=el.parentElement){opacity*=Number(getComputedStyle(el).opacity);if(el.matches('[data-player-container]'))break;}
-      return{name:node.getAttribute('aria-label')||node.textContent.trim(),foreground:style.color,opacity,ratio:contrast(rgb(style.color),bg),rect:rect.toJSON()};
+      return{name:node.getAttribute('aria-label')||node.textContent.trim(),foreground:style.color,opacity,ratio:contrast(rgb(style.color,bg),bg),rect:rect.toJSON()};
     });
-    const seek=document.querySelector('[data-player-timeline]');
     const rules=[...document.styleSheets].flatMap(sheet=>{try{return[...sheet.cssRules];}catch{return[];}});
-    const seekBackground=rgb(getComputedStyle(seek.closest('[data-player-container]')).backgroundColor);
-    const accent=getComputedStyle(seek).getPropertyValue('--stream-accent').trim() || '#c3b1ff';
-    const resolvedAccent=css=>css.replace(/var\(--stream-accent,[^)]+\)/g,accent);
+    const colour=/var\(--(?!played|buffered)[\w-]+\)|oklch\([^)]*\)|rgba?\([^)]+\)|#[\da-f]{6}\b/gi;
     const trackRule=rules.find(rule=>rule.selectorText==='.web-player input[data-player-timeline]::-webkit-slider-runnable-track');
-    const track=resolvedAccent(trackRule.style.background);
-    const trackColors=track.match(/#[\da-f]{6}\b|rgba?\([^)]+\)/gi) || [];
+    const track=trackRule.style.background;
+    const trackColors=(track.match(colour)||[]).map(resolve);
     const focus=document.activeElement,focusStyle=getComputedStyle(focus);
     const thumbRule=rules.find(rule=>rule.selectorText==='.web-player input[data-player-timeline]::-webkit-slider-thumb');
-    const thumbFill=resolvedAccent(thumbRule.style.background);
+    const thumbFill=resolve(thumbRule.style.background.match(colour)[0]);
+    const thumbBorder=resolve(thumbRule.style.border.match(colour)[0]);
     const video=document.querySelector('video');
     const videoRect=video.getBoundingClientRect(),scale=Math.min(video.clientWidth/video.videoWidth,video.clientHeight/video.videoHeight);
     const image={left:videoRect.left+(video.clientWidth-video.videoWidth*scale)/2,top:videoRect.top+(video.clientHeight-video.videoHeight*scale)/2,width:video.videoWidth*scale,height:video.videoHeight*scale};image.bottom=image.top+image.height;
-    return{width:innerWidth,fullscreen:!!document.fullscreenElement,scroll:document.documentElement.scrollWidth,backing:backing.getBoundingClientRect().toJSON(),video:videoRect.toJSON(),image,media:{position:video.currentTime,paused:video.paused,muted:video.muted,frames:video.getVideoPlaybackQuality().totalVideoFrames},background:back.backgroundColor,backingOpacity:Number(back.opacity),controls,
-      seek:{track,colors:trackColors.map(color=>({color,ratio:contrast(rgb(color),seekBackground)})),thumb:{fill:thumbFill,border:thumbRule.style.borderColor,ratio:contrast(rgb(thumbFill),rgb(thumbRule.style.borderColor))}},
-      focus:{name:focus.getAttribute('aria-label'),visible:focus.matches(':focus-visible'),outline:focusStyle.outlineColor,width:focusStyle.outlineWidth,ratio:contrast(rgb(focusStyle.outlineColor),bg)}};
+    const timeline=document.querySelector('.web-player-timeline').getBoundingClientRect().toJSON();
+    const found={solid,solidTop,timeline,ground};
+    return{...found,width:innerWidth,fullscreen:!!document.fullscreenElement,scroll:document.documentElement.scrollWidth,backing:backing.getBoundingClientRect().toJSON(),video:videoRect.toJSON(),image,media:{position:video.currentTime,paused:video.paused,muted:video.muted,frames:video.getVideoPlaybackQuality().totalVideoFrames},backingOpacity:Number(shade.opacity),controls,
+      seek:{track,colors:trackColors.map(color=>({color,ratio:contrast(rgb(color,bg),bg)})),thumb:{fill:thumbFill,border:thumbBorder,ratio:contrast(rgb(thumbFill),rgb(thumbBorder))}},
+      focus:{name:focus.getAttribute('aria-label'),visible:focus.matches(':focus-visible'),outline:focusStyle.outlineColor,width:focusStyle.outlineWidth,ratio:contrast(rgb(focusStyle.outlineColor,bg),bg)}};
    });
    report.states.push(state);
-   assert(state.scroll<=width,'No horizontal control overflow');assert(state.background==='rgb(8, 13, 26)'&&state.backingOpacity===1,'Known opaque backing over video');
-   for(const name of [...(width>360?['Unmute']:[]),fullscreen?'Exit full screen':'Full screen','More settings']){const control=state.controls.find(control=>control.name===name);assert(control&&control.opacity===1&&control.ratio>=3,name+' must retain3:1 contrast and no alpha blend with video');assert(control.rect.width>=44&&control.rect.height>=44,name+' retains touch target');}
+   assert(state.scroll<=width,'No horizontal control overflow');assert(state.solid&&state.backingOpacity===1,'Known opaque backing over video');
+   for(const name of [...(width>640?['Unmute']:[]),fullscreen?'Exit full screen':'Full screen','More settings']){const control=state.controls.find(control=>control.name===name);assert(control&&control.opacity===1&&control.ratio>=3,name+' must retain3:1 contrast and no alpha blend with video');assert(control.rect.width>=44&&control.rect.height>=44,name+' retains touch target');}
    assert(state.controls.every(control=>control.ratio>=3),'Time/active controls retain contrast');
-   assert(state.controls.every(control=>control.rect.left>=state.backing.left&&control.rect.right<=state.backing.right),'Every active control, including Play, stays inside the opaque strip');
-   assert(state.image.bottom<=state.backing.top&&state.image.height>0,'Opaque controls remain below the actual contain-fit video image and its ASS coordinate rectangle');
+   assert(state.controls.every(control=>control.rect.left>=state.backing.left&&control.rect.right<=state.backing.right&&control.rect.top>=state.solidTop-.5),'Every active control, including Play, stays inside the opaque strip');
+   assert(state.timeline.top+state.timeline.height/2-7>=state.solidTop,'The drawn time bar and its thumb sit on the opaque strip');
+   // Phones keep a band for the controls under the picture; wider screens lay them over it.
+   assert(state.image.height>0&&(width>640||state.image.bottom<=state.backing.top+.5),'Phone controls remain below the actual contain-fit video image and its ASS coordinate rectangle');
    assert(state.fullscreen===fullscreen,'Requested container fullscreen state retained');
    assert(state.seek.colors.length&&state.seek.colors.every(color=>color.ratio>=3)&&state.seek.thumb?.ratio>=3,'Seek track/thumb have dependable contrast');
    assert(state.focus.visible&&parseFloat(state.focus.width)>=2&&state.focus.ratio>=3,'Visible keyboard focus remains contrasting');

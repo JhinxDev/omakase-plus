@@ -227,4 +227,4 @@ class TrackerOutboxItem:
     sync_state: str
     attempt_count: int
     lease_token: str
-    score_ten: int | None = None
+    score_ten: float | None = None

@@ -42,7 +42,7 @@ def test_main_navigation_scope_switch_and_revoked_refresh_keep_actual_viewer(sta
     response = member.get("/plus/home")
     assert (
         response.status_code == 200
-        and "Switch library" in response.text
+        and 'action="/plus/settings/household/select"' in response.text
         and "Shared Home" in response.text
     )
     assert (
@@ -87,16 +87,10 @@ def test_settings_navigation_keeps_optional_household_context(state, monkeypatch
     response = member.get(path)
     assert response.status_code == 200
     navigation = re.search(
-        r'<nav[^>]*aria-label="Settings navigation"[^>]*>(.*?)</nav>', response.text, re.S
+        r'<nav[^>]*aria-label="Settings sections"[^>]*>(.*?)</nav>', response.text, re.S
     )
     assert navigation is not None
-    assert ("household" in navigation.group(1)) == enabled
-    if path in {"/plus/settings/profile", "/plus/auth/google/account"}:
-        subtabs = re.search(
-            r'<nav[^>]*aria-label="Section views"[^>]*>(.*?)</nav>', response.text, re.S
-        )
-        assert subtabs is not None
-        assert ('href="/plus/settings/household"' in subtabs.group(1)) == enabled
+    assert ('href="/plus/settings/household"' in navigation.group(1)) == enabled
     assert "person2@example.invalid" in response.text
     assert "person1@example.invalid" not in response.text
 
@@ -146,7 +140,7 @@ def test_personal_history_retained_after_revoke_with_unknown_episode_art_and_no_
     assert activity_view(db, user_id=2)["watch_activity"][0]["title"].startswith("Code Geass:")
     member, token = client(app, sessions[2])
     result = member.get(card["detail_url"])
-    assert result.status_code == 200 and "Your rating 7/10" in result.text
+    assert result.status_code == 200 and "your rating 7/10" in result.text
     assert "/artwork" not in result.text
     assert (
         member.post(
@@ -268,12 +262,12 @@ def test_default_off_and_navigation_failure_do_not_change_authentication(state, 
     response = member.get("/plus/home")
     assert (
         response.status_code == 200
-        and "Library selection is temporarily unavailable" in response.text
+        and "Your shared libraries can't be read right now" in response.text
     )
     assert "person2@example.invalid" in response.text
     monkeypatch.setenv("OMAKASE_PLUS_HOUSEHOLDS_ENABLED", "false")
     response = member.get("/plus/home")
-    assert response.status_code == 200 and "Switch library" not in response.text
+    assert response.status_code == 200 and "household/select" not in response.text
     assert member.get(f"/plus/libraries/{lib}").status_code == 404
 
 
@@ -567,7 +561,7 @@ def test_explicit_movie_check_uses_real_actor_and_rejects_legacy_ready_on_render
     assert result.status_code == 303 and calls == [(2, "imdb:tt1234567", "41")]
     assert db.execute("SELECT COUNT(*) FROM movie_history WHERE user_id=2").fetchone()[0] == 0
     page = member.get(path)
-    assert "Playback not yet verified" in page.text
+    assert "Playback not verified yet" in page.text
     assert "Ready for your playback" not in page.text and "Open in Plex" not in page.text
     assert "synthetic-owner-token" not in page.text and "unsafe-old" not in page.text
 

@@ -594,7 +594,7 @@ def build_setup_status(db, user_id: int) -> dict[str, Any]:
         },
         {
             "id": "ai",
-            "title": "AI menu (optional)",
+            "title": "AI picks (optional)",
             "state": ai["state"],
             "label": ai["label"],
             "chip_class": ai["chip_class"],

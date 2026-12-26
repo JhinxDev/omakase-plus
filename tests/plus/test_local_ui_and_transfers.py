@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -87,6 +89,7 @@ def _signup_local(client: TestClient) -> int:
             "email": "owner@example.com",
             "password": "secret123",
             "confirm_password": "secret123",
+            "invite_code": "test123",
         },
         follow_redirects=False,
     )
@@ -131,15 +134,15 @@ def test_settings_storage_and_connections_work_with_households_and_local_telemet
     storage = client.get("/plus/settings/storage")
     assert storage.status_code == 200
     assert "Local or NAS storage" in storage.text
-    assert "local media files" in storage.text
-    assert "Mounted &amp; active" in storage.text
+    assert "Straight from your mounted library" in storage.text
+    assert "Mounted and in use" in storage.text
 
     conns = client.get("/plus/settings/connections")
     assert conns.status_code == 200
     assert "/plus/static/services/qbittorrent.png" in conns.text
     assert "/plus/static/services/radarr.png" in conns.text
     assert "/plus/static/services/sonarr.png" in conns.text
-    assert "Local storage &amp; download automation" in conns.text
+    assert "Local storage" in conns.text
 
 
 def test_unified_collection_mastheads_and_local_labels_across_libraries(client):
@@ -171,20 +174,18 @@ def test_unified_collection_mastheads_and_local_labels_across_libraries(client):
         )
         db.commit()
 
-    for path, title, cta_text in (
-        ("/plus/library", "Your anime", "Explore anime"),
-        ("/plus/movies", "Your movies", "Explore movies"),
-        ("/plus/tv", "Your TV shows", "Explore TV shows"),
+    for path, title, more in (
+        ("/plus/library", "Anime", "/plus/discover"),
+        ("/plus/movies", "Movies", "/plus/discover?kind=movies"),
+        ("/plus/tv", "TV Shows", "/plus/discover?kind=tv"),
     ):
         resp = client.get(path)
         assert resp.status_code == 200
-        assert '<div class="product-masthead collection-masthead"' in resp.text
-        assert f"<h1>{title}</h1>" in resp.text
-        assert 'class="button button-primary"' in resp.text
-        assert cta_text in resp.text
-        assert "tv-catalog-header" not in resp.text
-        assert "In Real-Debrid" not in resp.text
-        assert "On local storage" in resp.text
+        assert '<header class="head' in resp.text
+        assert re.search(rf"<h1[^>]*>\s*{title}\b", resp.text)
+        assert f'href="{more}"' in resp.text
+        # Playing from local storage, no title is said to be in the cloud.
+        assert "Real-Debrid" not in resp.text.split('<main id="main-content"', 1)[1]
 
 
 def test_live_transfers_api_and_requests_page_combine_migration_and_queues(client, tmp_path):
@@ -321,12 +322,11 @@ def test_live_transfers_api_and_requests_page_combine_migration_and_queues(clien
 
     req_page = client.get("/plus/requests")
     assert req_page.status_code == 200
-    assert "Live storage &amp; downloads" in req_page.text
     assert 'id="tab-requests-titles"' in req_page.text
     assert 'id="tab-requests-torrents"' in req_page.text
     assert 'style="' not in req_page.text
     assert "onerror=" not in req_page.text
-    assert "Real-Debrid → Local NAS library transfer" in req_page.text
+    assert "Moving your library from Real-Debrid" in req_page.text
     assert "Banshee.S01E01.mkv" in req_page.text
     assert "Send to Riven" not in req_page.text
 
@@ -334,7 +334,7 @@ def test_live_transfers_api_and_requests_page_combine_migration_and_queues(clien
     assert receipts_page.status_code == 200
     assert "/plus/static/receipts.css" in receipts_page.text
     assert 'style="' not in receipts_page.text
-    assert "Recorded packages" in receipts_page.text
+    assert "receipts-page" in receipts_page.text
 
 
 def test_collect_live_transfers_deduplicates_matching_arr_hash_and_maps_by_title(client):
@@ -410,6 +410,64 @@ def test_collect_live_transfers_deduplicates_matching_arr_hash_and_maps_by_title
     assert "Sonarr · WEBDL-1080p" in data["items"][0]["meta"]
     assert data["by_title"]["ray donovan"]["speed_label"] == "1.0 MB/s"
     assert data["by_title"]["ray donovan"]["downloading"] == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (httpx.Response(200, json=[]), ""),
+        (httpx.Response(502), "Can't reach qBittorrent and Sonarr right now."),
+        (httpx.Response(200, text="<html>Sign in</html>"), "Can't reach qBittorrent right now."),
+    ],
+)
+def test_an_app_that_does_not_answer_is_not_reported_as_idle(client, answer, message):
+    uid = _signup_local(client)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/auth/login":
+            return httpx.Response(204, headers={"Set-Cookie": "SID=abc; path=/"})
+        if request.url.path == "/api/v2/torrents/info":
+            return answer
+        if request.url.path == "/api/v2/transfer/info":
+            return httpx.Response(200, json={})
+        if answer.status_code != 200:
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, json={"records": []})
+
+    with sqlite3.connect(client.db_path) as db:
+        db.row_factory = sqlite3.Row
+        connections.save_connection(
+            db, uid, "qbittorrent", url="http://192.0.2.10:8080", api_key="admin:" + "testpass"
+        )
+        connections.save_connection(
+            db, uid, "sonarr", url="http://192.0.2.10:8989", api_key="test-" + "key-1"
+        )
+        data = asyncio.run(
+            transfer_activity.collect_live_transfers(
+                db, uid, transport=httpx.MockTransport(handler)
+            )
+        )
+
+    assert data["items"] == []
+    assert data["unreachable_message"] == message
+    assert bool(data["unreachable"]) == bool(message)
+
+
+@pytest.mark.parametrize("message", ["", "Can't reach qBittorrent right now."])
+def test_the_downloads_page_says_when_an_app_cannot_be_reached(client, monkeypatch, message):
+    _signup_local(client)
+
+    async def answer(db, user_id, **_):
+        return {"items": [], "summary": {}, "unreachable_message": message}
+
+    monkeypatch.setattr(transfer_activity, "collect_live_transfers", answer)
+    page = html.unescape(client.get("/plus/requests").text)
+
+    warning = re.search(r"<div [^>]*data-transfers-unreachable( hidden)?>", page)
+    idle = re.search(r"<p [^>]*data-transfers-idle( hidden)?>", page)
+    assert (warning[1] is None) == bool(message)
+    assert (idle[1] is None) == (not message)
+    assert message in page
 
 
 def test_library_titles_hides_user_removed_inactive_monitors_from_home(client):
@@ -562,4 +620,4 @@ def test_receipts_stylesheet_is_served_with_css_mime(client):
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/css")
     assert ".receipts-page" in resp.text
-    assert ".receipt-card" in resp.text
+    assert ".receipt" in resp.text

@@ -1,59 +1,35 @@
-{% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
+{% extends "_settings_frame.html" %}
+{% from "_ui.html" import icon, page_head, note with context %}
+{% from "_settings_parts.html" import group, state %}
+{% set set_section = 'setup' %}
 {% block title %}Setup · Omakase{% endblock %}
-{% block eyebrow %}Getting ready{% endblock %}
-{% block page_title %}Plex deployment checks{% endblock %}
-{% block page_intro %}<p class="page-intro">Review the server's saved checks for the optional Plex import and download workflow.</p>{% endblock %}
-{% block content %}
-<div class="settings-workspace">
-  {{ settings_nav('setup', households_enabled | default(false)) }}
-  <div class="settings-content">
-    {{ settings_subtabs('setup', households_enabled | default(false)) }}
-    <p class="product-notice">These checks describe the Plex workflow. For direct Real-Debrid playback, review your <a href="/plus/settings/connections#connection-playback-source">playback source and connections</a>. Plex setup is not required for that source.</p>
-<section class="setup-progress">
-  <div class="progress-number"><strong>{{ setup_progress.complete }}</strong><span>/ {{ setup_progress.total }}</span></div>
-  <div>
-    <span>Setup progress</span>
-    <h2>{% if setup_progress.ready %}Plex setup checks complete{% elif setup_progress.blocked == 1 %}One Plex setup check remains{% elif setup_progress.blocked %}{{ setup_progress.blocked }} checks still need setup{% else %}Continue Plex configuration{% endif %}</h2>
-    <small>{{ setup_progress.complete }} of {{ setup_progress.total }} steps ready</small>
-    <progress class="setup-track" max="{{ setup_progress.total if setup_progress.total else 1 }}" value="{{ setup_progress.complete }}" aria-label="{{ setup_progress.complete }} of {{ setup_progress.total }} setup steps ready"></progress>
+{% block settings %}
+{% set intro %}What the server last checked for watching through Plex. For direct Real-Debrid playback, look at your <a class="link" href="/plus/settings/connections#connection-playback-source">playback source</a> instead; it does not need Plex.{% endset %}
+{{ page_head('Plex setup checks', intro=intro) }}
+<div class="set-one">
+  {% set lead = 'Everything Plex needs is ready' if setup_progress.ready else 'One check still needs setup' if setup_progress.blocked == 1 else setup_progress.blocked ~ ' checks still need setup' if setup_progress.blocked else 'Continue the Plex setup' %}
+  {% call group(lead, 'progress', setup_progress.complete ~ ' of ' ~ setup_progress.total ~ ' steps ready') %}
+  <progress class="setup-meter" max="{{ setup_progress.total if setup_progress.total else 1 }}" value="{{ setup_progress.complete }}" aria-label="{{ setup_progress.complete }} of {{ setup_progress.total }} setup steps ready"></progress>
+  {% set steps = [
+    ('deployment', 'Deployment', 'Local storage with Plex, or Real-Debrid with Plex.', '', ''),
+    ('storage', 'Storage', 'A folder to import from, read only, and a library folder.', '', ''),
+    ('plex', 'Plex', 'Your own Plex server, or the one that comes with Omakase.', '/plus/settings/connections#connection-plex', 'Connect Plex'),
+    ('acquisition', 'Downloads and imports', 'Start with files you already have, or connect a download service.', '/plus/settings/connections', 'Manage download services'),
+    ('identity', 'Anime matching', 'AniList finds the right title and season.', '/plus/settings/tracking#tracking-connections', 'Manage anime tracking'),
+    ('readiness', 'Ready to watch', 'Subtitles checked, visible in Plex, and it plays.', '/plus/health/overview', 'Open system health')
+  ] %}
+  <div class="svcs">
+    {% for key, title, copy, href, action in steps %}
+    {% set item = setup_state.steps[key] if setup_state else none %}
+    {% set status = item.status if item else 'pending' %}
+    <article class="check" id="setup-{{ key }}" data-setup-status="{{ status }}">
+      <div class="check-head"><h3>{{ title }}</h3>{{ state('Ready' if status == 'ready' else 'Needs setup' if status == 'blocked' else 'Not checked', 'good' if status == 'ready' else 'warn' if status == 'blocked' else '') }}</div>
+      <p>{{ copy }}</p>
+      {% if status != 'ready' or href %}<div class="check-advice">{% if status != 'ready' %}<p>{{ item.detail if item else 'This step has not been checked yet.' }}</p>{% endif %}{% if href %}<a class="link" href="{{ href }}">{{ action }}</a>{% endif %}</div>{% endif %}
+    </article>
+    {% endfor %}
   </div>
-</section>
-{% set steps = [
-  ('deployment','Deployment','Choose Local Storage + Plex or Real-Debrid + Plex.'),
-  ('storage','Storage','Verify read-only import and managed library roots.'),
-  ('plex','Plex','Connect existing Plex or claim the bundled profile.'),
-  ('acquisition','Downloads & imports','Start with imports, or connect a download service.'),
-  ('identity','Anime matching','Connect AniList and match the right title and season.'),
-  ('readiness','Ready to watch','Verify automatic subtitle checks, Plex visibility, and playback.')
-] %}
-<div class="setup-steps">
-  {% for key, title, copy in steps %}
-  {% set item = setup_state.steps[key] if setup_state else none %}
-  <details id="setup-{{ key }}" class="setup-step setup-step-{{ item.status if item else 'pending' }}">
-    <summary>
-      <span class="step-index">{{ "%02d" | format(loop.index) }}</span>
-      <div><span>{% if item and item.status == 'ready' %}Ready{% elif item and item.status == 'blocked' %}Needs setup{% else %}Not checked{% endif %}</span><h2>{{ title }}</h2><p>{{ copy }}</p></div>
-      <span class="setup-open">Open</span>
-    </summary>
-    <div class="setup-step-detail">
-      <p>{{ item.detail if item else 'This step has not been checked yet.' }}</p>
-      {% if key == 'plex' %}
-      <a class="text-link" href="/plus/settings/connections#connection-plex">Connect Plex →</a>
-      {% elif key == 'identity' %}
-      <a class="text-link" href="/plus/settings/tracking#tracking-connections">Manage anime tracking →</a>
-      {% elif key == 'readiness' %}
-      <a class="text-link" href="/plus/health/overview">Open system health →</a>
-      {% elif key == 'acquisition' %}
-      <a class="text-link" href="/plus/settings/connections">Manage download services →</a>
-      {% else %}
-      <a class="text-link" href="/plus/setup#setup-{{ key }}">Keep this section open</a>
-      {% endif %}
-    </div>
-  </details>
-  {% endfor %}
-</div>
-<details class="operator-note"><summary>Advanced server setup</summary><p>The local storage, bundled Plex, optional downloads, upgrade and recovery guide ships with your installation at <code>docs/local-storage-plex-setup.md</code>.</p></details>
-  </div>
+  <p class="set-note">The full guide for local storage, the included Plex server, upgrades and recovery comes with your installation: <code>docs/local-storage-plex-setup.md</code>.</p>
+  {% endcall %}
 </div>
 {% endblock %}

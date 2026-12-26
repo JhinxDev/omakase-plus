@@ -457,6 +457,19 @@ def personal_legacy_visible(db, scope, *, domain, canonical_id, season=0):
     )
 
 
+def hidden_personal_legacy(db, scope, *, domain) -> set[tuple[str, int]]:
+    """Every (catalog id, season) that ``personal_legacy_visible`` would refuse."""
+    core.revalidate_scope(db, scope)
+    core._require(scope.kind == "personal", "Choose a personal library.", 422)
+    return {
+        (row[0], row[1])
+        for row in db.execute(
+            "SELECT r.canonical_id, r.season_number FROM library_resources r JOIN library_items i ON i.resource_id=r.id WHERE r.owner_user_id=? AND r.domain=? AND i.state='active' AND i.library_id!=? AND NOT EXISTS(SELECT 1 FROM library_items own WHERE own.library_id=? AND own.state='active' AND own.resource_id=r.id)",
+            (scope.operational_owner_id, domain, scope.library_id, scope.library_id),
+        )
+    }
+
+
 def removed_titles(db, scope, *, domain) -> set[str]:
     """What a person took off this list, for when no source can say what is left."""
     return {

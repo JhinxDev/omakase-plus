@@ -1,26 +1,15 @@
 {% extends "_auth_base.html" %}
 {% block title %}Sign in · Omakase{% endblock %}
 {% block extra_head %}<script src="/plus/static/dashboard.js?v={{ asset_version }}" defer></script>{% endblock %}
-{% block before_main %}<div id="navigation-loading" class="navigation-loading" role="status" aria-live="polite" aria-atomic="true" hidden><span class="navigation-loading-track" aria-hidden="true"></span><span class="navigation-loading-label sr-only">Signing in…</span></div>{% endblock %}
-{% block story_content %}
-        <h2 id="auth-brand">Omakase <i>Plus</i></h2>
-        <p>Your favorite stories. Your next great watch.</p>
+{% block panel %}
+  <h1 id="door-heading">Sign in</h1>
+  {% if signed_out %}<div class="note" role="status">{{ icon('check') }}<div>You are signed out.</div></div>{% endif %}
+  {% if error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ error }}</div></div>{% endif %}
+  <form method="post" action="/plus/login" class="auth-form">
+    <label class="field"><span>Email</span><input class="input" type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required autofocus></label>
+    <label class="field"><span>Password</span><input class="input" type="password" id="password" name="password" autocomplete="current-password" required></label>
+    <button type="submit" class="btn btn--play btn--big">Sign in</button>
+  </form>
+  {% if google_enabled %}<a href="/plus/auth/google/login" class="btn btn--big">Continue with Google</a>{% endif %}
 {% endblock %}
-{% block panel_id %}login-heading{% endblock %}
-{% block panel_content %}
-        <span class="page-kicker">Welcome back</span>
-        <h1 id="login-heading">Sign in to your library.</h1>
-        <p>Your collection is waiting for you.</p>
-        {% if signed_out %}<div class="product-notice" role="status">You have been signed out.</div>{% endif %}
-        {% if error %}<div class="product-notice notice-danger semantic-notice--error" role="alert">{{ error }}</div>{% endif %}
-        {% if google_enabled %}
-        <a href="/plus/auth/google/login" class="button button-secondary button-wide">Continue with Google</a>
-        <div class="auth-divider"><span>or use your email</span></div>
-        {% endif %}
-        <form method="post" action="/plus/login" class="auth-form">
-          <label><span>Email</span><input type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required autofocus></label>
-          <label><span>Password</span><input type="password" id="password" name="password" placeholder="Your password" autocomplete="current-password" required></label>
-          <button type="submit" class="button button-primary button-wide">Sign in</button>
-        </form>
-        <div class="auth-switch"><span>New to this server?</span><a href="/plus/signup">Create an account →</a></div>
-{% endblock %}
+{% block foot %}New to this server? <a class="link" href="/plus/signup">Create an account</a>{% endblock %}

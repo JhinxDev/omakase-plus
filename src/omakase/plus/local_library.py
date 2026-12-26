@@ -231,7 +231,8 @@ def _scan_library() -> tuple[LocalMediaFile, ...]:
 
     entries = tuple(sorted(found, key=lambda entry: entry.relpath))
     _INDEX_CACHE["root"] = str(root)
-    _INDEX_CACHE["expires"] = now + _SCAN_TTL
+    # Counted from the end, so a slow disk is not read again at once.
+    _INDEX_CACHE["expires"] = time.monotonic() + _SCAN_TTL
     _INDEX_CACHE["entries"] = entries
     _INDEX_CACHE["by_uri"] = {entry.uri: entry for entry in entries}
     return entries

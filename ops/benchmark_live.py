@@ -588,7 +588,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Live server and headless Edge Web Vitals benchmark."
     )
-    parser.add_argument("--base-url", default="https://anime.jhinx.dev")
+    parser.add_argument(
+        "--base-url",
+        default=os.getenv("OMAKASE_LIVE_ORIGIN") or None,
+        help="server address; or set OMAKASE_LIVE_ORIGIN",
+    )
     parser.add_argument("--ssh-host", default="omakase-ct")
     parser.add_argument("--user-id", type=int, default=2)
     parser.add_argument("--cookie", default=os.getenv("OMAKASE_BENCH_COOKIE") or None)
@@ -610,6 +614,8 @@ def main(argv: list[str] | None = None) -> int:
         print(md)
         return 0
 
+    if not args.base_url:
+        parser.error("give the server address with --base-url or set OMAKASE_LIVE_ORIGIN")
     report = run_benchmark(args)
     md = render_markdown(report)
     if args.out:

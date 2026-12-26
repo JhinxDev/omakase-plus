@@ -159,16 +159,16 @@ def _selected_files(db, assets, *, read_receipt=None):
             return {}
         files_by_key, coverage_keys = _index_receipt(receipt)
     result = {}
+    monitors = {}
     for asset in assets:
         if not verified_asset_coverage(asset):
             continue
-        try:
-            binding = source_generation(db, asset["id"])
-        except (TypeError, ValueError, OSError):
-            continue
-        monitor = db.execute(
-            "SELECT * FROM media_monitors WHERE id=?", (asset["monitor_id"],)
-        ).fetchone()
+        monitor_id = asset["monitor_id"]
+        if monitor_id not in monitors:
+            monitors[monitor_id] = db.execute(
+                "SELECT * FROM media_monitors WHERE id=?", (monitor_id,)
+            ).fetchone()
+        monitor = monitors[monitor_id]
         if monitor is None:
             continue
         section = "Anime Movies" if monitor["format"] == "MOVIE" else "Anime"
@@ -183,6 +183,14 @@ def _selected_files(db, assets, *, read_receipt=None):
             ),
             (),
         )
+        if not candidates:
+            # Asking where the copy comes from costs several questions, so ask only
+            # about a copy the publication names.
+            continue
+        try:
+            binding = source_generation(db, asset["id"])
+        except (TypeError, ValueError, OSError):
+            continue
         matches = []
         for file in candidates:
             if (
@@ -230,8 +238,25 @@ def _selected_files(db, assets, *, read_receipt=None):
     return result
 
 
-def episode_qualities(db, assets, *, read_receipt=None):
+def contracted_assets(db, asset_ids) -> set[int]:
+    """Which of these copies have a language contract, in one question."""
+    ids = [int(asset_id) for asset_id in asset_ids]
+    if not ids:
+        return set()
+    return {
+        row[0]
+        for row in db.execute(
+            "SELECT asset_id FROM publication_language_contracts "
+            "WHERE asset_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(ids),),
+        )
+    }
+
+
+def episode_qualities(db, assets, *, read_receipt=None, contracted=None):
     """Keep the selected fallback until a qualified publication replaces it."""
+    if contracted is None:
+        contracted = contracted_assets(db, [asset["id"] for asset in assets])
     result = {}
     selected = _selected_files(db, assets, read_receipt=read_receipt)
     alternatives = {}
@@ -251,7 +276,8 @@ def episode_qualities(db, assets, *, read_receipt=None):
             else "Quality unknown",
             "detail": "Verified file inventory; resolution is the release label, not a current video measurement.",
         }
-        observed = _current_file_quality(db, asset)
+        # A copy with no contract has no measured file to report.
+        observed = _current_file_quality(db, asset) if int(asset["id"]) in contracted else {}
         published = {
             episode
             for file in selected.get(int(asset["id"]), [])

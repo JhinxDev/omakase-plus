@@ -231,7 +231,12 @@ def sync_media_command():
     except Exception as exc:
         raise click.ClickException(_sync_failure(exc, "Media scheduler failed")) from exc
     click.echo(f"Media scheduler: {receipt.outcome}")
+    for failure in receipt.cleanup_failures:
+        click.echo(f"Cleanup did not finish for {failure}", err=True)
     _warn_about_master_key()
+    if receipt.cleanup_failures:
+        # The rest was done, but a timer or a script should notice this.
+        raise SystemExit(1)
 
 
 @plus.command("plan-existing-movies")

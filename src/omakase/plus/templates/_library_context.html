@@ -1,23 +1,16 @@
-{% if current_library %}
-  {% if library_choices | length > 1 %}
-  <div class="library-context" aria-label="Library scope">
-    <details data-library-context>
-      <summary>{{ icon('library') }}<span>{% if current_library.kind == 'household' %}Shared library: {% endif %}{{ current_library.name }}</span><span class="library-context-chevron" aria-hidden="true">⌄</span></summary>
-      <div class="library-context-panel">
-        <form method="post" action="/plus/settings/household/select">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="next" value="{{ request.url.path }}">
-          <label for="active-library-scope">Choose a library</label>
-          <select id="active-library-scope" name="library_id">{% for library in library_choices %}<option value="{{ library.id }}" {% if library.id == current_library.id %}selected{% endif %}>{{ library.name }}</option>{% endfor %}</select>
-          <button type="submit" class="button button-secondary">Switch library</button>
-        </form>
-        <a href="/plus/settings/household">Household settings</a>
-      </div>
-    </details>
-  </div>
-  {% elif current_library.kind == 'household' %}
-  <div class="library-context" aria-label="Library scope"><a href="/plus/settings/household">Shared library: {{ current_library.name }}</a></div>
-  {% endif %}
-{% else %}
-  <div class="library-context library-context-unavailable" role="status"><span>Library selection is temporarily unavailable.</span><a href="/plus/settings/household">Household settings</a></div>
-{% endif %}
+{# Which library the page shows. Each choice is one press, with or without scripts. #}
+<div class="library-switch">
+  <details class="menu om-card-menu" data-align="start" data-library-context>
+    <summary class="btn btn--quiet btn--small">{{ icon('people') }}<span class="sr-only">Library shown: </span><span>{% if current_library and current_library.kind == 'household' %}Shared library: {% endif %}{{ current_library.name if current_library else 'Choose a library' }}</span>{{ icon('down') }}</summary>
+    <div class="om-card-menu-panel">
+      <form method="post" action="/plus/settings/household/select">
+        {{ csrf(csrf_token) }}<input type="hidden" name="next" value="{{ request.url.path }}">
+        {% for library in library_choices %}
+        <button class="menu-item" type="submit" name="library_id" value="{{ library.id }}"{% if current_library and library.id == current_library.id %} aria-current="true"{% endif %}>{{ icon('check' if current_library and library.id == current_library.id else 'library') }}{{ library.name }}</button>
+        {% endfor %}
+      </form>
+      <div class="menu-rule"></div>
+      <a class="menu-item" href="/plus/settings/household">{{ icon('people') }}Library settings</a>
+    </div>
+  </details>
+</div>

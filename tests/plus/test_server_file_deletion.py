@@ -662,7 +662,12 @@ def _sign_up(client: TestClient, email: str) -> tuple[int, str]:
     client.cookies.clear()
     answer = client.post(
         "/plus/signup",
-        data={"email": email, "password": "secret123", "confirm_password": "secret123"},
+        data={
+            "email": email,
+            "password": "secret123",
+            "confirm_password": "secret123",
+            "invite_code": "test123",
+        },
         follow_redirects=False,
     )
     assert answer.status_code == 302
@@ -1702,6 +1707,19 @@ def test_the_movie_page_looks_again_before_it_deletes(web, heat, monkeypatch):
 
     assert page.status_code == 422 and server_files.IN_USE in page.text
     assert heat.exists() and qb.removed == []
+
+
+def test_the_movie_page_counts_the_files_that_stay(web, heat, monkeypatch):
+    owner, _ = _sign_up(web, "owner@example.com")
+    _with_db(web, lambda db: add_movie(db, owner))
+    put(heat.parents[2], "movies/Heat/Heat.mkv")
+    ours, plain = sorted(local_library._scan_library(), key=lambda f: f.imdb_id is None)
+    review = f"/plus/movies/{HEAT}/remove"
+    assert "on the server, because" not in web.get(review).text
+
+    monkeypatch.setattr(local_library, "local_movie_deletion", lambda *_: ([ours], [plain]))
+
+    assert "1 more file stays on the server" in web.get(review).text
 
 
 # -- a disk that is not there ------------------------------------------------------

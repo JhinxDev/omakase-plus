@@ -243,7 +243,7 @@ def test_html_request_check_preserves_its_outcome_through_redirect(browser, outc
     assert response.headers["location"] == f"/plus/movies/tt0084787?notice=request_{outcome}"
     page = client.get(response.headers["location"])
     assert page.status_code == 200 and message in page.text
-    assert ">No viewing record</span>" in page.text
+    assert "No viewing record" in page.text
     # Owner review W-05 replaced the native <select name="status"> with the app's own
     # listbox. The unset selection is now carried by the hidden input plus aria-selected,
     # which is the control the form actually posts; a native "selected" attribute no
@@ -501,7 +501,7 @@ def test_discovery_native_get_form_empty_or_selected_genre_is_html(
     response = client.get(native["action"], params=fields)
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert "Apply filters" in response.text
+    assert ">Show movies</button>" in response.text
     assert calls[-1] == {
         "genre_id": int(genre) if genre else None,
         "sort": "personalized",
@@ -541,17 +541,16 @@ def test_invalid_discovery_genre_returns_a_useful_html_state(browser, monkeypatc
     assert "Choose a valid discovery filter." in response.text
 
 
-def test_movie_collection_requests_have_truthful_heading_and_secondary_manual_tools(browser):
+def test_movie_collection_requests_have_truthful_heading_and_secondary_import(browser):
     client, svc, _ = browser
     client.templates.env.loader = FileSystemLoader(
         Path(__file__).resolve().parents[2] / "src/omakase/plus/templates"
     )
     response = client.get("/plus/movies?view=requests")
     assert response.status_code == 200
-    assert "Your requests" in response.text
+    assert 'href="/plus/movies?view=requests" aria-current="page">Requests</a>' in response.text
     assert "On the way" not in response.text
-    assert '<details class="movie-history-tools">' in response.text
-    assert "does not use an AI recommendation model" in response.text
+    assert "History is read only when you ask." in response.text
     assert svc.calls == ["list"]
 
 
@@ -679,8 +678,8 @@ def test_manual_movie_removal_requires_a_current_confirmation_and_preserves_hist
     review_data = {"csrf_token": csrf, "mode": "removal"}
     assert client.get(action_path).json() == {"status": "idle"}
     review = client.post(review_path, data=review_data)
-    assert review.status_code == 200 and "Remove this copy?" in review.text
-    assert "Remove from Plex and Real-Debrid" in review.text and "Keep copy" in review.text
+    assert review.status_code == 200 and "Delete this copy?" in review.text
+    assert "Delete from Plex and Real-Debrid" in review.text and "Keep copy" in review.text
     assert "fixture/details" not in review.text
     assert svc.db.execute("SELECT count(*) FROM movie_cleanup_jobs").fetchone()[0] == 0
 

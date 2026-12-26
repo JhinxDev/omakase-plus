@@ -447,7 +447,7 @@ def test_disabled_provider_keeps_password_route_and_account_page(client, db, mon
     session = create_session(db, 1)
     client.cookies.set("omakase_session", session, domain="testserver.local", path="/plus")
     response = client.get("/plus/auth/google/account")
-    assert response.status_code == 200 and "not configured" in response.text
+    assert response.status_code == 200 and "is not set up on this server" in response.text
     assert "Link Google account</button>" not in response.text
 
 

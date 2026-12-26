@@ -512,7 +512,7 @@ def test_an_anilist_sign_in_without_a_key_changes_nothing(start, busy, monkeypat
     page = browser.get(f"/plus/integrations/anilist/callback?code=synthetic&state={state}")
     assert page.status_code == 503 and "Nothing was saved. Start the server" in visible(page)
     # Nothing is locked here, so the page must not say so or point to a list of settings.
-    assert "First, <i>a key.</i>" in page.text and "#master-key" not in page.text
+    assert "Master key missing" in page.text and "#master-key" not in page.text
     assert not {name for name in changed_tables(before, contents(busy)) if "bridge" in name}
 
 
@@ -533,7 +533,7 @@ def shared_library(data):
 
 def test_a_shared_library_says_who_can_fix_it(start, shared_library):
     page = visible(start(NEW_KEY).get("/plus/settings/household"))
-    assert "Riven · Saved, unreadable" in page and "Plex · Saved, unreadable" in page
+    assert all(f"<dt>{name}</dt><dd>Saved, unreadable" in page for name in ("Riven", "Plex"))
     page = visible(start(NEW_KEY, user_id=OTHER).get("/plus/search?q=synthetic&kind=movies"))
     assert OWNER_UNREADABLE in page and "Try again in a moment" not in page
 

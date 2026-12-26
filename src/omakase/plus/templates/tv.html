@@ -1,130 +1,179 @@
 {% extends "base.html" %}
-{% from "_catalog_card.html" import catalog_card_copy, catalog_progress %}
-{% from "_collection_search.html" import collection_search, collection_tabs %}
-{% block page_css %}
-  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
-{% endblock %}
+{% from "_ui.html" import icon, csrf, page_head, poster_card, view_switch, sort_by, filter_toggle, count_of, note with context %}
 {% block title %}TV Shows · Omakase{% endblock %}
-{% block eyebrow %}One more episode{% endblock %}
-{% block page_title %}Your TV shows{% endblock %}
-{% block page_intro %}<p class="page-intro">A place for every season. Find a series and keep track of your progress.</p>{% endblock %}
-{% block masthead %}
-<div class="product-masthead collection-masthead" role="region" aria-label="Page overview">
-  <div><h1>Your TV shows</h1></div>
-  <div class="masthead-actions">
-    <a class="button button-primary" href="/plus/discover?kind=tv">Explore TV shows</a>
-    {% if not direct_playback and not playback_unreadable %}<details class="tv-library-tools" id="tv-library-tools">
-      <summary class="button button-secondary">Library tools <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
-      <div class="tv-library-panel">
-        <div class="tv-library-sync">
-          <div><h2>Plex collection</h2><p>Import your saved shows and match them by TMDB ID.</p></div>
-          <form method="post" action="/plus/tv/sync" data-busy-form>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="offset" value="0">
-            <button class="button button-secondary" type="submit" data-busy-label="Reading Plex…">Sync collection from Plex</button>
-          </form>
-        </div>
-        <section id="tv-library-details" aria-labelledby="tv-library-heading">
-          <h2 id="tv-library-heading">Library availability</h2>
-          {% set indexed = cards | selectattr('in_plex_episodes') | list %}
-          {% set observed = cards | rejectattr('in_plex_episodes') | selectattr('plex_observed_at') | list %}
-          {% if indexed or observed %}
-          <p>Index matches for shows on this page. Open a show to check playback.</p>
-          <ul class="tv-library-inventory">
-            {% for card in indexed + observed %}
-            {% set count = card.plex_indexed_episodes | default(card.in_plex_episodes) %}
-            <li>
-              <div class="tv-library-row-title">
-                <h3><a href="/plus/tv/{{ card.tmdb_id }}">{{ card.title }}</a></h3>
-                {% if card.plex_snapshot_current | default(card.in_plex_episodes) %}<span class="tv-library-count">{{ count }} {{ 'episode' if count == 1 else 'episodes' }} indexed</span>{% else %}<span class="tv-library-count">Index unconfirmed</span>{% endif %}
-              </div>
-              <div class="tv-library-row-meta">
-                {% if card.season_coverage_known and card.plex_season_coverage %}
-                <span>{{ card.plex_season_coverage | sum(attribute='in_plex') }}/{{ card.plex_season_coverage | sum(attribute='released_total') }} released episodes in Plex</span>
-                {% else %}<span>Season coverage unknown</span>{% endif %}
-                {% if card.plex_observed_at %}<span>Last seen <time datetime="{{ card.plex_observed_at }}" data-local-datetime="{{ card.plex_observed_at }}">{{ card.plex_observed_at }} UTC</time></span>{% endif %}
-              </div>
-            </li>
-            {% endfor %}
-          </ul>
-          {% else %}<p>No Plex matches recorded for shows on this page.</p>{% endif %}
-        </section>
-      </div>
-    </details>{% endif %}
-  </div>
-</div>
-{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/lists.css?v={{ asset_version }}">{% endblock %}
 {% block content %}
-<div class="tv-page">
-{{ collection_tabs('/plus/tv', view | default('all')) }}
-{% if saved_picks %}
-<details class="watchlist-compact">
-  <summary>Watchlist <span>{{ saved_picks | length }} saved</span></summary>
-  <ul>
-    {% for item in saved_picks %}
-    <li><strong><a href="/plus/tv/{{ item.canonical_id }}">{{ item.title }}</a>{% if item.year %} <small>({{ item.year }})</small>{% endif %}</strong><div>
-      <a class="text-action" href="/plus/tv/{{ item.canonical_id }}">Open &amp; request</a>
-      <form method="post" action="/plus/watchlist/media/tv/{{ item.canonical_id }}/remove">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="text-action" type="submit">Remove<span class="sr-only"> {{ item.title }} from watchlist</span></button>
-      </form>
-    </div></li>
-    {% endfor %}
-  </ul>
-</details>
-{% endif %}
-{% call(slot) collection_search('/plus/tv', 'tv', 'Filter this view', 'Find a TV show', query | default(''), placeholder='Title or TMDB ID', count=cards | length, collapsible=true) %}
-  {% if slot == 'fields' %}<input type="hidden" name="view" value="{{ view | default('all') }}">{% endif %}
-{% endcall %}
-{% if notice in ['saved','updated','synced','cleaned'] %}<p class="product-notice" role="status">{% if notice == 'saved' %}Your watch history and rating were saved.{% elif notice == 'cleaned' %}Selected TV show copies were removed from {{ 'local storage' if local_playback else 'Real-Debrid' }}.{% if local_playback %} A Package Receipt stays saved so you can re-download anytime.{% endif %} Your watch history and ratings stay saved.{% elif notice == 'synced' %}Library sync finished. Review your collection below.{% else %}Check finished. Review the current result below.{% endif %}</p>{% endif %}
-{% if sync_result and not direct_playback %}<section class="product-notice tv-sync-result" role="status"><p>Imported {{ sync_result.imported | default(0) }} shows. {{ sync_result.skipped | default(0) }} skipped.{% if sync_result.remaining %} More shows remain to check.{% else %} This sync pass is complete.{% endif %}</p>{% if sync_result.remaining %}<form method="post" action="/plus/tv/sync" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="offset" value="{{ sync_result.next_offset | default(0) }}"><button class="button button-secondary" data-busy-label="Reading Plex…" type="submit">Continue Plex sync</button></form>{% endif %}</section>{% endif %}
-{% if cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
-{% if tv_error %}<section class="utility-panel" role="status"><h2>TV shows need a connection check</h2><p>{{ tv_error }}</p><a class="button button-secondary" href="/plus/settings/connections">Review connections</a></section>{% endif %}
-{% if cards %}
-{% set removable_shows = namespace(count=0) %}
-{% for c in cards %}{% if (cloud_playback and c.tmdb_id in cloud_ids) or (local_playback and c.tmdb_id in local_ids) or (not direct_playback and c.in_plex_episodes) %}{% set removable_shows.count = removable_shows.count + 1 %}{% endif %}{% endfor %}
-{% if view == 'completed' and removable_shows.count %}
-<form class="completed-cleanup-selection" method="post" action="/plus/tv/completed/cleanup/preview">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <div class="completed-cleanup-toolbar">
-    <div><strong>Finished watching?</strong><span>Select finished shows to remove their copies while keeping your watch history and ratings.</span></div>
-    <div class="cleanup-toolbar-actions">
-      <button class="button button-secondary" type="button" data-cleanup-select-all>Select all</button>
-      <button class="button button-secondary" type="submit">Clean up selected media</button>
+{% set view = view | default('all', true) %}
+{% set watched_view = view == 'completed' %}
+{% set query = query | default('', true) %}
+{% set cards = cards | default([], true) %}
+{% set unknown_now = cloud_error or (playback_unreadable and not cloud_playback and not local_playback) %}
+{% set plex_mode = not direct_playback and not playback_unreadable %}
+{# Before Plex has matched anything, one note says so instead of a mark on every poster. #}
+{% set plex_blank = plex_mode and cards and not (cards | selectattr('in_plex_episodes') | list) and not (cards | selectattr('plex_observed_at') | list) %}
+
+{% call page_head('TV Shows', (collection_page.total if collection_page else cards | length) if not tv_error else none) %}
+  {% if saved_picks %}
+  <details class="menu om-card-menu list-menu">
+    <summary class="btn" aria-label="{{ saved_picks | length }} on your watchlist">{{ icon('watchlist') }}<span>{{ saved_picks | length }}<span class="list-long"> on your watchlist</span></span></summary>
+    <div class="om-card-menu-panel list-panel">
+      <ul class="saved-list">
+        {% for item in saved_picks %}
+        <li>
+          <a class="menu-item" href="/plus/tv/{{ item.canonical_id }}"><span>{{ item.title }}{% if item.year %} <small>{{ item.year }}</small>{% endif %}</span></a>
+          <form method="post" action="/plus/watchlist/media/tv/{{ item.canonical_id }}/remove">{{ csrf(csrf_token) }}<button class="icon-btn" type="submit" aria-label="Remove from watchlist: {{ item.title }}" title="Remove from watchlist">{{ icon('close') }}</button></form>
+        </li>
+        {% endfor %}
+      </ul>
+      <a class="menu-item" href="/plus/watchlist?kind=tv">{{ icon('watchlist') }}Open the watchlist</a>
     </div>
-  </div>
-{% endif %}
-<header class="stream-section-heading"><div><h2>{% if query %}Search results{% elif view == 'watching' %}Watching now{% elif view == 'completed' %}Watched TV shows{% elif view == 'available' %}Available shows{% else %}Your collection{% endif %}</h2></div><span class="movie-result-count">{{ cards | length }} {{ 'show' if cards | length == 1 else 'shows' }}</span></header>
-<div class="tv-grid catalog-poster-grid">
-{% for card in cards %}
-<article class="tv-card catalog-card" data-collection-search="{{ (card.title ~ ' ' ~ (card.year | default('')) ~ ' ' ~ (card.tmdb_id | default(''))) | lower }}">
-<a class="card-quick-delete" href="/plus/tv/{{ card.tmdb_id }}/remove" aria-label="Delete {{ card.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>
-<a class="tv-card-link" href="/plus/tv/{{ card.tmdb_id }}" aria-label="View {{ card.title }}{% if card.year %}, {{ card.year }}{% endif %}">
-<div class="tv-poster">{% if card.poster_url %}<img src="/plus/tv/{{ card.tmdb_id }}/artwork?variant=poster" alt="" width="300" height="450" loading="lazy" data-poster>{% else %}<span class="tv-art-fallback" aria-hidden="true">TV</span>{% endif %}</div>
-<div class="tv-card-copy">{{ catalog_card_copy(card.title, card.year, heading_level=3) }}</div>
-</a>
-<div class="tv-card-facts"><div class="media-progress-meta">
-  {% set status_known = card.status_source and card.status_source != 'none' %}
-  {% if status_known or card.watched_episodes or card.rating %}
-  <p class="collection-card-progress">{% if status_known %}{{ card.watch_status_label | default(card.status | replace('_',' ') | title) }}{% endif %}{% if card.watched_episodes %}{% if status_known %} · {% endif %}{{ card.watched_episodes }} {{ "episode" if card.watched_episodes == 1 else "episodes" }} watched{% endif %}{% if card.rating %}{% if status_known or card.watched_episodes %} · {% endif %}Your rating {{ card.rating }}/10{% endif %}</p>
+  </details>
   {% endif %}
+  <a class="btn wide-only" href="/plus/discover?kind=tv">{{ icon('discover') }}Find something new</a>
+  {% if plex_mode %}
+  <details class="menu om-card-menu list-menu" id="tv-library-tools">
+    <summary class="btn btn--quiet" aria-label="Library tools" title="Library tools">{{ icon('refresh') }}<span class="list-long">Library tools</span></summary>
+    <div class="om-card-menu-panel list-panel">
+      <section class="list-tool" aria-labelledby="tv-plex-heading">
+        <h2 id="tv-plex-heading">Plex collection</h2>
+        <p>Import your saved shows and match them by TMDB ID.</p>
+        <form method="post" action="/plus/tv/sync" data-busy-form>
+          {{ csrf(csrf_token) }}
+          <input type="hidden" name="offset" value="0">
+          <button class="btn" type="submit" data-busy-label="Reading Plex…">Sync collection from Plex</button>
+        </form>
+      </section>
+      <div class="menu-rule"></div>
+      <section class="list-tool" id="tv-library-details" aria-labelledby="tv-library-heading">
+        <h2 id="tv-library-heading">Library availability</h2>
+        {% set indexed = cards | selectattr('in_plex_episodes') | list %}
+        {% set observed = cards | rejectattr('in_plex_episodes') | selectattr('plex_observed_at') | list %}
+        {% if indexed or observed %}
+        <p>Index matches for shows on this page. Open a show to check playback.</p>
+        <ul class="plex-list">
+          {% for card in indexed + observed %}
+          {% set indexed_count = card.plex_indexed_episodes | default(card.in_plex_episodes) %}
+          <li>
+            <a href="/plus/tv/{{ card.tmdb_id }}">{{ card.title }}</a>
+            <span>{% if card.plex_snapshot_current | default(card.in_plex_episodes) %}{{ count_of(indexed_count, 'episode') }} indexed{% else %}Index unconfirmed{% endif %}</span>
+            <small>{% if card.season_coverage_known and card.plex_season_coverage %}{{ card.plex_season_coverage | sum(attribute='in_plex') }} of {{ card.plex_season_coverage | sum(attribute='released_total') }} released episodes in Plex{% else %}Season coverage unknown{% endif %}{% if card.plex_observed_at %} · last seen <time datetime="{{ card.plex_observed_at }}" data-local-datetime="{{ card.plex_observed_at }}" data-local-datetime-day>{{ card.plex_observed_at[:10] }}</time>{% endif %}</small>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p>No Plex matches recorded for shows on this page.</p>{% endif %}
+      </section>
+    </div>
+  </details>
+  {% endif %}
+  {{ view_switch() }}
+{% endcall %}
+
+<div class="bar">
+  <nav class="tabs list-tabs" aria-label="Collection views">
+    {% for value, label in [('all', 'All'), ('watching', 'Watching'), ('completed', 'Watched'), ('available', 'Available')] %}
+    <a class="tab" href="/plus/tv?view={{ value }}"{% if view == value %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if cards or query %}
+  <form class="bar-end" method="get" action="/plus/tv" role="search" aria-label="Filter this view" data-collection-live-form data-collection-kind="tv">
+    <input type="hidden" name="view" value="{{ view }}">
+    <label class="filter">{{ icon('filter') }}<span class="sr-only">Filter this view</span><input type="search" name="q" value="{{ query }}" maxlength="200" placeholder="Title or TMDB ID" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" data-collection-live-input></label>
+    {% if cards %}{{ filter_toggle() }}{{ sort_by() }}{% endif %}
+    <span class="sr-only" role="status" data-collection-live-count>{{ cards | length }} {{ 'result' if cards | length == 1 else 'results' }}</span>
+    <span class="watchlist-extra-filters"><button class="btn" type="submit" data-collection-live-submit>Search</button></span>
+  </form>
+  {% endif %}
+</div>
+
+{% if notice == 'saved' %}{% call note('good', 'check') %}Your watch history and rating were saved.{% endcall %}
+{% elif notice == 'cleaned' %}{% call note('good', 'check') %}Selected TV show copies were removed from {{ 'local storage' if local_playback else 'Real-Debrid' }}.{% if local_playback %} A receipt stays saved, so you can download it again.{% endif %} Your watch history and ratings stay saved.{% endcall %}
+{% elif notice == 'synced' %}{% call note() %}Library sync finished. Review your collection below.{% endcall %}
+{% elif notice == 'updated' %}{% call note() %}Check finished. Review the current result below.{% endcall %}{% endif %}
+{% if sync_result and not direct_playback %}
+{% call note() %}Imported {{ sync_result.imported | default(0) }} shows. {{ sync_result.skipped | default(0) }} skipped.{% if sync_result.remaining %} More shows remain to check.<form method="post" action="/plus/tv/sync" data-busy-form>{{ csrf(csrf_token) }}<input type="hidden" name="offset" value="{{ sync_result.next_offset | default(0) }}"><button class="btn btn--small" type="submit" data-busy-label="Reading Plex…">Continue Plex sync</button></form>{% else %} This sync pass is complete.{% endif %}{% endcall %}
+{% endif %}
+{% if cloud_error %}{% call note('warn', 'warn') %}Could not check the Real-Debrid library right now.{% endcall %}{% endif %}
+{% if tv_error %}{% call note('bad', 'warn') %}<strong>TV shows need a connection check.</strong> {{ tv_error }} <a class="link" href="/plus/settings/connections">Review connections</a>{% endcall %}{% endif %}
+{% if plex_blank %}{% call note() %}Plex has no matches recorded for these shows yet. Use Library tools to sync your collection.{% endcall %}{% endif %}
+
+{% if cards %}
+{% set removable = namespace(any=false) %}
+{% for c in cards %}{% if (cloud_playback and c.tmdb_id in cloud_ids) or (local_playback and c.tmdb_id in local_ids) or (not direct_playback and c.in_plex_episodes) %}{% set removable.any = true %}{% endif %}{% endfor %}
+{% set cleanup = watched_view and removable.any %}
+{% if cleanup %}
+<form class="completed-cleanup-selection" method="post" action="/plus/tv/completed/cleanup/preview">
+  {{ csrf(csrf_token) }}
+  <div class="pick-bar"><p><strong>Free up space.</strong> Pick watched shows to delete their files. Your history and ratings stay.</p><div class="head-actions"><button class="btn btn--quiet" type="button" data-cleanup-select-all>Select all</button><button class="btn" type="submit">Review selected</button></div></div>
+{% endif %}
+<section class="posters catalog-poster-grid" aria-label="Your TV shows">
+  {% for card in cards %}
   {% set available = (card.tmdb_id in cloud_ids) if cloud_playback else ((card.tmdb_id in local_ids) if local_playback else card.in_plex_episodes) %}
-  <span class="collection-card-availability" data-status-tone="{{ 'ready' if available else 'neutral' }}">{{ ('In Real-Debrid' if cloud_playback else ('On local storage' if local_playback else 'Available')) if available else 'Availability unconfirmed' }}</span>
-</div>{{ catalog_progress(card.title, card.watched_percent, card.progress_scope | default('watched')) }}</div>
-{% if view == 'completed' and available %}
-<label class="cleanup-select-pill">
-  <input type="checkbox" class="sr-only" name="item_id" value="{{ card.tmdb_id }}" data-cleanup-select>
-  <span class="cleanup-select-check" aria-hidden="true"></span>
-  <span class="cleanup-select-label">Select to clean up</span>
-</label>
+  {% set href = '/plus/tv/' ~ card.tmdb_id %}
+  {% set art = href ~ '/artwork?variant=poster' if card.poster_url else none %}
+  {% set known = card.status_source and card.status_source != 'none' %}
+  {% set percent = card.watched_percent %}
+  {% set part = percent if percent and percent < 100 else none %}
+  {# In Plex mode each episode says whether it is there, so play can continue after the last watched one. #}
+  {% set next = namespace(episode=none) %}
+  {% if web_player_enabled and plex_mode and card.status != 'completed' %}
+    {% for season in card.seasons | default([], true) if season.season_number > 0 %}{% for episode in season.episodes | default([], true) %}{% if episode.watched %}{% set next.episode = none %}{% elif not next.episode and episode.released and episode.in_plex %}{% set next.episode = [season.season_number, episode.episode_number] %}{% endif %}{% endfor %}{% endfor %}
+  {% endif %}
+  {% set play = href | replace('/plus/tv/', '/plus/watch/title/tv/') ~ '/' ~ next.episode[0] ~ '/' ~ next.episode[1] ~ '?play=1' if next.episode else none %}
+  {% set play_label = 'Play S' ~ next.episode[0] ~ ' E' ~ next.episode[1] if next.episode else 'Play' %}
+  {# The total is only shown when every released season has its episodes loaded, the same test the progress bar uses. #}
+  {% set aired = card.seasons | default([], true) | selectattr('season_number', 'gt', 0) | selectattr('released') | list %}
+  {% set episodes = namespace(total=0) %}
+  {% if aired and not (aired | rejectattr('episodes_loaded') | list) %}{% for season in aired %}{% set episodes.total = episodes.total + (season.episodes | selectattr('released') | list | length) %}{% endfor %}{% endif %}
+  {% set sep %}{% if card.year %}</span><span>{% endif %}{% endset %}
+  {% set meta %}<span class="bits"><span>{{ card.year or '' }}
+    {%- if known and card.status == 'dropped' %}{{ sep }}{{ card.watch_status_label | default('Stopped watching') }}
+    {%- elif card.rating and (watched_view or card.status == 'completed') %}{{ sep }}Your&nbsp;rating&nbsp;{{ '%g' | format(card.rating | float) }}/10
+    {%- elif known and card.status == 'completed' %}{% if not watched_view %}{{ sep }}Finished{% endif %}
+    {%- elif card.watched_episodes %}{{ sep }}{% if episodes.total >= card.watched_episodes %}<b>{{ card.watched_episodes }}&nbsp;of&nbsp;{{ episodes.total }}</b>&nbsp;watched{% else %}<b>{{ card.watched_episodes }}</b>&nbsp;{{ 'episode' if card.watched_episodes == 1 else 'episodes' }}&nbsp;watched{% endif %}
+    {%- elif known %}{{ sep }}{{ card.watch_status_label | default(card.status | replace('_', ' ') | capitalize) }}
+    {%- endif %}</span></span>{% endset %}
+  {% set mark = 'Availability unconfirmed' if not available and not plex_blank else none %}
+  {% set delete = href ~ '/remove' if available or unknown_now else none %}
+  {% set attrs %}data-collection-search="{{ (card.title ~ ' ' ~ (card.year or '') ~ ' ' ~ (card.tmdb_id or '')) | lower }}" data-card-id="tv-{{ card.tmdb_id }}" data-sort-title="{{ card.title }}" data-sort-year="{{ card.year or 0 }}" data-sort-progress="{{ percent or 0 }}"{% endset %}
+  {% call poster_card(card.title, href, art, meta | trim, play_url=play, play_label=play_label, percent=part, percent_label=card.title ~ ': ' ~ part ~ '% ' ~ card.progress_scope | default('watched', true), mark=mark, attrs=attrs, pick=('item_id', card.tmdb_id) if cleanup and available else none, delete_url=delete) %}
+    {% if play %}<a class="menu-item" href="{{ play }}">{{ icon('play') }}{{ play_label }}</a>{% endif %}
+    <a class="menu-item" href="{{ href }}">{{ icon('info') }}Details</a>
+    {% if delete %}<div class="menu-rule"></div><a class="menu-item menu-item--danger" href="{{ delete }}">{{ icon('trash') }}Delete copy…</a>{% endif %}
+  {% endcall %}
+  {% endfor %}
+</section>
+{% if cleanup %}</form>{% endif %}
+{% if collection_page and (collection_page.has_more or collection_page.previous_offset is not none) %}
+<nav class="pager" aria-label="TV collection pages">
+  {% if collection_page.previous_offset is not none %}<a class="btn" href="/plus/tv?view={{ view }}&amp;offset={{ collection_page.previous_offset }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}" rel="prev">{{ icon('left') }}Previous shows</a>{% endif %}
+  <span>{{ collection_page.offset + 1 }}–{{ collection_page.offset + cards | length }} of {{ collection_page.total }}</span>
+  {% if collection_page.has_more %}<a class="btn" href="/plus/tv?view={{ view }}&amp;offset={{ collection_page.next_offset }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}" rel="next">More shows{{ icon('right') }}</a>{% endif %}
+</nav>
 {% endif %}
-</article>
-{% endfor %}
-</div>
-{% if view == 'completed' and removable_shows.count %}</form>{% endif %}
-{% if collection_page and (collection_page.has_more or collection_page.previous_offset is not none) %}<nav class="pagination" aria-label="TV collection pages">{% if collection_page.previous_offset is not none %}<a class="button button-secondary" href="/plus/tv?view={{ view }}&offset={{ collection_page.previous_offset }}{% if query %}&q={{ query | urlencode }}{% endif %}" rel="prev">Previous shows</a>{% endif %}<span>{{ collection_page.offset + 1 }}–{{ collection_page.offset + cards | length }} of {{ collection_page.total }}</span>{% if collection_page.has_more %}<a class="button button-secondary" href="/plus/tv?view={{ view }}&offset={{ collection_page.next_offset }}{% if query %}&q={{ query | urlencode }}{% endif %}" rel="next">More shows</a>{% endif %}</nav>{% endif %}
+<p class="list-tail"><span>Looking for another one? <a class="link" href="/plus/search?kind=tv">Search all shows</a></span></p>
 {% elif not tv_error %}
-<section class="product-empty tv-empty"><span class="section-index">Your next series</span><h2>{% if query %}No shows found{% elif view == 'watching' %}Nothing in progress yet{% elif view == 'completed' %}No watched TV shows yet{% elif view == 'available' %}No shows confirmed available{% else %}Make room for a new favourite{% endif %}</h2><p>{% if query %}Try a different title or an exact TMDB ID.{% elif view == 'available' %}{% if direct_playback or playback_unreadable %}Your library has no confirmed matching shows yet.{% else %}Open Library tools to sync your collection.{% endif %}{% elif view == 'all' %}Search for a show{% if not direct_playback and not playback_unreadable %} or import your collection from Library tools{% endif %}.{% else %}Open a show and save your watch status.{% endif %}</p>{% if query or view != 'all' %}<a class="button button-secondary" href="/plus/tv">Back to collection</a>{% endif %}</section>
-{% endif %}
+<div class="empty">
+  {% if query %}
+  <h2>No shows found</h2>
+  <p>Try a different title or an exact TMDB ID.</p>
+  <div class="head-actions"><a class="btn btn--play" href="/plus/search?kind=tv&amp;q={{ query | urlencode }}">Search all shows</a><a class="btn" href="/plus/tv?view={{ view }}">Clear the filter</a></div>
+  {% elif view == 'watching' %}
+  <h2>Nothing in progress yet</h2>
+  <p>Open a show and save your watch status.</p>
+  <div class="head-actions"><a class="btn" href="/plus/tv">Show all shows</a><a class="btn btn--quiet" href="/plus/search?kind=tv">Search all shows</a></div>
+  {% elif watched_view %}
+  <h2>No watched TV shows yet</h2>
+  <p>Open a show and save your watch status.</p>
+  <div class="head-actions"><a class="btn" href="/plus/tv">Show all shows</a><a class="btn btn--quiet" href="/plus/search?kind=tv">Search all shows</a></div>
+  {% elif view == 'available' %}
+  <h2>No shows confirmed available</h2>
+  <p>{% if direct_playback or playback_unreadable %}Your library has no confirmed matching shows yet.{% else %}Open Library tools to sync your collection.{% endif %}</p>
+  <div class="head-actions"><a class="btn" href="/plus/tv">Show all shows</a><a class="btn btn--quiet" href="/plus/search?kind=tv">Search all shows</a></div>
+  {% else %}
+  <h2>No shows here yet</h2>
+  <p>Search for a show{% if plex_mode %} or import your collection from Library tools{% endif %}.</p>
+  <div class="head-actions"><a class="btn btn--play" href="/plus/search?kind=tv">Find a show</a><a class="btn" href="/plus/discover?kind=tv">Get ideas</a></div>
+  {% endif %}
 </div>
+{% endif %}
 {% endblock %}

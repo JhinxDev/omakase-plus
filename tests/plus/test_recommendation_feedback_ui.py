@@ -33,16 +33,16 @@ def render(**overrides):
 
 def test_watchlist_history_and_intake_preserve_exact_existing_contracts():
     html = render()
-    assert "Your watchlist &amp; history" in html
+    assert "Save to watchlist" in html and "Seen it already?" in html
     assert 'action="/plus/add/acquire"' in html
     assert 'name="csrf_token" value="fixture-csrf"' in html
     assert 'name="anilist_id" value="42"' in html
-    assert 'class="button button-secondary btn-plan"' in html
+    assert "btn-plan" in html
     assert 'data-media-id="42"' in html and 'data-run-id="7"' in html
     assert 'data-feedback="already_watched"' in html
     assert 'data-feedback="not_for_me"' in html
     assert "data-feedback-score" in html
-    assert "Your rating" in html and "(optional)" in html
+    assert "Your rating out of 10" in html and "Optional" in html
     assert 'class="watched-control"' not in html
     assert 'class="pick-availability' not in html
     assert "<script>bad()</script>" not in html
@@ -61,5 +61,5 @@ def test_intake_and_existing_library_action_are_mutually_exclusive(library_id):
 
 
 def test_missing_fit_score_is_not_presented_as_an_empty_rating():
-    assert "Predicted fit" not in render()
-    assert "Predicted fit 8.4/10" in render(predicted_score=8.4)
+    assert "of 10 fit" not in render()
+    assert "<b>8.4</b> of 10 fit" in render(predicted_score=8.4)

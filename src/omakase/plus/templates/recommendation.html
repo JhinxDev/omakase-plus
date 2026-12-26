@@ -1,44 +1,47 @@
 {% extends "base.html" %}
+{% from "_ui.html" import icon, csrf, count_of with context %}
+{% from "_title_parts.html" import title_stage with context %}
 {% from "_rating_picker.html" import rating_picker %}
-{% block page_css %}
-  <link rel="stylesheet" href="/plus/static/feedback.css?v={{ asset_version }}">
-{% endblock %}
 {% block title %}{{ pick.title }} · Omakase{% endblock %}
-{% block eyebrow %}From your tasting menu{% endblock %}
-{% block page_title %}{{ pick.title }}{% endblock %}
-{% block page_intro %}<p class="page-intro">{% if pick.format %}{{ pick.format | title }} · {% endif %}{% if pick.episodes and pick.format != 'MOVIE' %}{{ pick.episodes }} episode{{ 's' if pick.episodes != 1 else '' }} · {% endif %}{{ (pick.airing_status or 'Catalog details') | replace('_', ' ') | title }}</p>{% endblock %}
-{% block page_actions %}<a class="button button-secondary" href="/plus/discover?run={{ run.id }}" data-nav-back>Back to your menu</a>{% endblock %}
+{% block page_css %}
+  <link rel="stylesheet" href="/plus/static/stage.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/title.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/foryou.css?v={{ asset_version }}">
+{% endblock %}
+{% block notices %}{% endblock %}
 {% block content %}
-<section class="recommendation-detail">
-  <div class="recommendation-detail-art poster-frame">{% if (pick.source or run.source) == 'anilist' %}<img src="/plus/media/{{ media_id }}/poster" alt="Poster for {{ pick.title }}" data-poster>{% endif %}</div>
-  <div class="recommendation-detail-copy">
-    {% if pick.genres %}<ul class="genre-chips" aria-label="Genres">{% for genre in pick.genres %}<li>{{ genre }}</li>{% endfor %}</ul>{% endif %}
-    <section aria-labelledby="pick-why">{% if pick.predicted_score is defined and pick.predicted_score is not none %}<span class="page-kicker">Predicted fit {{ pick.predicted_score }}/10</span>{% endif %}<h2 id="pick-why">Why it made your menu</h2><p>{{ pick.reasoning }}</p>{% if pick.best_match_from_history %}<p class="pick-pairing"><span>Because you liked</span> {{ pick.best_match_from_history }}</p>{% endif %}</section>
-    {% if pick.sequence_warning %}<p class="product-notice">{{ pick.sequence_warning }}</p>{% endif %}
-    <section aria-labelledby="pick-story"><h2 id="pick-story">The story</h2><p>{{ pick.description or 'A synopsis was not saved with this earlier run. Open the catalog for the current description.' }}</p>{% if pick.studio %}<p class="muted">Studio: {{ pick.studio }}</p>{% endif %}</section>
-    <div class="recommendation-availability availability-{{ pick.availability_state or 'unknown' }}" role="status"><span class="availability-marker" aria-hidden="true"></span><span>{{ pick.availability or 'Availability not checked' }}</span></div>
-    {% if pick.release_qualities %}<div class="release-quality" role="group" aria-label="Verified release quality">{% for quality in pick.release_qualities %}<span class="{{ 'quality-fallback' if quality == '720p' else '' }}">{{ quality }}{{ ' fallback' if quality == '720p' else ' release' }}</span>{% endfor %}</div>{% endif %}
-    <div class="recommendation-primary-actions">
-      {% if pick.library_id %}<a class="button button-primary" href="/plus/library/{{ pick.library_id }}">Open in your library</a>{% elif (pick.source or run.source) == 'anilist' %}<form method="post" action="/plus/add/acquire" data-busy-form data-download-confirm data-confirm-title="{{ pick.title }}" data-confirm-kind="Anime" data-confirm-meta="{{ (pick.episodes ~ ' episodes') if pick.episodes and pick.format != 'MOVIE' else ('Movie' if pick.format == 'MOVIE' else 'Anime') }}" data-confirm-poster="/plus/media/{{ media_id }}/poster" data-confirm-action="Download anime"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="anilist_id" value="{{ media_id }}"><input type="hidden" name="season" value=""><button class="button button-primary" type="submit" data-busy-label="Starting download…">Download anime</button></form>{% endif %}
-      {% if pick.url %}<a class="text-action" href="{{ pick.url }}" target="_blank" rel="noopener noreferrer">Open catalog ↗</a>{% endif %}
-    </div>
-    <p class="recommendation-availability-note">Availability is checked before a title is marked ready.</p>
-    <section class="recommendation-history-panel" aria-labelledby="pick-history-heading">
-      <h2 id="pick-history-heading">Your watchlist &amp; history</h2>
-      {% if (pick.source or run.source) == 'anilist' %}
-      <div class="feedback-watchlist-row pick-actions"><p>Keep this pick for later.</p><button class="button button-secondary btn-plan" type="button" data-media-id="{{ media_id }}" data-title="{{ pick.title }}">Save to watchlist</button></div>
-      {% endif %}
-      <div class="feedback-actions recommendation-history-actions" data-title="{{ pick.title }}" data-source="{{ pick.source or run.source }}" data-media-id="{{ media_id }}" data-run-id="{{ run.id }}">
-        <details class="recommendation-watched">
-          <summary>Mark as watched <span aria-hidden="true">+</span></summary>
-          <div class="recommendation-watched-fields">
-            <div class="rating-field-group"><span class="rating-field-label">Your rating <small>(optional)</small></span>{{ rating_picker('', '', 'pick-history-score', allow_half=false, is_feedback_score=true, placeholder='No rating') }}</div>
-            <button class="button button-secondary btn-feedback" type="button" data-feedback="already_watched">Save watched</button>
-          </div>
-        </details>
-        <div class="recommendation-feedback-quiet"><button class="text-action btn-feedback" type="button" data-feedback="not_for_me">Not for me</button></div>
-      </div>
-    </section>
-  </div>
-</section>
+{% set from_anilist = (pick.source or run.source) == 'anilist' %}
+{% set is_film = pick.format == 'MOVIE' %}
+{% call(slot) title_stage(pick.title, ['/plus/media/' ~ media_id ~ '/banner', '/plus/media/' ~ media_id ~ '/poster'] if from_anilist else [], '/plus/discover?run=' ~ run.id, 'Your AI picks') %}
+{% if slot == 'meta' %}
+  {% if pick.predicted_score is defined and pick.predicted_score is not none %}<span><b>{{ pick.predicted_score }}</b> of 10 fit</span>{% endif %}
+  {% if is_film %}<span>Film</span>{% elif pick.episodes %}<span>{{ count_of(pick.episodes, 'episode') }}</span>{% endif %}
+  {% if pick.airing_status %}<span>{{ {'RELEASING': 'Airing now', 'FINISHED': 'Finished', 'NOT_YET_RELEASED': 'Not out yet'}.get(pick.airing_status, pick.airing_status | replace('_', ' ') | capitalize) }}</span>{% endif %}
+  {% if pick.studio %}<span>{{ pick.studio }}</span>{% endif %}
+  {% if pick.genres %}<span>{{ pick.genres[:3] | join(', ') }}</span>{% endif %}
+{% elif slot == 'story' %}<div class="stage-story"><p>{{ pick.description or 'The synopsis was not saved with this earlier list. AniList has the current one.' }}</p></div>
+{% elif slot == 'actions' %}
+  {% if pick.library_id %}<a class="btn btn--play btn--big" href="/plus/library/{{ pick.library_id }}">Open in your library</a>
+  {% elif from_anilist %}<form method="post" action="/plus/add/acquire" data-busy-form data-download-confirm data-confirm-title="{{ pick.title }}" data-confirm-kind="Anime" data-confirm-meta="{{ 'Film' if is_film else count_of(pick.episodes, 'episode') if pick.episodes else 'Anime' }}" data-confirm-poster="/plus/media/{{ media_id }}/poster" data-confirm-action="Download anime">{{ csrf(csrf_token) }}<input type="hidden" name="anilist_id" value="{{ media_id }}"><input type="hidden" name="season" value=""><button class="btn btn--play btn--big" type="submit" data-busy-label="Starting download…">{{ icon('download') }}Download</button></form>{% endif %}
+  {% if from_anilist %}<span class="pick-actions"><button class="btn btn--big btn-plan" type="button" data-media-id="{{ media_id }}" data-title="{{ pick.title }}">Save to watchlist</button></span>{% endif %}
+  {% if pick.url %}<a class="btn btn--big" href="{{ pick.url }}" target="_blank" rel="noopener noreferrer">{{ icon('out') }}{{ 'AniList' if from_anilist else 'MyAnimeList' }}</a>{% endif %}
+{% endif %}
+{% endcall %}
+<div class="after-stage">
+  {% include "_notices.html" %}
+  {% if pick.sequence_warning %}<div class="note note--warn" role="status">{{ icon('warn') }}<div>{{ pick.sequence_warning }}</div></div>{% endif %}
+</div>
+<div class="why">
+  <section aria-labelledby="pick-why">
+    <h2 id="pick-why">Why it was picked</h2>
+    <p class="why-text">{{ pick.reasoning }}</p>
+    {% if pick.best_match_from_history %}<p class="ai-pick-because">Because you liked {{ pick.best_match_from_history }}</p>{% endif %}
+    <p class="field-hint" role="status">{{ pick.availability or 'Not checked yet' }}{% if pick.release_qualities %} · {{ pick.release_qualities | join(', ') }}{% endif %}</p>
+  </section>
+  <section class="feedback-actions" aria-labelledby="pick-seen" data-title="{{ pick.title }}" data-source="{{ pick.source or run.source }}" data-media-id="{{ media_id }}" data-run-id="{{ run.id }}">
+    <h2 id="pick-seen">Seen it already?</h2>
+    <div class="field rating-field-group"><span class="rating-field-label">Your rating out of 10</span>{{ rating_picker('', '', 'pick-history-score', allow_half=false, is_feedback_score=true, placeholder='Optional') }}</div>
+    <div class="head-actions"><button class="btn btn-feedback" type="button" data-feedback="already_watched">Mark as watched</button><button class="btn btn--quiet btn-feedback" type="button" data-feedback="not_for_me">Not for me</button></div>
+  </section>
+</div>
 {% endblock %}

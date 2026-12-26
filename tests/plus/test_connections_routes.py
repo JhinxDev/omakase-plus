@@ -224,7 +224,7 @@ def test_cooldown_names_and_times_are_accessible_text(browser):
     db.commit()
     page = client.get("/plus/settings/connections")
     assert "Tokyo Toshokan" in page.text
-    assert "Cooldown until" in page.text
+    assert "is paused by Prowlarr until" in page.text
     assert 'datetime="2026-10-27T19:54:51Z"' in page.text
     assert "Prowlarr is connected" in page.text
 

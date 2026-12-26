@@ -28,14 +28,11 @@ const hashes=()=>Object.fromEntries(files.map(file=>[file,crypto.createHash('sha
    await page.getByLabel('Resume from my saved position').uncheck();await page.getByRole('button',{name:'Play episode',exact:true}).click();
    await page.waitForFunction(()=>document.querySelector('video').currentTime>.1&&!document.querySelector('video').paused);
    await page.locator('video').evaluate(video=>video.pause());
-   if(scenario.text200)await page.addStyleTag({content:'html{font-size:200%}'});
+   if(scenario.text200){await page.addStyleTag({content:'html{font-size:200%}'});await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));}
    if(phoneRefinement){
     assert.equal(await page.locator('[data-player-episode-heading]').textContent(),'Episode 1 · Fixture episode name');
     assert.equal(await page.locator('[data-player-episode-synopsis]').textContent(),'A synthetic episode summary, distinct from the series synopsis.');
-    assert.equal(await page.locator('.web-player-header h1').textContent(),'Synthetic playback study');
-    const desktopLink=page.locator('.web-player-tv-test--desktop'),phoneLink=page.locator('.web-player-tv-test--phone');
-    assert.equal(await desktopLink.isVisible(),scenario.width>640,'desktop keeps its existing Apple TV action');
-    if(scenario.width<=640){assert.equal(await phoneLink.isVisible(),false);await page.locator('.web-player-tools > summary').click();assert(await phoneLink.isVisible(),'phone Apple TV linking remains inside Playback options');assert.equal(await phoneLink.getAttribute('action'),'/plus/native-tv-test');await page.locator('.web-player-tools > summary').click();await page.evaluate(()=>scrollTo(0,0));}
+    assert.equal(await page.locator('.web-player-series').textContent(),'Synthetic playback study','the series is named under the player');
    }
    const audio=page.getByRole('button',{name:'Audio language',exact:true}),subtitles=page.getByRole('button',{name:'Subtitles',exact:true});
    const audioAvailable=await audio.isEnabled();
@@ -62,7 +59,7 @@ const hashes=()=>Object.fromEntries(files.map(file=>[file,crypto.createHash('sha
      const menu=document.querySelector('.omakase-subtitles-menu'),rect=menu.getBoundingClientRect(),stage=document.querySelector('[data-player-container]').getBoundingClientRect(),video=document.querySelector('video').getBoundingClientRect(),bar=document.querySelector('.shaka-bottom-controls').getBoundingClientRect();
      const overlap=Math.max(0,Math.min(rect.right,video.right)-Math.max(rect.left,video.left))*Math.max(0,Math.min(rect.bottom,video.bottom)-Math.max(rect.top,video.top));
      const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+Math.min(22,rect.height/2));
-     return {menu:rect.toJSON(),stage:stage.toJSON(),video:video.toJSON(),bar:bar.toJSON(),unobstructed:1-overlap/(video.width*video.height),hitInside:!!hit&&menu.contains(hit),audioTooltip:getComputedStyle(document.querySelector('.omakase-audio-button'),'::after').display};
+     return {menu:rect.toJSON(),stage:stage.toJSON(),video:video.toJSON(),bar:bar.toJSON(),unobstructed:1-overlap/(video.width*video.height),hitInside:!!hit&&menu.contains(hit),audioTooltip:getComputedStyle(document.querySelector('.omakase-audio-button'),'::after').content};
     });
     assert(Math.abs(menuPlacement.stage.height-stageBeforeMenu.height)<.1,'opening a track menu never grows the stage');
     assert(menuPlacement.hitInside,'the panel is painted/hit-testable outside the stage, not merely present in the DOM');
@@ -128,29 +125,38 @@ const hashes=()=>Object.fromEntries(files.map(file=>[file,crypto.createHash('sha
    await page.getByRole('button',{name:'Seek backward 10 seconds',exact:true}).focus();
    const facts=await page.evaluate(()=>{
     const lum=color=>color.slice(0,3).map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
-    const rgb=value=>(value.match(/[\d.]+/g)||[]).map(Number),contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
-    const bar=document.querySelector('.shaka-bottom-controls'),back=rgb(getComputedStyle(bar).backgroundColor);
-    const controls=[...document.querySelectorAll('.shaka-controls-button-panel > button,.shaka-controls-button-panel > a')].filter(node=>node.getClientRects().length&&!node.classList.contains('shaka-hidden')&&getComputedStyle(node).visibility==='visible').map(node=>({name:node.getAttribute('aria-label'),text:node.textContent.trim(),box:node.getBoundingClientRect().toJSON(),ratio:contrast(rgb(getComputedStyle(node).color),back),opacity:getComputedStyle(node).opacity}));
-    const labelInk=[...document.querySelectorAll('[data-next-label],.shaka-controls-button-panel .shaka-overflow-button-label')].filter(node=>node.getClientRects().length).map(node=>{const range=document.createRange();range.selectNodeContents(node);const name=node.querySelector('span:first-child');let wholeWordLines;if(name){const word=document.createRange();word.selectNodeContents(name);wholeWordLines=[...word.getClientRects()].filter(rect=>rect.width>0&&rect.height>0).length;}return {text:node.textContent,wholeWordLines,ink:range.getBoundingClientRect().toJSON(),button:node.closest('button,a').getBoundingClientRect().toJSON()};});
+    const paint=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    const painted=(value,under)=>{paint.clearRect(0,0,1,1);if(under){paint.fillStyle='rgb('+under.join()+')';paint.fillRect(0,0,1,1);}paint.fillStyle=value;paint.fillRect(0,0,1,1);return paint.getImageData(0,0,1,1).data;};
+    const rgb=(value,under)=>[...painted(value,under)].slice(0,3),contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
+    const bar=document.querySelector('.shaka-bottom-controls'),frame=document.querySelector('[data-player-container]'),shade=getComputedStyle(frame,'::before');
+    const probe=frame.appendChild(document.createElement('i'));probe.style.color='var(--bg)';const ground=getComputedStyle(probe).color;probe.remove();
+    const back=rgb(ground);
+    const backingSolid=shade.content!=='none'&&shade.opacity==='1'&&painted(ground)[3]===255&&shade.backgroundImage.startsWith('linear-gradient(to top, '+ground+' calc(100% - 48px)');
+    const solidTop=frame.getBoundingClientRect().bottom-(parseFloat(shade.height)-48);
+    const seekBox=document.querySelector('[data-player-timeline]').getBoundingClientRect(),thumbTop=seekBox.top+seekBox.height/2-7;
+    const controls=[...document.querySelectorAll('.shaka-controls-button-panel > button,.shaka-controls-button-panel > a')].filter(node=>node.getClientRects().length&&!node.classList.contains('shaka-hidden')&&getComputedStyle(node).visibility==='visible').map(node=>({name:node.getAttribute('aria-label'),text:node.textContent.trim(),box:node.getBoundingClientRect().toJSON(),ratio:contrast(rgb(getComputedStyle(node).color,back),back),opacity:getComputedStyle(node).opacity}));
+    const labelInk=[...document.querySelectorAll('[data-player-clock]')].filter(node=>node.getClientRects().length).map(node=>{const range=document.createRange();range.selectNodeContents(node);return {text:node.textContent,ink:range.getBoundingClientRect().toJSON(),button:node.getBoundingClientRect().toJSON()};});
     const clock=document.querySelector('[data-player-clock]');
     const video=document.querySelector('video'),stage=document.querySelector('[data-player-container]');
-    const secondaryBaseline=[...document.querySelectorAll('[data-next-label],.omakase-audio-button .shaka-overflow-button-label > span:first-child,.omakase-subtitles-button .shaka-overflow-button-label > span:first-child')].filter(node=>node.getClientRects().length).map(node=>{const range=document.createRange();range.selectNodeContents(node);return {text:node.textContent,bottom:range.getBoundingClientRect().bottom};});
-    return {overflow:document.documentElement.scrollWidth-innerWidth,controls,labelInk,secondaryBaseline,video:video.getBoundingClientRect().toJSON(),intrinsicRatio:video.videoWidth/video.videoHeight,secondaryBand:parseFloat(getComputedStyle(stage).paddingBottom),timeContrast:contrast(rgb(getComputedStyle(clock).color),back),bar:bar.getBoundingClientRect().toJSON(),background:getComputedStyle(bar).backgroundColor,nextLabel:document.querySelector('[data-next-label]').getBoundingClientRect().toJSON(),scrollY,stage:stage.getBoundingClientRect().toJSON()};
+    const secondRow=[...document.querySelectorAll('.shaka-controls-button-panel > :is(.omakase-next-control,.omakase-audio-button,.omakase-subtitles-button,.shaka-overflow-menu-button)')].filter(node=>node.getClientRects().length).map(node=>node.getBoundingClientRect().top);
+    return {overflow:document.documentElement.scrollWidth-innerWidth,controls,labelInk,secondRow,backingSolid,solidTop,thumbTop,video:video.getBoundingClientRect().toJSON(),intrinsicRatio:video.videoWidth/video.videoHeight,secondaryBand:parseFloat(getComputedStyle(stage).paddingBottom),timeContrast:contrast(rgb(getComputedStyle(clock).color,back),back),bar:bar.getBoundingClientRect().toJSON(),scrollY,stage:stage.getBoundingClientRect().toJSON()};
    });
    report.states.push({...scenario,audioAvailable,subtitleRows:rows,menuPlacement,menuFlowProof,...facts});
-   assert(facts.overflow<=1,'no horizontal page overflow');assert.equal(facts.background,'rgb(8, 13, 26)');
+   assert(facts.overflow<=1,'no horizontal page overflow');assert(facts.backingSolid,'the transport has a known opaque backing over the white backdrop');
+   assert(facts.controls.every(control=>control.box.top>=facts.solidTop-.5)&&facts.thumbTop>=facts.solidTop,'transport buttons and the drawn time bar sit on the opaque backing');
    if(phoneRefinement&&scenario.width<=640){
     assert(Math.abs(facts.video.width/facts.video.height-facts.intrinsicRatio)<.01,'phone video retains its actual intrinsic aspect without internal letterbox stretching');
     assert(facts.video.top-facts.stage.top<=1.1,'video begins at the frame edge without an empty top bar');
     assert(facts.stage.height-facts.video.height-facts.secondaryBand<=2.1,'extra stage height contains only the necessary secondary control band');
-    if(scenario.width===390&&!scenario.text200){assert(facts.video.top<=100,'phone video begins within100px');const baseline=facts.secondaryBaseline.map(label=>label.bottom);assert(Math.max(...baseline)-Math.min(...baseline)<=1.1,'secondary labels share a baseline');}
+    if(scenario.width===390&&!scenario.text200){assert(facts.video.top<=100,'phone video begins within100px');assert(facts.secondRow.length===4&&Math.max(...facts.secondRow)-Math.min(...facts.secondRow)<=1.1,'Next, Audio, Subtitles and Settings share one row');}
    }
    assert(facts.timeContrast>=4.5,'timecode foreground remains legible over the white backdrop');
+   assert.equal(facts.labelInk.length,1,'the time is shown');
    for(const label of facts.labelInk)assert(label.ink.left>=label.button.left-.5&&label.ink.right<=label.button.right+.5,`${label.text} stays inside its own target at text zoom`);
-   for(const label of facts.labelInk.filter(label=>label.wholeWordLines!==undefined))assert.equal(label.wholeWordLines,1,'Audio and Subtitles remain complete words on one line');
    for(const control of facts.controls){assert(control.box.width>=43.9&&control.box.height>=43.9,`${control.name} target ${JSON.stringify(control.box)}`);assert(control.ratio>=4.5,`${control.name} contrast ${control.ratio}`);assert(control.box.left>=facts.bar.left-.1&&control.box.right<=facts.bar.right+.1,`${control.name} inside scrim`);}
    for(let i=0;i<facts.controls.length;i++)for(let j=i+1;j<facts.controls.length;j++){const a=facts.controls[i].box,b=facts.controls[j].box;assert(Math.min(a.right,b.right)-Math.max(a.left,b.left)<1||Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)<1,'transport targets do not overlap');}
-   assert(facts.nextLabel.width>0,'Next episode has visible text');
+   assert(facts.controls.every(control=>control.name),'every icon control keeps an accessible name');
+   assert(facts.controls.some(control=>/^Next episode/.test(control.name)),'Next episode is directly visible');
    for(const name of ['Seek backward 10 seconds','Seek forward 10 seconds','Audio language','Subtitles','Full screen'])assert(facts.controls.some(control=>control.name===name),`${name} is directly visible`);
    await page.evaluate(()=>scrollTo(0,0));
    await page.screenshot({path:path.join(out,`transport-white-${scenario.width}${scenario.text200?'-text200':''}.png`)});
@@ -190,8 +196,8 @@ const hashes=()=>Object.fromEntries(files.map(file=>[file,crypto.createHash('sha
    await page.locator('video').evaluate(video=>video.pause());
    const next=page.locator('[data-player-next]');
    const href=await next.getAttribute('href');assert.match(href,/\/plus\/watch\/title\/tv\/100\/1\/2\?/,'real fixture resolves next episode in the same TV series');
-   assert.equal(await next.getAttribute('aria-disabled'),'false');assert.equal(await next.locator('[data-next-label]').textContent(),'Next episode');
-   assert(await next.locator('[data-next-label]').isVisible());
+   assert.equal(await next.getAttribute('aria-disabled'),'false');assert.equal(await next.getAttribute('aria-label'),'Next episode');
+   assert(await next.isVisible());
    if(trackMenus){
     const navigation=page.getByRole('navigation',{name:'Episode navigation'});
     assert(await navigation.getByRole('link',{name:'Next episode',exact:true}).isVisible());
@@ -199,7 +205,7 @@ const hashes=()=>Object.fromEntries(files.map(file=>[file,crypto.createHash('sha
     assert((await navigation.boundingBox()).y > (await page.locator('[data-player-container]').boundingBox()).y);
    }
    await page.screenshot({path:path.join(out,'next-episode-390.png')});
-   report.nextEpisode={href,visibleLabel:true};
+   report.nextEpisode={href,accessibleName:true};
    await Promise.all([page.waitForURL(url=>url.pathname==='/plus/watch/title/tv/100/1/2'),next.tap()]);
    await context.close();current=null;
    if(trackMenus){

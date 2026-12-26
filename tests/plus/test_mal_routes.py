@@ -157,7 +157,10 @@ def test_get_is_local_only_missing_client_setup_is_truthful(web, monkeypatch):
     client, db, sessions, csrf, calls = web
     monkeypatch.delenv("MAL_CLIENT_ID")
     page = client.get("/plus/settings/myanimelist")
-    assert page.status_code == 200 and "administrator must configure" in page.text
+    assert (
+        page.status_code == 200
+        and "An administrator has to set up the MyAnimeList sign-in" in page.text
+    )
     assert page.headers["cache-control"] == "private, no-store"
     assert not calls
     error = client.post(
@@ -195,7 +198,7 @@ def test_connection_callback_is_session_bound_and_token_never_rendered(web):
     )
     assert callback.status_code == 303 and len(calls) == 2
     page = client.get(callback.headers["location"])
-    assert "Verified as Synthetic member" in page.text
+    assert "Linked as Synthetic member" in page.text
     assert (
         "synthetic-personal-access" not in page.text
         and "synthetic-personal-refresh" not in page.text
@@ -268,7 +271,7 @@ def test_actual_connect_verify_preview_apply_http_journey_and_other_accounts(web
     assert (
         preview.status_code == 200
         and "Synthetic anime" in preview.text
-        and "Proposed: 7/10" in preview.text
+        and "<b>7/10</b>" in preview.text
     )
     assert not any(method == "PATCH" for method, path in calls)
     row = db.execute(

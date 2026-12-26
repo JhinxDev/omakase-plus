@@ -85,3 +85,11 @@ def test_uvicorn_logs_live_access_without_direct_path_credentials(caplog, monkey
         assert any(f'/direct/[redacted] HTTP/1.1" {status}' in message for message in messages)
     assert any('/ordinary HTTP/1.1" 200' in message for message in messages)
     assert all("synthetic-" not in message for message in messages)
+
+
+def test_invitation_code_in_the_sign_up_link_is_redacted():
+    from omakase.web.access_log import redact_direct_path
+
+    line = redact_direct_path("/plus/signup?invite=synthetic-code&error=x")
+    assert line == "/plus/signup?invite=[redacted]&error=x"
+    assert redact_direct_path("/plus/search?q=invite=a") == "/plus/search?q=invite=a"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
 
 import httpx
@@ -381,17 +382,17 @@ def test_local_mode_replaces_stale_cloud_copy_and_deletes_incomplete_requests(
     assert req_resp.status_code == 200
     assert "Downloaded to cloud storage" not in req_resp.text
     assert "Cloud transfer active" not in req_resp.text
-    assert 'class="requests-type-pill"' in req_resp.text
-    assert "Delete request &amp; files" in req_resp.text
+    assert "Movie · 1998" in " ".join(req_resp.text.split())
+    assert "Delete the files too" in req_resp.text and "Keep the files" in req_resp.text
     assert "onclick=" not in req_resp.text
 
     # Render /plus/receipts and verify color coding for active/deleted and domains.
     rec_resp = client.get("/plus/receipts")
     assert rec_resp.status_code == 200
-    assert 'receipt-status-pill" data-status-tone="recoverable"' in rec_resp.text
-    assert 'receipt-status-pill" data-status-tone="ready"' in rec_resp.text
-    assert 'data-domain="movie"' in rec_resp.text
-    assert 'data-domain="tv"' in rec_resp.text
+    assert 'data-receipt-status="deleted"' in rec_resp.text and "Deleted" in rec_resp.text
+    assert 'data-receipt-status="active"' in rec_resp.text
+    assert 'data-receipt-domain="movie"' in rec_resp.text
+    assert 'data-receipt-domain="tv"' in rec_resp.text
 
     # Reject delete without CSRF.
     no_csrf = client.post(
@@ -561,11 +562,11 @@ def test_the_notice_after_deleting_a_request_says_what_happened_to_its_files(
     )
 
     assert page.status_code == 200
-    shown = [f'  <p class="product-notice requests-notice" role="status">{notice}</p>']
-    assert [line for line in page.text.splitlines() if "requests-notice" in line] == (
-        shown if notice else []
-    )
-    assert ("did not answer" in page.text) is (notice is None)
+    said = re.findall(r'<div class="note[^>]*role="status">.*?</svg><div>(.*?)</div>', page.text)
+    if notice:
+        assert said == [notice]
+    else:
+        assert len(said) == 1 and "did not answer" in said[0]
     with sqlite3.connect(client.db_path) as db:
         states = [row[0] for row in db.execute("SELECT status FROM package_receipts")]
     if kind == "anime":  # a receipt only for files that were asked to be deleted

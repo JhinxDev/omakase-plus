@@ -137,8 +137,8 @@ def test_select_certs_to_revoke_strict_safety_matrix() -> None:
             "id": "personal-ios-dev",
             "attributes": {
                 "certificateType": "IOS_DEVELOPMENT",
-                "displayName": "YASSINE BARHOUMI",
-                "name": "iOS Development: YASSINE BARHOUMI",
+                "displayName": "SAMPLE DEVELOPER",
+                "name": "iOS Development: SAMPLE DEVELOPER",
                 "serialNumber": "1122AA",
             },
         },
@@ -146,7 +146,7 @@ def test_select_certs_to_revoke_strict_safety_matrix() -> None:
             "id": "managed-dist",
             "attributes": {
                 "certificateType": "DISTRIBUTION",
-                "displayName": "YASSINE BARHOUMI",
+                "displayName": "SAMPLE DEVELOPER",
                 "name": "Distribution Managed: Created via API",
                 "serialNumber": "1122AA",
             },
@@ -164,7 +164,7 @@ def test_select_certs_to_revoke_strict_safety_matrix() -> None:
             "id": "manual-dev-non-api",
             "attributes": {
                 "certificateType": "DEVELOPMENT",
-                "displayName": "YASSINE BARHOUMI",
+                "displayName": "SAMPLE DEVELOPER",
                 "name": "Apple Development: Mac",
                 "serialNumber": "1122AA",
             },

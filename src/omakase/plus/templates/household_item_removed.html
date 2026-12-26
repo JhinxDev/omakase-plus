@@ -1,7 +1,30 @@
-{% extends 'base.html' %}
+{% extends "base.html" %}
+{% from "_ui.html" import icon, csrf, page_head with context %}
+{% from "_settings_parts.html" import group %}
 {% block title %}{{ item.title }} · Omakase{% endblock %}
-{% block eyebrow %}Library membership{% endblock %}
-{% block page_title %}{{ item.title }}{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/settings.css?v={{ asset_version }}">{% endblock %}
+
 {% block content %}
-<div class="household-content"><section class="editorial-panel household-panel"><h2>Removed from this library</h2><p>The catalog membership was removed. Physical files were kept. Your personal history and rating stay with your account.</p>{% if history %}<p>Your tracking: {{ history.status|title }}{% if history.progress_episodes is defined %} · {{ history.progress_episodes }} watched{% endif %}{% if history.rating is not none %} · Your rating {{ history.rating }}/10{% endif %}</p>{% endif %}{% if history %}{% if item.domain in ['movie','tv'] %}<form method="post" action="/plus/libraries/{{ scope.library_id }}/items/{{ item.id }}/history"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label for="archived-status">My watch status</label><select id="archived-status" name="status">{% for value in ['unwatched','watching','completed','dropped'] %}<option value="{{ value }}" {% if history.status == value %}selected{% endif %}>{{ value|title }}</option>{% endfor %}</select><input type="hidden" name="rating_action" value="keep"><button type="submit" class="button button-secondary">Save my watch status</button></form>{% endif %}{% endif %}{% if has_interest %}<p>Your keep/use request still protects the saved media. You can withdraw your request without changing anyone else’s history.</p><form method="post" action="/plus/libraries/{{ scope.library_id }}/items/{{ item.id }}/withdraw-interest"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit">Withdraw my keep request</button></form>{% endif %}<a class="button button-secondary" href="/plus/libraries/{{ scope.library_id }}">Back to library</a><a class="button button-secondary" href="/plus/activity">My history</a></section></div>
+{{ page_head(item.title, intro='Removed from this library. Physical files were kept, and your history and rating stay with your account.') }}
+<div class="set-one set-col">
+  {% if history %}
+  {% call group('My tracking', 'tracking') %}
+  <p class="group-text"><span>{{ history.status | title }}{% if history.progress_episodes is defined %} · {{ history.progress_episodes }} watched{% endif %}{% if history.rating is not none %} · your rating {{ history.rating }}/10{% endif %}</span></p>
+  {% if item.domain in ['movie', 'tv'] %}
+  <form method="post" action="/plus/libraries/{{ scope.library_id }}/items/{{ item.id }}/history">
+    {{ csrf(csrf_token) }}
+    <label class="row"><span class="row-name">My watch status</span><select id="archived-status" name="status">{% for value in ['unwatched', 'watching', 'completed', 'dropped'] %}<option value="{{ value }}" {% if history.status == value %}selected{% endif %}>{{ value | title }}</option>{% endfor %}</select></label>
+    <input type="hidden" name="rating_action" value="keep">
+    <div class="group-actions"><button type="submit" class="btn">Save my watch status</button></div>
+  </form>
+  {% endif %}
+  {% endcall %}
+  {% endif %}
+  {% if has_interest %}
+  {% call group('Your keep request', 'interest', "It still protects the saved media. Withdrawing it does not change anyone else's history.") %}
+  <form class="group-actions" method="post" action="/plus/libraries/{{ scope.library_id }}/items/{{ item.id }}/withdraw-interest">{{ csrf(csrf_token) }}<button class="btn" type="submit">Withdraw my keep request</button></form>
+  {% endcall %}
+  {% endif %}
+  <div class="group-actions"><a class="btn btn--play" href="/plus/libraries/{{ scope.library_id }}">Back to library</a><a class="btn" href="/plus/activity">My history</a></div>
+</div>
 {% endblock %}

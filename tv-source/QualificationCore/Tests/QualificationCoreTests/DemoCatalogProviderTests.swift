@@ -66,7 +66,7 @@ final class DemoCatalogProviderTests: XCTestCase {
         XCTAssertTrue(kinds.contains(.tv))
         XCTAssertTrue(kinds.contains(.anime))
 
-        let forbidden = ["debrid", "real-debrid", "torrent", "riven", "seerr", "radarr", "sonarr", "anime.jhinx.dev"]
+        let forbidden = ["debrid", "real-debrid", "torrent", "riven", "seerr", "radarr", "sonarr", "jhinx.dev"]
         for title in provider.titles {
             let corpus = "\(title.title) \(title.subtitle) \(title.summary) \(title.streamURL.absoluteString)".lowercased()
             for term in forbidden {

@@ -122,11 +122,11 @@ def test_title_view_uses_persisted_text_and_template_escapes_markup(db):
     )
     html = env.get_template("title.html").render(title=title)
     assert "Real &amp; safe overview." in html
-    assert "<summary>Read more about Test</summary>" in html
+    assert ">Read more</summary>" in html
     assert "Rest of the story." in html
-    assert "Synopsis from" in html
+    assert "https://anilist.co/anime/21/" in html  # where the text comes from
     title.update(description="", description_preview="", description_more="")
-    assert "No synopsis is available from AniList yet." in env.get_template("title.html").render(
+    assert "AniList has no synopsis for this title yet." in env.get_template("title.html").render(
         title=title
     )
 

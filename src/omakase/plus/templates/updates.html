@@ -1,48 +1,57 @@
-{% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
-{% block title %}About & updates · Omakase{% endblock %}
-{% block eyebrow %}Settings{% endblock %}
-{% block page_title %}About & updates{% endblock %}
-{% block page_intro %}<p class="page-intro">See which Omakase Plus release this host runs and check for a newer release.</p>{% endblock %}
-{% block content %}
-<div class="settings-workspace">{{ settings_nav('updates', households_enabled | default(false)) }}<div class="settings-content updates-content">
-{{ settings_subtabs('updates', households_enabled | default(false)) }}
-<section class="editorial-panel settings-section update-card" aria-labelledby="installed-heading">
-<h2 id="installed-heading">Omakase Plus</h2><div class="update-installed"><span>Update channel version</span><strong class="status-chip status-neutral">{{ installed_version }}</strong><span>Stable channel</span></div>
-{% if build_revision %}<p>Running build <code>{{ build_revision }}</code></p>{% endif %}
-<p>Updates are installed separately by your host administrator. This page only checks public release information.</p>
-</section>
-<section class="editorial-panel settings-section update-card" aria-labelledby="update-heading">
-<h2 id="update-heading">Release information</h2>
-<div class="update-result">
-{% if not checks_enabled %}<p role="status">Update checks are disabled by this host administrator.</p>{% endif %}
-{% if updates.error %}<p role="alert">{{ updates.error }}</p>{% endif %}
-{% if retry_after %}<p role="status">Please wait {{ retry_after }} seconds before another check. The cached result is shown below.</p>{% endif %}
-{% if updates.release %}
-{% if updates.error %}<p>Last successful result:</p>{% endif %}
-<p><strong class="status-chip {{ 'status-info' if updates.release.newer else 'status-good' }}">{% if updates.release.newer %}Update available{% else %}No newer release found{% endif %}</strong> · {{ updates.release.version }}</p>
-<p>{{ updates.release.summary }}</p>
-<p>Released <time datetime="{{ updates.release.released_at }}">{{ updates.release.released_at }}</time></p>
-<p><a href="{{ updates.release.notes_url }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Read release information on jhinx.dev</a></p>
-{% elif not updates.checked_at %}<p>No check has been made in this application session.</p>{% endif %}
-{% if updates.checked_at %}<p>Last attempted check <time datetime="{{ updates.checked_at }}">{{ updates.checked_at }}</time></p>{% endif %}
-</div>
-{% if checks_enabled %}<form class="update-check-action" action="/plus/settings/updates/check" method="post" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-primary" type="submit" data-busy-label="Checking releases…">Check for updates</button></form>{% endif %}
-<details class="update-check-details"><summary>What happens when you check?</summary><p>Only pressing Check for updates contacts jhinx.dev. No account, library, credentials or installed-version data is sent. The public server receives the host’s network address. Results are cached for at least 15 minutes; there are no background checks.</p></details>
-</section>
-<section class="editorial-panel settings-section update-card" aria-labelledby="how-to-update-heading">
-  <h2 id="how-to-update-heading">How to update</h2>
-  <p>Installs created with automatic updates enabled pull new releases nightly through the Watchtower sidecar (<code>nickfedor/watchtower</code>), updating only the Omakase Plus container.</p>
-  <p>To update right now from your install directory:</p>
-  <pre class="agent-command"><code>docker compose --env-file .env.local pull &amp;&amp; docker compose --env-file .env.local up -d</code></pre>
-  <p class="field-help">This product uses the TMDB API when configured, but is not endorsed or certified by TMDB.</p>
-</section>
-<section class="editorial-panel settings-section update-card" aria-labelledby="community-feedback-heading">
-  <h2 id="community-feedback-heading">Early Public Release · Solo-Developed</h2>
-  <p>This release is built and tested by a solo developer. If you spot a layout glitch, edge case, or playback issue, bug reports and pull requests on GitHub directly shape fast updates.</p>
-  <div class="update-check-action">
-    <a class="button button-secondary" href="https://github.com/JhinxDev/omakase-plus/issues" target="_blank" rel="noopener noreferrer">Report a bug or feedback <span aria-hidden="true">↗</span></a>
+{% extends "_settings_frame.html" %}
+{% from "_ui.html" import icon, csrf, page_head with context %}
+{% from "_settings_parts.html" import group, state, when %}
+{% set set_section = 'updates' %}
+{% block title %}Updates · Omakase{% endblock %}
+
+{% block settings %}
+{{ page_head('Updates', intro='Whoever runs this server installs updates. This page only reads public release information.') }}
+<div class="set-cols">
+  <div class="set-col">
+    {% call group('Releases', 'releases') %}
+    {% if not checks_enabled %}<p class="group-text" role="status">Update checks are turned off by this server's administrator.</p>{% endif %}
+    {% if updates.error %}<div class="note note--warn" role="alert">{{ icon('warn') }}<div>{{ updates.error }}</div></div>{% endif %}
+    {% if retry_after %}<div class="note" role="status">{{ icon('clock') }}<div>Please wait {{ retry_after }} seconds before another check. The last result is shown below.</div></div>{% endif %}
+    {% if updates.release %}
+    <div class="row-state">
+      {{ state('Update available' if updates.release.newer else 'No newer release found', 'warn' if updates.release.newer else '') }}
+      <span class="set-note">{% if updates.error %}Last successful result · {% endif %}Version {{ updates.release.version }} · released {{ when(updates.release.released_at, 'day') }}</span>
+    </div>
+    <div class="group-text">
+      <p><a href="{{ updates.release.notes_url }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">What is new in {{ updates.release.version }}, on GitHub</a></p>
+    </div>
+    {% endif %}
+    <dl class="facts">
+      <div><dt>This server runs</dt><dd>Version {{ installed_version }}</dd></div>
+      {% if build_revision %}<div><dt>Build</dt><dd><code>{{ build_revision }}</code></dd></div>{% endif %}
+      <div><dt>Last check</dt><dd>{% if updates.checked_at %}{{ when(updates.checked_at) }}{% else %}Not since Omakase started{% endif %}</dd></div>
+    </dl>
+    {% if checks_enabled %}
+    <form class="group-actions" action="/plus/settings/updates/check" method="post" data-busy-form>
+      {{ csrf(csrf_token) }}
+      <button class="btn btn--play" type="submit" data-busy-label="Checking releases…">Check for updates</button>
+    </form>
+    {% endif %}
+    <details class="more"><summary>What happens when you check?{{ icon('down') }}</summary>
+      <div class="more-body"><p>Only pressing Check for updates contacts GitHub, where the releases are published. No account, library, sign-in or installed version data is sent. GitHub sees your server's network address. Results are kept for at least 15 minutes, and nothing checks in the background.</p></div>
+    </details>
+    {% endcall %}
   </div>
-</section>
-</div></div>
+
+  <div class="set-col">
+    {% call group('How to update', 'how') %}
+    <div class="group-text">
+      <p>Installs set up with automatic updates pull new releases every night through Watchtower (<code>nickfedor/watchtower</code>), which updates only the Omakase Plus container.</p>
+      <p>To update right now, run this in your install folder:</p>
+    </div>
+    <pre class="cmd cmd--wrap"><code>docker compose --env-file .env.local pull &amp;&amp; docker compose --env-file .env.local up -d</code></pre>
+    {% endcall %}
+
+    {% call group('Early public release', 'feedback', 'Built and tested by one developer.') %}
+    <p class="group-text">If you find a layout glitch, an odd case or a playback problem, a report on GitHub shapes the next update.</p>
+    <div class="group-actions"><a class="btn btn--small" href="https://github.com/JhinxDev/omakase-plus/issues" target="_blank" rel="noopener noreferrer">Report a bug or send feedback</a></div>
+    <p class="group-text set-note">This product uses the TMDB API when set up, but is not endorsed or certified by TMDB.</p>
+    {% endcall %}
+  </div>
+</div>
 {% endblock %}

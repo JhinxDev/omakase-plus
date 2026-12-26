@@ -258,7 +258,7 @@ def test_help_page_private_authenticated_and_escaped(account, monkeypatch):
         )
         response = client.get("/plus/settings/agents")
         assert response.status_code == 200
-        assert "No open port" in response.text and 'aria-current="page"' in response.text
+        assert "No port is opened" in response.text and 'aria-current="page"' in response.text
         assert response.headers["cache-control"] == "private, no-store"
         monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "false")
         assert client.get("/plus/settings/agents").status_code == 404

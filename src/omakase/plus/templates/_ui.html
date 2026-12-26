@@ -1,0 +1,125 @@
+{# Shared pieces of the next design. Icons are drawn for this app on a 24px grid. #}
+{% macro icon(name, cls='') -%}
+<svg class="icon{% if cls %} {{ cls }}{% endif %}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if name == 'home' %}<path d="M4 10.6 12 4l8 6.6V19a1 1 0 0 1-1 1h-4.6v-5.6H9.6V20H5a1 1 0 0 1-1-1z"/>
+{%- elif name in ['library', 'anime'] %}<rect x="3.5" y="4.5" width="12.5" height="15" rx="2"/><path d="M20.3 7.2v9.6"/>
+{%- elif name in ['movies', 'movie'] %}<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 5v14M16 5v14M3.5 9.7H8M3.5 14.3H8M16 9.7h4.5M16 14.3h4.5"/>
+{%- elif name == 'tv' %}<rect x="3.5" y="5" width="17" height="11.5" rx="2"/><path d="M8.5 20h7"/>
+{%- elif name == 'watchlist' %}<path d="M7.2 4h9.6a1.2 1.2 0 0 1 1.2 1.2V20l-6-4-6 4V5.2A1.2 1.2 0 0 1 7.2 4z"/>
+{%- elif name == 'discover' %}<circle cx="12" cy="12" r="8.5"/><path d="m15.4 8.6-1.9 4.9-4.9 1.9 1.9-4.9z"/>
+{%- elif name in ['requests', 'download'] %}<path d="M12 4v10.2M7.8 10.2 12 14.4l4.2-4.2M4.5 16.5v1.7A1.8 1.8 0 0 0 6.3 20h11.4a1.8 1.8 0 0 0 1.8-1.8v-1.7"/>
+{%- elif name == 'receipts' %}<path d="M6 3.8h12v16.4l-2.4-1.5-2.4 1.5-1.2-.8-1.2.8-2.4-1.5L6 20.2z"/><path d="M9.2 8.2h5.6M9.2 12h5.6"/>
+{%- elif name in ['history', 'activity'] %}<path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.4"/><path d="M4 4.2v4.2h4.2M12 8v4.3l2.9 1.7"/>
+{%- elif name == 'settings' %}<path d="M4 7.5h8.6M17.4 7.5H20M4 16.5h2.6M11.4 16.5H20"/><circle cx="15" cy="7.5" r="2.4"/><circle cx="9" cy="16.5" r="2.4"/>
+{%- elif name == 'search' %}<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>
+{%- elif name == 'bell' %}<path d="M18 9.2a6 6 0 0 0-12 0c0 5.6-2.3 6.6-2.3 8.1h16.6c0-1.5-2.3-2.5-2.3-8.1zM10 20.4h4"/>
+{%- elif name == 'play' %}<path d="M8 5.6v12.8c0 .8.9 1.3 1.6.8l9.6-6.4c.6-.4.6-1.2 0-1.6L9.6 4.8C8.9 4.3 8 4.8 8 5.6z" fill="currentColor" stroke="none"/>
+{%- elif name == 'plus' %}<path d="M12 5v14M5 12h14"/>
+{%- elif name == 'check' %}<path d="m5 12.6 4.6 4.6L19 7.4"/>
+{%- elif name == 'close' %}<path d="m6 6 12 12M18 6 6 18"/>
+{%- elif name == 'dots' %}<g fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></g>
+{%- elif name == 'more' %}<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>
+{%- elif name == 'down' %}<path d="m6 9.5 6 6 6-6"/>
+{%- elif name == 'left' %}<path d="m14.5 6-6 6 6 6"/>
+{%- elif name == 'right' %}<path d="m9.5 6 6 6-6 6"/>
+{%- elif name == 'up' %}<path d="m6 14.5 6-6 6 6"/>
+{%- elif name == 'back' %}<path d="M20 12H5M11 5.5 4.5 12l6.5 6.5"/>
+{%- elif name == 'star' %}<path d="m12 4 2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.7-5 2.7 1.1-5.5L4 9.7 9.6 9z"/>
+{%- elif name == 'edit' %}<path d="M4.5 19.5h3.8L19 8.8 15.2 5 4.5 15.7z"/><path d="m13 7.2 3.8 3.8"/>
+{%- elif name == 'trash' %}<path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.8 11.6A1.5 1.5 0 0 0 8.8 20h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7M10.3 11v5M13.7 11v5"/>
+{%- elif name == 'hide' %}<path d="M4 4l16 16M9.9 5.7A8.7 8.7 0 0 1 12 5.4c5.4 0 8.5 6.6 8.5 6.6a15 15 0 0 1-2.4 3.3M6.4 7.4A14.6 14.6 0 0 0 3.5 12S6.6 18.6 12 18.6c1.6 0 3-.6 4.2-1.3"/>
+{%- elif name == 'info' %}<circle cx="12" cy="12" r="8.5"/><path d="M12 11.2v5M12 7.9v.1"/>
+{%- elif name == 'warn' %}<path d="M12 4.4 21 19.6H3z"/><path d="M12 10v4.4M12 16.9v.1"/>
+{%- elif name == 'clock' %}<circle cx="12" cy="12" r="8.5"/><path d="M12 7.4V12l3 1.8"/>
+{%- elif name == 'grid' %}<rect x="4" y="4" width="6.6" height="6.6" rx="1.4"/><rect x="13.4" y="4" width="6.6" height="6.6" rx="1.4"/><rect x="4" y="13.4" width="6.6" height="6.6" rx="1.4"/><rect x="13.4" y="13.4" width="6.6" height="6.6" rx="1.4"/>
+{%- elif name == 'list' %}<path d="M9 6.5h11M9 12h11M9 17.5h11"/><path d="M4.4 6.5h.2M4.4 12h.2M4.4 17.5h.2" stroke-width="2.4"/>
+{%- elif name == 'filter' %}<path d="M4 7h16M7 12h10M10 17h4"/>
+{%- elif name == 'side' %}<rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/><path d="M9.2 4.5v15M15.6 9.6 13.2 12l2.4 2.4"/>
+{%- elif name == 'video' %}<rect x="3.5" y="5.5" width="17" height="13" rx="2.4"/><path d="M10.4 9.3v5.4l4.4-2.7z" fill="currentColor"/>
+{%- elif name == 'disk' %}<path d="M4 13.5 6.2 6a1.6 1.6 0 0 1 1.5-1.1h8.6A1.6 1.6 0 0 1 17.8 6l2.2 7.5v3.9a1.6 1.6 0 0 1-1.6 1.6H5.6A1.6 1.6 0 0 1 4 17.4z"/><path d="M4 13.5h16M16.6 16.3h.1"/>
+{%- elif name == 'refresh' %}<path d="M19.6 12a7.6 7.6 0 1 1-2.3-5.4L20 9.2"/><path d="M20 4.6v4.6h-4.6"/>
+{%- elif name == 'out' %}<path d="M14 5h5v5M19 5l-8.5 8.5M17 14.4v3A1.6 1.6 0 0 1 15.4 19H6.6A1.6 1.6 0 0 1 5 17.4V8.6A1.6 1.6 0 0 1 6.6 7h3"/>
+{%- elif name == 'people' %}<circle cx="9" cy="8.6" r="3.4"/><path d="M3.4 19c.5-3.3 2.7-5 5.6-5s5.1 1.7 5.6 5M15.6 5.6a3.3 3.3 0 0 1 0 6M17.3 14.4c1.8.7 2.9 2.2 3.3 4.6"/>
+{%- elif name == 'lock' %}<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+{%- else %}<circle cx="12" cy="12" r="8.5"/>{% endif %}</svg>
+{%- endmacro %}
+
+{# The hidden anti-forgery field every form carries. #}
+{% macro csrf(token) -%}<input type="hidden" name="csrf_token" value="{{ token }}">{%- endmacro %}
+
+{# A title with its dash kept on the line it belongs to. #}
+{% macro title_text(value) -%}{{ (value or '') | replace(' - ', '\u00a0- ') }}{%- endmacro %}
+
+{# A page heading: name, count, one helpful line, actions. No label above it. #}
+{% macro page_head(title, count=none, intro='') -%}
+<header class="head">
+  <div class="head-text">
+    <h1>{{ title }}{% if count is not none %} <span class="count">{{ count }}</span>{% endif %}</h1>
+    {% if intro %}<p>{{ intro }}</p>{% endif %}
+  </div>
+  {% if caller %}<div class="head-actions">{{ caller() }}</div>{% endif %}
+</header>
+{%- endmacro %}
+
+{# Poster picture with the title underneath as the fallback. #}
+{% macro poster_art(title, src) -%}
+<span class="art poster-art poster-frame"><span class="art-name" aria-hidden="true">{{ title }}</span>{% if src %}<img src="{{ src }}" alt="" loading="lazy" decoding="async" data-poster>{% endif %}{% if caller %}{{ caller() }}{% endif %}</span>
+{%- endmacro %}
+
+{# Facts on one line. A dot stands between two facts, never at the end of a line. #}
+{% macro facts_line(facts) -%}
+<span class="bits">{% for fact in facts %}<span>{{ fact }}</span>{% endfor %}</span>
+{%- endmacro %}
+
+{# Wide artwork for a stage. Phones get a copy 720 pixels high instead of the desktop one. #}
+{% macro stage_img(sources, eager=true) -%}
+{% if sources %}{% set src = sources[0] %}{% set wide = src.startswith('/plus/') and ('/banner' in src or 'variant=backdrop' in src) -%}
+<img src="{{ src }}"{% if wide %} srcset="{{ src }}{{ '&' if '?' in src else '?' }}size=phone 1280w, {{ src }} 2560w" sizes="100vw"{% endif %} alt=""{% if eager %} fetchpriority="high"{% endif %} decoding="async">{% endif %}
+{%- endmacro %}
+
+{# Poster card. `more` is the menu body, passed with call blocks by the page. #}
+{% macro poster_card(title, href, art, meta='', play_url=none, play_label='Play', percent=none, percent_label='', mark=none, tone='', attrs='', pick=none, delete_url=none) -%}
+<article class="poster catalog-card" {{ attrs | safe }}>
+  <div class="poster-cover">
+    <a class="poster-link poster-card-link" href="{{ href }}" tabindex="-1" aria-hidden="true">
+      {% call poster_art(title, art) %}{% if mark %}<span class="mark" data-tone="{{ tone }}">{{ mark }}</span>{% endif %}{% endcall %}
+    </a>
+    {% if play_url %}<a class="poster-play" href="{{ play_url }}" aria-label="{{ play_label }}: {{ title }}" title="{{ play_label }}">{{ icon('play') }}</a>{% endif %}
+    {% if delete_url %}<a class="poster-play poster-delete" href="{{ delete_url }}" aria-label="Delete copy: {{ title }}" title="Delete copy">{{ icon('trash') }}</a>{% endif %}
+    {% if pick %}<label class="pick"><input type="checkbox" name="{{ pick[0] }}" value="{{ pick[1] }}" data-cleanup-select><span class="sr-only">Select {{ title }}</span></label>{% endif %}
+  </div>
+  {% if caller %}
+  <details class="menu om-card-menu">
+    <summary class="icon-btn" aria-label="More for {{ title }}">{{ icon('dots') }}</summary>
+    <div class="om-card-menu-panel">{{ caller() }}</div>
+  </details>
+  {% endif %}
+  <div class="poster-text">
+    <h3 class="poster-title"><a href="{{ href }}">{{ title }}</a></h3>
+    {% if meta %}<p class="poster-meta">{{ meta }}</p>{% endif %}
+    {% if mark %}<span class="mark" data-tone="{{ tone }}" aria-hidden="true">{{ mark }}</span>{% endif %}
+  </div>
+  {% if percent is not none %}<progress max="100" value="{{ percent }}" aria-label="{{ percent_label or (percent ~ '% watched') }}"></progress>{% endif %}
+</article>
+{%- endmacro %}
+
+{# Plain note inside a page. #}
+{% macro note(tone='', glyph='info') -%}
+<div class="note{% if tone %} note--{{ tone }}{% endif %}" role="status">{{ icon(glyph) }}<div>{{ caller() }}</div></div>
+{%- endmacro %}
+
+{# On a phone the pickers fold behind this button, inside a .bar-end form. #}
+{% macro filter_toggle() -%}<button class="icon-btn filter-toggle" type="button" data-filter-toggle aria-expanded="false" aria-label="More filters">{{ icon('settings') }}</button>{%- endmacro %}
+
+{# 1 episode, 2 episodes. #}
+{% macro count_of(number, one, many='') -%}{{ number }} {{ one if number == 1 else many or one ~ 's' }}{%- endmacro %}
+
+{# Posters or rows. The choice is remembered for every library page. #}
+{% macro view_switch() -%}
+<div class="view-switch" role="group" aria-label="Layout" data-view-switch><button class="icon-btn" type="button" data-view-to="posters" aria-pressed="true" aria-label="Posters" title="Posters">{{ icon('grid') }}</button><button class="icon-btn" type="button" data-view-to="rows" aria-pressed="false" aria-label="Rows" title="Rows">{{ icon('list') }}</button></div>
+{%- endmacro %}
+
+{# Sorts the cards already on the page; cards carry data-sort-title, -year and -progress. #}
+{% macro sort_by(target='.catalog-poster-grid') -%}
+<label class="pick-one"><span class="sr-only">Sort</span><select data-sort-target="{{ target }}"><option value="default">Latest first</option><option value="title">Name, A to Z</option><option value="year">Newest release</option><option value="progress">Most watched</option></select></label>
+{%- endmacro %}

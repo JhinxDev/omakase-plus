@@ -1,151 +1,67 @@
 {% extends "base.html" %}
-{% from "_catalog_card.html" import catalog_card_copy %}
-{% from "_collection_search.html" import collection_search, collection_tabs %}
-{% from "_media_components.html" import progress_bar %}
-{% block page_css %}
-  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
-{% endblock %}
+{% from "_ui.html" import icon, csrf, page_head, poster_card, view_switch, sort_by, filter_toggle, count_of with context %}
 {% block title %}Anime · Omakase{% endblock %}
-{% block masthead %}<div class="product-masthead collection-masthead" role="region" aria-label="Page overview"><div><h1>Your anime</h1></div><div class="masthead-actions"><a class="button button-primary" href="/plus/discover">Explore anime</a></div></div>{% endblock %}
 {% block content %}
-<div class="watchlist-browser">
-{% set collection_extra = '&query=' ~ (query | urlencode) ~ '&state=' ~ state_filter ~ '&provider=' ~ provider_filter ~ '&content_type=' ~ content_type_filter %}
-{{ collection_tabs('/plus/library', lifecycle_filter, 'lifecycle', 'in_progress', collection_extra) }}
-{% if saved_picks %}
-<details class="watchlist-compact">
-  <summary>Watchlist <span>{{ saved_picks | length }} saved</span></summary>
-  <ul>
-    {% for item in saved_picks %}
-    <li><strong>{{ item.title }}</strong><div>
-      <form method="post" action="/plus/add/preview" data-busy-form>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="query" value="https://anilist.co/anime/{{ item.anilist_id }}/">
-        <button class="text-action" type="submit" data-busy-label="Checking…">Check availability<span class="sr-only"> for {{ item.title }}</span></button>
-      </form>
-      <form method="post" action="/plus/watchlist/{{ item.anilist_id }}/remove">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="text-action" type="submit">Remove<span class="sr-only"> {{ item.title }} from watchlist</span></button>
-      </form>
-    </div></li>
-    {% endfor %}
-  </ul>
-</details>
-{% endif %}
-{% set extra_active = (lifecycle_filter or 'all') in ['active','ready_to_start','waiting'] or (content_type_filter or 'all') != 'all' or (state_filter or 'all') != 'all' or (provider_filter or 'all') != 'all' %}
-{% call(slot) collection_search('/plus/library', 'anime', 'Filter this view', 'Search your anime', query or '', 'query', 'Find in your collection', titles | length, collapsible=true, expanded=extra_active) %}
-{% if slot == 'fields' %}
-{% else %}
-  <details class="watchlist-filter-details" {% if extra_active %}open{% endif %}>
-  <summary>More filters{% if extra_active %} · active{% endif %}</summary>
-  <div class="watchlist-extra-filters">
-  <label><span>View</span>
-    <select name="lifecycle">
-      {% for value, label in [('all','Collection'),('in_progress','Watching'),('completed','Watched'),('available','Available'),('active','Active watchlist'),('ready_to_start','Ready to start'),('waiting','Pending')] %}
-      <option value="{{ value }}" {% if lifecycle_filter == value %}selected{% endif %}>{{ label }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <label><span>Type</span>
-    <select name="content_type">
-      {% for value, label in [('all','All anime'),('series','Series'),('movies','Movies')] %}
-      <option value="{{ value }}" {% if content_type_filter == value %}selected{% endif %}>{{ label }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <label><span>Readiness</span>
-    <select name="state">
-      {% for value, label in [('all','All states'),('ready','Ready'),('acquiring','Finding episodes'),('attention','Needs action'),('planned','Planned')] %}
-      <option value="{{ value }}" {% if state_filter == value %}selected{% endif %}>{{ label }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <label><span>Provider</span>
-    <select name="provider">
-      {% for value, label in [('all','All providers'),('realdebrid','Real-Debrid'),('local_import','Local import'),('qbittorrent','qBittorrent')] %}
-      <option value="{{ value }}" {% if provider_filter == value %}selected{% endif %}>{{ label }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <button class="button button-secondary" type="submit">Apply filters</button>
-  <a class="filter-reset" href="/plus/library">Clear filters</a>
-  </div>
-  </details>
-{% endif %}
+{% set view = lifecycle_filter or 'all' %}
+{% set finished_view = view == 'completed' %}
+{% set intro %}{% if not direct_playback %}{% if plex_library.connected %}{{ plex_library.title_count }} titles in Plex, last synced <time datetime="{{ plex_library.generated_at }}" data-local-datetime="{{ plex_library.generated_at }}">{{ plex_library.generated_at }}</time>.{% else %}Plex has not been synced yet.{% endif %}{% endif %}{% endset %}
+{% call page_head('Anime', titles | length, intro | trim) %}
+  {% if saved_picks %}<a class="btn" href="/plus/watchlist?kind=anime">{{ icon('watchlist') }}{{ saved_picks | length }} on your watchlist</a>{% endif %}
+  <a class="btn wide-only" href="/plus/discover">{{ icon('discover') }}Find something new</a>
+  {{ view_switch() }}
 {% endcall %}
 
-{% if not direct_playback %}<div class="library-count">
-  {% if plex_library.connected %}
-  <span class="plex-library-status">
-    {{ plex_library.title_count }} titles in Plex · synced
-    <time data-local-datetime="{{ plex_library.generated_at }}" datetime="{{ plex_library.generated_at }}">{{ plex_library.generated_at }} UTC</time>
-  </span>
-  {% elif not playback_unreadable %}
-  <span class="plex-library-status plex-library-disconnected">Plex inventory not synced yet</span>
+{% set keep = '&query=' ~ (query | default('', true) | urlencode) ~ '&state=' ~ state_filter ~ '&provider=' ~ provider_filter ~ '&content_type=' ~ content_type_filter %}
+<div class="bar">
+  <nav class="tabs" aria-label="Show">
+    {% for value, label in [('all', 'All'), ('in_progress', 'Watching'), ('ready_to_start', 'Ready to start'), ('waiting', 'Waiting'), ('completed', 'Finished')] %}
+    <a class="tab" href="/plus/library?lifecycle={{ value }}{{ keep }}"{% if view == value %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if titles or query or state_filter not in ['all', '', none] or content_type_filter not in ['all', '', none] or provider_filter not in ['all', '', none] %}
+  <form class="bar-end" method="get" action="/plus/library" role="search" aria-label="Filter your anime" data-collection-live-form data-collection-kind="anime">
+    <input type="hidden" name="lifecycle" value="{{ view }}">
+    <label class="filter">{{ icon('filter') }}<span class="sr-only">Filter by name</span><input type="search" name="query" value="{{ query or '' }}" maxlength="100" placeholder="Filter by name" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" data-collection-live-input></label>
+    {{ filter_toggle() }}
+    <label class="pick-one"><span class="sr-only">Type</span><select name="content_type">{% for value, label in [('all', 'Series and films'), ('series', 'Series'), ('movies', 'Films')] %}<option value="{{ value }}"{% if content_type_filter == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label class="pick-one"><span class="sr-only">State</span><select name="state">{% for value, label in [('all', 'Any state'), ('ready', 'Ready'), ('acquiring', 'Downloading'), ('attention', 'Needs attention'), ('planned', 'Planned')] %}<option value="{{ value }}"{% if state_filter == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    {% if not local_playback %}<label class="pick-one"><span class="sr-only">Source</span><select name="provider">{% for value, label in [('all', 'Any source'), ('realdebrid', 'Real-Debrid'), ('local_import', 'Local import'), ('qbittorrent', 'qBittorrent')] %}<option value="{{ value }}"{% if provider_filter == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% else %}<input type="hidden" name="provider" value="{{ provider_filter or 'all' }}">{% endif %}
+    {{ sort_by() }}
+    <span class="watchlist-extra-filters"><button class="btn" type="submit">Apply</button></span>
+  </form>
   {% endif %}
-</div>{% endif %}
+</div>
+
 {% if titles %}
-{% if lifecycle_filter == 'completed' %}
+{% if finished_view %}
 <form class="completed-cleanup-selection" method="post" action="/plus/library/completed/cleanup/preview">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <div class="completed-cleanup-toolbar">
-    <div><strong>Finished watching?</strong><span>Select finished titles to remove their copies while keeping your watch history and ratings.</span></div>
-    <div class="cleanup-toolbar-actions">
-      <button class="button button-secondary" type="button" data-cleanup-select-all>Select all</button>
-      <button class="button button-secondary" type="submit">Clean up selected media</button>
-    </div>
-  </div>
+  {{ csrf(csrf_token) }}
+  <div class="pick-bar"><p><strong>Free up space.</strong> Pick finished titles to delete their files. Your history and ratings stay.</p><div class="head-actions"><button class="btn btn--quiet" type="button" data-cleanup-select-all>Select all</button><button class="btn" type="submit">Review selected</button></div></div>
 {% endif %}
-{% if titles %}<header class="stream-section-heading"><div><h2>{% if query %}Search results{% elif lifecycle_filter == 'in_progress' %}Watching now{% elif lifecycle_filter == 'completed' %}Watched anime{% elif lifecycle_filter == 'available' %}Available anime{% else %}Your collection{% endif %}</h2></div><span class="movie-result-count">{{ titles | length }} {{ 'title' if titles | length == 1 else 'titles' }}</span></header>{% endif %}
-<section class="library-grid watchlist-grid catalog-poster-grid" aria-label="Anime library">
+<section class="posters catalog-poster-grid" aria-label="Your anime">
   {% for item in titles %}
-  <article class="library-card watchlist-card catalog-card state-border-{{ item.state }}" data-collection-search="{{ item.title | lower }}" data-collection-type="{{ 'movies' if item.format == 'MOVIE' else 'series' }}" data-collection-state="{{ item.state }}">
-    <a class="card-quick-delete" href="/plus/library/{{ item.id }}/remove" aria-label="Delete {{ item.title }}" title="Delete copy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></a>
-    <a class="library-card-main" href="/plus/library/{{ item.id }}" aria-label="Open {{ item.title }}">
-      <div class="library-poster poster-frame" data-fallback-title="{{ item.title }}">
-        <span class="media-art-fallback" aria-hidden="true">{{ item.title[:2] | upper }}</span>
-        <img src="/plus/media/{{ item.anilist_id }}/poster" alt="" loading="lazy" data-poster>
-      </div>
-      <div class="library-card-copy">
-        {% set format_label = ('Movie' if item.format == 'MOVIE' else 'Series') if item.format else '' %}
-        {{ catalog_card_copy(item.title, item.year, format_label) }}
-      </div>
-    </a>
-    {% set plex_coverage = not direct_playback and (item.plex_visible or not playback_unreadable) %}
-    {{ progress_bar(item, show_availability=plex_coverage) }}
-    {% if cloud_playback and item.play_url %}<p class="collection-card-availability" data-status-tone="ready">In Real-Debrid</p>{% elif local_playback and (item.play_url or item.episode_play_urls) %}<p class="collection-card-availability" data-status-tone="ready">On local storage</p>{% elif playback_unreadable and not item.plex_visible %}<p class="collection-card-availability" data-status-tone="neutral">Availability unconfirmed</p>{% endif %}
-    {% if plex_coverage %}<details class="watchlist-coverage">
-      <summary>Availability details</summary>
-    {% if item.publication_pending %}<p>Preparing for your library.</p>{% endif %}
-    <div class="coverage-triptych" role="group" aria-label="Coverage for {{ item.title }}">
-      <div><span>Required</span><strong>{{ item.required }}</strong></div>
-      <div><span>Usable</span><strong>{{ item.usable }}</strong></div>
-      <div><span>Plex</span><strong>{{ item.plex_visible }}</strong></div>
-    </div>
-    <progress class="coverage-track" max="{{ item.required if item.required else 1 }}" value="{{ item.usable }}" aria-label="{{ item.usable }} of {{ item.required }} required episodes usable"></progress>
-    <p>Plex visibility confirms the library entry. Playback is checked separately.</p>
-    </details>{% endif %}
-    {% if lifecycle_filter == 'completed' %}
-    <label class="cleanup-select-pill">
-      <input type="checkbox" class="sr-only" name="monitor_id" value="{{ item.id }}" data-cleanup-select>
-      <span class="cleanup-select-check" aria-hidden="true"></span>
-      <span class="cleanup-select-label">Select to clean up</span>
-    </label>
-    {% endif %}
-    <footer>
-      <a href="/plus/library/{{ item.id }}">{{ 'Manage title' if item.lifecycle == 'completed' else 'Details & episodes' }} <span aria-hidden="true">↗</span></a>
-    </footer>
-  </article>
+  {% set film = item.format == 'MOVIE' %}
+  {% set watched = item.progress_episodes or 0 %}
+  {% set part = item.episode_resume.percent if item.episode_resume and film else (watched * 100 // item.episode_total if watched and item.episode_total else none) %}
+  {% set sep %}{% if item.year %}</span><span>{% endif %}{% endset %}{% set meta %}<span class="bits"><span>{{ item.year }}{% if film %}{{ sep }}Film{% elif item.watch_status == 'completed' %}{{ sep }}Finished{% elif watched %}{{ sep }}<b>{{ watched }}{{ ' of ' ~ item.episode_total if item.episode_total }}</b> watched{% elif item.episode_total %}{{ sep }}{{ count_of(item.episode_total, 'episode') }}{% endif %}</span></span>{% endset %}
+  {% set unsure = playback_unreadable and not item.plex_visible and not item.play_url %}
+  {% set here = item.usable or 0 if direct_playback else [item.usable or 0, item.plex_visible | default(item.usable) or 0] | min %}
+  {% set mark = 'Availability unconfirmed' if unsure else here ~ ' of ' ~ item.required ~ (' downloaded' if direct_playback else ' ready') if item.state == 'acquiring' and item.required else 'Downloading' if item.state == 'acquiring' else 'Needs attention' if item.state == 'attention' else 'Not aired yet' if item.state == 'planned' and not item.usable else none %}
+  {% set attrs %}data-collection-search="{{ item.title | lower }}" data-collection-type="{{ 'movies' if film else 'series' }}" data-collection-state="{{ item.state }}" data-card-id="anime-{{ item.id }}" data-sort-title="{{ item.title }}" data-sort-year="{{ item.year or 0 }}" data-sort-progress="{{ part if part is not none else 0 }}"{% endset %}
+  {% call poster_card(item.title, '/plus/library/' ~ item.id, '/plus/media/' ~ item.anilist_id ~ '/poster', meta, play_url=item.play_url, play_label=(item.play_label or 'Play') ~ (' episode ' ~ item.play_episode if item.play_episode and not film else ''), percent=part if part and part < 100 else none, percent_label=watched ~ ' of ' ~ (item.episode_total or 0) ~ ' episodes watched', mark=mark, tone='' if unsure else 'warn' if item.state == 'attention' else 'busy' if item.state == 'acquiring' else '', attrs=attrs, pick=('monitor_id', item.id) if finished_view else none, delete_url='/plus/library/' ~ item.id ~ '/remove') %}
+    {% if item.play_url %}<a class="menu-item" href="{{ item.play_url }}">{{ icon('play') }}{{ item.play_label or 'Play' }}{% if item.play_episode and not film %} episode {{ item.play_episode }}{% endif %}</a>{% endif %}
+    <a class="menu-item" href="/plus/library/{{ item.id }}">{{ icon('info') }}Details</a>
+    <div class="menu-rule"></div>
+    <a class="menu-item menu-item--danger" href="/plus/library/{{ item.id }}/remove">{{ icon('trash') }}Delete copy…</a>
+  {% endcall %}
   {% endfor %}
 </section>
-{% if lifecycle_filter == 'completed' %}</form>{% endif %}
+{% if finished_view %}</form>{% endif %}
 {% else %}
-<div class="product-empty product-empty-large">
-  <span class="empty-mark" aria-hidden="true"></span>
-  <h2>{% if query %}No titles match these filters.{% elif lifecycle_filter == 'in_progress' %}Nothing in progress{% elif lifecycle_filter == 'completed' %}No watched anime yet{% else %}No titles match these filters.{% endif %}</h2>
-  <p>{% if query %}Try a different search.{% elif lifecycle_filter == 'completed' %}Anime you finish appear here.{% elif playback_unreadable %}Omakase can check for copies once your saved settings can be read.{% else %}Titles with a copy ready to watch appear here.{% endif %}</p>
-  <a class="button button-secondary" href="/plus/library">{% if lifecycle_filter in ['in_progress', 'completed'] %}Back to collection{% else %}Clear filters{% endif %}</a>
-  <a class="button button-primary" href="/plus/discover">Explore anime</a>
+<div class="empty">
+  <h2>{% if query or state_filter not in ['all', '', none] or content_type_filter not in ['all', '', none] %}Nothing matches these filters{% elif view == 'in_progress' %}Nothing in progress{% elif finished_view %}Nothing finished yet{% elif view == 'waiting' %}Nothing is waiting{% elif view == 'ready_to_start' %}Nothing new to start{% else %}No anime here yet{% endif %}</h2>
+  <p>{% if query %}Try a shorter name, or clear the filters.{% elif finished_view %}Anime you finish shows up here, ready to rate or clean up.{% elif playback_unreadable %}Omakase can check for copies once your saved settings can be read.{% elif view == 'waiting' %}Titles that are still downloading or not aired yet show up here.{% else %}Pick something in For You and it appears here once it is on your server.{% endif %}</p>
+  <div class="head-actions"><a class="btn btn--play" href="/plus/discover">Find something new</a>{% if view != 'all' or query %}<a class="btn" href="/plus/library">Show all anime</a>{% endif %}</div>
 </div>
 {% endif %}
-</div>
 {% endblock %}

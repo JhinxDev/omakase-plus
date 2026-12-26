@@ -1,0 +1,16 @@
+/* Pages before the library: sign in, create an account, and errors.
+ * No artwork here: a visitor who is not signed in should not see what is on the shelves. */
+.door { display: grid; grid-template-rows: 1fr auto auto 1.4fr; justify-items: center; padding: 24px 20px; min-height: 100dvh;
+  background: linear-gradient(180deg, oklch(0.21 0.055 292) 0, var(--bg) 58vh); }
+.door-brand { align-self: end; display: flex; align-items: center; gap: 12px; margin-bottom: 26px; font-size: var(--t-xl); font-weight: 700; font-stretch: 106%; letter-spacing: -0.012em; }
+.door-brand em { font-style: normal; color: var(--lilac); }
+.door-panel { width: min(100%, 420px); display: grid; gap: 16px; padding: 28px; border-radius: var(--r-lg); background: var(--bg-2); box-shadow: var(--shadow); }
+.door-panel h1 { font-size: var(--t-2xl); }
+.door-panel p { color: var(--text-2); }
+.door-panel .note { margin: 0; }
+.auth-form { display: grid; gap: 16px; }
+.door-panel :is(input, .btn) { width: 100%; min-height: 50px; }
+.door-panel .head-actions { display: grid; gap: 10px; margin: 4px 0 0; }
+.door-foot { margin-top: 20px; color: var(--text-3); font-size: var(--t-sm); }
+@media (max-width: 480px) { .door { padding-inline: 16px; } .door-panel { padding: 22px 18px; } }
+.door-panel .input:focus { outline: none; box-shadow: 0 0 0 2px var(--violet-up); }

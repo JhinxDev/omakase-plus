@@ -1,34 +1,20 @@
 {% extends "_auth_base.html" %}
 {% block title %}{{ title }} · Omakase{% endblock %}
-{% block story_id %}error-brand{% endblock %}
-{% block story_content %}
-        {% if status_code == 503 and locked %}
-        <h2 id="error-brand">Locked, <i>not lost.</i></h2>
-        <p>{{ "The owner's" if someone_elses else 'Your' }} saved settings are still here. They need the key that locked them.</p>
-        {% elif status_code == 503 %}
-        <h2 id="error-brand">First, <i>a key.</i></h2>
-        <p>Omakase only saves private settings encrypted, and this server has no key for that yet.</p>
-        {% else %}
-        <h2 id="error-brand">A wrong <i>turn.</i></h2>
-        <p>This page is not on the menu. Head back to what is.</p>
-        {% endif %}
+{% block panel %}
+  <h1 id="door-heading">{{ title }}</h1>
+  <p>{{ message }}</p>
+  {% if status_code == 503 and locked %}<p>{{ "The owner's" if someone_elses else 'Your' }} saved settings are still here. They need the key that locked them.</p>{% endif %}
+  <div class="head-actions">
+  {% if status_code == 503 and someone_elses %}
+    <a class="btn btn--play btn--big" href="/plus/home">Back to your library</a>
+  {% elif status_code == 503 and signed_in %}
+    {% if locked %}<a class="btn btn--play btn--big" href="/plus/settings/connections#master-key">See what to do</a>{% else %}<a class="btn btn--play btn--big" href="/plus/settings">Back to settings</a>{% endif %}
+    <a class="btn btn--big" href="/plus/home">Back to your library</a>
+  {% elif signed_in %}
+    <a class="btn btn--play btn--big" href="/plus/home">Back to your library</a>
+  {% else %}
+    <a class="btn btn--play btn--big" href="/plus/login">Sign in</a>
+  {% endif %}
+  </div>
 {% endblock %}
-{% block panel_id %}error-heading{% endblock %}
-{% block panel_content %}
-        <span class="page-kicker">{{ error_code }}</span>
-        <h1 id="error-heading">{{ title }}</h1>
-        <p>{{ message }}</p>
-        {% if status_code == 503 and someone_elses %}
-        <a class="button button-primary button-wide" href="/plus/home">Back to your library</a>
-        {% elif status_code == 503 and signed_in %}
-        {% if locked %}
-        <a class="button button-primary button-wide" href="/plus/settings/connections#master-key">See what to do</a>
-        {% else %}
-        <a class="button button-primary button-wide" href="/plus/settings">Back to settings</a>
-        {% endif %}
-        <div class="auth-switch"><a href="/plus/home">Back to your library</a></div>
-        {% else %}
-        <a class="button button-primary button-wide" href="{{ '/plus/home' if signed_in else '/plus/login' }}">{{ 'Back to your library' if signed_in else 'Sign in' }}</a>
-        <div class="auth-switch"><a href="/plus/login">Go to the sign-in page →</a></div>
-        {% endif %}
-{% endblock %}
+{% block foot %}{{ error_code }}{% endblock %}

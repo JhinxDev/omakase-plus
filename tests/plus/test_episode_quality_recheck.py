@@ -148,8 +148,8 @@ def test_resurfaced_title_keeps_actual_viewing_order_and_same_hero(db):
     from tests.plus.test_streaming_templates import render
 
     html = render("home.html", **home_view(db, user_id=1))
-    hero = html.split('<section class="cinema-hero"', 1)[1].split("</section>", 1)[0]
-    assert "Zed latest viewing" in hero
+    stage = html.split('<section class="stage"', 1)[1].split("</section>", 1)[0]
+    assert "Zed latest viewing" in stage
 
 
 @pytest.mark.parametrize("blocked", [False, True])

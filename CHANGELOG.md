@@ -2,11 +2,56 @@
 
 All notable public changes to Omakase Plus. Public releases use the same
 version in `pyproject.toml`, the package `__version__`, the Git tag and the
-GitHub Release. The update-feed identity (`PRODUCT_VERSION` in
-`src/omakase/plus/update_service.py`) is a separate operator-facing build
-identifier; it does not replace the public release version.
+GitHub Release.
 
 ## Unreleased
+
+## 1.1.0 - 2026-12-25
+
+The web app has a new design, deleting files is safer, and a long list of faults in the server, the website and the iPhone and Apple TV apps is repaired.
+
+### Before you update
+
+- **Back up your app data and your encryption key first.** This version changes the database when it starts (migrations 078 to 080), and older versions do not open it afterwards. To go back to 1.0.13 you need that backup.
+- **Only the server owner can delete files from the server's own storage now.** The owner is the oldest account on the server. Everyone else can still remove titles from their own list and delete their own requests.
+- **An invitation code is really asked for now.** If you set `OMAKASE_PLUS_INVITE`, new people need that code to create an account. They can type it on the sign-up page or open `/plus/signup?invite=THE-CODE`. Before, setting it opened registration for everyone who could reach the server.
+
+### Added
+
+- **A new design for every page of the web app**, made for wide screens, tablets and phones: a calmer dark look with one purple accent, bigger artwork, more titles in view, and the same buttons and menus everywhere. Home opens with what you can watch next, title pages keep their episodes and actions together, and settings are grouped by what they do.
+- The side menu groups its pages with clear lines and always shows the version you are running.
+- The player has a new layout with larger controls, chapters and track choices in one place, and the same keyboard keys as before.
+- Browsers now get a readable error page instead of raw JSON, for example after a form expired. Scripts and the apps still get JSON.
+- Ratings accept half points everywhere the page offers them, such as 8.5.
+
+### Changed
+
+- **About & updates** reads the latest release from GitHub and compares it with the version you run. Before, it compared two old date numbers, so nobody was told about a new version.
+- Requests that are too large are refused before the server reads them. The limit is 1 MB, and 8 MB for a profile picture.
+- Home, Library and the anime pages of the apps ask the database a fixed number of questions instead of several for each title, and browsers keep pictures, styles and scripts until the next version. The server also stays responsive while it waits for AniList or reads a large media folder.
+- On phones, buttons and links are easier to hit, and small text has more contrast.
+- Repeating the same "passed over" note for a release no longer fills the database.
+
+### Fixed
+
+- **Deleting files.** A file is never deleted while another account is playing it, in the browser or in an app, and Omakase writes down what it is about to delete before it deletes it, so an interrupted removal can be finished or explained. If qBittorrent had already deleted something before a removal stopped, the page says so.
+- **Deleting one season** of an anime leaves the other seasons in the same folder alone, also when you delete it a second time, and deleting a show leaves the downloads of other titles with that name alone. The page says how many files stay because nobody can tell whose they are. An anime file is only deleted when a tag such as `{anilist-123}` or its own name says that it belongs to the title. The same goes for several films in one folder.
+- When a deletion failed and you then keep the title or ask for it again, the old deletion is dropped. A file that changed in the meantime is reported as still there.
+- A disk that is not connected no longer counts as deleted files.
+- **Titles with the same name.** Two shows or films with one name, such as a remake, no longer share files. If Omakase cannot tell which one a folder belongs to, it deletes nothing and says how to name the folder.
+- **Requests.** A deleted request stays deleted, the message says what really happened to its files, and a request is kept when Radarr or Sonarr does not answer.
+- An episode file that was cut off is no longer counted as finished, and Omakase only treats a Real-Debrid copy as gone when Real-Debrid says so. One failed question to a download app no longer gives up a finished copy.
+- One failing clean-up step no longer stops every episode check. The reason is written to the log, and `omakase plus sync-media` ends with an error so a timer notices it.
+- The health check inside the container image asks the right address, so a private server started from `compose-plus.yaml` is no longer shown as unhealthy.
+- Subtitles that were cut off half way are no longer kept.
+- Updating a title without a progress keeps the progress that was saved. An anime you mark as dropped or paused leaves Continue Watching until you watch it again.
+- Titles you removed no longer come back to the list after a later removal, and **Mark as watched** on a watchlist card marks the right title.
+- When qBittorrent, Radarr or Sonarr cannot be reached, the Downloads page says so instead of claiming that nothing is downloading.
+- The commands that `install.sh` prints at the end include `sudo` when your setup needs it.
+- "Remove from Continue Watching" also counts in the apps, and playback saves its position again after another device was ahead.
+- **iPhone:** the player stays open when the next episode starts, and **Track and rate** opens on the real status and keeps what you typed.
+- **Apple TV:** rating a title no longer marks the whole show as watched, Back works while a page is loading, Home and title pages refresh after watching, the Top Shelf no longer empties after six hours, and large pictures are sharp.
+- **iPhone and Apple TV:** series with more than 30 episodes can be played past episode 30, audio and subtitle languages match by their real codes, the apps wait long enough for a slow title, and they say so when your position cannot be saved. These app changes reach you with the next app update.
 
 ## 1.0.13 - 2026-12-25
 

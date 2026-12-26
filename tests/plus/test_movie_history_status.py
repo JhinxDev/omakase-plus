@@ -91,13 +91,13 @@ def test_history_tools_explain_manual_import_and_saved_batch_state(checked, pend
         ),
         csrf_token="fixture-csrf",
     )
-    assert "Manual import." in html and "Opening Movies does not refresh it" in html
-    assert label in html and "manually saved watched status and ratings are protected" in html
+    assert "History is read only when you ask." in html
+    assert label in html and "Watched status and ratings you saved are never overwritten" in html
     if checked:
         assert f'datetime="{checked}"' in html
     else:
-        assert "No import has been recorded for this account and Plex connection" in html
+        assert "Nothing has been imported from this Plex connection yet." in html
     if pending:
-        assert "saved import batch is unfinished" in html
+        assert "An import is unfinished." in html
     if checked and not known:
-        assert "completion of the earlier import was not recorded" in html
+        assert "Whether that import finished was not recorded." in html
