@@ -4,6 +4,10 @@ Google can be linked to an existing authenticated Omakase account. The password
 remains usable. An unlinked Google identity cannot create or claim an app account
 by matching an email address. Linking changes no media or tracking-provider data.
 
+Google sign-in never creates an account, so `OMAKASE_PLUS_INVITE` does not apply
+to it. New people create their account on the sign-up page, with the invitation
+code, and link Google afterwards.
+
 ## Configure your deployment
 
 Create your own Web application OAuth client in Google Cloud and configure its

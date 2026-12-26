@@ -40,7 +40,10 @@ def viewer(tmp_path, monkeypatch):
     app.dependency_overrides[get_db] = database
     with TestClient(app) as client:
         account = {"email": "viewer@example.test", "password": "secret123"}
-        client.post("/plus/signup", data={**account, "confirm_password": account["password"]})
+        client.post(
+            "/plus/signup",
+            data={**account, "confirm_password": account["password"], "invite_code": "test123"},
+        )
         client.db = database()
         yield client
         client.db.close()

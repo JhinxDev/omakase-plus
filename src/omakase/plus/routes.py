@@ -341,29 +341,33 @@ templates.env.globals["download_language_settings_enabled"] = language_settings_
 # ── Rate limiting ───────────────────────────────────────────
 # Simple in-memory: {ip: [timestamp, ...]}
 _login_attempts: dict[str, list[float]] = defaultdict(list)
+_signup_attempts: dict[str, list[float]] = defaultdict(list)
 _RATE_LIMIT = 5
 _RATE_WINDOW = 60  # seconds
 _LOGIN_TRACKED_MAX_IPS = 4096
 
 
-def _prune_login_attempts(now: float | None = None) -> None:
-    """Drop stale and excess login-attempt buckets to bound memory."""
+def _prune_login_attempts(
+    now: float | None = None, attempts: dict[str, list[float]] | None = None
+) -> None:
+    """Drop stale and excess sign-in or sign-up buckets to bound memory."""
+    attempts = _login_attempts if attempts is None else attempts
     current = time.monotonic() if now is None else now
     stale = [
         ip
-        for ip, timestamps in _login_attempts.items()
+        for ip, timestamps in attempts.items()
         if not any(current - stamp < _RATE_WINDOW for stamp in timestamps)
     ]
     for ip in stale:
-        _login_attempts.pop(ip, None)
-    excess = len(_login_attempts) - _LOGIN_TRACKED_MAX_IPS
+        attempts.pop(ip, None)
+    excess = len(attempts) - _LOGIN_TRACKED_MAX_IPS
     if excess > 0:
         oldest_first = sorted(
-            _login_attempts.items(),
+            attempts.items(),
             key=lambda item: max(item[1]) if item[1] else float("-inf"),
         )
         for ip, _timestamps in oldest_first[:excess]:
-            _login_attempts.pop(ip, None)
+            attempts.pop(ip, None)
 
 
 _MACHINE_CACHE_HEADERS = {"Cache-Control": "private, no-store"}
@@ -761,17 +765,38 @@ def _signup_allowed(db=None) -> bool:
     Public (BYOK/Lite) deployments keep the historical contract: signup is
     closed unless the operator sets ``OMAKASE_PLUS_INVITE``. Private Plus
     deployments additionally allow the documented first-run bootstrap while the
-    database has no accounts yet; once an account exists, open registration is
-    closed again and an operator must set ``OMAKASE_PLUS_INVITE`` to invite more
-    people. This keeps a shipped private instance from accepting registrations
-    from anyone who can reach its origin.
+    database has no accounts yet; once an account exists, registration is closed
+    again unless the operator sets ``OMAKASE_PLUS_INVITE``, and then only for
+    people who present that code (``_invite_required``).
     """
-    if os.getenv("OMAKASE_PLUS_INVITE", "").strip():
+    if _invite_code():
         return True
-    private = _private_plus_enabled()
-    if not private or db is None:
+    return _first_account(db)
+
+
+def _invite_code() -> str:
+    return os.getenv("OMAKASE_PLUS_INVITE", "").strip()
+
+
+def _first_account(db) -> bool:
+    """Return whether this is the first account of a new private install."""
+    if not _private_plus_enabled() or db is None:
         return False
     return db.execute("SELECT 1 FROM users LIMIT 1").fetchone() is None
+
+
+def _invite_required(db) -> bool:
+    """Return whether the next account must present the invitation code."""
+    return bool(_invite_code()) and not _first_account(db)
+
+
+def _invite_accepted(db, supplied: str) -> bool:
+    if not _invite_required(db):
+        return True
+    return secrets.compare_digest(
+        supplied.strip().encode("utf-8", "replace"),
+        _invite_code().encode("utf-8", "surrogateescape"),
+    )
 
 
 # ── Session cookie helpers ──────────────────────────────────
@@ -862,11 +887,24 @@ async def login_post(
 # ── Signup ──────────────────────────────────────────────────
 
 
+def _signup_form(request: Request, db, *, error: str, invite_code: str, status_code: int = 200):
+    return templates.TemplateResponse(
+        request,
+        "signup.html",
+        {
+            "error": error,
+            "invite_required": _invite_required(db),
+            "invite_code": invite_code[:512],
+        },
+        status_code=status_code,
+    )
+
+
 @router.get("/signup", response_class=HTMLResponse)
-async def signup_page(request: Request, error: str = "", db=Depends(get_db)):
+async def signup_page(request: Request, error: str = "", invite: str = "", db=Depends(get_db)):
     if not _signup_allowed(db):
         return RedirectResponse(url="/plus/login", status_code=302)
-    return templates.TemplateResponse(request, "signup.html", {"error": error})
+    return _signup_form(request, db, error=error, invite_code=invite)
 
 
 @router.post("/signup", response_class=HTMLResponse)
@@ -875,42 +913,52 @@ async def signup_post(
     email: str = Form(...),
     password: str = Form(...),
     confirm_password: str = Form(...),
+    invite_code: str = Form(""),
     db=Depends(get_db),
 ):
     if not _signup_allowed(db):
         return RedirectResponse(url="/plus/login", status_code=302)
 
-    if not email or not password:
-        return templates.TemplateResponse(
-            request,
-            "signup.html",
-            {"error": "Email and password are required."},
+    def fail(message: str, status_code: int = 200):
+        return _signup_form(
+            request, db, error=message, invite_code=invite_code, status_code=status_code
         )
 
+    ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    _prune_login_attempts(now, _signup_attempts)
+    _signup_attempts[ip] = [t for t in _signup_attempts[ip] if now - t < _RATE_WINDOW]
+    if len(_signup_attempts[ip]) >= _RATE_LIMIT:
+        return fail("Too many sign-up attempts. Try again in a minute.", 429)
+    _signup_attempts[ip].append(now)
+
+    # Checked before anything that looks at existing accounts.
+    if not _invite_accepted(db, invite_code):
+        if not invite_code.strip():
+            return fail("Enter your invitation code.")
+        return fail("That invitation code is not right.")
+
+    if not email or not password:
+        return fail("Email and password are required.")
+
     if password != confirm_password:
-        return templates.TemplateResponse(
-            request,
-            "signup.html",
-            {"error": "Passwords do not match."},
-        )
+        return fail("Passwords do not match.")
 
     password_problem = validate_new_password(password)
     if password_problem is not None:
-        return templates.TemplateResponse(
-            request,
-            "signup.html",
-            {"error": password_problem},
-        )
+        return fail(password_problem)
 
     existing = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
     if existing:
-        return templates.TemplateResponse(
-            request,
-            "signup.html",
-            {"error": "Email already registered."},
-        )
+        return fail("Email already registered.")
 
     password_hash = await asyncio.to_thread(hash_password, password)
+    # Another request may have created the first account while the password was hashed.
+    # Nothing below waits, so this answer still holds when the row is written.
+    if not _signup_allowed(db):
+        return RedirectResponse(url="/plus/login", status_code=302)
+    if not _invite_accepted(db, invite_code):
+        return fail("Enter your invitation code.")
     cursor = db.execute(
         "INSERT INTO users (email, password_hash) VALUES (?, ?)",
         (email, password_hash),

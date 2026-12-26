@@ -179,6 +179,7 @@ class TestSignupAndLogin:
                     "email": "newuser@example.com",
                     "password": "secret123",
                     "confirm_password": "secret123",
+                    "invite_code": "test123",
                 },
                 follow_redirects=False,
             )
@@ -276,6 +277,7 @@ class TestSignupAndLogin:
                     "email": "logouttest@example.com",
                     "password": "secret123",
                     "confirm_password": "secret123",
+                    "invite_code": "test123",
                 },
                 follow_redirects=False,
             )
@@ -305,6 +307,7 @@ class TestSignupAndLogin:
                     "email": "csrf@example.com",
                     "password": "secret123",
                     "confirm_password": "secret123",
+                    "invite_code": "test123",
                 },
                 follow_redirects=False,
             )
@@ -344,6 +347,7 @@ class TestSignupAndLogin:
                 "email": "cookie@example.com",
                 "password": "secret123",
                 "confirm_password": "secret123",
+                "invite_code": "test123",
             },
             follow_redirects=False,
         )

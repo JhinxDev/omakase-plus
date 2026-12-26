@@ -11,6 +11,7 @@
         <p>This account belongs to this Omakase server. Use a unique password.</p>
         {% if error %}<div class="product-notice notice-danger semantic-notice--error" role="alert">{{ error }}</div>{% endif %}
         <form method="post" action="/plus/signup" class="auth-form">
+          {% if invite_required %}<label><span>Invitation code</span><input type="text" id="invite_code" name="invite_code" value="{{ invite_code }}" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>{% endif %}
           <label><span>Email</span><input type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required autofocus></label>
           <label><span>Password</span><input type="password" id="password" name="password" placeholder="At least 8 characters" autocomplete="new-password" minlength="8" required></label>
           <label><span>Confirm password</span><input type="password" id="confirm_password" name="confirm_password" placeholder="Repeat your password" autocomplete="new-password" minlength="8" required></label>

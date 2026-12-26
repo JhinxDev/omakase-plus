@@ -87,6 +87,7 @@ def _signup_local(client: TestClient) -> int:
             "email": "owner@example.com",
             "password": "secret123",
             "confirm_password": "secret123",
+            "invite_code": "test123",
         },
         follow_redirects=False,
     )

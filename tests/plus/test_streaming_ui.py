@@ -64,6 +64,7 @@ def _signup(client: TestClient) -> None:
             "email": "viewer@example.com",
             "password": "secret123",
             "confirm_password": "secret123",
+            "invite_code": "test123",
         },
         follow_redirects=False,
     )
