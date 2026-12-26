@@ -2626,3 +2626,32 @@ def test_one_failed_access_check_keeps_a_finished_copy(db, monitor_id, monkeypat
 
     _sync_at(db, monitor_id, rd, 12)
     assert _asset_state(db, asset_id)[0] == "error"
+
+
+def test_the_anilist_title_check_does_not_hold_up_the_web_server(db, monitor_id):
+    """Pressing Download runs one check inside the web server, which has one worker."""
+    from omakase.plus.media_sync import run_media_sync
+
+    asked = []
+
+    def slow_anilist(anilist_id, season):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asked.append("in a thread")
+        else:
+            asked.append("on the event loop")
+        raise ValueError("synthetic: AniList did not answer")
+
+    asyncio.run(
+        run_media_sync(
+            db,
+            entrypoint="test",
+            monitor_ids=[monitor_id],
+            now="2026-10-11T13:00:00Z",
+            identity_resolver=slow_anilist,
+            provider_factory=lambda owner_id: None,
+        )
+    )
+
+    assert asked == ["in a thread"]

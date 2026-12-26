@@ -15,6 +15,7 @@ import httpx
 from omakase.plus import discover_hub
 from omakase.plus.anilist import AniListWriteError, save_media_list_entry, with_valid_token
 from omakase.plus.connections import movie_connections
+from omakase.plus.db import in_worker_thread
 from omakase.plus.feedback import save_feedback
 from omakase.plus.movies import MovieError, MovieService
 from omakase.plus.secrets import read_secret_for_display, secret_is_unreadable
@@ -337,14 +338,17 @@ async def save_discover_track(
             client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
             base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
             redirect_uri = f"{base_url}/plus/integrations/anilist/callback"
-            try:
-                with w_lease(db, user_id) as lease:
-                    credential = fingerprint_fn(db, user_id)
-                    req_cred(db, user_id, credential)
-                    req_lease(db, user_id, lease)
-                    with valid_tok(db, user_id, client_id, client_secret, redirect_uri) as token:
-                        req_lease(db, user_id, lease)
-                        req_cred(db, user_id, credential)
+
+            def write_to_anilist(connection):
+                with w_lease(connection, user_id) as lease:
+                    credential = fingerprint_fn(connection, user_id)
+                    req_cred(connection, user_id, credential)
+                    req_lease(connection, user_id, lease)
+                    with valid_tok(
+                        connection, user_id, client_id, client_secret, redirect_uri
+                    ) as token:
+                        req_lease(connection, user_id, lease)
+                        req_cred(connection, user_id, credential)
                         save_entry(
                             token,
                             media_id,
@@ -352,6 +356,9 @@ async def save_discover_track(
                             progress=effective_progress,
                             score_ten=score,
                         )
+
+            try:
+                await in_worker_thread(db, write_to_anilist)
                 tracker_status = "synced"
                 detail = f"Saved to AniList ({anilist_status.title()}) and Omakase."
             except (BridgeError, AniListWriteError, httpx.HTTPError, ValueError):

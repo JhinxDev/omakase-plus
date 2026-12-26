@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import json
@@ -3095,7 +3096,10 @@ async def run_media_sync(
                     continue
                 season_number = monitor["season_number"]
                 season_hint = f"Season {season_number}" if season_number else ""
-                target = identity_resolver(str(monitor["anilist_id"]), season_hint)
+                # AniList can take seconds, and this also runs inside the web server.
+                target = await asyncio.to_thread(
+                    identity_resolver, str(monitor["anilist_id"]), season_hint
+                )
                 _guard_withdrawal(db, monitor_id)
                 effective_aired = (
                     max(target.aired_episodes, int(monitor["aired_episodes"] or 0))

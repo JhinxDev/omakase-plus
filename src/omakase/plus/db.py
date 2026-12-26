@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
+from starlette.concurrency import run_in_threadpool
+
 _PACKAGED_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 _MIGRATIONS_DIR = _PACKAGED_MIGRATIONS_DIR
 
@@ -155,6 +157,20 @@ def worker_connection(db: sqlite3.Connection):
             worker.close()
     else:
         yield db
+
+
+async def in_worker_thread(db: sqlite3.Connection, function, /, *args, **kwargs):
+    """Run blocking work off the event loop, with a connection that thread owns.
+
+    ``function`` gets the connection as its first argument and commits its own
+    changes. Call this with no transaction open on ``db``.
+    """
+
+    def run():
+        with worker_connection(db) as connection:
+            return function(connection, *args, **kwargs)
+
+    return await run_in_threadpool(run)
 
 
 def _enable_wal(conn):

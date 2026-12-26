@@ -85,6 +85,7 @@ from omakase.plus.completion_cleanup import (
     set_realdebrid_cleanup_preference,
 )
 from omakase.plus.connections_routes import create_connections_router
+from omakase.plus.db import in_worker_thread
 from omakase.plus.debrid_routes import create_debrid_router
 from omakase.plus.debrid_stream import DebridStreams
 from omakase.plus.deps import get_db
@@ -1685,7 +1686,7 @@ async def add_preview(
     from omakase.plus.direct import search_direct_requests
 
     try:
-        options = search_direct_requests(query, season=season)
+        options = await run_in_threadpool(search_direct_requests, query, season=season)
     except (ValueError, httpx.HTTPError) as exc:
         return _render_add_page(
             request,
@@ -1735,7 +1736,7 @@ async def add_acquire(
     ):
         raise HTTPException(409, "Select the shared library before submitting this title.")
     try:
-        target = resolve_direct_request(str(anilist_id), season=season)
+        target = await run_in_threadpool(resolve_direct_request, str(anilist_id), season=season)
     except (ValueError, httpx.HTTPError) as exc:
         friendly = (
             "AniList is temporarily rate-limiting requests. Wait a few seconds and try again."
@@ -1751,7 +1752,7 @@ async def add_acquire(
         raise HTTPException(409, "Select the shared library before submitting this title.")
     if shared is not None:
         return shared
-    monitor_id = _enroll_media_target(db, user, target)
+    monitor_id = await in_worker_thread(db, _enroll_media_target, user, target)
     receipt = await run_media_sync(
         db,
         entrypoint="product_add",
@@ -1810,6 +1811,34 @@ def _plan_again(db, user_id: int, anilist_id: int, saved_status: str) -> str:
     return _plan_notice(db, user_id, anilist_status)
 
 
+def _save_planning(db, user_id: int, anilist_id: int, title: str, status: str) -> int:
+    """Keep one plan per title, also when two requests waited for AniList together."""
+    db.execute(
+        """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
+           SELECT ?, ?, ?, ? WHERE NOT EXISTS
+             (SELECT 1 FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?)""",
+        (user_id, anilist_id, title, status, user_id, anilist_id),
+    )
+    row = db.execute(
+        "SELECT id FROM anilist_plannings WHERE user_id = ? AND anilist_id = ? ORDER BY id DESC",
+        (user_id, anilist_id),
+    ).fetchone()
+    return int(row["id"])
+
+
+def _plan_title(db, user_id: int, anilist_id: int, title: str) -> str:
+    existing = db.execute(
+        "SELECT status FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
+        (user_id, anilist_id),
+    ).fetchone()
+    if existing is not None:
+        return _plan_again(db, user_id, anilist_id, existing["status"])
+    anilist_status = _plan_on_anilist(db, user_id, anilist_id)
+    _save_planning(db, user_id, anilist_id, title, anilist_status or "PLANNING")
+    db.commit()
+    return _plan_notice(db, user_id, anilist_status)
+
+
 @router.post("/add/plan")
 async def add_plan(
     request: Request,
@@ -1820,22 +1849,8 @@ async def add_plan(
     db=Depends(get_db),
 ):
     _require_csrf(request, csrf_token)
-    existing = db.execute(
-        "SELECT status FROM anilist_plannings WHERE user_id = ? AND anilist_id = ?",
-        (user.id, anilist_id),
-    ).fetchone()
     try:
-        if existing is None:
-            anilist_status = _plan_on_anilist(db, user.id, anilist_id)
-            db.execute(
-                """INSERT INTO anilist_plannings (user_id, anilist_id, title, status)
-                   VALUES (?, ?, ?, ?)""",
-                (user.id, anilist_id, title, anilist_status or "PLANNING"),
-            )
-            db.commit()
-            message = _plan_notice(db, user.id, anilist_status)
-        else:
-            message = _plan_again(db, user.id, anilist_id, existing["status"])
+        message = await in_worker_thread(db, _plan_title, user.id, anilist_id, title)
     except SecretUnreadable:
         message = f"{_ANILIST_UNREADABLE} Your list was not changed."
     return RedirectResponse(
@@ -3553,12 +3568,9 @@ def _enroll_media_target(db, user, target) -> int:
         except SecretUnreadable:
             pass  # The request does not need AniList. Planning the title later still sends it.
         else:
-            planning_id = db.execute(
-                """INSERT INTO anilist_plannings
-                   (user_id, anilist_id, title, status)
-                   VALUES (?, ?, ?, ?)""",
-                (user.id, target.anilist_id, target.title, tracker_status),
-            ).lastrowid
+            planning_id = _save_planning(
+                db, user.id, target.anilist_id, target.title, tracker_status
+            )
     monitor_id = upsert_monitor(
         db,
         user_id=user.id,
@@ -4162,7 +4174,9 @@ async def anilist_callback(
         return HTMLResponse("AniList credentials not configured.", status_code=500)
 
     try:
-        token = exchange_code(client_id, client_secret, redirect_uri, code, code_verifier)
+        token = await run_in_threadpool(
+            exchange_code, client_id, client_secret, redirect_uri, code, code_verifier
+        )
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         return HTMLResponse(
             "AniList did not complete the connection. Return to Settings and try again.",
@@ -4308,7 +4322,9 @@ async def retry_tracker_action(
     action = get_action_by_id(db, user_id=user.id, action_id=action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Tracker action not found")
-    result = _sync_completed_tracker_action(db, user_id=user.id, action=action)
+    result = await in_worker_thread(
+        db, _sync_completed_tracker_action, user_id=user.id, action=action
+    )
     state = str(result["tracker_status"]).replace("_", " ")
     message = f"{action.tracker.title()} watched sync: {state}"
     return RedirectResponse(
@@ -4448,7 +4464,9 @@ async def feedback_api(
     return {
         "status": "ok",
         "local_saved": True,
-        **_sync_completed_tracker_action(db, user_id=user.id, action=action),
+        **await in_worker_thread(
+            db, _sync_completed_tracker_action, user_id=user.id, action=action
+        ),
     }
 
 
@@ -4470,6 +4488,29 @@ async def discover_track_api(
     if status_code != 200:
         return JSONResponse(payload, status_code=status_code)
     return payload
+
+
+def _write_anilist_list(db, user_id: int, anilist_id: int, status: str) -> str:
+    """Put a title on the viewer's AniList list and return the state to record."""
+    client_id = os.getenv("ANILIST_CLIENT_ID", "")
+    client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
+    base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
+    redirect_uri = f"{base_url}/plus/integrations/anilist/callback"
+    with writer_lease(db, user_id) as lease:
+        credential = anilist_credential_fingerprint(db, user_id)
+        require_anilist_credential(db, user_id, credential)
+        require_writer_lease(db, user_id, lease)
+        with with_valid_token(db, user_id, client_id, client_secret, redirect_uri) as token:
+            require_writer_lease(db, user_id, lease)
+            require_anilist_credential(db, user_id, credential)
+            if status == "PLANNING":
+                receipt = ensure_in_planning(token, anilist_id)
+                status = str(receipt["entry"].get("status") or status).upper()
+            else:
+                add_to_planning(token, anilist_id, status)
+            require_writer_lease(db, user_id, lease)
+            require_anilist_credential(db, user_id, credential)
+    return status
 
 
 @router.post("/api/plan")
@@ -4513,7 +4554,9 @@ async def plan_api(
         if status_val != "PLANNING":
             return {"status": "already_planned"}
         try:
-            detail = _plan_again(db, user.id, anilist_id, existing["status"])
+            detail = await in_worker_thread(
+                db, _plan_again, user.id, anilist_id, existing["status"]
+            )
         except SecretUnreadable:
             return {
                 "status": "deferred",
@@ -4521,27 +4564,10 @@ async def plan_api(
             }
         return {"status": "already_planned", "detail": detail}
 
-    client_id = os.getenv("ANILIST_CLIENT_ID", "")
-    client_secret = os.getenv("ANILIST_CLIENT_SECRET", "")
-    base_url = os.getenv("OMAKASE_PLUS_URL", "http://localhost:8765")
-    redirect_uri = f"{base_url}/plus/integrations/anilist/callback"
-
-    tracker_status = status_val
     try:
-        with writer_lease(db, user.id) as lease:
-            credential = anilist_credential_fingerprint(db, user.id)
-            require_anilist_credential(db, user.id, credential)
-            require_writer_lease(db, user.id, lease)
-            with with_valid_token(db, user.id, client_id, client_secret, redirect_uri) as token:
-                require_writer_lease(db, user.id, lease)
-                require_anilist_credential(db, user.id, credential)
-                if status_val == "PLANNING":
-                    receipt = ensure_in_planning(token, anilist_id)
-                    tracker_status = str(receipt["entry"].get("status") or status_val).upper()
-                else:
-                    add_to_planning(token, anilist_id, status_val)
-                require_writer_lease(db, user.id, lease)
-                require_anilist_credential(db, user.id, credential)
+        tracker_status = await in_worker_thread(
+            db, _write_anilist_list, user.id, anilist_id, status_val
+        )
     except BridgeError as exc:
         return {
             "status": "deferred",
@@ -4554,10 +4580,7 @@ async def plan_api(
     except httpx.HTTPError as e:
         return {"status": "error", "detail": f"AniList API error: {e}"}
 
-    db.execute(
-        "INSERT INTO anilist_plannings (user_id, anilist_id, title, status) VALUES (?, ?, ?, ?)",
-        (user.id, anilist_id, title, tracker_status),
-    )
+    _save_planning(db, user.id, anilist_id, title, tracker_status)
     db.commit()
 
     if tracker_status != status_val:
@@ -4606,13 +4629,10 @@ async def plan_and_download(
     ).fetchone()
 
     if not existing:
-        tracker_status = _ensure_anilist_planning_best_effort(db, user.id, anilist_id)
-
-        cursor = db.execute(
-            "INSERT INTO anilist_plannings (user_id, anilist_id, title, status) VALUES (?, ?, ?, ?)",
-            (user.id, anilist_id, title, tracker_status),
+        tracker_status = await in_worker_thread(
+            db, _ensure_anilist_planning_best_effort, user.id, anilist_id
         )
-        planning_id = cursor.lastrowid
+        planning_id = _save_planning(db, user.id, anilist_id, title, tracker_status)
         db.commit()
     else:
         planning_id = existing["id"]

@@ -159,7 +159,12 @@ def _body_limits() -> dict:
     return limits
 
 
-# Added first so it sits closest to the routes and its answers get the security headers.
+if _PLUS_MOUNTED:
+    from omakase.plus.library_warm import LocalLibraryWarmMiddleware
+
+    app.add_middleware(LocalLibraryWarmMiddleware)
+
+# Added before the others so it sits close to the routes and its answers get the security headers.
 app.add_middleware(BodyLimitMiddleware, **_body_limits())
 
 _allowed_hosts = [
