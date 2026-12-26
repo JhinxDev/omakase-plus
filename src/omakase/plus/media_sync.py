@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import os
 import re
 import secrets
 import sqlite3
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -241,6 +243,50 @@ class SchedulerReceipt:
     outcome: str
     monitor_results: tuple[SchedulerMonitorResult, ...]
     recovered_owner_hash: str = ""
+    cleanup_failures: tuple[str, ...] = ()
+
+
+class _SyncLeaseLost(RuntimeError):
+    """Another run owns the schedule now, so this one has to stop."""
+
+
+def _failure_reason(exc: BaseException) -> str:
+    """Name an error without its message, which can carry addresses or keys."""
+    reason = type(exc).__name__
+    status = getattr(exc, "http_status", None) or getattr(
+        getattr(exc, "response", None), "status_code", None
+    )
+    if isinstance(status, int):
+        reason += f" {status}"
+    ours = [
+        frame
+        for frame in traceback.extract_tb(exc.__traceback__)
+        if "omakase" in Path(frame.filename).parts
+    ]
+    if ours:
+        reason += f" in {Path(ours[-1].filename).name} line {ours[-1].lineno}"
+    return reason
+
+
+async def _cleanup_step(
+    db: sqlite3.Connection, step: str, run: Callable[[], object], failures: list[str]
+) -> None:
+    """Run one piece of housekeeping. Its failure never stops the episode checks."""
+    try:
+        outcome = run()
+        if inspect.isawaitable(outcome):
+            await outcome
+        db.commit()
+    except _SyncLeaseLost:
+        raise
+    except ProviderRateLimit:
+        db.commit()  # keeps the pause that the provider asked for
+        failures.append(f"{step}: the provider asked for a pause")
+    except Exception as exc:
+        db.rollback()
+        reason = _failure_reason(exc)
+        logging.getLogger(__name__).warning("Cleanup of %s did not finish: %s", step, reason)
+        failures.append(f"{step}: {reason}")
 
 
 def _monitor_value(monitor: sqlite3.Row, key: str, default=None):
@@ -2899,7 +2945,7 @@ async def run_media_sync(
             heartbeat_at=heartbeat_at,
             expires_at=expires_at,
         ):
-            raise RuntimeError("media sync lease lost")
+            raise _SyncLeaseLost("media sync lease lost")
         db.commit()
 
     if identity_resolver is None:
@@ -2933,26 +2979,42 @@ async def run_media_sync(
         provider_factory = default_provider_factory
 
     results: list[SchedulerMonitorResult] = []
+    cleanup_failures: list[str] = []
     try:
         from omakase.plus.completion_cleanup import process_deferred_completion_cleanup
 
         # Completion may precede the end of an active player. The normal sync
         # lease also owns bounded retries after its final session expires.
-        process_deferred_completion_cleanup(db)
-        db.commit()
+        await _cleanup_step(
+            db,
+            "finished titles",
+            lambda: process_deferred_completion_cleanup(db),
+            cleanup_failures,
+        )
         if monitor_ids is None:
-            from omakase.plus import movie_fallback
+            from omakase.plus import movie_fallback, tv_provider_requests
             from omakase.plus.movie_cleanup_worker import process_movie_cleanup_jobs
             from omakase.plus.title_removal import process_provider_removals
-            from omakase.plus.tv_provider_requests import refresh_pending
 
-            await process_provider_removals(
-                db, provider_factory=provider_factory, completed_at=started_at
-            )
-            await process_movie_cleanup_jobs(db, heartbeat=heartbeat)
-            await refresh_pending(db, heartbeat=heartbeat)
-            await movie_fallback.refresh_pending(db, heartbeat=heartbeat)
-        _maintain_web_playback(db)
+            for step, run in (
+                (
+                    "removed titles",
+                    lambda: process_provider_removals(
+                        db, provider_factory=provider_factory, completed_at=started_at
+                    ),
+                ),
+                ("removed movies", lambda: process_movie_cleanup_jobs(db, heartbeat=heartbeat)),
+                (
+                    "TV requests",
+                    lambda: tv_provider_requests.refresh_pending(db, heartbeat=heartbeat),
+                ),
+                (
+                    "movie requests",
+                    lambda: movie_fallback.refresh_pending(db, heartbeat=heartbeat),
+                ),
+            ):
+                await _cleanup_step(db, step, run, cleanup_failures)
+        await _cleanup_step(db, "players", lambda: _maintain_web_playback(db), cleanup_failures)
         # "Cannot read the connection" is not "disconnected": these accounts keep their
         # schedule, provider health and failure counts until the right key is back.
         waiting = paused_accounts(db)
@@ -3107,30 +3169,35 @@ async def run_media_sync(
                         monitor_id, "provider_rate_limited", "Provider requested a pause."
                     )
                 )
-            except Exception:
+            except Exception as exc:
+                reason = _failure_reason(exc)
+                logging.getLogger(__name__).warning(
+                    "Episode check of monitor %s did not finish: %s", monitor_id, reason
+                )
+                record_sync_run(
+                    db,
+                    monitor_id=monitor_id,
+                    outcome="degraded",
+                    detail=f"The check could not finish: {reason}.",
+                    completed_at=started_at,
+                )
                 if recheck is None:
                     _schedule_monitor_failure(
                         db, monitor_id=monitor_id, now=started_at, detail="SYNC_FAILED"
                     )
                 else:
-                    record_sync_run(
-                        db,
-                        monitor_id=monitor_id,
-                        outcome="degraded",
-                        detail="SYNC_FAILED",
-                        completed_at=started_at,
-                    )
                     db.execute(
                         "UPDATE media_monitors SET last_checked_at=?,last_result='SYNC_FAILED' WHERE id=?",
                         (started_at, monitor_id),
                     )
                 db.commit()
                 results.append(SchedulerMonitorResult(monitor_id, "degraded", "SYNC_FAILED"))
-        outcome = "degraded" if any(item.outcome == "degraded" for item in results) else "complete"
+        degraded = cleanup_failures or any(item.outcome == "degraded" for item in results)
         return SchedulerReceipt(
-            outcome=outcome,
+            outcome="degraded" if degraded else "complete",
             monitor_results=tuple(results),
             recovered_owner_hash=lease.recovered_owner_hash,
+            cleanup_failures=tuple(cleanup_failures),
         )
     finally:
         released_at = fixed_now or _utc_now()

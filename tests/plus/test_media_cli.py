@@ -27,6 +27,19 @@ def test_sync_media_cli_exits_zero_for_degraded_monitor_receipts():
     assert "degraded" in result.output
 
 
+def test_sync_media_cli_names_a_cleanup_step_that_did_not_finish():
+    receipt = SchedulerReceipt(
+        outcome="degraded",
+        monitor_results=(),
+        cleanup_failures=("removed movies: TimeoutError",),
+    )
+    with patch("omakase.plus.media_cli.sync_media_once", return_value=receipt):
+        result = CliRunner().invoke(cli, ["plus", "sync-media"])
+
+    assert result.exit_code == 0
+    assert "Cleanup did not finish for removed movies: TimeoutError" in result.output
+
+
 def test_sync_media_cli_exits_nonzero_for_scheduler_failure():
     with patch(
         "omakase.plus.media_cli.sync_media_once",
