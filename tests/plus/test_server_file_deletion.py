@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hashlib
 import os
 import shutil
 import sqlite3
 import subprocess
 import time
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -27,6 +30,7 @@ from omakase.plus import (
     title_removal,
 )
 from omakase.plus.db import run_migrations
+from omakase.plus.language_source import digest
 from omakase.plus.media_store import upsert_monitor
 from omakase.plus.providers.qbittorrent import QBittorrentError
 from omakase.plus.realdebrid import RealDebridClient
@@ -116,10 +120,8 @@ def anime_file(lib, anilist_id=5):
     return put(lib, f"anime/Made Up Show {{anilist-{anilist_id}}}/Season 01/Show - 01.mkv")
 
 
-def watch(db, user_id, domain, canonical_id, path: Path, *, season=0, episode=0, seconds_ago=0):
-    """Say that an account's player has this file open."""
-    local_library.invalidate_cache()
-    entry = next(e for e in local_library._scan_library() if e.path == path.resolve())
+def hold(db, user_id, domain, canonical_id, version, *, season=0, episode=0, seconds_ago=0):
+    """The row an Apple TV or iPhone player keeps while it has a title open."""
     now = time.time()
     db.execute(
         """INSERT INTO native_playback_holds (media_id, user_id, library_id, domain, canonical_id,
@@ -133,12 +135,24 @@ def watch(db, user_id, domain, canonical_id, path: Path, *, season=0, episode=0,
             str(canonical_id),
             season,
             episode,
-            entry.version,
+            version,
             now - seconds_ago,
             now + 3600,
         ),
     )
     db.commit()
+
+
+def watch(db, user_id, domain, canonical_id, path: Path, **kwargs):
+    """Say that an account's app has this file open, as the native players record it.
+
+    ``canonical_id`` is the AniList, IMDb or TMDB id. The version is a digest of the
+    file's identity and its version, never the file version alone.
+    """
+    local_library.invalidate_cache()
+    entry = next(e for e in local_library._scan_library() if e.path == path.resolve())
+    identity = hashlib.sha256(f"local:{entry.relpath}".encode()).hexdigest()
+    hold(db, user_id, domain, canonical_id, digest([identity, entry.version]), **kwargs)
 
 
 def delete(db, user_id, kind, title_id):
@@ -310,22 +324,15 @@ def test_a_web_player_of_the_same_title_blocks_but_a_cloud_one_does_not(house):
     assert not watched()
 
 
-@pytest.mark.parametrize(("anilist_id", "watched"), [(5, True), (6, False)])
-def test_anime_playback_is_matched_through_the_other_accounts_own_entry(house, anilist_id, watched):
+@pytest.mark.parametrize("domain", ["anime", "anime-film"])
+@pytest.mark.parametrize(("playing", "watched"), [(5, True), (6, False)])
+def test_anime_playback_is_matched_by_the_anilist_id_the_players_record(
+    house, domain, playing, watched
+):
     db, _ = house
-    add_anime(db, OWNER, anilist_id=4, title="Something Else")
-    theirs = add_anime(db, OTHER, anilist_id=anilist_id)
-    now = time.time()
-    db.execute(
-        """INSERT INTO native_playback_holds (media_id, user_id, library_id, domain, canonical_id,
-           season_number, episode_number, media_version, last_seen, expires_at)
-           VALUES ('media-other', ?, ?, 'anime', ?, 0, 1, ?, ?, ?)""",
-        (OTHER, personal_scope(db, OTHER).library_id, str(theirs), "b" * 64, now, now + 600),
-    )
+    hold(db, OTHER, domain, playing, "b" * 64, episode=1)
 
-    # Playback records hold the player's own monitor id, never the AniList id.
     assert server_files.watched_by_another(db, OWNER, domain="anime", canonical_id=5) is watched
-    assert not server_files.watched_by_another(db, OWNER, domain="anime", canonical_id=theirs + 100)
 
 
 # -- the record comes before the deletion ------------------------------------------
@@ -769,3 +776,446 @@ def test_a_cloud_cleanup_that_real_debrid_refused_is_not_reported_as_done(web, m
     )
 
     assert answer.status_code == 502 and server_files.CLOUD_REFUSED in answer.text
+
+
+# -- a page of anime does each file's work once -------------------------------------
+
+
+def test_a_library_page_does_not_repeat_work_for_every_show(house, monkeypatch):
+    db, lib = house
+    shows, each = 30, 4
+    monitors = []
+    for show_number in range(1, shows + 1):
+        title = f"Made Up {show_number}"
+        monitors.append(add_anime(db, OWNER, anilist_id=show_number, title=title))
+        for number in range(1, each + 1):
+            path = put(lib, f"anime/{title}/{title} - {number:02d}.mkv")
+            db.execute(
+                """INSERT INTO media_assets (monitor_id, torrent_hash, source_title,
+                   storage_backend, storage_locator) VALUES (?, ?, 'x', 'local', ?)""",
+                (monitors[-1], f"{show_number:02d}{number:038d}", path.relative_to(lib).as_posix()),
+            )
+    db.commit()
+    work: Counter = Counter()
+
+    def counted(name, real):
+        def run(*args):
+            work[name] += 1
+            return real(*args)
+
+        return run
+
+    for name in ("_stored_claims", "_path_key"):
+        monkeypatch.setattr(local_library, name, counted(name, getattr(local_library, name)))
+    media_file = local_library.LocalMediaFile
+    monkeypatch.setattr(media_file, "__eq__", counted("compare", media_file.__eq__))
+
+    for monitor in monitors:
+        assert len(local_library.local_anime_episodes(db, OWNER, monitor)) == each
+
+    files = shows * each
+    assert work["_stored_claims"] == 1
+    assert work["_path_key"] <= 2 * files
+    assert work["compare"] <= files
+
+
+# -- another season stays ----------------------------------------------------------
+
+
+def follow_season_one(db, expected: int | None, title="Show"):
+    monitor = add_anime(db, OWNER, anilist_id=1, title=title)
+    db.execute(
+        "UPDATE media_monitors SET expected_episodes = ?, aired_episodes = ? WHERE id = ?",
+        (expected, expected or 0, monitor),
+    )
+    db.commit()
+    return monitor
+
+
+def names_left(lib) -> list[str]:
+    return sorted(path.name for path in lib.rglob("*.mkv"))
+
+
+@pytest.mark.parametrize("sequel", ["", "Show Final Arc"], ids=["not followed", "other name"])
+@pytest.mark.parametrize("how", ["request", "title"])
+def test_deleting_the_first_season_leaves_the_second(house, sequel, how):
+    db, lib = house
+    for number in range(1, 12):
+        put(lib, f"anime/Show/Season 01/Show S01E{number:02d}.mkv")
+    for number in range(1, 14):
+        put(lib, f"anime/Show/Season 02/Show S02E{number:02d}.mkv")
+    monitor = follow_season_one(db, 11)
+    if sequel:
+        add_anime(db, OWNER, anilist_id=2, title=sequel)
+
+    if how == "request":
+        result = delete(db, OWNER, "anime", 1)
+        assert result["deleted_files"] == 11 and result["unclear_files"] == 13
+    else:
+        preview = title_removal.title_removal_preview(db, user_id=OWNER, monitor_id=monitor)
+        removal = title_removal.request_title_removal(
+            db, user_id=OWNER, monitor_id=monitor, confirmation="Show", requested_at=NOW
+        )
+        outcome = title_removal.removal_outcome(db, removal["id"])
+        assert preview["local_file_count"] == 11 and preview["unclear_file_count"] == 13
+        assert outcome["local_files"] and "13 local files kept on this server." in (
+            title_removal._receipt(outcome)
+        )
+        assert db.execute("SELECT status FROM package_receipts").fetchone()[0] == "deleted"
+
+    assert names_left(lib) == [f"Show S02E{number:02d}.mkv" for number in range(1, 14)]
+
+
+@pytest.mark.parametrize(
+    ("expected", "kept"), [(24, 0), (12, 12), (None, 12)], ids=["whole run", "one season", "?"]
+)
+def test_numbers_that_run_on_over_season_folders(house, expected, kept):
+    db, lib = house
+    for number in range(1, 25):
+        put(lib, f"anime/Show/Season {1 + (number > 12):02d}/Show - {number:02d}.mkv")
+    monitor = follow_season_one(db, expected)
+
+    assert len(local_library.local_anime_episodes(db, OWNER, monitor)) == 24  # all still play
+    result = delete(db, OWNER, "anime", 1)
+
+    assert result["deleted_files"] == 24 - kept and result["unclear_files"] == kept
+    assert names_left(lib) == [f"Show - {number:02d}.mkv" for number in range(25 - kept, 25)]
+
+
+# -- a show never takes another title's download -----------------------------------
+
+
+def add_show(db, user_id, tmdb_id=111, title="Made Up Series", year=2023):
+    db.execute(
+        """INSERT INTO tv_catalog(user_id, tmdb_id, metadata_json, updated_at)
+           VALUES (?, ?, json_object('title', ?, 'year', ?), ?)""",
+        (user_id, tmdb_id, title, year, NOW),
+    )
+    db.execute(
+        "INSERT INTO for_you_requests (user_id, kind, title_id, title) VALUES (?, 'tv', ?, ?)",
+        (user_id, tmdb_id, title),
+    )
+    db.commit()
+
+
+class _Downloads:
+    """A qBittorrent holding the given downloads in the shared category."""
+
+    category = "omakase"
+
+    def __init__(self, names: dict[str, str], *, on_list=None, on_delete=None):
+        self.names = names
+        self.removed: list[str] = []
+        self.on_list, self.on_delete = on_list, on_delete
+
+    async def list_category_rows(self, _):
+        if self.on_list:
+            self.on_list()
+        return [{"hash": h * 40, "name": n, "category": "omakase"} for h, n in self.names.items()]
+
+    async def delete_category_items(self, hashes, **_):
+        self.removed.extend(sorted(hashes))
+        if self.on_delete:
+            self.on_delete()
+        return len(hashes)
+
+    async def close(self):
+        return None
+
+
+def use(monkeypatch, *, qb=None, arr=None):
+    monkeypatch.setattr(connections, "qbittorrent_provider_for_user", lambda *_, **__: qb)
+    monkeypatch.setattr(connections, "radarr_client_for_user", lambda *_: arr)
+    monkeypatch.setattr(connections, "sonarr_client_for_user", lambda *_: arr)
+
+
+def test_a_show_leaves_the_downloads_of_an_anime_of_the_same_name(house, monkeypatch):
+    db, _ = house
+    add_show(db, OWNER, title="One Piece")
+    monitor = add_anime(db, OTHER, anilist_id=21, title="ONE PIECE")
+    db.execute(
+        """INSERT INTO media_assets (monitor_id, torrent_hash, source_title)
+           VALUES (?, ?, 'x')""",
+        (monitor, "A" * 40),
+    )
+    db.commit()
+    qb = _Downloads(
+        {
+            "a": "One Piece 2023 S02 1080p WEB",  # recorded as the anime's
+            "b": "One Piece 2023 S01 1080p WEB",
+            "c": "One Piece S21 1080p WEB",  # nobody recorded it, and the name is shared
+        }
+    )
+    use(monkeypatch, qb=qb)
+
+    asyncio.run(
+        for_you.delete_arr_and_qb_torrents(db, OWNER, kind="tv", title="One Piece", tmdb_id=111)
+    )
+
+    assert qb.removed == ["b" * 40]
+
+
+# -- movies and shows are written down before they go ------------------------------
+
+
+class _Arr:
+    """Radarr or Sonarr, doing whatever the test says when asked to delete."""
+
+    def __init__(self, on_delete=lambda: None):
+        self.on_delete = on_delete
+        self.deleted = 0
+
+    async def delete_movie_by_imdb(self, *_, **__):
+        self.on_delete()
+        self.deleted += 1
+        return True
+
+    delete_series_by_tmdb = delete_movie_by_imdb
+
+
+def a_title(db, lib, kind):
+    """One movie or show of the owner's, with its file: (title id, path)."""
+    if kind == "movie":
+        path = put(lib, f"movies/Heat (1995) {{imdb-{HEAT}}}/Heat.mkv")
+        add_movie(db, OWNER)
+        return HEAT, path
+    path = put(lib, "tv/Made Up Series {tmdb-111}/Season 01/Made Up Series S01E01.mkv")
+    add_show(db, OWNER)
+    return "111", path
+
+
+def sweep(db):
+    asyncio.run(
+        title_removal.process_provider_removals(
+            db, provider_factory=lambda _: None, completed_at=NOW
+        )
+    )
+
+
+def outcomes(db) -> list[str]:
+    return [row[0] for row in db.execute("SELECT outcome FROM server_file_removals")]
+
+
+def receipt_status(db) -> str:
+    return db.execute("SELECT status FROM package_receipts").fetchone()[0]
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_crash_while_deleting_a_movie_or_show_is_finished_later(house, monkeypatch, kind):
+    db, lib = house
+    title_id, path = a_title(db, lib, kind)
+
+    def die():
+        raise KeyboardInterrupt
+
+    use(monkeypatch, arr=_Arr(die))
+    with pytest.raises(KeyboardInterrupt):
+        delete(db, OWNER, kind, title_id)
+    db.rollback()
+
+    assert path.exists() and outcomes(db) == ["pending"] and receipt_status(db) == "active"
+    sweep(db)  # too soon: the request may still be waiting for Radarr or Sonarr
+    assert path.exists() and outcomes(db) == ["pending"]
+    monkeypatch.setattr(server_files, "_STILL_RUNNING_SECONDS", -60)
+    sweep(db)
+    assert not path.exists() and outcomes(db) == ["deleted"] and receipt_status(db) == "deleted"
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_silent_radarr_or_sonarr_keeps_the_files_for_good(house, monkeypatch, kind):
+    db, lib = house
+    title_id, path = a_title(db, lib, kind)
+
+    def offline():
+        raise httpx.ConnectError("offline")
+
+    use(monkeypatch, arr=_Arr(offline))
+    with pytest.raises(for_you.DeletionRefused) as refused:
+        delete(db, OWNER, kind, title_id)
+    monkeypatch.setattr(server_files, "_STILL_RUNNING_SECONDS", -60)
+    sweep(db)
+
+    assert str(refused.value) == for_you.SERVICE_SILENT
+    assert path.exists() and outcomes(db) == ["retained"] and receipt_status(db) == "active"
+
+
+def test_asking_for_a_movie_again_forgets_a_deletion_that_had_not_happened(house, monkeypatch):
+    db, lib = house
+    path = put(lib, f"movies/Heat (1995) {{imdb-{HEAT}}}/Heat.mkv")
+    add_movie(db, OWNER)
+    server_files.record(
+        db,
+        user_id=OWNER,
+        domain="movie",
+        canonical_id=HEAT,
+        files=local_library.local_movie_files(db, OWNER, HEAT),
+    )
+    db.execute("DELETE FROM movie_requests")
+    db.commit()
+    monkeypatch.setattr(connections, "radarr_client_for_user", lambda *_: _Radarr())
+    movies_store.upsert_movie(
+        db,
+        OWNER,
+        {"imdb_id": HEAT, "tmdb_id": 949, "title": "Heat", "year": 1995},
+        now=NOW,
+        identity_verified=True,
+    )
+    db.commit()
+
+    asyncio.run(for_you.submit_request(db, OWNER, "movie", HEAT))
+
+    assert path.exists() and outcomes(db) == ["retained"]
+
+
+# -- someone starts watching while the services answer -----------------------------
+
+
+@pytest.mark.parametrize("when", ["qbittorrent", "radarr", "files"])
+def test_someone_who_starts_watching_meanwhile_keeps_the_file(house, monkeypatch, when):
+    db, lib = house
+    title_id, path = a_title(db, lib, "movie")
+
+    def start():
+        watch(db, OTHER, "movie", HEAT, path)
+
+    qb = _Downloads(
+        {"a": "Heat 1995 1080p"},
+        on_list=start if when == "qbittorrent" else None,
+        on_delete=start if when == "radarr" else None,
+    )
+    arr = _Arr(start if when == "files" else lambda: None)
+    use(monkeypatch, qb=qb, arr=arr)
+
+    if when == "files":
+        assert delete(db, OWNER, "movie", title_id)["failed_files"] == 1
+        assert outcomes(db) == ["pending"]
+    else:
+        with pytest.raises(for_you.DeletionRefused) as refused:
+            delete(db, OWNER, "movie", title_id)
+        gone = 1 if when == "radarr" else 0
+        assert str(refused.value) == server_files.IN_USE + for_you.already_removed(gone)
+        assert refused.value.code == "busy" and len(qb.removed) == gone and arr.deleted == 0
+        assert outcomes(db) == ["retained"]
+    assert path.exists()
+
+
+def test_the_movie_page_looks_again_before_it_deletes(web, heat, monkeypatch):
+    owner, csrf = _sign_up(web, "owner@example.com")
+    signed_in = dict(web.cookies)
+    other, _ = _sign_up(web, "other@example.com")
+    web.cookies.clear()
+    web.cookies.update(signed_in)
+    _with_db(web, lambda db: add_movie(db, owner))
+    qb = _Downloads(
+        {"a": "Heat 1995 1080p"},
+        on_list=lambda: _with_db(web, lambda db: watch(db, other, "movie", HEAT, heat)),
+    )
+    use(monkeypatch, qb=qb)
+
+    page = web.post(f"/plus/movies/{HEAT}/remove", data={"csrf_token": csrf, "decision": "delete"})
+
+    assert page.status_code == 422 and server_files.IN_USE in page.text
+    assert heat.exists() and qb.removed == []
+
+
+# -- a disk that is not there ------------------------------------------------------
+
+
+def test_a_disk_that_is_not_mounted_does_not_count_as_deleted(house):
+    db, lib = house
+    movie = put(lib, f"movies/Heat (1995) {{imdb-{HEAT}}}/Heat.mkv")
+    add_movie(db, OWNER)
+    package_receipts.record_package_receipt(
+        db, user_id=OWNER, domain="movie", canonical_id=HEAT, title="Heat", status="active"
+    )
+    files = local_library.local_movie_files(db, OWNER, HEAT)
+    server_files.record(db, user_id=OWNER, domain="movie", canonical_id=HEAT, files=files)
+    db.commit()
+
+    def finish():
+        return server_files.finish(db, titles=[("movie", HEAT)])
+
+    (lib / "movies").rename(lib / "unplugged")
+    assert finish()[0] == 0 and outcomes(db) == ["pending"]  # no folder at all
+    (lib / "movies").mkdir()
+    assert finish()[0] == 0 and outcomes(db) == ["pending"]  # the empty mount point
+    assert receipt_status(db) == "active"
+    (lib / "movies").rmdir()
+    (lib / "unplugged").rename(lib / "movies")
+
+    assert finish()[0] == 1 and not movie.exists() and receipt_status(db) == "deleted"
+
+
+# -- what was already removed is said ----------------------------------------------
+
+
+def test_a_radarr_that_fails_after_qbittorrent_says_what_is_gone(house, monkeypatch):
+    db, lib = house
+    title_id, path = a_title(db, lib, "movie")
+
+    def offline():
+        raise httpx.ConnectError("offline")
+
+    use(monkeypatch, qb=_Downloads({"a": "Heat 1995 1080p"}), arr=_Arr(offline))
+    with pytest.raises(for_you.DeletionRefused) as refused:
+        delete(db, OWNER, "movie", title_id)
+
+    assert str(refused.value) == (
+        for_you.SERVICE_SILENT + " Already deleted from qBittorrent, with files: 1 download."
+    )
+    assert refused.value.removed == 1 and path.exists()
+
+
+@pytest.mark.parametrize("page", ["requests", "movie"])
+def test_the_pages_say_that_qbittorrent_had_already_deleted(web, heat, monkeypatch, page):
+    owner, csrf = _sign_up(web, "owner@example.com")
+    _with_db(web, lambda db: add_movie(db, owner))
+
+    def offline():
+        raise httpx.ConnectError("offline")
+
+    use(monkeypatch, qb=_Downloads({"a": "Heat 1995 1080p"}), arr=_Arr(offline))
+    if page == "requests":
+        answer = web.post(
+            f"/plus/requests/movie/{HEAT}/delete", data={"csrf_token": csrf, "delete_files": "1"}
+        )
+        assert "qBittorrent had already deleted its downloads" in answer.text
+    else:
+        answer = web.post(
+            f"/plus/movies/{HEAT}/remove", data={"csrf_token": csrf, "decision": "delete"}
+        )
+        assert "Already deleted from qBittorrent, with files: 1 download." in answer.text
+    assert heat.exists()
+
+
+# -- a folder with no year between two namesakes -----------------------------------
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_plain_folder_stays_when_the_catalogue_knows_two_of_that_name(house, kind):
+    db, lib = house
+    if kind == "movie":
+        path = put(lib, "movies/Heat/Heat.mkv")
+        add_movie(db, OWNER)
+        movies_store.upsert_movie(  # only ever browsed
+            db, OWNER, {"imdb_id": "tt0000009", "title": "Heat", "year": 1986}, now=NOW
+        )
+        title_id, playing = HEAT, local_library.local_movie_files
+        ident: object = HEAT
+    else:
+        path = put(lib, "tv/Made Up Series/Season 01/Made Up Series S01E01.mkv")
+        add_show(db, OWNER)
+        db.execute(
+            """INSERT INTO tv_catalog(user_id, tmdb_id, metadata_json, updated_at)
+               VALUES (?, 222, json_object('title', 'Made Up Series', 'year', 1990), ?)""",
+            (OWNER, NOW),
+        )
+        title_id, playing = "111", local_library.local_tv_files
+        ident = 111
+    db.commit()
+
+    with pytest.raises(for_you.DeletionRefused) as refused:
+        delete(db, OWNER, kind, title_id)
+
+    assert refused.value.code == "unclear" and path.exists()
+    assert [f.path for f in playing(db, OWNER, ident)] == [path.resolve()]  # it still plays

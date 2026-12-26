@@ -27,6 +27,7 @@ from omakase.plus import (
     native_tv_hls,
     native_tv_library,
     native_tv_test,
+    server_files,
     web_playback_catalog,
     web_playback_navigation,
 )
@@ -381,6 +382,14 @@ def test_realdebrid_only_plays_named_titles_and_rechecks_removed_files(system, m
         prefix = API + "/media/" + media["media_id"]
         assert "00000.ts" in device.get(prefix + "/index.m3u8").text
         assert device.get(prefix + "/00000.ts").content == b"synthetic segment"
+        # A viewer's own Real-Debrid copy never holds a file on this server.
+        identity = media["identity"]
+        assert not server_files.watched_by_another(
+            db,
+            2,
+            domain=identity["domain"],
+            canonical_id=identity["canonical_id"],
+        )
     assert not preparing
     removed.update(names)
     for path in paths.values():

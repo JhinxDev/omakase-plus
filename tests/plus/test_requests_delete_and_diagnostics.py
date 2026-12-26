@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -512,16 +510,24 @@ def test_the_notice_after_deleting_a_request_says_what_happened_to_its_files(
     csrf = _csrf_from_html(client.get("/plus/requests").text)
     monkeypatch.setattr(connections, "radarr_client_for_user", lambda *_: arr)
     monkeypatch.setattr(connections, "sonarr_client_for_user", lambda *_: arr)
-    files = {1: SimpleNamespace(path=Path("1.mkv"), version="made-up")} if seen else {}
-    monkeypatch.setattr(local_library, "local_movie_files", lambda *_: list(files.values()))
-    monkeypatch.setattr(local_library, "local_tv_files", lambda *_: list(files.values()))
-    # Anime files are written down before they go, so these need to be real.
-    episode = tmp_path / "library" / "anime" / "One Piece" / "One Piece - 01.mkv"
-    episode.parent.mkdir(parents=True)
-    if seen:
-        episode.write_bytes(b"made up")
+    # Files are written down before they go, so these need to be real.
+    for relpath in (
+        "anime/One Piece/One Piece - 01.mkv",
+        "movies/Made Up/Made Up.mkv",
+        "tv/Made Up Show/Season 01/Made Up Show S01E01.mkv",
+    ):
+        path = tmp_path / "library" / relpath
+        path.parent.mkdir(parents=True)
+        if seen:
+            path.write_bytes(b"made up")
     monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(tmp_path / "library"))
     local_library.invalidate_cache()
+
+    def found(category):
+        return [f for f in local_library._scan_library() if f.category == category], []
+
+    monkeypatch.setattr(local_library, "local_movie_deletion", lambda *_: found("movies"))
+    monkeypatch.setattr(local_library, "local_tv_deletion", lambda *_: found("tv"))
     monkeypatch.setattr(
         local_library, "delete_local_title_files", lambda _: ([] if errors else ["1.mkv"], errors)
     )
