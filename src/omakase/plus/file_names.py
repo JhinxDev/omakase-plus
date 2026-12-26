@@ -23,7 +23,7 @@ _SEASON = re.compile(
     r"(?<!\S)(?:(?:s|season )(\d{1,3})|(\d{1,2})(?:st|nd|rd|th) season)(?!\S)", re.IGNORECASE
 )
 # The signs that tell "Show!" from "Show!!". name_tokens() leaves them out.
-_SIGNS = re.compile(r"[!?'°★☆♥♪†]")
+_SIGNS = frozenset("!?'†♯")
 # Something else than the episodes of a season.
 _ELSE = frozenset(
     "special specials sp ova ovas oad oads ona extra extras movie movies film films part cour pv "
@@ -58,7 +58,9 @@ class Reading(NamedTuple):
 
 def signs(text: str) -> str:
     """The "!!" of "Show!!", which is another season than "Show!"."""
-    return "".join(_SIGNS.findall(unicodedata.normalize("NFKC", text).replace("’", "'")))
+    letters = unicodedata.normalize("NFKC", text).replace("’", "'")
+    # "So" holds the drawn ones: "°", "★", "♪", "◎", "♭".
+    return "".join(c for c in letters if c in _SIGNS or unicodedata.category(c) == "So")
 
 
 def _take_seasons(words: tuple[str, ...]) -> tuple[str, set[int]]:

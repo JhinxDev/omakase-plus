@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import errno
 import hashlib
+import json
 import os
 import shutil
 import sqlite3
@@ -1133,6 +1134,28 @@ def test_seasons_that_differ_only_in_signs(house, files, followed, delete_id, le
 
     delete_twice(db, delete_id)
     assert names_left(lib) == [f"{name}.mkv" for name in left]
+
+
+@pytest.mark.parametrize(
+    ("name", "other", "stays"),
+    [
+        ("Show", "Show", "Show◎"),
+        ("Show!!", "Show! 2nd Season", "Show!"),
+        ("Show!!", "Show! Second Season", "Show!"),
+        ("Show!!", "Show! 2", "Show!"),
+    ],
+)
+def test_signs_of_a_season_nobody_follows(house, name, other, stays):
+    """Another name such as "Show! 2nd Season" must not make a plain "Show!" fit."""
+    db, lib = house
+    put(lib, f"anime/{stays}/{stays} - 01.mkv")
+    put(lib, f"anime/{name}/{name} - 02.mkv")
+    follow(db, 1, name)
+    db.execute("UPDATE media_monitors SET search_titles_json=?", (json.dumps([name, other]),))
+    db.commit()
+
+    delete_twice(db, 1)
+    assert names_left(lib) == [f"{stays} - 01.mkv"]
 
 
 @pytest.mark.parametrize(

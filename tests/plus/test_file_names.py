@@ -123,7 +123,14 @@ def test_what_follows_the_episode_number(after, fits, seasons, through):
 
 @pytest.mark.parametrize(
     ("name", "expected"),
-    [("Show!!", "!!"), ("Show！", "!"), ("Show", ""), ("Show’s Way?", "'?"), ("Show.S01", "")],
+    [
+        ("Show!!", "!!"),
+        ("Show！", "!"),
+        ("Show", ""),
+        ("Show’s Way?", "'?"),
+        ("Show◎", "◎"),
+        ("Show.S01", ""),
+    ],
 )
 def test_signs_tell_seasons_with_the_same_words_apart(name, expected):
     assert signs(name) == expected

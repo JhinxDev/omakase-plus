@@ -553,7 +553,16 @@ def _surely_this_anime(db, monitor, entry: LocalMediaFile, *, namesakes: bool) -
             and not says.other_folder
             and bool(entry.episode or monitor["expected_episodes"] == 1 or says.fits)
         ) or _omakase_put_it_there(db, monitor, entry, says.season_folder)
-    if not says.fits or says.signs - {file_names.signs(name) for name in (title, *others)}:
+    # "Tiny! 2nd Season" as another name of "Tiny!!" does not make a plain "Tiny!" fit.
+    words = title_matching.name_tokens(title)
+    spelled = {file_names.signs(title)} | {
+        file_names.signs(name)
+        for name in others
+        if says.seasons
+        or len(tokens := title_matching.name_tokens(name)) <= len(words)
+        or tokens[: len(words)] != words
+    }
+    if not says.fits or says.signs - spelled:
         return False
     if is_movie:
         return entry.category == "anime-movies" and not says.seasons
