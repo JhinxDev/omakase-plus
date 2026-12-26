@@ -41,7 +41,6 @@ enum TVTopShelfLibrary {
 
     private static var refreshGeneration = 0
     private static let logger = Logger(subsystem: "dev.omakase.plus.tv", category: "TopShelf")
-    private static let maximumAge: TimeInterval = 6 * 60 * 60
     private static let resumePerSectionLimit = 5
     private static let totalResumeLimit = 14
 
@@ -124,8 +123,9 @@ enum TVTopShelfLibrary {
                 }
                 tiles.append((card, candidate))
             }
-            let snapshot = TVTopShelfSnapshot(scope: scope,
-                expiresAt: min(Date().addingTimeInterval(maximumAge), profile.expiresAt), cards: tiles.map(\.0))
+            // The last content stays until the next refresh replaces it. Unlinking, a refused
+            // sign-in or another profile clears it, and it never outlives the device link.
+            let snapshot = TVTopShelfSnapshot(scope: scope, expiresAt: profile.expiresAt, cards: tiles.map(\.0))
             try store.publish(snapshot, artwork: fallbackImages)
             TVTopShelfContentProvider.topShelfContentDidChange()
             guard fetchArtwork else { return }
