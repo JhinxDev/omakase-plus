@@ -1273,13 +1273,13 @@ struct LiveTestScreen: View {
 
     private var linkEditor: some View {
         VStack(alignment: .leading, spacing: 26) {
-            Text("Enter test link")
+            Text("Use a one-time link")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
             Text("Select the field to open the Apple TV keyboard, then paste the link you copied.")
                 .font(.body)
                 .foregroundStyle(Color.tvMuted)
-            SecureField("One-time test link", text: $invitation)
+            SecureField("One-time link", text: $invitation)
                 .textFieldStyle(.plain)
                 .focusEffectDisabled()
                 .tvInputSurface(focused: focus == .invitation)
@@ -1333,9 +1333,9 @@ struct LiveTestScreen: View {
             } catch FixtureConnectionError.invalidCode {
                 error = "Paste the entire one-time link shown in Omakase."
             } catch FixtureConnectionError.invalidOrigin {
-                error = "Use a test link from the HTTPS address of your Omakase server."
+                error = "Use a link from the HTTPS address of your Omakase server."
             } catch {
-                self.error = "The test link could not be opened. Check the connection and get a fresh link."
+                self.error = "The link could not be opened. Check the connection and get a fresh link."
             }
         }
     }
