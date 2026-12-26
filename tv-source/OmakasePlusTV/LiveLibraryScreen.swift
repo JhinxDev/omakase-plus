@@ -1076,7 +1076,7 @@ struct LiveLibraryScreen: View {
                         if kind != .cloud && client.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
                             HStack(spacing: 18) {
                                 control(detailSaving ? "Saving…" : "Mark Watched", key: "detail-watched", icon: "checkmark.circle") {
-                                    Task { await trackLibraryEntry(entry, status: "completed", score: nil) }
+                                    Task { await markTitleWatched(entry) }
                                 }
                                 .disabled(busy || detailSaving)
                                 control("Rate", key: "detail-rate", icon: "star", selected: detailRatingPicker) {
@@ -1094,7 +1094,7 @@ struct LiveLibraryScreen: View {
                                 ForEach(firstHalf + secondHalf, id: \.self) { ratingValue in
                                     let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
                                     control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
-                                        Task { await trackLibraryEntry(entry, status: "completed", score: ratingValue) }
+                                        Task { await rateLibraryEntry(entry, score: ratingValue) }
                                     }
                                     .disabled(detailSaving)
                                 }
@@ -1104,7 +1104,7 @@ struct LiveLibraryScreen: View {
                                     ForEach(firstHalf, id: \.self) { ratingValue in
                                         let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
                                         control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
-                                            Task { await trackLibraryEntry(entry, status: "completed", score: ratingValue) }
+                                            Task { await rateLibraryEntry(entry, score: ratingValue) }
                                         }
                                         .disabled(detailSaving)
                                     }
@@ -1113,7 +1113,7 @@ struct LiveLibraryScreen: View {
                                     ForEach(secondHalf, id: \.self) { ratingValue in
                                         let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
                                         control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
-                                            Task { await trackLibraryEntry(entry, status: "completed", score: ratingValue) }
+                                            Task { await rateLibraryEntry(entry, score: ratingValue) }
                                         }
                                         .disabled(detailSaving)
                                     }
@@ -1711,7 +1711,7 @@ struct LiveLibraryScreen: View {
         return Int(note[range].dropFirst())
     }
 
-    private func trackLibraryEntry(_ entry: LiveLibraryEntry, status: String, score: Double?) async {
+    private func markTitleWatched(_ entry: LiveLibraryEntry) async {
         guard !detailSaving else { return }
         detailSaving = true
         detailRatingPicker = false
@@ -1722,10 +1722,9 @@ struct LiveLibraryScreen: View {
                 mediaID: entry.mediaIdentifier,
                 imdbID: kind == .movie ? entry.id : nil,
                 title: entry.title,
-                status: status,
+                status: "completed",
                 progress: entry.episodeTotal ?? entry.progressEpisodes,
-                episodeTotal: entry.episodeTotal,
-                score: score
+                episodeTotal: entry.episodeTotal
             )
             detailTrackFeedback = result.detail
             onShelfMutated?()
@@ -1734,6 +1733,28 @@ struct LiveLibraryScreen: View {
             linkExpired()
         } catch {
             detailTrackFeedback = "Could not save tracking update."
+        }
+    }
+
+    /// A rating leaves the watch status and progress as they are.
+    private func rateLibraryEntry(_ entry: LiveLibraryEntry, score: Double) async {
+        guard !detailSaving else { return }
+        detailSaving = true
+        detailRatingPicker = false
+        defer { detailSaving = false }
+        do {
+            switch try await client.rate(entry, kind: kind, score: score) {
+            case .saved(let result):
+                detailTrackFeedback = result.detail
+                onShelfMutated?()
+            case .refused(let reason):
+                detailTrackFeedback = reason
+            }
+            focus = "details-secondary"
+        } catch FixtureConnectionError.unauthorized {
+            linkExpired()
+        } catch {
+            detailTrackFeedback = "Could not save your rating."
         }
     }
 

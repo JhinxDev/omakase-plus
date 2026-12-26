@@ -422,6 +422,44 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testARatingSendsTheStatusAndProgressTheServerHasNow() async throws {
+        let session = StubProtocol.session(host: "rate") { request in
+            if request.url?.path.hasSuffix("/catalog") == true {
+                return .init(status: 200, body: #"{"items":[{"id":"7","title":"Show","note":"","watch_status":"watching","progress_episodes":5,"episode_total":12,"anilist_id":101}]}"#)
+            }
+            return .init(status: 200, body: #"{"status":"ok","watch_status":"watching","progress":5,"detail":"Saved."}"#)
+        }
+        let live = try client(host: "rate", session: session, lifetime: 100)
+        // The entry on screen is older: it was loaded before the last episodes were watched.
+        let shown = LiveLibraryEntry(homeTitleID: "7", title: "Show", note: "", watchPath: nil,
+                                     watchStatus: "unwatched", anilistID: 101,
+                                     progressEpisodes: 1, episodeTotal: 12)
+        let outcome = try await live.rate(shown, kind: .anime, score: 8.5)
+        guard case .saved = outcome else { return XCTFail("The rating should be saved") }
+        let post = try XCTUnwrap(StubProtocol.requests(host: "rate").last)
+        XCTAssertEqual(post.method, "POST")
+        XCTAssertEqual(post.url.path, base + "track")
+        let body = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(post.body)) as? [String: Any]
+        )
+        XCTAssertEqual(body["status"] as? String, "watching")
+        XCTAssertEqual(body["progress"] as? Int, 5)
+        XCTAssertEqual(body["score"] as? Double, 8.5)
+    }
+
+    @MainActor
+    func testARatingForSomethingNotStartedSendsNothing() async throws {
+        let session = StubProtocol.session(host: "norate") { _ in
+            .init(status: 200, body: #"{"items":[{"id":"7","title":"Show","note":"","watch_status":"unwatched","progress_episodes":0}]}"#)
+        }
+        let live = try client(host: "norate", session: session, lifetime: 100)
+        let shown = LiveLibraryEntry(homeTitleID: "7", title: "Show", note: "", watchPath: nil)
+        let outcome = try await live.rate(shown, kind: .anime, score: 8)
+        XCTAssertEqual(outcome, .refused(LiveRatingPlan.markFirst))
+        XCTAssertEqual(StubProtocol.requests(host: "norate").map(\.method), ["GET"])
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))
