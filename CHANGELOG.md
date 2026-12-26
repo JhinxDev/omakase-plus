@@ -2,9 +2,7 @@
 
 All notable public changes to Omakase Plus. Public releases use the same
 version in `pyproject.toml`, the package `__version__`, the Git tag and the
-GitHub Release. The update-feed identity (`PRODUCT_VERSION` in
-`src/omakase/plus/update_service.py`) is a separate operator-facing build
-identifier; it does not replace the public release version.
+GitHub Release.
 
 ## Unreleased
 

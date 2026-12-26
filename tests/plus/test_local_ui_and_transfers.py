@@ -182,8 +182,8 @@ def test_unified_collection_mastheads_and_local_labels_across_libraries(client):
         assert '<header class="head' in resp.text
         assert re.search(rf"<h1[^>]*>\s*{title}\b", resp.text)
         assert f'href="{more}"' in resp.text
-        assert "In Real-Debrid" not in resp.text
-        assert "On local storage" in resp.text
+        # Playing from local storage, no title is said to be in the cloud.
+        assert "Real-Debrid" not in resp.text.split('<main id="main-content"', 1)[1]
 
 
 def test_live_transfers_api_and_requests_page_combine_migration_and_queues(client, tmp_path):

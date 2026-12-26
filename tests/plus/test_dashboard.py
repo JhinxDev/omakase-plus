@@ -617,10 +617,8 @@ class TestProductShell:
             assert 'list="library-title-suggestions"' not in library
             assert "No anime here yet" in library
             assert 'name="content_type"' not in library  # nothing to filter yet
-            assert (
-                "<legend>Where should we look?</legend>"
-                in client.get("/plus/discover?mode=recommend").text
-            )
+            where = client.get("/plus/discover?mode=recommend").text
+            assert '<legend class="sr-only">Where to look</legend>' in where
         finally:
             os.environ.pop("OMAKASE_PLUS_INVITE", None)
 
