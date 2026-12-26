@@ -2476,3 +2476,153 @@ def test_reconcile_monitor_passes_compact_s02_aliases_to_catalog_search(db, monk
         "A Wild Last Boss Appeared! S02",
         "Yasei no Last Boss ga Arawareta! S02",
     ]
+
+
+def _finished_copy(db, monitor_id, **extra) -> int:
+    """A verified copy of both episodes, as an earlier sync left it."""
+    created_run = _completed_run(db, monitor_id, "2026-07-15T04:00:00Z")
+    values = {
+        "torrent_hash": "C" * 40,
+        "source_title": "Show Season 1 Complete [1080p][Multi-Subs]",
+        "rd_torrent_id": "rd-finished",
+        "quality": "1080p",
+        "ownership": "monitor_owned",
+        "provenance": "omakase_created",
+        "created_by_run_id": created_run,
+        "planned_coverage": (1, 2),
+        "usable_coverage": (1, 2),
+        "inventory_fingerprint": "c" * 64,
+        "inventory_verified_at": "2026-07-15T04:00:00Z",
+        "status": "downloaded",
+        "progress": 100,
+    } | extra
+    return upsert_asset(db, monitor_id=monitor_id, **values)
+
+
+def _sync_at(db, monitor_id, rd, hour: int):
+    return asyncio.run(
+        reconcile_monitor(db, monitor_id=monitor_id, rd=rd, now=f"2026-07-15T{hour:02d}:00:00Z")
+    )
+
+
+def _asset_state(db, asset_id) -> tuple:
+    return tuple(
+        db.execute(
+            "SELECT status, usable_coverage_json FROM media_assets WHERE id = ?", (asset_id,)
+        ).fetchone()
+    )
+
+
+def _no_search(monkeypatch) -> AsyncMock:
+    search = AsyncMock(return_value=())
+    monkeypatch.setattr("omakase.plus.media_sync.search_alias_windows", search)
+    return search
+
+
+def _other_download() -> RDTorrent:
+    return RDTorrent(
+        id="rd-other",
+        filename="Another show",
+        status="downloaded",
+        progress=100,
+        bytes_total=1,
+        bytes_done=1,
+        links=(),
+        torrent_hash="D" * 40,
+    )
+
+
+@pytest.mark.parametrize("failure", [TimeoutError(), OSError("no route"), ValueError("not JSON")])
+def test_a_failed_question_never_breaks_a_finished_copy(db, monitor_id, monkeypatch, failure):
+    asset_id = _finished_copy(db, monitor_id)
+    search = _no_search(monkeypatch)
+    rd = _rd()
+    rd.get_torrent.side_effect = failure
+    rd.list_torrents.side_effect = failure
+
+    for hour in (8, 12, 16):
+        assert _sync_at(db, monitor_id, rd, hour).covered == frozenset({1, 2})
+
+    assert _asset_state(db, asset_id) == ("downloaded", "[1,2]")
+    assert search.await_args.kwargs["missing_episodes"] == []
+    rd.add_magnet.assert_not_awaited()
+
+
+def test_a_copy_the_app_still_lists_is_not_given_up(db, monitor_id, monkeypatch):
+    asset_id = _finished_copy(db, monitor_id)
+    _no_search(monkeypatch)
+    rd = _rd()
+    rd.get_torrent.return_value = None
+    rd.list_torrents.return_value = [
+        replace(_other_download(), id="rd-finished", torrent_hash="C" * 40)
+    ]
+
+    for hour in (8, 12, 16):
+        _sync_at(db, monitor_id, rd, hour)
+
+    assert _asset_state(db, asset_id) == ("downloaded", "[1,2]")
+
+
+def test_an_empty_answer_has_to_come_twice(db, monitor_id, monkeypatch):
+    # Real-Debrid answers an error with no item and an empty list.
+    asset_id = _finished_copy(db, monitor_id)
+    search = _no_search(monkeypatch)
+    rd = _rd()
+    rd.get_torrent.return_value = None
+
+    assert _sync_at(db, monitor_id, rd, 8).covered == frozenset({1, 2})
+    assert _asset_state(db, asset_id) == ("downloaded", "[1,2]")
+    assert search.await_args.kwargs["missing_episodes"] == []
+
+    assert _sync_at(db, monitor_id, rd, 12).covered == frozenset()
+    assert _asset_state(db, asset_id)[0] == "error"
+    assert search.await_args.kwargs["missing_episodes"] == [1, 2]
+
+
+def test_an_answer_in_between_starts_the_count_again(db, monitor_id, monkeypatch):
+    asset_id = _finished_copy(db, monitor_id)
+    _no_search(monkeypatch)
+    rd = _rd()
+    present = _downloaded(
+        "rd-finished",
+        RDFile(id=1, path="Show S01E01.mkv", bytes=100, selected=True),
+        RDFile(id=2, path="Show S01E02.mkv", bytes=100, selected=True),
+    )
+
+    for hour, answer in ((8, None), (12, present), (16, None)):
+        rd.get_torrent.return_value = answer
+        _sync_at(db, monitor_id, rd, hour)
+
+    assert _asset_state(db, asset_id) == ("downloaded", "[1,2]")
+
+
+def test_a_copy_missing_from_a_working_list_is_gone_at_once(db, monitor_id, monkeypatch):
+    asset_id = _finished_copy(db, monitor_id)
+    search = _no_search(monkeypatch)
+    rd = _rd()
+    rd.get_torrent.return_value = None
+    rd.list_torrents.return_value = [_other_download()]
+
+    assert _sync_at(db, monitor_id, rd, 8).covered == frozenset()
+
+    assert _asset_state(db, asset_id)[0] == "error"
+    assert search.await_args.kwargs["missing_episodes"] == [1, 2]
+
+
+def test_one_failed_access_check_keeps_a_finished_copy(db, monitor_id, monkeypatch):
+    asset_id = _finished_copy(db, monitor_id)
+    db.execute("UPDATE media_assets SET requires_strict_inventory = 1")
+    _no_search(monkeypatch)
+    rd = _rd()
+    rd.get_torrent.return_value = _downloaded(
+        "rd-finished",
+        RDFile(id=1, path="Show S01E01.mkv", bytes=100, selected=True),
+        RDFile(id=2, path="Show S01E02.mkv", bytes=100, selected=True),
+    )
+    rd.verify_download = AsyncMock(side_effect=TimeoutError())
+
+    _sync_at(db, monitor_id, rd, 8)
+    assert _asset_state(db, asset_id) == ("downloaded", "[1,2]")
+
+    _sync_at(db, monitor_id, rd, 12)
+    assert _asset_state(db, asset_id)[0] == "error"

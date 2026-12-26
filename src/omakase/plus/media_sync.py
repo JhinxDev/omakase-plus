@@ -76,6 +76,8 @@ from omakase.plus.secrets import read_secret
 
 _QUERY_VERSION = "catalog-v2"
 _STALLED_STATUSES = frozenset({"queued", "downloading"})
+# Copies that are finished or on the way, and so are not given up after one failed look.
+_HELD_STATUSES = _STALLED_STATUSES | {"downloaded"}
 _MEDIA_SUFFIXES = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mp4", ".ts"})
 _TRAILING_SEASON_PHRASE_RE = re.compile(
     r"(?:[\s:\u2013\u2014-]+)?(?:\bseason[\s._-]*\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\s+season\b)\s*$",
@@ -200,8 +202,14 @@ def _keep_withdrawn_inactive(db: sqlite3.Connection, monitor_id: int) -> bool:
     return monitoring_excluded(db, monitor_id)
 
 
-async def _download_access_error(provider, external_id: str) -> str:
-    """Optional provider access check; transport errors are not policy blocks."""
+async def _download_access_error(
+    provider, external_id: str, *, raise_failures: bool = False
+) -> str:
+    """Optional provider access check; transport errors are not policy blocks.
+
+    With ``raise_failures`` a check that could not be made is raised, so the caller
+    can tell it from an app that answered "no access".
+    """
     method = getattr(provider, "verify_download", None)
     if method is None:
         return ""
@@ -216,6 +224,8 @@ async def _download_access_error(provider, external_id: str) -> str:
             or getattr(exc, "error_code", "") in {"35", "infringing_file"}
         ):
             return "PROVIDER_DOWNLOAD_BLOCKED"
+        if raise_failures:
+            raise
         return "DOWNLOAD_ACCESS_UNVERIFIED"
 
 
@@ -1533,6 +1543,35 @@ def _provider_observation_status(status: str) -> str:
     return "error"
 
 
+def _could_be_a_passing_failure(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    external_id: str = "",
+    listed: set[str] | None = None,
+) -> bool:
+    """Whether one failed look is too little to give up a finished or running copy.
+
+    A download app that lists other items but not this one confirms that it is gone,
+    and one that still lists it shows that it is not. An empty list proves nothing,
+    because an app that is not answering can look the same, so then the previous
+    check has to have missed the copy too.
+    """
+    if row["status"] not in _HELD_STATUSES:
+        return False
+    if listed:
+        return external_id in listed or str(row["torrent_hash"]).upper() in listed
+    previous = db.execute(
+        """SELECT observation.rd_status
+           FROM media_asset_observations AS observation
+           JOIN media_sync_runs AS run ON run.id = observation.sync_run_id
+           WHERE observation.asset_id = ? AND run.completed_at IS NOT NULL
+           ORDER BY observation.observed_at DESC, observation.id DESC
+           LIMIT 1""",
+        (row["id"],),
+    ).fetchone()
+    return previous is None or previous["rd_status"] != "error"
+
+
 def _excluded_asset_episodes(row: sqlite3.Row) -> frozenset[int]:
     try:
         values = json.loads(row["unusable_coverage_json"])
@@ -1765,6 +1804,8 @@ async def _refresh_existing_assets(
     except Exception:
         provider_summaries = []
     _guard_withdrawal(db, monitor_id)
+    listed = {item.external_id for item in provider_summaries if item.external_id}
+    listed |= {item.content_hash.upper() for item in provider_summaries if item.content_hash}
     current_by_hash = {
         item.content_hash: item
         for item in provider_summaries
@@ -1850,14 +1891,18 @@ async def _refresh_existing_assets(
             observations.append((int(row["id"]), "error", 0, float(row["progress"] or 0)))
             continue
         external_id = str(row["provider_asset_id"] or row["rd_torrent_id"])
+        answered = True
         try:
             if heartbeat is not None:
                 heartbeat()
             item = await get_item(rd, external_id)
         except ProviderRateLimit:
             raise
+        except ProviderBlock:
+            item = None
         except Exception:
             item = None
+            answered = False
         _guard_withdrawal(db, monitor_id)
         rebound_id = ""
         if item is None:
@@ -1869,12 +1914,21 @@ async def _refresh_existing_assets(
                     item = await get_item(rd, current.external_id)
                 except ProviderRateLimit:
                     raise
+                except ProviderBlock:
+                    item = None
                 except Exception:
                     item = None
+                    answered = False
                 _guard_withdrawal(db, monitor_id)
                 if item is not None:
                     rebound_id = current.external_id
         if item is None:
+            # A question that failed says nothing about the copy: leave it as it was.
+            if not answered:
+                continue
+            if _could_be_a_passing_failure(db, row, external_id, listed):
+                observations.append((int(row["id"]), "error", 0, float(row["progress"] or 0)))
+                continue
             upsert_asset(
                 db,
                 monitor_id=monitor_id,
@@ -1895,12 +1949,22 @@ async def _refresh_existing_assets(
         if item.status == "downloaded":
             # Already verified healthy assets keep their existing evidence. New
             # downloads and failed attempts must prove access before coverage.
-            access_error = (
-                await _download_access_error(rd, item.external_id)
-                if row["status"] != "downloaded" or row["requires_strict_inventory"]
-                else ""
-            )
+            checked = True
+            try:
+                access_error = (
+                    await _download_access_error(rd, item.external_id, raise_failures=True)
+                    if row["status"] != "downloaded" or row["requires_strict_inventory"]
+                    else ""
+                )
+            except ProviderRateLimit:
+                raise
+            except Exception:
+                access_error, checked = "DOWNLOAD_ACCESS_UNVERIFIED", False
             _guard_withdrawal(db, monitor_id)
+            # A check that could not be made has to fail twice.
+            if not checked and _could_be_a_passing_failure(db, row):
+                observations.append((int(row["id"]), "error", 0, float(row["progress"] or 0)))
+                continue
             if access_error:
                 upsert_asset(
                     db,
