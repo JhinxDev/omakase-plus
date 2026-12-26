@@ -23,9 +23,9 @@ from omakase.plus.providers import playback
 
 Kind = Literal["movie", "tv"]
 
-# When Radarr or Sonarr last failed on a title. Those come last, so that one title it can
-# not delete does not hold up the others.
-_failed_at: dict[tuple[int, str, str], float] = {}
+# When Radarr or Sonarr last failed on a title, and where its files were. Those come last, so
+# that one title it can not delete does not hold up the others.
+_failed: dict[tuple[int, str, str], tuple[float, list]] = {}
 
 
 def note(
@@ -37,6 +37,7 @@ def note(
 
 
 def _remember(db, user_id, kind, canonical_id, finished_at) -> None:
+    _failed.pop((user_id, kind, str(canonical_id)), None)
     db.execute(
         """INSERT INTO finished_title_removals (user_id, kind, canonical_id, finished_at)
            VALUES (?, ?, ?, ?)
@@ -53,6 +54,7 @@ def keep(db: sqlite3.Connection, user_id: int, kind: Kind, canonical_id: object)
 
 def forget(db: sqlite3.Connection, user_id: int, kind: Kind, canonical_id: object) -> None:
     """A finished title no longer waits for its files to be deleted. The caller commits."""
+    _failed.pop((user_id, kind, str(canonical_id)), None)
     db.execute(
         "DELETE FROM finished_title_removals WHERE user_id = ? AND kind = ? AND canonical_id = ?",
         (user_id, kind, str(canonical_id)),
@@ -90,9 +92,14 @@ def shown_date(
 
 
 def _files(db, user_id, kind, canonical_id) -> list:
+    return list(_found(db, user_id, kind, canonical_id)[0])
+
+
+def _found(db, user_id, kind, canonical_id) -> tuple:
+    """The files of a title, and files that may be its own."""
     if kind == "movie":
-        return local_library.local_movie_deletion(db, user_id, str(canonical_id))[0]
-    return local_library.local_tv_deletion(db, user_id, int(canonical_id))[0]
+        return local_library.local_movie_deletion(db, user_id, str(canonical_id))
+    return local_library.local_tv_deletion(db, user_id, int(canonical_id))
 
 
 def _still_finished(db, user_id, kind, canonical_id) -> bool:
@@ -178,7 +185,7 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
         elif row["finished_at"] <= stamp(clock - SERVER_WAIT_SECONDS):
             rows.append(row)
     db.commit()
-    rows.sort(key=lambda row: _failed_at.get(tuple(row)[:3], 0.0))
+    rows.sort(key=lambda row: _failed.get(tuple(row)[:3], (0.0,))[0])
     deleted = tried = 0
     silent: set[str] = set()  # Radarr or Sonarr did not answer: the other kind goes on
     for row in rows:
@@ -192,13 +199,14 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
             db.commit()
         if leaves != after_wait(row["finished_at"]):
             continue  # kept, or finished again, since the list was read
-        files = _files(db, user_id, kind, key)
+        files, unclear = _found(db, user_id, kind, key)
         shared = not personal_legacy_visible(
             db, personal_scope(db, user_id), domain=kind, canonical_id=str(key)
         )
         if shared or not files:
-            if not shared and tuple(row)[:3] in _failed_at:  # it did delete them, but said so late
-                _failed_at.pop(tuple(row)[:3])
+            _, places = _failed.get(tuple(row)[:3], (0.0, []))
+            if not shared and not unclear and server_files.are_gone(places):
+                # Radarr or Sonarr did delete them, but its answer came too late.
                 package_receipts.mark_deleted(db, user_id, kind, [str(key)])
                 _end_request(db, user_id, kind, key, clock)
             forget(db, user_id, kind, key)
@@ -222,6 +230,7 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
             ) == leaves and not server_files.wanted_by_another(db, user_id, kind, key)
 
         title, year = _facts(db, user_id, kind, key)
+        places = server_files.places(files)
         try:
             done = await for_you.delete_from_server(
                 db, user_id, kind, key, title=title, year=year, still_due=still_due
@@ -229,12 +238,12 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
         except for_you.DeletionRefused as refusal:
             if refusal.code == "silent":  # tried again at the next check
                 silent.add(kind)
-                _failed_at[tuple(row)[:3]] = clock
+                _failed[tuple(row)[:3]] = clock, places
             elif refusal.code == "unclear":
                 forget(db, user_id, kind, key)
                 db.commit()
             continue
-        _failed_at.pop(tuple(row)[:3], None)
+        _failed.pop(tuple(row)[:3], None)
         deleted += done.deleted
         if done.left:
             _wait_again(db, row, clock)

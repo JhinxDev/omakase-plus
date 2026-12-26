@@ -619,13 +619,21 @@ def test_a_deleted_movie_that_is_asked_for_again_is_a_new_request(home):
     db = home.db
     _other_requested(db, "movie")
     _other_history(db, "movie", "completed")
-    for_you.end_request(db, OTHER, "movie", HEAT, now=FINISHED)
+    db.execute(  # Real-Debrid had refused to delete it
+        """INSERT INTO movie_fallback_transfers (user_id, imdb_id, request_created_at,
+               account_binding, torrent_hash, torrent_id, state)
+           VALUES (?, ?, ?, ?, ?, 't1', 'submitted')""",
+        (OTHER, HEAT, BEFORE, "c" * 64, HASH),
+    )
+    for_you.fetch_no_more(db, OTHER, "movie", HEAT, now=FINISHED)
     assert not server_files.wanted_by_another(db, OWNER, "movie", HEAT)
 
     movies_store.ensure_request(db, OTHER, HEAT, now=SINCE, edition=None)
     movies_store.update_request(db, OTHER, HEAT, now=SINCE, code="requested")
 
     assert server_files.wanted_by_another(db, OWNER, "movie", HEAT)
+    stamps = "SELECT request_created_at FROM movie_fallback_transfers"
+    assert [row[0] for row in db.execute(stamps)] == [SINCE]
 
 
 @KINDS
@@ -728,6 +736,39 @@ def test_a_show_that_sonarr_deleted_without_saying_so_stays_away(home, monkeypat
 
     assert count(db, "show_request_stops") == 1 and waiting(db) == 0
     assert db.execute("SELECT status FROM package_receipts").fetchone()[0] == "deleted"
+
+
+@KINDS
+@pytest.mark.parametrize("why", ["disk away", "disk empty", "two alike", "finished again"])
+def test_files_that_cannot_be_seen_are_not_deleted_files(home, monkeypatch, kind, why):
+    db = home.db
+    switch_on(db)
+    finish(db, kind)
+
+    def down():
+        raise ArrError("down")
+
+    use(monkeypatch, arr=_Arr(down), qb=_Downloads({}))
+    check(db, DAY)  # its files are still there, and it is asked again later
+    folder = home.lib / ("movies" if kind == "movie" else "tv")
+    if why == "disk away":
+        home.lib.rename(home.lib.with_name("away"))
+    elif why == "disk empty":
+        folder.rename(home.lib.with_name("away"))
+        folder.mkdir()
+    elif why == "two alike":
+        monkeypatch.setattr(finished_titles, "_found", lambda *_: ([], ["Heat.mkv"]))
+    else:
+        finished_titles.keep(db, OWNER, kind, key_of(kind))
+        shutil.rmtree(next(folder.iterdir()))
+        finish(db, kind, status="watching", after=60)
+        finish(db, kind, after=120)
+    local_library.invalidate_cache()
+    check(db, 3 * DAY)
+
+    assert count(db, "show_request_stops") == 0
+    if kind == "movie":
+        assert movies_store.get_request(db, OWNER, HEAT)["code"] != "copy_removed"
 
 
 def test_a_title_of_another_account_is_left_alone(home):

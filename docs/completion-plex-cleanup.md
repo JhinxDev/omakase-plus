@@ -23,8 +23,9 @@ a finished title. All of them are off until someone switches them on.
   switching the setting off also stop a removal that is already running. After a
   restart in the middle, the removal starts over with the same questions.
 - A title that another account asked for, saved or started waits until that account
-  has finished or dropped it (`server_files.wanted_by_another`). It is looked at
-  again once a day, and its page shows the date as soon as nobody else wants it.
+  has finished or dropped it (`server_files.wanted_by_another`). Its day
+  begins then, and only from then on does its page show a date. Asking for it again,
+  saving it again or starting it again counts, also after it was finished once.
 - A service that does not answer is asked again at the next check. A file that could
   not be deleted waits another day.
 - A Package Receipt is saved before the first file goes.

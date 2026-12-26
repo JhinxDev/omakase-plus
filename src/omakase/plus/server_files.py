@@ -207,6 +207,23 @@ def _folder_id(folder: Path) -> str:
     return f"{stat.st_dev}:{stat.st_ino}"
 
 
+def places(files: Iterable) -> list[tuple[Path, Path, str]]:
+    """Where files are now, for ``are_gone``."""
+    root = local_library.library_root()
+    return [(f.path, root / f.category, _folder_id(root / f.category)) for f in files]
+
+
+def are_gone(places: list[tuple[Path, Path, str]]) -> bool:
+    """Were all these files deleted? Not when their disk is only away."""
+    try:
+        return bool(places) and all(
+            _folder_id(folder) == identity and not path.exists()
+            for path, folder, identity in places
+        )
+    except OSError:
+        return False
+
+
 def record(
     db: sqlite3.Connection,
     *,
