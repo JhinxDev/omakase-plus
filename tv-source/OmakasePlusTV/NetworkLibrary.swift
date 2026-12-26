@@ -897,10 +897,13 @@ struct LiveTestScreen: View {
 
     private func makeResumeWriter(for pass: LiveTestPass, client: LiveLibraryClient) -> LiveResumeWriter? {
         let mediaID = pass.mediaID
-        return client.resumeWriter(for: pass, onSaved: { _ in }) { loss in
+        return client.resumeWriter(for: pass, onSaved: { _ in }, onAccessLost: { loss in
             guard self.pass?.mediaID == mediaID, !self.closingPass else { return }
             self.playbackAccessLost(loss)
-        }
+        }, onTrouble: { troubled in
+            guard self.pass?.mediaID == mediaID, !self.closingPass else { return }
+            self.player.resumeNotSaving = troubled
+        })
     }
 
     private func monitorPlaybackAccess(_ pass: LiveTestPass, client: LiveLibraryClient) async {
@@ -1125,6 +1128,7 @@ struct LiveTestScreen: View {
         }
         pass = replacement
         resumeWriter = writer
+        player.resumeNotSaving = false
         reloadMediaID = nil
         pendingPlanRecovery = nil
         self.error = nil
@@ -1154,6 +1158,7 @@ struct LiveTestScreen: View {
                 playable = replacement
                 pass = replacement
                 resumeWriter = makeResumeWriter(for: replacement, client: library)
+                player.resumeNotSaving = false
                 reloadMediaID = nil
                 error = nil
                 if reloading {
@@ -1248,6 +1253,7 @@ struct LiveTestScreen: View {
         pass = next
         passEpisode = nil
         resumeWriter = nextWriter
+        player.resumeNotSaving = false
         player.canPlayNext = next.nextWatchPath != nil
         Task {
             await previousWriter?.flush(retryUnsaved: true)

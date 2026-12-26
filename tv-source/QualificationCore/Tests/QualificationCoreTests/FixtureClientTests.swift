@@ -176,7 +176,7 @@ final class FixtureClientTests: XCTestCase {
     }
 
     @MainActor
-    func testLiveResumeWriterRetriesOneCheckpointAndStopsOnSupersession() async {
+    func testLiveResumeWriterRetriesOneCheckpointAndGoesOnAfterAConflict() async {
         var sent: [String] = []
         let writer = LiveResumeWriter(onAccessLost: { _ in
             XCTFail("A newer resume position does not end playback access")
@@ -194,7 +194,7 @@ final class FixtureClientTests: XCTestCase {
         await writer.flush()
         writer.offer(22)
         await writer.flush(retryUnsaved: true)
-        XCTAssertEqual(sent, ["1:12.0", "1:12.0", "2:18.0"])
+        XCTAssertEqual(sent, ["1:12.0", "1:12.0", "2:18.0", "3:22.0"])
         XCTAssertEqual(writer.localPosition, 22)
     }
 
@@ -225,7 +225,7 @@ final class FixtureClientTests: XCTestCase {
     }
 
     @MainActor
-    func testRecoveredCheckpointDefersToProgressFromAnotherDevice() async {
+    func testARefusedCheckpointIsNeverSentAgain() async {
         var connected = false
         var sent: [Int] = []
         let writer = LiveResumeWriter { sequence, _ in
@@ -237,10 +237,36 @@ final class FixtureClientTests: XCTestCase {
         await writer.flush()
         connected = true
         await writer.flush(retryUnsaved: true)
+        await writer.flush(retryUnsaved: true)
+        XCTAssertEqual(sent, [1, 1, 1], "the older position must not overwrite the other device's")
         writer.offer(24)
         await writer.flush(retryUnsaved: true)
-        XCTAssertEqual(sent, [1, 1, 1])
+        await writer.flush(retryUnsaved: true)
+        XCTAssertEqual(sent, [1, 1, 1, 2])
         XCTAssertEqual(writer.localPosition, 24)
+    }
+
+    @MainActor
+    func testLiveResumeWriterSaysWhenSavingKeepsFailingAndWhenItWorksAgain() async {
+        var refusing = true
+        var told: [Bool] = []
+        let writer = LiveResumeWriter(onTrouble: { told.append($0) }) { _, _ in
+            if refusing { throw LiveLibraryError.resumeSuperseded }
+        }
+        for position in [5.0, 10.0] {
+            writer.offer(position)
+            await writer.flush()
+        }
+        XCTAssertEqual(told, [], "a single conflict is not worth a warning")
+        for position in [15.0, 20.0] {
+            writer.offer(position)
+            await writer.flush()
+        }
+        XCTAssertEqual(told, [true])
+        refusing = false
+        writer.offer(25)
+        await writer.flush()
+        XCTAssertEqual(told, [true, false])
     }
 
     @MainActor

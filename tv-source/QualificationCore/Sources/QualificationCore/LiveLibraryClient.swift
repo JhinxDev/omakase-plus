@@ -701,11 +701,12 @@ public struct LiveLibraryClient: Sendable {
     public func resumeWriter(
         for pass: LiveTestPass,
         onSaved: @escaping (Double) -> Void = { _ in },
-        onAccessLost: @escaping (LivePlaybackAccessLoss) -> Void = { _ in }
+        onAccessLost: @escaping (LivePlaybackAccessLoss) -> Void = { _ in },
+        onTrouble: @escaping (Bool) -> Void = { _ in }
     ) -> LiveResumeWriter? {
         if demoSession != nil { return nil }
         guard pass.supportsResumeSync else { return nil }
-        return LiveResumeWriter(onAccessLost: onAccessLost, onSaved: onSaved) { seq, position in
+        return LiveResumeWriter(onAccessLost: onAccessLost, onSaved: onSaved, onTrouble: onTrouble) { seq, position in
             struct Sample: Encodable { let seq: Int; let position_seconds: Double }
             struct Receipt: Decodable { let saved_at: Double }
             let body = try JSONEncoder().encode(Sample(seq: seq, position_seconds: min(position, pass.duration)))

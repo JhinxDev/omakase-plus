@@ -212,6 +212,21 @@ struct PhonePlayerView: View {
                 .accessibilityIdentifier("phone.player.mediaInfo")
             }
         }
+        .overlay(alignment: .top) {
+            if store.resumeNotSaving {
+                Text(LiveResumeWriter.troubleNotice)
+                    .font(.footnote.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.75), in: Capsule())
+                    .padding(.horizontal, 18)
+                    .padding(.top, 70)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("phone.player.resumeNotSaving")
+            }
+        }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: skipHapticCount)
         .onChange(of: pass.mediaID) { _, _ in
             // The same view now plays another episode: nothing of the last one may carry over.

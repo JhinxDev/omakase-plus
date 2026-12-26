@@ -23,6 +23,8 @@ final class PhoneSessionStore {
     private(set) var playerSession = PlayerSession()
     var activePass: LiveTestPass? { playerSession.showing }
     var resumeWriter: LiveResumeWriter?
+    /// True while the player's position keeps failing to reach the server.
+    private(set) var resumeNotSaving = false
     var playbackRefreshToken = UUID()
     private var dirtyTabsAfterPlayback: Set<String> = []
 
@@ -346,6 +348,7 @@ final class PhoneSessionStore {
         let writer = resumeWriter
         guard closing != nil || writer != nil else { return }
         resumeWriter = nil
+        resumeNotSaving = false
         await writer?.flush(retryUnsaved: true)
         if let closing {
             await client?.release(closing)
@@ -469,6 +472,7 @@ final class PhoneSessionStore {
         // An earlier episode's last save can fail after the next one has started; its report
         // must not close or reload the new one.
         let mediaID = pass.mediaID
+        resumeNotSaving = false
         resumeWriter = client.resumeWriter(
             for: pass,
             onAccessLost: { [weak self] loss in
@@ -487,6 +491,10 @@ final class PhoneSessionStore {
                         }
                     }
                 }
+            },
+            onTrouble: { [weak self] troubled in
+                guard let self, self.playerSession.isShowing(mediaID) else { return }
+                self.resumeNotSaving = troubled
             }
         )
         playerSession.show(pass)

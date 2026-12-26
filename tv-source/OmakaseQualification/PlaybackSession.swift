@@ -50,6 +50,8 @@ final class PlaybackSession: ObservableObject {
     @Published private(set) var clientPlayingMilliseconds: Int?
     private var installedAt: ContinuousClock.Instant?
     @Published var canPlayNext = false
+    /// True while the position keeps failing to reach the server.
+    @Published var resumeNotSaving = false
     @Published private(set) var directTracks: [EngineTrack] = []
     @Published private(set) var isDirectPlaybackRequested = false
     private(set) var requiresFreshMediaPass = false
@@ -971,6 +973,7 @@ final class PlaybackSession: ObservableObject {
         isPresenting = false
         directEngine = nil
         canPlayNext = false
+        resumeNotSaving = false
         if hadPlayer {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             if !preserveStatus { status = reachedEnd ? "End reached. Human review pending." : "Stopped; partial progress saved when duration was known" }
