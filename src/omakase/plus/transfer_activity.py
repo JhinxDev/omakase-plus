@@ -318,9 +318,10 @@ async def _fetch_qbittorrent(
     try:
         torrents = torrents_resp.json()
     except ValueError:
-        torrents = []
+        torrents = None
     if not isinstance(torrents, list):
-        torrents = []
+        # A sign-in or error page is not an empty queue.
+        return {"ok": False, "items": [], "download_bps": 0, "upload_bps": 0}
 
     transfer_info: dict[str, Any] = {}
     if transfer_resp.status_code == 200:
@@ -549,6 +550,13 @@ def _merge_transfers(
     return combined[:50]
 
 
+def _cannot_reach(names: list[str]) -> str:
+    if not names:
+        return ""
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"Can't reach {listed} right now."
+
+
 async def collect_live_transfers(
     db,
     user_id: int,
@@ -639,6 +647,17 @@ async def collect_live_transfers(
     def configured(name: str, target: dict[str, str] | None) -> bool:
         return bool(target) or connections.unreadable(db, user_id, name)
 
+    # An empty list means nothing is downloading only when every app answered.
+    unreachable = [
+        name
+        for name, target, result in (
+            ("qBittorrent", qb_target, qb_res),
+            ("Radarr", radarr_target, radarr_res),
+            ("Sonarr", sonarr_target, sonarr_res),
+        )
+        if target and not result.get("ok")
+    ]
+
     download_bps = int(qb_res.get("download_bps") or 0)
     upload_bps = int(qb_res.get("upload_bps") or 0)
     migration_bps = int(migration.get("speed_bps") or 0) if migration.get("active") else 0
@@ -663,6 +682,8 @@ async def collect_live_transfers(
         "migration": migration,
         "items": items,
         "by_title": by_title,
+        "unreachable": unreachable,
+        "unreachable_message": _cannot_reach(unreachable),
         "services": {
             "qbittorrent": {
                 "configured": configured("qbittorrent", qb_target),
