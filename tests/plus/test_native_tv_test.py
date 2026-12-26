@@ -3286,3 +3286,57 @@ def test_native_unified_watchlist_all_remove_and_catalog_view(system, monkeypatc
     after = device.get(LIBRARY_API + "/watchlist/all")
     assert after.status_code == 200
     assert after.json()["rows"] == []
+
+
+_SAVED_POSITION = "SELECT position_seconds FROM web_playback_resumes"
+
+
+def test_a_pass_that_lost_to_a_newer_position_can_save_again(system, monkeypatch):
+    native, db, options, _media, resume = _anime_pass(system, monkeypatch)
+    assert native.post(resume, json={"seq": 1, "position_seconds": 100}).status_code == 200
+    # Another player saves a later position.
+    db.execute("UPDATE web_playback_resumes SET position_seconds=700, revision=revision+1")
+    db.commit()
+    options.now += 6
+
+    lost = native.post(resume, json={"seq": 2, "position_seconds": 110})
+
+    assert lost.status_code == 409
+    assert lost.json()["position_seconds"] == 700
+    # The refused checkpoint is not written when the app sends it again.
+    options.now += 6
+    assert native.post(resume, json={"seq": 2, "position_seconds": 110}).status_code == 409
+    assert db.execute(_SAVED_POSITION).fetchone()[0] == 700
+    assert native.post(resume, json={"seq": 3, "position_seconds": 720}).status_code == 200
+    assert db.execute(_SAVED_POSITION).fetchone()[0] == 720
+
+
+def test_a_changed_watch_status_keeps_refusing_the_old_pass(system, monkeypatch):
+    native, db, options, _media, resume = _anime_pass(system, monkeypatch)
+    assert native.post(resume, json={"seq": 1, "position_seconds": 100}).status_code == 200
+    saved = db.execute("SELECT canonical_id, season_number FROM web_playback_resumes").fetchone()
+    db.execute(
+        """INSERT OR IGNORE INTO watch_entries
+           (user_id, anilist_id, season_number, status, progress_episodes, last_source,
+            confidence, last_observed_at)
+           VALUES (1, ?, ?, 'watching', 0, 'manual', 'manual', '2026-12-01T00:00:00Z')""",
+        (int(saved[0]), saved[1]),
+    )
+    entry = db.execute(
+        "SELECT id FROM watch_entries WHERE user_id=1 AND anilist_id=? AND season_number=?",
+        (int(saved[0]), saved[1]),
+    ).fetchone()[0]
+    db.execute(
+        """INSERT INTO watch_events
+           (watch_entry_id, user_id, source, event_key, kind, disposition, observed_at)
+           VALUES (?, 1, 'manual', 'synthetic-reset', 'correction', 'accepted',
+                   '2026-12-01T00:00:00Z')""",
+        (entry,),
+    )
+    db.commit()
+
+    for seq in (2, 3):
+        options.now += 6
+        assert native.post(resume, json={"seq": seq, "position_seconds": 200}).status_code == 409
+
+    assert db.execute(_SAVED_POSITION).fetchone()[0] == 100
