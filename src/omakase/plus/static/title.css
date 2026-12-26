@@ -103,7 +103,8 @@
   .stage--title .stage-panel { display: block; }
   .stage--title .stage-copy { width: auto; margin: -84px var(--gutter) 0; padding: 0; }
   .stage--title .stage-panel[data-fit="none"] .stage-copy { margin-top: calc(var(--top) + 52px); }
-  .stage-back { top: auto; bottom: calc(100% + 104px); left: -8px; background: oklch(0.16 0.012 292 / 0.72); color: var(--text); }
+  .stage-story summary { padding-block: 12px; margin-block: -4px -11px; }
+  .stage-back { min-height: 44px; top: auto; bottom: calc(100% + 104px); left: -8px; background: oklch(0.16 0.012 292 / 0.72); color: var(--text); }
   .stage-panel[data-fit="none"] .stage-back { bottom: calc(100% + 4px); }
   .stage--title .btn--play { flex: 1 0 100%; }
   .stage--title .stage-actions > .btn:not(.btn--play) { flex: 1 1 auto; }

@@ -132,6 +132,7 @@
 .why-text { font-size: var(--t-lg); color: var(--text-2); max-width: 66ch; }
 
 @media (max-width: 859px) {
+  .stage-title { margin-block: -7px; } .stage-title a { display: block; padding-block: 7px; }
   .for-you { --fy-head: 122px; }
   .fy-head { gap: 10px 8px; min-height: 108px; margin-bottom: 14px; }
   .fy-head .tabs { order: 5; flex: 1 0 100%; }

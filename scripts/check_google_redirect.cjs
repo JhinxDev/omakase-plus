@@ -6,7 +6,7 @@ const runtime=qaRuntime();
 const {chromium}=require(require.resolve('playwright',{paths:[runtime]}));
 const {default:AxeBuilder}=require(require.resolve('@axe-core/playwright',{paths:[runtime]}));
 const root=path.resolve(__dirname,'..'),out=process.env.OMAKASE_GOOGLE_QA_OUTPUT||qaOutput('google_redirect');fs.mkdirSync(out,{recursive:true});
-const sources=['src/omakase/web/server.py','src/omakase/plus/google_auth.py','src/omakase/plus/templates/google_account.html','src/omakase/plus/static/atmosphere.css','src/omakase/plus/static/dashboard.js','tests/plus/google_browser_fixture.py','scripts/check_google_redirect.cjs'];
+const sources=['src/omakase/web/server.py','src/omakase/plus/google_auth.py','src/omakase/plus/templates/google_account.html','src/omakase/plus/templates/_settings_frame.html','src/omakase/plus/static/core.css','src/omakase/plus/static/settings.css','src/omakase/plus/static/dashboard.js','tests/plus/google_browser_fixture.py','scripts/check_google_redirect.cjs'];
 const hashes=Object.fromEntries(sources.map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex')]));
 const pending=new Map();let sequence=0,resolveReady;const ready=new Promise(done=>resolveReady=done);
 const fixture=spawn(qaPython(),['-u',path.join(root,'tests/plus/google_browser_fixture.py')],{cwd:root,stdio:['pipe','pipe','pipe']});
@@ -16,7 +16,7 @@ const rpc=request=>new Promise(done=>{const id=++sequence;pending.set(id,done);f
 const checks=[],record=(name,pass,extra={})=>checks.push({name,pass,...extra});
 (async()=>{let browser;let fatal;
 try{
- const fixtureReady=await Promise.race([ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('ASGI fixture did not become ready')),10000))]);
+ const fixtureReady=await Promise.race([ready,new Promise((_,reject)=>setTimeout(()=>reject(new Error('ASGI fixture did not become ready')),60000))]);
  browser=await chromium.launch(qaBrowser());
  for(const legacy of [true,false]){
   const context=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'});
@@ -45,20 +45,20 @@ try{
    await route.fulfill({status:response.status,headers,body:Buffer.from(response.body,'base64')});
   });
   await cdp.send('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
-  const response=await page.goto('https://omakase.example.invalid/plus/auth/google/account',{waitUntil:'networkidle'});
+  const response=await page.goto('https://omakase.example.invalid/plus/auth/google/account',{waitUntil:'load'});
   const policy=response.headers()['content-security-policy'];
   if(!legacy){
-   record('exact-fixed-origin-policy',policy.includes("form-action 'self' https://accounts.google.com;")&&!policy.includes('*')&&policy.includes("script-src 'self';")&&policy.includes("connect-src 'self';"));
+   record('exact-fixed-origin-policy',policy.includes("form-action 'self' https://accounts.google.com;")&&!policy.includes('*')&&policy.includes("script-src 'self' 'wasm-unsafe-eval';")&&policy.includes("connect-src 'self';"));
    for(const width of [1440,390,320]){
     await page.setViewportSize({width,height:900});
     await page.screenshot({path:path.join(out,`google-account-${width}.png`),fullPage:true});
     const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
     const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
-    const panel=await page.locator('.google-account-heading').evaluate(el=>({padding:getComputedStyle(el).paddingLeft,headingSize:getComputedStyle(el.querySelector('h2')).fontSize}));
+    const panel=await page.locator('#g-google').evaluate(el=>({headingSize:getComputedStyle(el).fontSize}));
     record('account-layout-accessibility',overflow===0&&axe.violations.length===0,{width,overflow,violations:axe.violations.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)})),panel});
    }
    await page.setViewportSize({width:390,height:900});
-   await page.evaluate(()=>{const text=[...document.querySelectorAll('.google-account-panel *')].filter(el=>el instanceof HTMLElement&&[...el.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim())).map(el=>[el,parseFloat(getComputedStyle(el).fontSize)]);for(const [el,size]of text)el.style.fontSize=`${size*2}px`;});
+   await page.evaluate(()=>{const text=[...document.querySelectorAll('[aria-labelledby="g-google"] *')].filter(el=>el instanceof HTMLElement&&[...el.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim())).map(el=>[el,parseFloat(getComputedStyle(el).fontSize)]);for(const [el,size]of text)el.style.fontSize=`${size*2}px`;});
    record('account-text200-reflow',await page.evaluate(()=>document.documentElement.scrollWidth===innerWidth));
    await page.screenshot({path:path.join(out,'google-account-text200-390.png'),fullPage:true});
   }

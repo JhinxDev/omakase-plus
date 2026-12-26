@@ -93,6 +93,11 @@ def test_core_files_and_non_version_dependency_changes_escalate_to_full(monkeypa
         ("src/omakase/plus/agent_tools.py", "run_mcp"),
         ("src/omakase/plus/static/requests.css", "run_node_unit"),
         ("src/omakase/plus/static/requests.css", "run_web_ui"),
+        ("scripts/check_pages.cjs", "run_web_ui"),
+        ("scripts/qa-showcase.cjs", "run_web_ui"),
+        ("scripts/showcase_art.py", "run_web_ui"),
+        ("scripts/showcase_data_titles.py", "run_web_ui"),
+        ("scripts/showcase_preview.py", "run_web_ui"),
         ("Dockerfile", "run_docker"),
     ],
 )

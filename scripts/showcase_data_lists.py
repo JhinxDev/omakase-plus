@@ -1,4 +1,4 @@
-"""Sample data for the Movies and TV Shows lists of the next web design.
+"""Sample data for the Movies and TV Shows lists.
 
 Two things the shared demo does not give these pages: the saved place of a film or
 show (the demo writes it as a web player resume, while local storage mode reads the

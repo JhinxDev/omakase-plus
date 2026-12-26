@@ -1,4 +1,4 @@
-"""Sample requests and downloads for the next web design preview.
+"""Sample requests and downloads for the web app preview.
 
 One request needs attention, three are on the way (downloading, searching, waiting to air)
 and four have arrived. Set ``DESIGN_PREVIEW_REQUESTS`` to ``empty`` to see the page with
@@ -192,7 +192,7 @@ def _item(title: str, key: str, **facts) -> dict:
     return item
 
 
-def _migration() -> dict:
+def _migration(catalog) -> dict:
     if _state() != "migrating":
         return {"present": False, "active": False}
     return {
@@ -207,23 +207,27 @@ def _migration() -> dict:
         "total_files": 1586,
         "transferred_label": "1.12 TB",
         "total_label": "2.91 TB",
-        "current_title": "BLEACH: Thousand-Year Blood War - The Calamity",
-        "current_file": "Season 01/BLEACH.Thousand-Year.Blood.War.S01E07.1080p.WEB-DL.mkv",
+        "current_title": catalog["anime"][185874]["title"],
+        "current_file": "Season 01/Sample.S01E07.1080p.WEB-DL.mkv",
         "eta_label": "9h 20m",
         "failed_count": 2,
     }
 
 
-def _transfers() -> dict:
+def _transfers(catalog) -> dict:
     from omakase.plus import local_library, transfer_activity
+
+    film = catalog["movies"]["tt0816692"]["title"]
+    sequel = catalog["anime"][15197]["title"]
+    show = catalog["tv"][95396]["title"]
 
     items = []
     if not _empty():
         speed, upload = 39_900_000, 1_260_000
         items = [
             _item(
-                "Interstellar (2014) Bluray-2160p",
-                "interstellar",
+                f"{film} (2014) Bluray-2160p",
+                transfer_activity.normalize_transfer_title(film),
                 id="qb:5c1d9a7e40b2f613",
                 percent=62.0,
                 downloaded_label=local_library.format_bytes(int(14.8 * GB)),
@@ -242,10 +246,8 @@ def _transfers() -> dict:
                 seeder_health="healthy",
             ),
             _item(
-                "Code Geass: Akito the Exiled - The Wyvern Divided",
-                transfer_activity.normalize_transfer_title(
-                    "Code Geass: Akito the Exiled - The Wyvern Divided"
-                ),
+                sequel,
+                transfer_activity.normalize_transfer_title(sequel),
                 id="qb:9b07e1c4aa35d208",
                 state="Stalled",
                 state_tone="danger",
@@ -263,8 +265,8 @@ def _transfers() -> dict:
                 problem_reason="No seeders connected",
             ),
             _item(
-                "Severance · S02E01",
-                "severance",
+                f"{show} · S02E01",
+                transfer_activity.normalize_transfer_title(show),
                 id="sonarr:2231",
                 source="sonarr",
                 source_label="Sonarr",
@@ -329,7 +331,7 @@ def _transfers() -> dict:
             "migration_bps": 0,
             "migration_label": "0 B/s",
         },
-        "migration": _migration(),
+        "migration": _migration(catalog),
         "items": items,
         "by_title": by_title,
         "services": {
@@ -347,7 +349,7 @@ def configure(app, routes, catalog, uid: int) -> None:
         return request_status.group([] if _empty() else _models(catalog))
 
     async def collect_live_transfers(_db, _user_id, **_kwargs):
-        return _transfers()
+        return _transfers(catalog)
 
     for_you.dashboard = dashboard
     transfer_activity.collect_live_transfers = collect_live_transfers

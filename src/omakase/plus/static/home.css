@@ -6,7 +6,8 @@
 .queue { position: relative; padding-top: 6px; }
 .queue-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 44px; margin-bottom: 8px; }
 .queue-head .tabs { background: none; padding: 0; gap: 4px; }
-.queue-head .tab { min-height: 36px; padding: 0 12px; font-size: var(--t-sm); }
+.queue-head .tab { padding: 0 12px; font-size: var(--t-sm); }
+@media (min-width: 860px) { .queue-head .tab { min-height: 36px; } }
 .queue-head .tab[aria-pressed="true"] { background: var(--fill-2); color: var(--text); }
 .queue-head .btn { margin-left: auto; }
 .queue-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 344px), 1fr)); gap: 4px 14px; margin-inline: -10px; }
@@ -22,7 +23,7 @@
 @media (hover: hover) { .queue-row:hover .queue-play { background: var(--violet); } .queue-play:hover { background: var(--violet-up) !important; } }
 .queue-play:active { transform: scale(0.95); }
 .queue-text { min-width: 0; display: grid; gap: 3px; }
-.queue-text h3 { font-size: var(--t-md); font-weight: 600; line-height: 1.28; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.queue-text h3 { font-size: var(--t-md); font-weight: 600; line-height: 1.28; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 /* The whole row opens the title; play and the menu sit above it. */
 .queue-text h3 a::after { content: ""; position: absolute; inset: 0; border-radius: 16px; }
 .queue-text h3 a:focus-visible { outline: none; } .queue-text h3 a:focus-visible::after { outline: 2px solid var(--lilac); outline-offset: -2px; }
@@ -42,7 +43,7 @@
 
 .watch-card { display: block; min-width: 0; }
 .watch-card .art { aspect-ratio: 16 / 9; }
-.watch-card h3 { margin-top: 10px; font-size: var(--t-md); font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.watch-card h3 { margin-top: 10px; font-size: var(--t-md); font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .watch-card p { color: var(--text-3); font-size: var(--t-xs); margin-top: 2px; }
 
 .ask { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; }

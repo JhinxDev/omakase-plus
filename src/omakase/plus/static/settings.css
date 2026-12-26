@@ -98,7 +98,10 @@
 @media (hover: hover) { .btn.btn--risk:hover { background: var(--bad-soft); } }
 .btn.btn--risk:disabled, .main .btn:disabled { opacity: 0.45; }
 .btn--edge { margin-inline: -12px; }
-@media (max-width: 859px) { .main .btn--small { min-height: 44px; } }
+@media (max-width: 859px) {
+  .main .btn--small, .row-state .link { min-height: 44px; }
+  .group-text > a { display: flex; align-items: center; min-height: 44px; }
+}
 
 /* Lists of places to go, each with its state ------------------------------ */
 .lines { display: grid; margin-inline: -10px; margin-top: 4px; }

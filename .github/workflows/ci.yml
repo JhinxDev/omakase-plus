@@ -264,11 +264,9 @@ jobs:
 
   browser-qa:
     name: Browser QA (Windows, headless Edge)
-    # Windows is required, not preferred: check_search_result_edges.cjs and
-    # check_interface_scrollbars.cjs launch the installed msedge channel directly to
-    # measure native scrollbars, and the remaining scripts are verified against that
-    # same engine. See docs/QUALITY.md for the full gate inventory and the excluded
-    # checks that need a live loopback preview.
+    # The app is checked in the Edge that ships with the runner. check_pages.cjs opens
+    # every page at four widths and check_behaviour.cjs works the controls; both start
+    # the demo server themselves with generated pictures. See docs/QUALITY.md.
     needs: changes
     if: needs.changes.outputs.run_web_ui == 'true'
     runs-on: windows-latest
@@ -276,6 +274,8 @@ jobs:
     env:
       OMAKASE_QA_BROWSER_CHANNEL: msedge
       OMAKASE_QA_PYTHON: python
+      OMAKASE_PAGES_QA_OUTPUT: .qa-artifacts/pages
+      OMAKASE_BEHAVIOUR_QA_OUTPUT: .qa-artifacts/behaviour
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -296,41 +296,18 @@ jobs:
         # Not an application dependency. The scripts resolve it from node_modules and
         # launch the installed Edge channel, so no Playwright browser download is needed.
         run: npm install --no-save --no-package-lock playwright@1.58.2
-      - name: Run Browser QA checks in parallel
-        shell: pwsh
-        run: |
-          $scripts = @(
-            'scripts/check_collection_layout.cjs',
-            'scripts/check_home_progress_layout.cjs',
-            'scripts/check_hero_quality.cjs',
-            'scripts/check_library_context.cjs',
-            'scripts/check_search_result_edges.cjs',
-            'scripts/check_title_details.cjs',
-            'scripts/check_web_consistency.cjs',
-            'scripts/check_interface_scrollbars.cjs'
-          )
-          $results = $scripts | ForEach-Object -Parallel {
-            $script = $_
-            $out = & node $script 2>&1 | Out-String
-            [pscustomobject]@{
-              Script = $script
-              Code = $LASTEXITCODE
-              Output = $out.TrimEnd()
-            }
-          } -ThrottleLimit 4
-          $failed = $false
-          foreach ($item in $results) {
-            Write-Host "=== $($item.Script) (exit $($item.Code)) ==="
-            if ($item.Output) { Write-Host $item.Output }
-            if ($item.Code -ne 0) { $failed = $true }
-          }
-          if ($failed) { exit 1 }
+      - name: Every page at phone, tablet, desktop and ultrawide sizes
+        run: node scripts/check_pages.cjs
+      - name: Keyboard, filters, forms without scripts and progress
+        if: ${{ !cancelled() }}
+        run: node scripts/check_behaviour.cjs
       - name: Upload QA artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: browser-qa-artifacts
           path: .qa-artifacts
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
 

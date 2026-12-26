@@ -126,6 +126,7 @@
 .transfer-problem-reason[data-problem-tone="danger"] { color: var(--bad); }
 
 @media (max-width: 859px) {
+  .req-more .link { display: inline-flex; align-items: center; min-height: 44px; }
   .requests-views .bar .tabs { flex: 0 0 auto; }
   .req-storage { flex: 1 1 260px; }
   .req-storage progress { flex: 1; width: auto; }

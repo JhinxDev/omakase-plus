@@ -1,4 +1,4 @@
-"""Sample data for the movie, TV and related title pages of the next web design.
+"""Sample data for the movie, TV and related title pages of the web app.
 
 It adds what the cached catalog does not have, so every case can be looked at: a show with
 specials, a season that is not loaded and a season that has not aired; a saved place in an
@@ -8,6 +8,7 @@ cleanup review, which normally opens only after a form post; and request details
 
 import json
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi import Request
@@ -260,7 +261,9 @@ SEARCH = {
 def _files(folder: str, names: list[str], size: int) -> list:
     """Sample file records for the delete review, in the shape the local library returns."""
     return [
-        SimpleNamespace(relpath=f"{folder}/{name}", size=size + index * 41_000_000)
+        SimpleNamespace(
+            relpath=f"{folder}/{name}", path=Path(folder) / name, size=size + index * 41_000_000
+        )
         for index, name in enumerate(names)
     ]
 

@@ -296,10 +296,13 @@
     paint();
   });
 
-  document.querySelectorAll('[data-filter-toggle]').forEach(button => button.addEventListener('click', () => {
-    const open = button.closest('.bar-end').classList.toggle('is-open');
-    button.setAttribute('aria-expanded', String(open));
-  }));
+  /* A filter that is already in use must be visible, so its bar starts open. */
+  document.querySelectorAll('[data-filter-toggle]').forEach(button => {
+    const bar = button.closest('.bar-end');
+    const show = open => { bar.classList.toggle('is-open', open); button.setAttribute('aria-expanded', String(open)); };
+    button.addEventListener('click', () => show(!bar.classList.contains('is-open')));
+    if ([...bar.querySelectorAll('.pick-one select[name]')].some(select => select.selectedIndex > 0)) show(true);
+  });
 
   /* Sort a grid already on the page. Each card carries data-sort-<key>. */
   document.querySelectorAll('select[data-sort-target]').forEach(select => {

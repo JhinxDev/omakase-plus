@@ -22,8 +22,8 @@
 {% if language_error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ language_error }}</div></div>{% endif %}
 
 <div class="lang-bar">
-  <nav class="tabs" aria-label="Media type">{% for key, label in [('anime', 'Anime'), ('movie', 'Movies'), ('tv', 'TV')] %}<a href="?domain={{ key }}&target={{ target }}" {% if domain == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
-  {% if scope.role == 'owner' %}<nav class="tabs" aria-label="Who these settings affect"><a href="?domain={{ domain }}&target=personal" {% if target == 'personal' %}aria-current="page"{% endif %}>My preference</a><a href="?domain={{ domain }}&target=library" {% if target == 'library' %}aria-current="page"{% endif %}>Library default</a></nav>{% endif %}
+  <nav class="tabs" aria-label="Media type">{% for key, label in [('anime', 'Anime'), ('movie', 'Movies'), ('tv', 'TV')] %}<a class="tab" href="?domain={{ key }}&target={{ target }}" {% if domain == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  {% if scope.role == 'owner' %}<nav class="tabs" aria-label="Who these settings affect"><a class="tab" href="?domain={{ domain }}&target=personal" {% if target == 'personal' %}aria-current="page"{% endif %}>My preference</a><a class="tab" href="?domain={{ domain }}&target=library" {% if target == 'library' %}aria-current="page"{% endif %}>Library default</a></nav>{% endif %}
 </div>
 {% if domain == 'tv' %}<div class="note">{{ icon('info') }}<div>These are saved for this TV title. Check the episode player for the audio and subtitle tracks it has.</div></div>
 {% elif not delivery_qualified %}<div class="note">{{ icon('info') }}<div>Language delivery is still waiting for system qualification. You can save choices now; they do not make media ready or start a search.</div></div>{% endif %}

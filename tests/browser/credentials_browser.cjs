@@ -2,6 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.argv[4] || 'playwright');
+const {qaBrowser}=require('../../scripts/qa-environment.cjs');
 const fixtures=process.argv[2],output=process.argv[3],staticRoot=path.resolve(__dirname,'../../src/omakase/plus/static');
 if(!fixtures || !output)throw Error('Pass fixture directory, output directory, existing Playwright module.');
 let current='connections-saved',posts=[];
@@ -13,15 +14,15 @@ const server=http.createServer(async(req,res)=>{
 });
 (async()=>{
  fs.mkdirSync(output,{recursive:true});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({channel:'msedge',headless:true});const receipts=[];
+ const browser=await chromium.launch(qaBrowser());const receipts=[];
  try{
   for(const width of [1440,390,320])for(const kind of ['connections','ai'])for(const saved of [true,false]){
    current=kind+'-'+(saved?'saved':'empty');posts=[];
    const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'}),page=await context.newPage(),errors=[];let external=0;
    page.on('pageerror',error=>errors.push(error.name));await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin){external++;return route.abort();}return route.continue();});
    await page.goto(origin+(kind==='connections'?'/plus/settings/connections':'/plus/settings/ai'));await page.evaluate(()=>document.fonts.ready);
-   const form=page.locator(kind==='connections'?'.connection-form':'.settings-layout');
-   if(kind==='connections'&&saved)await page.locator('.connection-editor > summary').click();
+   const form=page.locator(kind==='connections'?'.svc-form':'form[action="/plus/settings"]');
+   if(kind==='connections')await page.locator('.svc > details > summary').click();
    const control=form.locator('[data-credential-control]'),input=control.locator('input[type=password]'),submit=form.locator('[data-credential-submit]');
    assert.equal(await input.inputValue(),'');assert.equal(await input.getAttribute('value'),null);assert.equal(await input.getAttribute('type'),'password');
    if(saved){

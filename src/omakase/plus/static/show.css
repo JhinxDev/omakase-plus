@@ -65,6 +65,7 @@ html:not(.js) .season-picker-field { display: none; }
 
 .show-sub { display: grid; gap: 10px; }
 .show-sub > summary { color: var(--text-2); font-weight: 560; font-size: var(--t-sm); padding: 6px 0; }
+@media (max-width: 859px) { .show-sub > summary { padding: 13px 0; } }
 .show-sub[open] > summary { color: var(--text); }
 .show-sub > :not(summary) { margin-top: 6px; }
 .show-fine { color: var(--text-3); font-size: var(--t-xs); max-width: 70ch; }

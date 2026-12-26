@@ -81,6 +81,18 @@ def test_manifest_cannot_escape_the_explicit_cached_art_root(tmp_path, relative)
         script()["load_manifest"](manifest, art)
 
 
+def test_generated_demo_pictures_load_like_a_cached_catalog(tmp_path):
+    """The browser checks draw their own pictures, so they run on any machine."""
+    generator = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/showcase_art.py"))
+    manifest, art = generator["write"](tmp_path)
+    catalog = script()["load_manifest"](manifest, art)
+    # The ids the demo modules ask for by number.
+    assert {185874, 104276, 15197} <= set(catalog["anime"])
+    assert 95396 in catalog["tv"]
+    assert {"tt15239678", "tt0816692", "tt0482571"} <= set(catalog["movies"])
+    assert sum(path.stat().st_size for path in art.iterdir()) < 2_000_000
+
+
 def test_outbound_guard_rejects_direct_dns_and_helper_connections(monkeypatch):
     module = script()
     # Register originals with pytest so the global guard is restored after this test.

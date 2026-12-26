@@ -74,6 +74,16 @@ _WEB_UI_MODULES = frozenset(
         "src/omakase/plus/transfer_activity.py",
     }
 )
+# The demo server and its generated pictures are what the browser checks run against.
+_BROWSER_QA_FILES = frozenset(
+    {
+        ".github/workflows/ci.yml",
+        "scripts/qa-environment.cjs",
+        "scripts/qa-showcase.cjs",
+        "scripts/showcase_art.py",
+        "scripts/showcase_preview.py",
+    }
+)
 _MCP_FILES = frozenset(
     {
         "requirements-agents.txt",
@@ -304,7 +314,8 @@ def classify_changes(
             or path.startswith("src/omakase/plus/templates/")
             or path.startswith("src/omakase/plus/static/")
             or (path.startswith("scripts/check_") and path.endswith(".cjs"))
-            or path in {"scripts/qa-environment.cjs", ".github/workflows/ci.yml"}
+            or path in _BROWSER_QA_FILES
+            or path.startswith("scripts/showcase_data")
         ):
             run_web_ui = True
 
