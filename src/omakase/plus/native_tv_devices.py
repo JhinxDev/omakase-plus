@@ -15,7 +15,12 @@ ACTIVITY_INTERVAL = 300
 _ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 _CODE = re.compile(r"[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}")
 DEVICE_SECRET = re.compile(r"[A-Za-z0-9_-]{43}")
-DEVICE_LABELS = {"apple-tv": "Apple TV", "iphone": "iPhone"}
+DEVICE_LABELS = {
+    "apple-tv": "Apple TV",
+    "iphone": "iPhone",
+    "android-tv": "Android TV",
+    "android-phone": "Android phone",
+}
 
 
 def digest(value):
@@ -93,19 +98,20 @@ def for_account(db, actor):
 
 
 def rename(db, actor, key, name):
+    """Name one linked device. An empty name brings back the name of its kind."""
+    now = int(time.time())
     with db:
-        changed = db.execute(
-            """UPDATE native_tv_devices
-               SET display_name=COALESCE(?, CASE device_kind WHEN 'iphone' THEN ? ELSE ? END)
+        row = db.execute(
+            """SELECT device_kind FROM native_tv_devices
                WHERE user_id=? AND token_digest=? AND expires_at>?""",
-            (
-                _display_name(name),
-                DEVICE_LABELS["iphone"],
-                DEVICE_LABELS["apple-tv"],
-                actor,
-                key,
-                int(time.time()),
-            ),
+            (actor, key, now),
+        ).fetchone()
+        if row is None:
+            return False
+        changed = db.execute(
+            """UPDATE native_tv_devices SET display_name=?
+               WHERE user_id=? AND token_digest=? AND expires_at>?""",
+            (_display_name(name) or DEVICE_LABELS[row["device_kind"]], actor, key, now),
         ).rowcount
     return changed == 1
 

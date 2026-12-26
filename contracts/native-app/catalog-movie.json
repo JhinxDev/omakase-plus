@@ -1,0 +1,39 @@
+{
+  "items": [
+    {
+      "id": "tt0000001",
+      "title": "Fixture Movie",
+      "note": "2025",
+      "watch_path": "/plus/watch/title/movie/tt0000001",
+      "poster_url": "https://image.tmdb.org/t/p/w780/movie-poster.jpg",
+      "backdrop_url": "https://image.tmdb.org/t/p/w780/movie-backdrop.jpg",
+      "summary": "A lighthouse film.",
+      "progress": null,
+      "watching": false,
+      "watch_status": "unwatched",
+      "rating": null,
+      "year": 2025,
+      "genres": null,
+      "tmdb_id": 7
+    }
+  ],
+  "next_offset": null,
+  "continue_watching": [],
+  "featured": {
+    "id": "tt0000001",
+    "title": "Fixture Movie",
+    "note": "2025",
+    "watch_path": "/plus/watch/title/movie/tt0000001",
+    "poster_url": "https://image.tmdb.org/t/p/w780/movie-poster.jpg",
+    "backdrop_url": "https://image.tmdb.org/t/p/w780/movie-backdrop.jpg",
+    "summary": "A lighthouse film.",
+    "progress": null,
+    "watching": false,
+    "watch_status": "unwatched",
+    "rating": null,
+    "year": 2025,
+    "genres": null,
+    "tmdb_id": 7
+  },
+  "featured_recent": false
+}

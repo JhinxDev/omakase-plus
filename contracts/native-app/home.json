@@ -1,0 +1,193 @@
+{
+  "profile": {
+    "user_id": 1
+  },
+  "banner": {
+    "domain": "tv",
+    "title": "Fixture Series",
+    "title_id": "1",
+    "key": "1",
+    "eyebrow": "TV Shows \u00b7 Episode 1",
+    "media_detail": "S1 E1",
+    "progress": {
+      "percent": 42,
+      "position_seconds": 600.0,
+      "duration_seconds": 1440.0,
+      "minutes_left": 14,
+      "remaining_label": "14 min left"
+    },
+    "play_url": "/plus/watch/title/tv/1/1/1?play=1",
+    "play_label": "Resume episode 1",
+    "play_action": "resume",
+    "detail_url": "/plus/tv/1?season=1",
+    "artwork": {
+      "landscape": "https://image.tmdb.org/t/p/w780/series-backdrop.jpg",
+      "banner": "/plus/tv/1/artwork?variant=backdrop",
+      "poster": "https://image.tmdb.org/t/p/w780/series-poster.jpg"
+    },
+    "last_watch_at": "2027-01-15T08:00:00Z",
+    "neutral": false,
+    "series": null,
+    "episode_artwork": "episode-artwork/tv/1/1/1"
+  },
+  "banner_choices": [
+    {
+      "domain": "tv",
+      "title": "Fixture Series",
+      "title_id": "1",
+      "key": "1",
+      "eyebrow": "TV Shows \u00b7 Episode 1",
+      "media_detail": "S1 E1",
+      "progress": {
+        "percent": 42,
+        "position_seconds": 600.0,
+        "duration_seconds": 1440.0,
+        "minutes_left": 14,
+        "remaining_label": "14 min left"
+      },
+      "play_url": "/plus/watch/title/tv/1/1/1?play=1",
+      "play_label": "Resume episode 1",
+      "play_action": "resume",
+      "detail_url": "/plus/tv/1?season=1",
+      "artwork": {
+        "landscape": "https://image.tmdb.org/t/p/w780/series-backdrop.jpg",
+        "banner": "/plus/tv/1/artwork?variant=backdrop",
+        "poster": "https://image.tmdb.org/t/p/w780/series-poster.jpg"
+      },
+      "last_watch_at": "2027-01-15T08:00:00Z",
+      "neutral": false,
+      "series": null,
+      "episode_artwork": "episode-artwork/tv/1/1/1"
+    }
+  ],
+  "rows": [
+    {
+      "id": "continue-anime",
+      "label": "Continue Watching Anime",
+      "kind": "continue",
+      "domain": "anime",
+      "count": 0,
+      "cards": []
+    },
+    {
+      "id": "continue-movies",
+      "label": "Continue Watching Movies",
+      "kind": "continue",
+      "domain": "movie",
+      "count": 0,
+      "cards": []
+    },
+    {
+      "id": "continue-tv",
+      "label": "Continue Watching TV Shows",
+      "kind": "continue",
+      "domain": "tv",
+      "count": 1,
+      "cards": [
+        {
+          "id": "tv-1",
+          "sort_key": "tv:1",
+          "domain": "tv",
+          "key": "1",
+          "title": "Fixture Series",
+          "title_id": "1",
+          "subtitle": "S1 E1",
+          "detail_label": "14 min left",
+          "progress": {
+            "percent": 42,
+            "position_seconds": 600.0,
+            "duration_seconds": 1440.0,
+            "minutes_left": 14,
+            "remaining_label": "14 min left"
+          },
+          "episode": {
+            "season": 1,
+            "episode": 1,
+            "next_episode": null,
+            "next_playable": false
+          },
+          "play_url": "/plus/watch/title/tv/1/1/1?play=1",
+          "play_label": "Resume episode 1",
+          "play_action": "resume",
+          "detail_url": "/plus/tv/1?season=1",
+          "artwork": {
+            "landscape": "https://image.tmdb.org/t/p/w780/series-backdrop.jpg",
+            "banner": "/plus/tv/1/artwork?variant=backdrop",
+            "poster": "https://image.tmdb.org/t/p/w780/series-poster.jpg"
+          },
+          "last_watch_at": "2027-01-15T08:00:00Z",
+          "hidden": false,
+          "anime": null,
+          "tmdb_id": 1,
+          "year": 2024,
+          "summary": "A harbour crew keeps the lamps lit.",
+          "genres": [
+            "Drama",
+            "Mystery"
+          ],
+          "watch_status": "watching"
+        }
+      ]
+    }
+  ],
+  "layout": {
+    "rows": [
+      {
+        "id": "continue-anime",
+        "label": "Continue Watching Anime",
+        "description": "Resume anime you are part way through.",
+        "kind": "continue",
+        "hidden": false,
+        "position": 1,
+        "first": true,
+        "last": false
+      },
+      {
+        "id": "continue-movies",
+        "label": "Continue Watching Movies",
+        "description": "Movies with a saved playhead.",
+        "kind": "continue",
+        "hidden": false,
+        "position": 2,
+        "first": false,
+        "last": false
+      },
+      {
+        "id": "continue-tv",
+        "label": "Continue Watching TV Shows",
+        "description": "Resume an episode or play the next one.",
+        "kind": "continue",
+        "hidden": false,
+        "position": 3,
+        "first": false,
+        "last": true
+      }
+    ],
+    "spotlight_domain": null,
+    "updated_at": ""
+  },
+  "addable": [
+    {
+      "id": "watchlist",
+      "label": "Watchlist",
+      "description": "Saved titles waiting to be added."
+    },
+    {
+      "id": "ready-to-watch",
+      "label": "Ready to Watch",
+      "description": "Titles verified playable but not started."
+    },
+    {
+      "id": "recently-watched",
+      "label": "Recently Watched",
+      "description": "The latest accepted watch activity."
+    }
+  ],
+  "hidden": {
+    "continue-anime": [],
+    "continue-movies": [],
+    "continue-tv": []
+  },
+  "empty": false,
+  "updated_at": ""
+}

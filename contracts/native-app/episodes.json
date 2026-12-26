@@ -1,0 +1,36 @@
+{
+  "items": [
+    {
+      "id": "1-1",
+      "title": "Low Tide",
+      "note": "S1 E1",
+      "watch_path": "/plus/watch/title/tv/1/1/1",
+      "watched": false,
+      "summary": "Low Tide reaches the harbour.",
+      "duration_seconds": null,
+      "episode_artwork": "episode-artwork/tv/1/1/1"
+    },
+    {
+      "id": "1-2",
+      "title": "High Tide",
+      "note": "S1 E2",
+      "watch_path": "/plus/watch/title/tv/1/1/2",
+      "watched": false,
+      "summary": "High Tide reaches the harbour.",
+      "duration_seconds": null,
+      "episode_artwork": "episode-artwork/tv/1/1/2"
+    }
+  ],
+  "next_offset": null,
+  "seasons": [
+    {
+      "season_number": 1,
+      "name": "Season 1",
+      "episode_count": 2,
+      "watched_count": 0,
+      "playable_count": 2
+    }
+  ],
+  "season_count": 1,
+  "active_season": 1
+}

@@ -1,0 +1,44 @@
+{
+  "items": [
+    {
+      "id": "1",
+      "title": "Fixture episode",
+      "note": "Not in Plex",
+      "watch_path": null,
+      "artwork_id": "1",
+      "progress": 0.0,
+      "watching": false,
+      "featured_path": "/plus/watch/1/1",
+      "featured_episode": 1,
+      "episode_artwork": null,
+      "watch_status": "unwatched",
+      "rating": null,
+      "genres": null,
+      "anilist_id": 100,
+      "progress_episodes": 0,
+      "episode_total": 1
+    }
+  ],
+  "next_offset": null,
+  "continue_watching": [],
+  "featured": {
+    "id": "1",
+    "title": "Fixture episode",
+    "note": "Not in Plex",
+    "watch_path": null,
+    "artwork_id": "1",
+    "progress": 0.0,
+    "watching": false,
+    "featured_path": "/plus/watch/1/1",
+    "featured_episode": 1,
+    "episode_artwork": null,
+    "watch_status": "unwatched",
+    "rating": null,
+    "genres": null,
+    "anilist_id": 100,
+    "progress_episodes": 0,
+    "episode_total": 1,
+    "summary": "A keeper follows the light across the bay."
+  },
+  "featured_recent": false
+}

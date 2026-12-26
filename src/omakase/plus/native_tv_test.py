@@ -1870,10 +1870,12 @@ def create_native_tv_test_router(
                 library_id=scope.library_id,
                 display_name=str(form.get("device_name", "")),
             )
-            if device_kind == "iphone":
-                result = "iphone_linked"
+            if not device_kind:
+                result = "invalid"
+            elif device_kind == "apple-tv":
+                result = "linked"
             else:
-                result = "linked" if device_kind else "invalid"
+                result = device_kind.replace("-", "_") + "_linked"
         elif action == "disconnect":
             reference = str(form.get("device_reference", ""))
             disconnected = disconnect_device(db, user.id, reference)

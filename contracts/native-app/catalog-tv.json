@@ -1,0 +1,74 @@
+{
+  "items": [
+    {
+      "id": "1",
+      "title": "Fixture Series",
+      "note": "S1 E1",
+      "watch_path": "/plus/watch/title/tv/1/1/1",
+      "featured_path": "/plus/watch/title/tv/1/1/1",
+      "featured_episode": 1,
+      "poster_url": "https://image.tmdb.org/t/p/w780/series-poster.jpg",
+      "backdrop_url": "https://image.tmdb.org/t/p/w780/series-backdrop.jpg",
+      "summary": "A harbour crew keeps the lamps lit.",
+      "progress": 0.4166666666666667,
+      "episode_artwork": "episode-artwork/tv/1/1/1",
+      "watching": true,
+      "watch_status": "watching",
+      "rating": null,
+      "year": 2024,
+      "genres": [
+        "Drama",
+        "Mystery"
+      ],
+      "tmdb_id": 1
+    }
+  ],
+  "next_offset": null,
+  "continue_watching": [
+    {
+      "id": "1",
+      "title": "Fixture Series",
+      "note": "S1 E1",
+      "watch_path": "/plus/watch/title/tv/1/1/1",
+      "featured_path": "/plus/watch/title/tv/1/1/1",
+      "featured_episode": 1,
+      "poster_url": "https://image.tmdb.org/t/p/w780/series-poster.jpg",
+      "backdrop_url": "https://image.tmdb.org/t/p/w780/series-backdrop.jpg",
+      "summary": "A harbour crew keeps the lamps lit.",
+      "progress": 0.4166666666666667,
+      "episode_artwork": "episode-artwork/tv/1/1/1",
+      "watching": true,
+      "watch_status": "watching",
+      "rating": null,
+      "year": 2024,
+      "genres": [
+        "Drama",
+        "Mystery"
+      ],
+      "tmdb_id": 1
+    }
+  ],
+  "featured": {
+    "id": "1",
+    "title": "Fixture Series",
+    "note": "S1 E1",
+    "watch_path": "/plus/watch/title/tv/1/1/1",
+    "featured_path": "/plus/watch/title/tv/1/1/1",
+    "featured_episode": 1,
+    "poster_url": "https://image.tmdb.org/t/p/w780/series-poster.jpg",
+    "backdrop_url": "https://image.tmdb.org/t/p/w780/series-backdrop.jpg",
+    "summary": "A harbour crew keeps the lamps lit.",
+    "progress": 0.4166666666666667,
+    "episode_artwork": "episode-artwork/tv/1/1/1",
+    "watching": true,
+    "watch_status": "watching",
+    "rating": null,
+    "year": 2024,
+    "genres": [
+      "Drama",
+      "Mystery"
+    ],
+    "tmdb_id": 1
+  },
+  "featured_recent": true
+}

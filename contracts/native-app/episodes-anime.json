@@ -1,0 +1,15 @@
+{
+  "items": [
+    {
+      "id": "1",
+      "title": "Episode 1",
+      "note": "S1 E1",
+      "watch_path": "/plus/watch/1/1",
+      "watched": false,
+      "progress": null,
+      "episode_artwork": "episode-artwork/anime/1/1/1"
+    }
+  ],
+  "next_offset": null,
+  "title_summary": "A keeper follows the light across the bay."
+}
