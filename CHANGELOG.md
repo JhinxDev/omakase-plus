@@ -8,6 +8,8 @@ identifier; it does not replace the public release version.
 
 ## Unreleased
 
+## 1.0.13 - 2026-12-25
+
 ### Changed
 
 - Planning a title on the Add page now says where it was really saved: on your AniList plan, in Omakase only (with a hint to connect AniList), or already on your AniList list with another state. If you connect AniList later, planning the title again also adds it there. The plan button on **For You** no longer says "Saved to watchlist" for a title that AniList already lists with another state.
