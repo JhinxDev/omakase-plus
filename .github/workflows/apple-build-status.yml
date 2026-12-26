@@ -1,0 +1,41 @@
+name: TestFlight build status
+
+on:
+  workflow_dispatch:
+    inputs:
+      ios_build:
+        description: iPhone build that has to be ready (optional)
+        type: string
+        required: false
+        default: ""
+      tvos_build:
+        description: Apple TV build that has to be ready (optional)
+        type: string
+        required: false
+        default: ""
+      wait_minutes:
+        description: How long to wait for Apple, 0 to 30 minutes
+        type: string
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Ask App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          IOS_BUILD: ${{ inputs.ios_build }}
+          TVOS_BUILD: ${{ inputs.tvos_build }}
+          WAIT_MINUTES: ${{ inputs.wait_minutes }}
+        run: python3 scripts/asc_build_status.py --ios "$IOS_BUILD" --tvos "$TVOS_BUILD" --wait-minutes "$WAIT_MINUTES"

@@ -39,5 +39,5 @@ uv run --frozen --extra dev ruff check .
 ## Release and Deploy
 
 - Follow SemVer across `pyproject.toml`, package metadata, `uv.lock`, and `CHANGELOG.md`; merge via green PR CI and push an annotated `vX.Y.Z` tag so automated GitHub Releases and GHCR container images run cleanly.
-- **Every merged change to `ios-source/` or `tv-source/` also goes to TestFlight** (owner rule, December 26, 2026). Run `apple-testflight.yml` on `main` with `platform=all`, `mode=upload` and the next free `ios_build_number` and `tvos_build_number`. The receipt of the last run names the numbers in use. This does not touch a version that waits for App Store review.
+- **Every merged change to `ios-source/` or `tv-source/` also goes to TestFlight** (owner rule, December 26, 2026). Run `apple-testflight.yml` on `main` with `platform=all`, `mode=upload` and the next free `ios_build_number` and `tvos_build_number`. Run `apple-build-status.yml` first for the next free numbers, and again afterwards with both new numbers and `wait_minutes=30`: only when it is green can the owner install them. This does not touch a version that waits for App Store review.
 - Use `docs/getting-started.md` for setup and `docs/release-checklist.md` for release verification; keep host-specific access details outside this repository.
