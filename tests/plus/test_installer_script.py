@@ -740,6 +740,7 @@ def test_the_commands_after_installing_use_sudo_when_the_installer_did(
 ):
     if way != "user":
         _stub(stubs, "id", "#!/usr/bin/env bash\necho 0\n")
+        _stub(stubs, "chown", "#!/usr/bin/env bash\n")  # only a real root may change owners
     if way == "sudo":
         monkeypatch.setenv("SUDO_USER", "someone")
 
