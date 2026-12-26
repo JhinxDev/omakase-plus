@@ -948,6 +948,146 @@ def test_every_copy_of_an_episode_goes_and_an_opening_is_mentioned(house):
     assert names_left(lib) == ["Show - Opening.mkv"]
 
 
+def follow(db, anilist_id, title, *, format="TV", season=1, episodes=12):
+    monitor = add_anime(db, OWNER, anilist_id=anilist_id, title=title)
+    db.execute(
+        """UPDATE media_monitors SET format = ?, season_number = ?, expected_episodes = ?,
+               aired_episodes = ? WHERE id = ?""",
+        (format, season, episodes, episodes, monitor),
+    )
+    db.commit()
+    return monitor
+
+
+def delete_twice(db, anilist_id) -> list[int]:
+    """What each of two deletions in a row removed. -1 stands for refused."""
+    counts = []
+    for _ in range(2):
+        try:
+            counts.append(delete(db, OWNER, "anime", anilist_id)["deleted_files"])
+        except for_you.DeletionRefused as refused:
+            assert f"{{anilist-{anilist_id}}}" in str(refused)  # what to do about it
+            counts.append(-1)
+    return counts
+
+
+def test_deleting_a_film_leaves_the_series_of_the_same_name(house):
+    db, lib = house
+    put(lib, "anime-movies/Show/Show.mkv")
+    series = ["Show OVA.mkv", "Show Opening.mkv", "Show S01E01.mkv", "Show.mkv"]
+    for name in series:
+        put(lib, f"anime/Show/{name}")
+    follow(db, 1, "Show", episodes=1)
+    follow(db, 9, "Show", format="MOVIE", season=None, episodes=1)
+
+    assert delete_twice(db, 9) == [1, -1]
+    assert names_left(lib) == series and not (lib / "anime-movies/Show/Show.mkv").exists()
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        ["Made Up Film 2", "Made Up Film 3"],
+        ["Made Up Film (Part 2)", "Made Up Film The Return 1080p"],
+        ["Made Up Film - 02", "Made.Up.Film.II.1080p"],
+    ],
+)
+def test_deleting_one_film_leaves_the_others_in_its_folder(house, others):
+    db, lib = house
+    own = ["Made Up Film", "[Group] Made Up Film [1080p][0123ABCD]", "Made.Up.Film.2160p.WEB-GRP"]
+    for name in (*own, *others):
+        put(lib, f"anime-movies/Made Up Film/{name}.mkv")
+    follow(db, 1, "Made Up Film", format="MOVIE", season=None, episodes=1)
+
+    assert delete_twice(db, 1) == [3, -1]
+    assert names_left(lib) == sorted(f"{name}.mkv" for name in others)
+
+
+def test_deleting_a_movie_leaves_the_others_in_its_folder(house):
+    db, lib = house
+    for name in ("Heat", "Heat.1995.1080p.BluRay", "Heat 2"):
+        put(lib, f"movies/Heat/{name}.mkv")
+    add_movie(db, OWNER)
+
+    assert delete(db, OWNER, "movie", HEAT)["deleted_files"] == 2
+    assert names_left(lib) == ["Heat 2.mkv"]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "Show S2 - 01.mkv",
+        "[Group] Show 2nd Season - 01 (1080p).mkv",
+        "Show Season 2 S01E01.mkv",
+        "Show 2 - 01.mkv",
+        "Show Final Arc - 01.mkv",
+        "Show (Part 2) - 01.mkv",
+        "S02/Show - 01.mkv",
+        "Final Arc/Show - 01.mkv",
+        "Specials/Show - 01.mkv",
+        "Season 02/Show S01E01.mkv",
+    ],
+)
+def test_another_season_is_recognised_by_how_its_files_are_called(house, other):
+    db, lib = house
+    put(lib, "anime/Show/Season 01/[Group] Show - 01 (1080p) [0123ABCD].mkv")
+    put(lib, "anime/Show/Season 01/Show.S01E02.1080p.mkv")
+    path = put(lib, f"anime/Show/{other}")
+    follow(db, 1, "Show")
+
+    assert delete_twice(db, 1) == [2, -1]
+    assert names_left(lib) == [path.name]
+
+
+def test_the_other_names_of_a_show_are_known(house):
+    db, lib = house
+    put(lib, "anime/Show/[Group] Bangumi - 01.mkv")
+    put(lib, "anime/Show/[Group] Bangumi Yuukaku - 01.mkv")
+    monitor = follow(db, 1, "Show")
+    db.execute(
+        "UPDATE media_monitors SET search_titles_json = ? WHERE id = ?", ('["Bangumi"]', monitor)
+    )
+    db.commit()
+
+    assert delete_twice(db, 1) == [1, -1]
+    assert names_left(lib) == ["[Group] Bangumi Yuukaku - 01.mkv"]
+
+
+@pytest.mark.parametrize(
+    "name", ["[Group] Show - {0}", "Show S01E{1:02d}", "[Group] Bangumi - {0}"]
+)
+@pytest.mark.parametrize(("title", "season"), [("Show Season 2", 2), ("Show Season 2", None)])
+def test_omakase_can_delete_what_it_downloaded_itself(house, tmp_path, name, title, season):
+    """The folder it makes carries the id, whatever the release calls its files."""
+    db, lib = house
+    monitor = follow(db, 2, title, season=season)
+    downloads = [
+        put(tmp_path / "dl", f"{name.format(number + 12, number)}.mkv", bytes([number]))
+        for number in (1, 2, 3)
+    ]
+    local_publisher.publish_local_download(
+        db, user_id=OWNER, monitor_id=monitor, source_paths=downloads
+    )
+    folder = next((lib / "anime").iterdir()).name
+    put(lib, f"anime/{folder}/Season 03/Show - 01.mkv")
+    local_library.invalidate_cache()
+
+    assert delete(db, OWNER, "anime", 2)["deleted_files"] == 3
+    assert names_left(lib) == ["Show - 01.mkv"]
+
+
+def test_a_single_episode_without_a_number_is_not_called_deleted(house):
+    db, lib = house
+    path = put(lib, "anime/Made Up OVA/Made Up OVA.mkv")
+    follow(db, 1, "Made Up OVA", format="OVA", episodes=1)
+
+    assert delete_twice(db, 1) == [-1, -1] and path.exists()
+    path.parent.rename(path.parent.with_name("Made Up OVA {anilist-1}"))  # as the message says
+    local_library.invalidate_cache()
+    assert delete(db, OWNER, "anime", 1)["deleted_files"] == 1
+    assert names_left(lib) == []
+
+
 # -- a show never takes another title's download -----------------------------------
 
 
@@ -1206,6 +1346,107 @@ def test_a_show_that_is_kept_after_all_is_not_deleted_later(web, heat, monkeypat
     _with_db(web, sweep)
 
     assert path.exists() and _with_db(web, outcomes) == ["retained"]
+
+
+def _open_removal(db, monkeypatch, monitor) -> int:
+    """The library's own delete, while a file is in use. It stays open and tries again."""
+    with monkeypatch.context() as locked:
+        locked.setattr(local_library, "delete_local_title_files", lambda _: ([], ["in use."]))
+        with pytest.raises(title_removal.TitleRemovalError):
+            title_removal.request_title_removal(
+                db, user_id=OWNER, monitor_id=monitor, confirmation="Made Up Show", requested_at=NOW
+            )
+    return db.execute("SELECT id FROM media_title_removals WHERE status <> 'complete'").fetchone()[
+        0
+    ]
+
+
+def _removal(db, removal_id) -> tuple[str, str]:
+    return tuple(
+        db.execute(
+            "SELECT status, detail FROM media_title_removals WHERE id = ?", (removal_id,)
+        ).fetchone()
+    )
+
+
+@pytest.mark.parametrize("then", ["added again", "receipt"])
+def test_an_anime_that_is_wanted_after_all_closes_its_open_removal(house, monkeypatch, then):
+    db, lib = house
+    path = anime_file(lib)
+    monitor = add_anime(db, OWNER)
+    receipt = package_receipts.record_package_receipt(
+        db,
+        user_id=OWNER,
+        domain="anime",
+        canonical_id=str(monitor),
+        monitor_id=monitor,
+        title="Made Up Show",
+        sources=[{"btih": "A" * 40, "torrent_name": "Made Up Show"}],
+    )["id"]
+    removal = _open_removal(db, monkeypatch, monitor)
+    if then == "receipt":
+        asyncio.run(package_receipts.redownload_receipt(db, OWNER, receipt, qbit=_Recorder()))
+    else:
+        server_files.resume_anime(db, monitor)
+        db.commit()
+    sweep(db)
+
+    assert path.exists() and outcomes(db) == ["retained"]
+    assert _removal(db, removal) == ("complete", "1 local file kept on this server.")
+    # Deleting it later is a new removal, which does delete.
+    title_removal.request_title_removal(
+        db, user_id=OWNER, monitor_id=monitor, confirmation="Made Up Show", requested_at=NOW
+    )
+    assert not path.exists() and outcomes(db) == ["retained", "deleted"]
+
+
+def test_keeping_an_anime_whose_removal_failed_keeps_it(web, heat, monkeypatch):
+    owner, csrf = _sign_up(web, "owner@example.com")
+    path = anime_file(heat.parents[2])
+
+    def finished(db):
+        monitor = add_anime(db, owner)
+        finish_watching(db, owner, monitor)
+        return monitor
+
+    monitor = _with_db(web, finished)
+    page = f"/plus/library/{monitor}/remove"
+    form = {"csrf_token": csrf, "completion_prompt": "1"}
+    with monkeypatch.context() as locked:
+        locked.setattr(local_library, "delete_local_title_files", lambda _: ([], ["in use."]))
+        assert "will try again" in web.post(page, data=form | {"decision": "delete"}).text
+    assert _with_db(web, outcomes) == ["failed"]
+
+    web.post(page, data=form | {"decision": "keep"})
+    _with_db(web, sweep)
+
+    assert path.exists() and _with_db(web, outcomes) == ["retained"]
+
+
+def test_a_cloud_copy_of_a_kept_anime_is_not_deleted_either(house, monkeypatch):
+    db, lib = house
+    anime_file(lib)
+    monitor = add_anime(db, OWNER)
+    removal = _open_removal(db, monkeypatch, monitor)
+    asset = db.execute(
+        "INSERT INTO media_assets (monitor_id, torrent_hash, source_title) VALUES (?, ?, 'x')",
+        (monitor, "a" * 40),
+    ).lastrowid
+    db.execute(
+        """INSERT INTO media_title_removal_assets (removal_id, asset_id, provider_kind,
+           provider_asset_id, outcome) VALUES (?, ?, 'realdebrid', 'MADEUP', 'failed')""",
+        (removal, asset),
+    )
+    server_files.keep_anime(db, monitor)
+    db.commit()
+    cloud = _Recorder()
+    asyncio.run(
+        title_removal.process_provider_removals(
+            db, provider_factory=lambda _: cloud, completed_at=NOW
+        )
+    )
+
+    assert cloud.calls == [] and _removal(db, removal)[0] == "complete"
 
 
 # -- what the pages claim ----------------------------------------------------------

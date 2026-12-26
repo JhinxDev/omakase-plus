@@ -2477,7 +2477,7 @@ async def remove_title_media(
             if saved_rating:
                 kept = f"Your {'comment' if score is None else 'rating'} was saved."
             if decision == "keep":
-                server_files.keep_files(db, monitor_id, "anime", "anime_movie")
+                server_files.keep_anime(db, monitor_id)
                 db.commit()
                 dismiss_title_notifications(
                     db, user_id=user.id, media_type="anime", item_id=str(monitor_id)

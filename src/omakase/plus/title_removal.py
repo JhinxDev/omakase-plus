@@ -371,7 +371,8 @@ def bulk_title_removal_preview(
             continue
         unclear = preview["unclear_file_count"] and not preview["server_file_count"]
         if unclear and preview["may_delete_files"]:
-            blocked.append({"monitor_id": monitor_id, "reason": server_files.UNCLEAR})
+            reason = server_files.unclear_anime(preview["anilist_id"])
+            blocked.append({"monitor_id": monitor_id, "reason": reason})
             continue
         if preview["eligible_provider_count"] <= 0 and not preview["local_file_count"]:
             reason = (
@@ -569,11 +570,7 @@ def _request_title_removal_impl(
         found, unclear = local_library.local_anime_deletion(db, user_id, monitor_id)
     local_eps = found if owner else []
     if owner and unclear and not found and commit:
-        raise TitleRemovalError(
-            "Omakase can't tell which files belong to this show, so nothing was deleted. "
-            "Files of another season stay. If several shows share this name, add "
-            f"{{anilist-{monitor['anilist_id']}}} to the folder name, then try again."
-        )
+        raise TitleRemovalError(server_files.unclear_anime(monitor["anilist_id"]))
     if not assets and not local_eps and scope != "plex_only":
         if found:
             raise TitleRemovalError(
@@ -767,6 +764,35 @@ def _finish_local_files(db: sqlite3.Connection, removal_id: int, status: str) ->
     if errors:
         raise TitleRemovalError(f"{'; '.join(errors)} Omakase will try again.")
     return status
+
+
+def keep_what_is_left(db: sqlite3.Connection, monitor_id: int) -> None:
+    """Close an open removal: what it has not deleted yet stays. The caller commits.
+
+    One that still waits for Plex stays open for that step, with nothing left to delete.
+    """
+    for removal in db.execute(
+        "SELECT id, status FROM media_title_removals WHERE monitor_id = ? AND status <> 'complete'",
+        (monitor_id,),
+    ).fetchall():
+        db.execute(
+            """UPDATE server_file_removals SET outcome = 'retained'
+               WHERE removal_id = ? AND outcome IN ('pending', 'failed')""",
+            (removal["id"],),
+        )
+        db.execute(
+            """UPDATE media_title_removal_assets
+               SET outcome = 'retained', detail = 'Kept: the title was wanted after all'
+               WHERE removal_id = ? AND outcome IN ('pending', 'failed')""",
+            (removal["id"],),
+        )
+        if removal["status"] != "awaiting_plex":
+            db.execute(
+                """UPDATE media_title_removals SET status = 'complete', detail = ?,
+                       completed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                   WHERE id = ?""",
+                (_outcome_text(db, removal["id"]), removal["id"]),
+            )
 
 
 def _outcome_text(db: sqlite3.Connection, removal_id: int) -> str:

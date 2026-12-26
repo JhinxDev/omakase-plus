@@ -17,8 +17,7 @@ SILENT_REMOVAL = "The download service did not answer, so this title was not rem
 CLOUD_REFUSED = "Real-Debrid did not delete every copy. Try again."
 UNCLEAR = (
     "Omakase can't tell which files belong to this title, so nothing was deleted. "
-    "Files of another season stay. If several titles share this name, add the year to the "
-    "folder name, then try again."
+    "Add the year to the folder name, then try again."
 )
 CHANGED = (
     "Some files changed or were in use while they were being deleted, so they are still there. "
@@ -28,6 +27,14 @@ _WATCHING_SECONDS = 300
 # A movie or show delete records its files, then waits for qBittorrent, Radarr or Sonarr.
 # The scheduled cleanup leaves them alone that long and finishes them after a crash.
 _STILL_RUNNING_SECONDS = 600
+
+
+def unclear_anime(anilist_id: object) -> str:
+    return (
+        "Omakase can't tell which files belong to this title, so nothing was deleted. "
+        "Files of another season stay. If the folder holds only this title, add "
+        f"{{anilist-{anilist_id}}} to its name, then try again."
+    )
 
 
 def server_owner_id(db: sqlite3.Connection) -> int | None:
@@ -108,7 +115,7 @@ def refusal(
     if not may_delete(db, user_id):
         return NOT_OWNER
     if not files and list(unclear):
-        return UNCLEAR
+        return unclear_anime(canonical_id) if domain == "anime" else UNCLEAR
     if watched_by_another(
         db,
         user_id,
@@ -186,10 +193,18 @@ def keep_files(db: sqlite3.Connection, canonical_id: object, *domains: str) -> N
     )
 
 
+def keep_anime(db: sqlite3.Connection, monitor_id: int) -> None:
+    """The same for an anime, whose own removal may still be open as well."""
+    from omakase.plus.title_removal import keep_what_is_left
+
+    keep_files(db, monitor_id, "anime", "anime_movie")
+    keep_what_is_left(db, monitor_id)
+
+
 def resume_anime(db: sqlite3.Connection, monitor_id: int) -> None:
     """An anime is asked for again: fetch it, and forget deletions that had not happened."""
     db.execute("DELETE FROM anime_request_stops WHERE monitor_id = ?", (monitor_id,))
-    keep_files(db, monitor_id, "anime", "anime_movie")
+    keep_anime(db, monitor_id)
 
 
 def _delete_one(db: sqlite3.Connection, row: sqlite3.Row) -> tuple[str, str]:

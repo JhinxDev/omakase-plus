@@ -441,21 +441,71 @@ def _anime_library(db, entries: tuple[LocalMediaFile, ...]) -> _AnimeLibrary:
     return library
 
 
-def _maybe_another_season(files: list[LocalMediaFile], season: int, last_episode: int) -> set[str]:
-    """Paths in one folder that may belong to another entry than the one for ``season``.
+def _what_it_says(
+    entry: LocalMediaFile, names: frozenset, years: frozenset[int], *, series: bool
+) -> tuple[bool, list[int], set[int]]:
+    """Read a file's own name and the folders between it and the title's folder.
 
-    Only its own season is sure, and only up to its last episode. Files without a season go
-    with it when no other season is there. This must not depend on what an earlier removal
-    left behind, or removing season 1 a second time would take season 2.
+    Returns whether they name only this title, the seasons its folders name, and the
+    seasons its file name does. A movie's "- 02" is another movie, not an episode.
     """
-    numbered = [entry for entry in files if entry.episode]
-    seasons = {entry.season for entry in numbered if entry.season is not None}
-    own = {season, None} if seasons <= {season} else {season}
-    return {
-        entry.relpath
-        for entry in numbered
-        if entry.season not in own or (last_episode and entry.episode > last_episode)
-    }
+    names = names | {()}  # "Season 02" and "01.mkv" name no title at all
+    only, folders, seasons = True, [], set()
+    for folder in entry.relpath.split("/")[2:-1]:
+        fits, season = title_matching.read_name(folder, names, years)
+        only = only and fits
+        folders += [season] if season is not None else []
+    stem = title_matching.without_notes(entry.path.stem, years)
+    if series and entry.episode:
+        if match := _TV_EP_RE.search(stem) or _ALT_EP_RE.search(stem):
+            seasons.add(int(match[1]))
+        else:
+            match = _ANIME_EP_RE.search(stem)
+        stem = stem[: match.start()] if match else stem
+    fits, season = title_matching.read_name(stem, names, years)
+    seasons |= {season} if season is not None else set()
+    return only and fits, folders, seasons
+
+
+def _surely_this_anime(db, monitor, entry: LocalMediaFile) -> bool:
+    """May this file be deleted with this entry, going by its tag or its names alone?
+
+    A tag settles it, unless the file sits in another season's folder. Without one, every
+    name has to say this title and its season and nothing else. It looks at one file at a
+    time: if it depended on what else is there, deleting season 1 twice would take season 2.
+    """
+    anilist_id = int(monitor["anilist_id"])
+    title = str(monitor["title"] or "")
+    is_movie = str(monitor["format"] or "").upper() == "MOVIE"
+    if tag := _ANILIST_TAG.search(entry.path.stem):
+        return int(tag[1]) == anilist_id
+    try:
+        others = [name for name in json.loads(monitor["search_titles_json"]) if name]
+    except (TypeError, ValueError):
+        others = []
+    names = title_matching.title_names(title, *others) | title_matching.names_without_season(title)
+    release = title_matching.release_year(db, anilist_id, title)
+    years = frozenset(year for year in (release, entry.year) if year)
+    only, folders, seasons = _what_it_says(entry, names, years, series=not is_movie)
+    own = monitor["season_number"] or title_matching.season_of(title) or 1
+    if entry.anilist_id == anilist_id:
+        if is_movie:
+            return True
+        # Omakase puts a download in the entry's own season folder, whatever the file is called.
+        named = {folders[-1]} if folders else seasons
+        single = monitor["expected_episodes"] == 1
+        return named <= {own, monitor["season_number"] or 1} and bool(
+            entry.episode or single or only
+        )
+    if is_movie:
+        return only and entry.category == "anime-movies" and not folders and not seasons
+    last = monitor["expected_episodes"] or monitor["aired_episodes"] or 0
+    return (
+        only
+        and bool(entry.episode)
+        and ({*folders, *seasons} or {1}) == {own}
+        and not (last and entry.episode > last)
+    )
 
 
 def _match_anime_entries(
@@ -469,8 +519,8 @@ def _match_anime_entries(
 
     A recorded exact path or an {anilist-N} tag settles it. A folder found only by
     name has to agree on the year too when another entry goes by that name.
-    ``deleting`` is stricter: a file that may be another season's is unclear. The third
-    list also holds second copies of an episode, which only a removal needs.
+    ``deleting`` is stricter: a file that may be another title's or season's is unclear.
+    The third list also holds second copies of an episode, which only a removal needs.
     """
     anilist_id = int(monitor["anilist_id"])
     is_movie = str(monitor["format"] or "").upper() == "MOVIE"
@@ -554,43 +604,25 @@ def _match_anime_entries(
         unclear = [e for e in unclear if e.season not in taken]
 
     doubtful: dict[str, LocalMediaFile] = {}
-    if deleting and not is_movie:
-        last_episode = monitor["expected_episodes"] or monitor["aired_episodes"] or 0
-        own_season = monitor["season_number"] or title_matching.season_of(title) or 1
-        outside = cache(
-            lambda folder: _maybe_another_season(
-                [e for e in library.folders[folder] if e.category == "anime"],
-                own_season,
-                last_episode,
-            )
-        )
-        for entry in (*sure, *named):
-            tag = _ANILIST_TAG.search(entry.path.stem)
-            if (
-                entry.episode
-                and owners(entry) != {anilist_id}
-                and not (tag and int(tag[1]) == anilist_id)
-                and entry.relpath in outside(title_matching.top_folder(entry))
-            ):
-                doubtful[entry.relpath] = entry
+    if deleting:
+        doubtful = {
+            e.relpath: e
+            for e in (*sure, *named)
+            if owners(e) != {anilist_id} and not _surely_this_anime(db, monitor, e)
+        }
 
     episodes: dict[int, LocalMediaFile] = {}
     files: dict[str, LocalMediaFile] = {}
     for entry in stored:
         episodes.setdefault(0 if is_movie else (entry.episode or 1), entry)
         files[entry.relpath] = entry
-    unnumbered: dict[str, LocalMediaFile] = {}
     for entry in (*sure, *named):
-        if entry.relpath in doubtful or entry.relpath in files:
+        if entry.relpath in doubtful:
             continue
+        files.setdefault(entry.relpath, entry)
         if is_movie or entry.episode:
             episodes.setdefault(0 if is_movie else entry.episode, entry)
-            files[entry.relpath] = entry
-        else:
-            unnumbered[entry.relpath] = entry
     left = {e.relpath: e for e in (*unclear, *disputed.values(), *doubtful.values())}
-    if deleting and files:  # an opening or an extra beside the episodes, which stays
-        left |= unnumbered
     return episodes, list(left.values()), list(files.values())
 
 
@@ -642,18 +674,28 @@ def local_movie_files(db, user_id: int, imdb_id: str) -> list[LocalMediaFile]:
 
 
 def _hold_back_guesses(
-    db, domain: str, titles: tuple[object, ...], files: list, unclear: list
+    db, domain: str, titles: tuple[object, ...], files: list, unclear: list, year: object = None
 ) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
-    """For deleting, a folder with no year and no id is only a guess between namesakes."""
+    """For deleting, a folder with no year and no id is only a guess between namesakes.
+
+    Such a folder can also hold several movies, so there each file has to name this one.
+    """
+    names = title_matching.title_names(*titles)
+    years = frozenset({known} if (known := title_matching.whole_year(year)) else ())
+    shared = cache(partial(title_matching.several_share_a_name, db, domain, names))
 
     def guess(entry: LocalMediaFile) -> bool:
-        return entry.year is None and entry.imdb_id is None and entry.tmdb_id is None
+        if entry.year or entry.imdb_id or entry.tmdb_id:
+            return False
+        return shared() or (
+            domain == "movie" and not _what_it_says(entry, names, years, series=False)[0]
+        )
 
-    if not any(map(guess, files)) or not title_matching.several_share_a_name(
-        db, domain, title_matching.title_names(*titles)
-    ):
-        return files, unclear
-    return [f for f in files if not guess(f)], [*unclear, *filter(guess, files)]
+    held = {f.relpath for f in files if guess(f)}
+    return (
+        [f for f in files if f.relpath not in held],
+        [*unclear, *(f for f in files if f.relpath in held)],
+    )
 
 
 def local_movie_deletion(
@@ -662,9 +704,14 @@ def local_movie_deletion(
     """The files deleting this movie would remove, and the unclear ones that stay."""
     files, unclear = _movie_matches(db, user_id, imdb_id)
     row = db.execute(
-        "SELECT title FROM movie_catalog WHERE user_id=? AND imdb_id=?", (user_id, imdb_id)
+        "SELECT title, original_title, year FROM movie_catalog WHERE user_id=? AND imdb_id=?",
+        (user_id, imdb_id),
     ).fetchone()
-    return _hold_back_guesses(db, "movie", (row["title"] if row else "",), files, unclear)
+    if row is None:
+        return files, unclear
+    return _hold_back_guesses(
+        db, "movie", (row["title"], row["original_title"]), files, unclear, row["year"]
+    )
 
 
 def local_movie_unclear(db, user_id: int, imdb_id: str) -> list[LocalMediaFile]:
