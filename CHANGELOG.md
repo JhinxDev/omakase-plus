@@ -6,6 +6,45 @@ GitHub Release.
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-25
+
+The web app has a new design, deleting files is safer, and a long list of faults in the server, the website and the iPhone and Apple TV apps is repaired.
+
+### Before you update
+
+- **Back up your app data and your encryption key first.** This version changes the database when it starts (migrations 078 to 080).
+- **Only the server owner can delete files from the server's own storage now.** The owner is the oldest account on the server. Everyone else can still remove titles from their own list and delete their own requests.
+- **An invitation code is really asked for now.** If you set `OMAKASE_PLUS_INVITE`, new people need that code to create an account. They can type it on the sign-up page or open `/plus/signup?invite=THE-CODE`. Before, setting it opened registration for everyone who could reach the server.
+
+### Added
+
+- **A new design for every page of the web app**, made for wide screens, tablets and phones: a calmer dark look with one purple accent, bigger artwork, more titles in view, and the same buttons and menus everywhere. Home opens with what you can watch next, title pages keep their episodes and actions together, and settings are grouped by what they do.
+- The side menu groups its pages with clear lines and always shows the version you are running.
+- The player has a new layout with larger controls, chapters and track choices in one place, and the same keyboard keys as before.
+- Browsers now get a readable error page instead of raw JSON, for example after a form expired. Scripts and the apps still get JSON.
+- Ratings accept half points everywhere the page offers them, such as 8.5.
+
+### Changed
+
+- **About & updates** reads the latest release from GitHub and compares it with the version you run. Before, it compared two old date numbers, so nobody was told about a new version.
+- Requests that are too large are refused before the server reads them. The limit is 1 MB, and 8 MB for a profile picture.
+- The server stays responsive while it waits for AniList or reads a large media folder.
+- Repeating the same "passed over" note for a release no longer fills the database.
+
+### Fixed
+
+- **Deleting files.** A file is never deleted while another account is playing it, and Omakase writes down what it is about to delete before it deletes it, so an interrupted removal can be finished or explained.
+- **Titles with the same name.** Two shows or films with one name, such as a remake, no longer share files. If Omakase cannot tell which one a folder belongs to, it deletes nothing and says how to name the folder.
+- **Requests.** A deleted request stays deleted, the message says what really happened to its files, and a request is kept when Radarr or Sonarr does not answer.
+- An episode file that was cut off is no longer counted as finished, and Omakase only treats a Real-Debrid copy as gone when Real-Debrid says so. One failed question to a download app no longer gives up a finished copy.
+- One failing clean-up step no longer stops every episode check, and the reason is written to the log.
+- Subtitles that were cut off half way are no longer kept.
+- Updating a title without a progress keeps the progress that was saved.
+- "Remove from Continue Watching" also counts in the apps, and playback saves its position again after another device was ahead.
+- **iPhone:** the player stays open when the next episode starts, and **Track and rate** opens on the real status and keeps what you typed.
+- **Apple TV:** rating a title no longer marks the whole show as watched, Back works while a page is loading, Home and title pages refresh after watching, the Top Shelf no longer empties after six hours, and large pictures are sharp.
+- **iPhone and Apple TV:** series with more than 30 episodes can be played past episode 30, audio and subtitle languages match by their real codes, the apps wait long enough for a slow title, and they say so when your position cannot be saved. These app changes reach you with the next app update.
+
 ## 1.0.13 - 2026-12-25
 
 ### Changed
