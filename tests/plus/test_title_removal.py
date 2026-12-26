@@ -183,6 +183,24 @@ def test_the_removal_page_names_the_files_it_leaves(db, staying, says):
     assert says in _render_removal(preview | {"unclear_file_count": staying})
 
 
+@pytest.mark.parametrize("mine, says", [(True, True), (False, False)])
+def test_a_finished_removal_still_names_the_files_it_left(db, mine, says):
+    owner, monitor, _ = _seed_title(db, provenance="omakase_created")
+    request_title_removal(
+        db,
+        user_id=owner,
+        monitor_id=monitor,
+        confirmation="Solo Leveling",
+        requested_at="2026-12-26T08:00:00Z",
+    )
+    preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)
+    preview["progress"]["status"] = "complete"
+    preview |= {"unclear_file_count": 4, "may_delete_files": mine}
+
+    assert ("4 files stay on the server." in _render_removal(preview)) is says
+    assert "on the server." not in _render_removal(preview | {"unclear_file_count": 0})
+
+
 def test_removal_review_names_only_eligible_deletion_destination_and_protects_history(db):
     owner, monitor, _ = _seed_title(db, provenance="pre_existing")
     preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)

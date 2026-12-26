@@ -33,7 +33,7 @@ from omakase.plus.coverage import (
     parse_single_file_coverage,
     select_episode_cover,
 )
-from omakase.plus.identity import identity_rejection_reason
+from omakase.plus.identity import identity_rejection_reason, names_another_year
 from omakase.plus.master_key import PAUSED, paused_accounts
 from omakase.plus.media_store import (
     acquire_sync_lease,
@@ -76,7 +76,7 @@ from omakase.plus.providers.compat import (
 )
 from omakase.plus.providers.contracts import ProviderBlock, ProviderItem
 from omakase.plus.secrets import read_secret
-from omakase.plus.title_matching import record_release_year
+from omakase.plus.title_matching import record_release_year, release_year
 
 _QUERY_VERSION = "catalog-v2"
 _STALLED_STATUSES = frozenset({"queued", "downloading"})
@@ -573,6 +573,7 @@ _IDENTITY_REASONS = (
     "CONFLICTING_SEASON",
     "TARGET_TITLE_MISMATCH",
     "WRONG_SEASON",
+    "WRONG_YEAR",
 )
 # Decisions that only say why a release was passed over. No reader looks them up by date or
 # needs a fresh copy, so an unchanged one is not written again. Without this the log grows by
@@ -1175,18 +1176,31 @@ def _candidate_rejection(
     allow_hardsub: bool = False,
     policy: AcquisitionPolicy | None = None,
     enforce_seeders: bool = False,
+    released: int | None = None,
 ) -> str:
+    season = int(_monitor_value(monitor, "season_number", 1) or 1)
+    title = str(_monitor_value(monitor, "title", ""))
+    media_format = str(_monitor_value(monitor, "format", "TV"))
     rejection = candidate_rejection_reason(
         candidate,
-        season=int(_monitor_value(monitor, "season_number", 1) or 1),
-        target_title=str(_monitor_value(monitor, "title", "")),
+        season=season,
+        target_title=title,
         target_aliases=_identity_aliases(monitor),
         anilist_id=int(_monitor_value(monitor, "anilist_id", 0) or 0) or None,
-        media_format=str(_monitor_value(monitor, "format", "TV")),
+        media_format=media_format,
         allow_hardsub=allow_hardsub,
         policy=policy,
         enforce_seeders=enforce_seeders,
     )
+    # Asked only of new downloads: a copy that is already here is never taken away for it.
+    if rejection in {"", "HARDSUB_RELEASE"} and names_another_year(
+        candidate.source_title,
+        target_titles=(title, *_identity_aliases(monitor)),
+        season=season,
+        media_format=media_format,
+        released=released,
+    ):
+        return "WRONG_YEAR"
     if not rejection and candidate.coverage.isdisjoint(_required_episodes(monitor)):
         return "OUTSIDE_REQUIRED_COVERAGE"
     return rejection
@@ -1306,6 +1320,9 @@ async def _reconcile_candidates_active(
         return remaining
 
     ranked = rank_candidates(tuple(candidates), policy=policy)
+    released = release_year(
+        db, int(_monitor_value(monitor, "anilist_id", 0) or 0), _monitor_value(monitor, "title", "")
+    )
     # Rejections that were logged by an earlier check, still counted for this one.
     passed_over: list[str] = []
     eligible: list[MediaCandidate] = []
@@ -1317,6 +1334,7 @@ async def _reconcile_candidates_active(
             candidate,
             policy=policy,
             enforce_seeders=enforce_seeders,
+            released=released,
         )
         if rejection == "HARDSUB_RELEASE":
             fallback_rejection = _candidate_rejection(
@@ -1325,6 +1343,7 @@ async def _reconcile_candidates_active(
                 allow_hardsub=True,
                 policy=policy,
                 enforce_seeders=enforce_seeders,
+                released=released,
             )
             if policy.allow_hardsub_fallback and not fallback_rejection:
                 hardsub_fallbacks.append(candidate)

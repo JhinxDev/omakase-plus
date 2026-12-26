@@ -32,6 +32,7 @@ from omakase.plus.media_sync import (
 )
 from omakase.plus.media_types import MediaCandidate, MediaSyncResult
 from omakase.plus.realdebrid import RDFile, RDTorrent, RealDebridProviderBlock
+from omakase.plus.title_matching import record_release_year
 
 
 @pytest.fixture
@@ -157,6 +158,35 @@ def test_download_link_block_tries_another_release_without_false_coverage(db, mo
         r[0] for r in db.execute("SELECT decision FROM media_candidate_attempts ORDER BY id")
     ] == ["PROVIDER_BLOCK", "ACCEPTED"]
     rd.delete_torrent.assert_not_awaited()
+
+
+def test_a_show_of_the_same_name_from_another_year_is_not_downloaded(db, monitor_id):
+    record_release_year(db, 999, 1998)
+    remake = replace(_candidate("A", {1}), source_title="Show 2021 S01E01 [1080p]")
+    burned_in = replace(_candidate("C", {1}), source_title="Show 2021 S01E01 [1080p] [Hardsub]")
+    rd = _rd()
+    rd.add_magnet.return_value = "rd-good"
+    rd.get_torrent.return_value = _downloaded("rd-good", RDFile(1, "Show S01E01.mkv", 100, True))
+
+    result = asyncio.run(
+        reconcile_candidates(
+            db,
+            _monitor(db, monitor_id),
+            [remake, burned_in, replace(_candidate("B", {1}), score=1)],
+            rd=rd,
+            searched_aliases=("Show",),
+            now="2026-12-26T08:00:00Z",
+        )
+    )
+
+    assert [asset.torrent_hash for asset in result.accepted_assets] == ["B" * 40]
+    refused = db.execute(
+        "SELECT torrent_hash, reason FROM media_candidate_attempts WHERE decision = 'INELIGIBLE'"
+    )
+    assert {tuple(row) for row in refused} == {
+        ("A" * 40, "WRONG_YEAR"),
+        ("C" * 40, "WRONG_YEAR"),
+    }
 
 
 @pytest.mark.parametrize("blocked", [True, False])

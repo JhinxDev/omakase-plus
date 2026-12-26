@@ -125,10 +125,27 @@ async def publish_local_download(
         return {"published": 0, "receipt": None}
 
     local_library.invalidate_cache()
+    domain = "anime_movie" if is_movie else "anime"
+    # A title can come in several downloads. Its receipt names the files of all of them, or
+    # nobody would know later that the extras of the first one came from Omakase as well.
+    new = {file["relative_path"] for file in receipt_files}
+    earlier = db.execute(
+        """SELECT f.season_number, f.episode_number, f.relative_path, f.filename, f.bytes, f.sha256
+           FROM package_receipt_files f JOIN package_receipts r ON r.id = f.receipt_id
+           WHERE r.user_id = ? AND r.domain = ? AND r.canonical_id = ? AND r.season_number = ?
+             AND r.status = 'active'
+           ORDER BY f.id""",
+        (user_id, domain, str(monitor["id"]), 0 if is_movie else season),
+    ).fetchall()
+    receipt_files = [
+        dict(row)
+        for row in earlier
+        if row["relative_path"] not in new and (lib_root / row["relative_path"]).is_file()
+    ] + receipt_files
     receipt = package_receipts.record_package_receipt(
         db,
         user_id=user_id,
-        domain="anime_movie" if is_movie else "anime",
+        domain=domain,
         canonical_id=str(monitor["id"]),
         monitor_id=int(monitor["id"]),
         title=title,

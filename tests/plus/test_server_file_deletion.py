@@ -657,6 +657,32 @@ def test_a_cut_off_copy_to_another_disk_is_not_a_finished_episode(house, tmp_pat
     assert (target / "Show - 01.mkv").read_bytes() == b"whole episode"
 
 
+def test_the_extras_of_every_download_go_with_the_title(house, tmp_path):
+    db, lib = house
+    monitor = follow(db, 2, "Made Up Show", season=1)
+
+    def download(*names):
+        files = [put(tmp_path / "dl", name, name.encode()) for name in names]
+        asyncio.run(
+            local_publisher.publish_local_download(
+                db, user_id=OWNER, monitor_id=monitor, source_paths=files
+            )
+        )
+
+    download("Show - 01.mkv", "Show NCOP.mkv", "Show Bonus.mkv")
+    folder = next((lib / "anime").iterdir()).name
+    (lib / f"anime/{folder}/Season 01/Show Bonus.mkv").unlink()  # the owner's own doing
+    download("Show - 02.mkv")
+    put(lib, f"anime/{folder}/Season 01/Mine.mkv")  # and this did not come from Omakase
+    local_library.invalidate_cache()
+
+    named = db.execute("SELECT filename FROM package_receipt_files ORDER BY filename")
+    assert [row[0] for row in named] == ["Show - 01.mkv", "Show - 02.mkv", "Show NCOP.mkv"]
+    assert db.execute("SELECT file_count FROM package_receipts").fetchone()[0] == 3
+    assert delete(db, OWNER, "anime", 2)["deleted_files"] == 3
+    assert names_left(lib) == ["Mine.mkv"]
+
+
 @pytest.mark.parametrize("given_up", [False, True])
 def test_others_can_save_while_a_download_is_copied(house, tmp_path, monkeypatch, given_up):
     """And a title that is removed during the copy does not come back through it."""
