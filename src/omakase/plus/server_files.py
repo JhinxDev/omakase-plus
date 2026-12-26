@@ -280,6 +280,11 @@ def finish(
                 continue
         elif row["receipt_domain"] in {"movie", "tv"} and row["requested_at"] > cutoff:
             continue
+        now = db.execute(
+            "SELECT outcome FROM server_file_removals WHERE id = ?", (row["id"],)
+        ).fetchone()
+        if now is None or now[0] not in {"pending", "failed"}:
+            continue  # someone kept the title in the meantime
         try:
             outcome, error = _delete_one(db, row)
         except OSError as exc:

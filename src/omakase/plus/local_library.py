@@ -15,8 +15,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cache, partial
 from pathlib import Path
+from typing import NamedTuple
 
-from omakase.plus import title_matching
+from omakase.plus import file_names, title_matching
 from omakase.plus.btih import normalize_btih
 from omakase.plus.debrid_library import CloudSource
 from omakase.plus.language_source import digest
@@ -441,38 +442,84 @@ def _anime_library(db, entries: tuple[LocalMediaFile, ...]) -> _AnimeLibrary:
     return library
 
 
+class _FileSays(NamedTuple):
+    fits: bool  # its folders and its name say only this title
+    season_folder: int | None
+    seasons: frozenset[int]  # every season it names anywhere
+    other_folder: bool  # it lies in a folder for specials, a part and the like
+    without_season: bool  # it is called "Show", the title "Show Season 2"
+    last_episode: int
+
+
 def _what_it_says(
-    entry: LocalMediaFile, names: frozenset, years: frozenset[int], *, series: bool
-) -> tuple[bool, list[int], set[int]]:
+    entry: LocalMediaFile,
+    names: frozenset,
+    years: frozenset[int],
+    *,
+    series: bool,
+    base: frozenset = frozenset(),
+) -> _FileSays:
     """Read a file's own name and the folders between it and the title's folder.
 
-    Returns whether they name only this title, the seasons its folders name, and the
-    seasons its file name does. A movie's "- 02" is another movie, not an episode.
+    A movie's "- 02" is another movie, not an episode.
     """
-    names = names | {()}  # "Season 02" and "01.mkv" name no title at all
-    only, folders, seasons = True, [], set()
-    for folder in entry.relpath.split("/")[2:-1]:
-        fits, season = title_matching.read_name(folder, names, years)
-        only = only and fits
-        folders += [season] if season is not None else []
-    stem = title_matching.without_notes(entry.path.stem, years)
+    folders = [
+        file_names.read_name(folder, names, years, base)
+        for folder in entry.relpath.split("/")[2:-1]
+    ]
+    stem = entry.path.stem
+    readings = list(folders)
+    last_episode = entry.episode or 0
+    seasons: set[int] = set()
     if series and entry.episode:
         if match := _TV_EP_RE.search(stem) or _ALT_EP_RE.search(stem):
             seasons.add(int(match[1]))
-        else:
-            match = _ANIME_EP_RE.search(stem)
-        stem = stem[: match.start()] if match else stem
-    fits, season = title_matching.read_name(stem, names, years)
-    seasons |= {season} if season is not None else set()
-    return only and fits, folders, seasons
+            number_end = match.end(2)
+        else:  # found outside the brackets, as parse_anime_episode does
+            hidden = re.sub(r"\[[^\]]*\]|\([^)]*\)", lambda m: " " * len(m[0]), stem)
+            match = _ANIME_EP_RE.search(hidden)
+            number_end = match.end(1) if match else len(stem)
+        if match:
+            after, last_episode = file_names.read_after_number(stem[number_end:], entry.episode)
+            readings.append(after)
+            stem = stem[: match.start()]
+    own = file_names.read_name(stem, names, years, base)
+    readings.append(own)
+    in_folders = [season for folder in folders for season in sorted(folder.seasons)]
+    return _FileSays(
+        fits=all(reading.fits for reading in readings),
+        season_folder=in_folders[-1] if in_folders else None,
+        seasons=frozenset(seasons).union(*(reading.seasons for reading in readings)),
+        other_folder=any(folder.something_else for folder in folders),
+        without_season=own.without_season,
+        last_episode=last_episode,
+    )
+
+
+def _omakase_put_it_there(db, monitor, entry: LocalMediaFile, season: int | None) -> bool:
+    """Is this exact path in the title's own receipt, in the season folder made for it?
+
+    AniList can count a title's season differently later, and the folder keeps its number.
+    """
+    return (
+        db.execute(
+            """SELECT 1 FROM package_receipt_files f
+               JOIN package_receipts r ON r.id = f.receipt_id
+               WHERE r.user_id = ? AND r.monitor_id = ? AND r.season_number = ?
+                 AND f.relative_path = ?""",
+            (monitor["user_id"], monitor["id"], season, entry.relpath),
+        ).fetchone()
+        is not None
+    )
 
 
 def _surely_this_anime(db, monitor, entry: LocalMediaFile) -> bool:
     """May this file be deleted with this entry, going by its tag or its names alone?
 
-    A tag settles it, unless the file sits in another season's folder. Without one, every
-    name has to say this title and its season and nothing else. It looks at one file at a
-    time: if it depended on what else is there, deleting season 1 twice would take season 2.
+    A tag settles it, unless the file lies in a folder for something else. Without one,
+    every name has to say this title and its season and nothing else. It looks at one file
+    at a time: if it depended on what else is there, deleting season 1 twice would take
+    season 2.
     """
     anilist_id = int(monitor["anilist_id"])
     title = str(monitor["title"] or "")
@@ -483,28 +530,35 @@ def _surely_this_anime(db, monitor, entry: LocalMediaFile) -> bool:
         others = [name for name in json.loads(monitor["search_titles_json"]) if name]
     except (TypeError, ValueError):
         others = []
-    names = title_matching.title_names(title, *others) | title_matching.names_without_season(title)
     release = title_matching.release_year(db, anilist_id, title)
-    years = frozenset(year for year in (release, entry.year) if year)
-    only, folders, seasons = _what_it_says(entry, names, years, series=not is_movie)
-    own = monitor["season_number"] or title_matching.season_of(title) or 1
+    says = _what_it_says(
+        entry,
+        title_matching.title_names(title, *others),
+        frozenset(year for year in (release, entry.year) if year),
+        series=not is_movie,
+        base=title_matching.names_without_season(title),
+    )
+    counted = monitor["season_number"] or 1
+    named = title_matching.season_of(title)
     if entry.anilist_id == anilist_id:
         if is_movie:
             return True
-        # Omakase puts a download in the entry's own season folder, whatever the file is called.
-        named = {folders[-1]} if folders else seasons
-        single = monitor["expected_episodes"] == 1
-        return named <= {own, monitor["season_number"] or 1} and bool(
-            entry.episode or single or only
-        )
+        # In Omakase's own season folder, whatever the release calls the file.
+        seasons = says.seasons if says.season_folder is None else {says.season_folder}
+        return (
+            seasons <= {counted, named}
+            and not says.other_folder
+            and bool(entry.episode or monitor["expected_episodes"] == 1 or says.fits)
+        ) or _omakase_put_it_there(db, monitor, entry, says.season_folder)
+    if not says.fits:
+        return False
     if is_movie:
-        return only and entry.category == "anime-movies" and not folders and not seasons
+        return entry.category == "anime-movies" and not says.seasons
     last = monitor["expected_episodes"] or monitor["aired_episodes"] or 0
     return (
-        only
-        and bool(entry.episode)
-        and ({*folders, *seasons} or {1}) == {own}
-        and not (last and entry.episode > last)
+        bool(entry.episode)
+        and (says.seasons or ({1} if says.without_season else set())) <= {named or counted}
+        and not (last and says.last_episode > last)
     )
 
 
@@ -687,9 +741,10 @@ def _hold_back_guesses(
     def guess(entry: LocalMediaFile) -> bool:
         if entry.year or entry.imdb_id or entry.tmdb_id:
             return False
-        return shared() or (
-            domain == "movie" and not _what_it_says(entry, names, years, series=False)[0]
-        )
+        if shared():
+            return True
+        says = _what_it_says(entry, names, years, series=False)
+        return domain == "movie" and (not says.fits or bool(says.seasons))
 
     held = {f.relpath for f in files if guess(f)}
     return (

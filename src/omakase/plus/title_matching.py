@@ -11,15 +11,6 @@ from functools import lru_cache
 _TAGS_AND_YEARS = re.compile(r"\s*(?:\{[^}]+\}|\(\d{4}\)|\[\d{4}\])\s*")
 _YEAR = re.compile(r"[(\[](\d{4})[)\]]")
 _SEASON_MARK = re.compile(r"(.+) (?:season (\d{1,2})|(\d{1,2})(?:st|nd|rd|th) season)")
-_ADDED_SEASON = re.compile(r"(?:s|season )(\d{1,3})(?= |$)|(\d{1,2})(?:st|nd|rd|th) season(?= |$)")
-_NOTES = re.compile(r"^\s*\[[^\]]*\]|\{[^}]*\}")
-_BRACKETS = re.compile(r"\[([^\]]*)\]|\(([^)]*)\)")
-_CHECKSUM = re.compile(r"\s*[0-9a-f]{8}\s*", re.IGNORECASE)
-# From one of these words on, a file name describes the release and not the title.
-_RELEASE_WORDS = frozenset(
-    "480p 576p 720p 1080p 2160p 4k uhd bd bdrip bluray blu brrip dvd dvdrip web webdl webrip "
-    "hdtv remux hdr hevc avc x264 x265 h264 h265".split()
-)
 
 
 @lru_cache(maxsize=8192)
@@ -151,43 +142,6 @@ def names_without_season(title: str) -> frozenset[tuple[str, ...]]:
     """ "Show" for "Show Season 2", whose files are often called "Show S02E01"."""
     found = _season_of(title)
     return frozenset({found[0]}) if found else frozenset()
-
-
-def without_notes(text: str, years: frozenset[int]) -> str:
-    """A file name without its release group, tags, checksum, quality or own year."""
-
-    def note(match: re.Match) -> str:
-        inside = match[1] if match[1] is not None else match[2]
-        words = name_tokens(inside)
-        release = not words or words[0] in _RELEASE_WORDS or _CHECKSUM.fullmatch(inside)
-        return " " if release or words in {(str(year),) for year in years} else match[0]
-
-    return _BRACKETS.sub(note, _NOTES.sub(" ", text))
-
-
-def read_name(
-    text: str, names: frozenset[tuple[str, ...]], years: frozenset[int]
-) -> tuple[bool, int | None]:
-    """Does a file or folder name say only this title? Also the season it adds, if any.
-
-    "Show S2 1080p" does, with season 2. "Show Final Arc", "Show 2" and "Show OVA" do not:
-    they may be another title in the same folder.
-    """
-    words = name_tokens(without_notes(text, years))
-    season = None
-    for name in names:
-        if words[: len(name)] != name:
-            continue
-        rest = words[len(name) :]
-        added = None
-        if mark := _ADDED_SEASON.match(" ".join(rest)):
-            season = added = int(mark[1] or mark[2])
-            rest = rest[len(mark[0].split()) :]
-        if rest and rest[0] in {str(year) for year in years}:
-            rest = rest[1:]
-        if not rest or rest[0] in _RELEASE_WORDS:
-            return True, added
-    return False, season
 
 
 def anime_rivals(db) -> list[AnimeRival]:
