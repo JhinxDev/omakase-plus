@@ -1464,7 +1464,7 @@ struct LiveLibraryScreen: View {
 
     private func resolvedHeroPlayTarget(for entry: LiveLibraryEntry) -> (entry: LiveLibraryEntry, featured: Bool)? {
         if kind != .movie, let items = episodes?.items, !items.isEmpty {
-            let whole = playList.flatMap {
+            let whole: [LiveLibraryEntry]? = playList.flatMap {
                 $0.titleID == entry.id && $0.season == selectedSeason ? $0.episodes : nil
             }
             if let next = LiveEpisodeList.unfinished(in: whole ?? items) {
