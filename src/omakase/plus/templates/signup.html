@@ -5,7 +5,8 @@
   <p>It belongs to this Omakase server only.</p>
   {% if error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ error }}</div></div>{% endif %}
   <form method="post" action="/plus/signup" class="auth-form">
-    <label class="field"><span>Email</span><input class="input" type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required autofocus></label>
+    {% if invite_required %}<label class="field"><span>Invitation code, from the person who runs this server</span><input class="input" type="text" id="invite_code" name="invite_code" value="{{ invite_code }}" autocomplete="off" autocapitalize="none" spellcheck="false" required{% if not invite_code %} autofocus{% endif %}></label>{% endif %}
+    <label class="field"><span>Email</span><input class="input" type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email" required{% if not invite_required or invite_code %} autofocus{% endif %}></label>
     <label class="field"><span>Password, at least 8 characters</span><input class="input" type="password" id="password" name="password" autocomplete="new-password" minlength="8" required></label>
     <label class="field"><span>Password again</span><input class="input" type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" minlength="8" required></label>
     <button type="submit" class="btn btn--play btn--big">Create account</button>
