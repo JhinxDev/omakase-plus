@@ -379,7 +379,7 @@ def library_titles(
         ):
             continue
         if removal_status:
-            removed = removal_outcome(db, removal_row["id"])
+            outcome = removal_outcome(db, removal_row["id"])
             publication_pending = False
             readiness = "attention" if removal_status == "provider_failed" else "acquiring"
             status_label = {
@@ -390,7 +390,7 @@ def library_titles(
             }[removal_status]
             if removal_status == "complete":
                 readiness = "archived"
-                status_label = removed["label"]
+                status_label = outcome["label"]
                 plex_visible = usable = 0
                 qualities = []
                 fallback_episodes = []
@@ -582,7 +582,7 @@ def library_titles(
                 "quality_recheck_enabled": LANGUAGE_PUBLICATION_QUALIFIED
                 and QUALITY_PUBLICATION_QUALIFIED,
                 "last_result": clean_detail(
-                    removed["detail"]
+                    outcome["detail"]
                     if removal_status
                     else monitor["last_result"] or "No sync receipt yet"
                 ),
