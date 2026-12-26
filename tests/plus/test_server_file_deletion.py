@@ -995,6 +995,8 @@ def test_deleting_a_film_leaves_the_series_of_the_same_name(house):
         ["Made Up Film 2", "Made Up Film 3"],
         ["Made Up Film (Part 2)", "Made Up Film The Return 1080p"],
         ["Made Up Film - 02", "Made.Up.Film.II.1080p"],
+        ["Made Up Film BD Special", "[Made Up Film 2] BD"],
+        ["Made Up Film 1080p Part 2", "[OVA] Made Up Film"],
     ],
 )
 def test_deleting_one_film_leaves_the_others_in_its_folder(house, others):
@@ -1010,12 +1012,12 @@ def test_deleting_one_film_leaves_the_others_in_its_folder(house, others):
 
 def test_deleting_a_movie_leaves_the_others_in_its_folder(house):
     db, lib = house
-    for name in ("Heat", "Heat.1995.1080p.BluRay", "Heat 2"):
+    for name in ("Heat", "Heat.1995.1080p.BluRay", "Heat 2", "Heat BD Extras", "Heat Season 2"):
         put(lib, f"movies/Heat/{name}.mkv")
     add_movie(db, OWNER)
 
     assert delete(db, OWNER, "movie", HEAT)["deleted_files"] == 2
-    assert names_left(lib) == ["Heat 2.mkv"]
+    assert names_left(lib) == ["Heat 2.mkv", "Heat BD Extras.mkv", "Heat Season 2.mkv"]
 
 
 @pytest.mark.parametrize(
@@ -1031,6 +1033,17 @@ def test_deleting_a_movie_leaves_the_others_in_its_folder(house):
         "Final Arc/Show - 01.mkv",
         "Specials/Show - 01.mkv",
         "Season 02/Show S01E01.mkv",
+        "BD Season 2/Show - 01.mkv",
+        "[Season 2]/Show - 01.mkv",
+        "[Group] Show BD S2 - 01.mkv",
+        "[Group] Show (BD S2) - 01.mkv",
+        "[Group] Show BD Special - 01.mkv",
+        "BD Extras/Show - 01.mkv",
+        "[OVA] Show - 01.mkv",
+        "Show - 01 [S2].mkv",
+        "Show - 01 (OVA).mkv",
+        "Show - 01-24.mkv",
+        "Show S01E12-E24.mkv",
     ],
 )
 def test_another_season_is_recognised_by_how_its_files_are_called(house, other):
@@ -1079,6 +1092,35 @@ def test_omakase_can_delete_what_it_downloaded_itself(house, tmp_path, name, tit
 
     assert delete(db, OWNER, "anime", 2)["deleted_files"] == 3
     assert names_left(lib) == ["Show - 01.mkv"]
+
+
+def test_omakase_can_delete_its_download_after_the_season_was_counted_again(house, tmp_path):
+    db, lib = house
+    monitor = follow(db, 2, "Show Final Arc", season=1)
+    names = ["Show Final Arc - 01.mkv", "Show NCOP.mkv", "S1-02.mkv"]
+    downloads = [put(tmp_path / "dl", name, name.encode()) for name in names]
+    local_publisher.publish_local_download(
+        db, user_id=OWNER, monitor_id=monitor, source_paths=downloads
+    )
+    db.execute("UPDATE media_monitors SET season_number = 2 WHERE id = ?", (monitor,))
+    db.commit()
+    folder = next((lib / "anime").iterdir()).name
+    put(lib, f"anime/{folder}/Season 01/Show - 01.mkv")  # nobody says whose this is
+    local_library.invalidate_cache()
+
+    assert delete(db, OWNER, "anime", 2)["deleted_files"] == 3
+    assert names_left(lib) == ["Show - 01.mkv"]
+
+
+@pytest.mark.parametrize("folder", ["Specials", "Part 2", "Show OVA", "Season 00", "BD Season 2"])
+def test_a_tagged_folder_keeps_its_folders_for_something_else(house, folder):
+    db, lib = house
+    put(lib, "anime/Show {anilist-1}/Season 01/Whatever - 01.mkv")
+    path = put(lib, f"anime/Show {{anilist-1}}/{folder}/Show - 02.mkv")
+    follow(db, 1, "Show")
+
+    assert delete_twice(db, 1) == [1, -1]
+    assert names_left(lib) == [path.name]
 
 
 def test_a_single_episode_without_a_number_is_not_called_deleted(house):
@@ -1452,6 +1494,57 @@ def test_a_cloud_copy_of_a_kept_anime_is_not_deleted_either(house, monkeypatch):
     )
 
     assert cloud.calls == [] and _removal(db, removal)[0] == "complete"
+
+
+def test_keeping_an_anime_calls_off_a_cleanup_that_waits(house):
+    db, _ = house
+    monitor = add_anime(db, OWNER)
+    finish_watching(db, OWNER, monitor)
+    db.execute(
+        "INSERT INTO deferred_completion_cleanup VALUES (?, ?, ?)",
+        (monitor, OWNER, NOW),
+    )
+    server_files.keep_anime(db, monitor)
+    assert count(db, "deferred_completion_cleanup") == 0
+
+
+def test_a_title_kept_while_a_cleanup_runs_keeps_its_other_copies(house, monkeypatch):
+    """The cleanup already read its list when someone chooses to keep the title."""
+    db, lib = house
+    anime_file(lib)
+    monitor = add_anime(db, OWNER)
+    removal = _open_removal(db, monkeypatch, monitor)
+    db.execute("UPDATE server_file_removals SET outcome = 'deleted'")
+    for number in (1, 2):
+        asset = db.execute(
+            "INSERT INTO media_assets (monitor_id, torrent_hash, source_title) VALUES (?, ?, 'x')",
+            (monitor, f"{number:040x}"),
+        ).lastrowid
+        db.execute(
+            """INSERT INTO media_title_removal_assets (removal_id, asset_id, provider_kind,
+               provider_asset_id, outcome) VALUES (?, ?, 'realdebrid', ?, 'pending')""",
+            (removal, asset, f"MADEUP{number}"),
+        )
+    db.commit()
+
+    class Cloud:
+        deleted: list[str] = []
+
+        async def get_item(self, item):
+            server_files.keep_anime(db, monitor)
+            return {"id": item}
+
+        async def delete_item(self, item):
+            self.deleted.append(item)
+            return True
+
+    asyncio.run(
+        title_removal.process_provider_removals(
+            db, provider_factory=lambda _: Cloud(), completed_at=NOW
+        )
+    )
+
+    assert Cloud.deleted == [] and _removal(db, removal)[0] == "complete"
 
 
 # -- what the pages claim ----------------------------------------------------------

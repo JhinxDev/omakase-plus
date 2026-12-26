@@ -770,7 +770,10 @@ def keep_what_is_left(db: sqlite3.Connection, monitor_id: int) -> None:
     """Close an open removal: what it has not deleted yet stays. The caller commits.
 
     One that still waits for Plex stays open for that step, with nothing left to delete.
+    An automatic cleanup that waits is called off as well.
     """
+    db.execute("DELETE FROM completion_plex_cleanup_blocks WHERE monitor_id = ?", (monitor_id,))
+    db.execute("DELETE FROM deferred_completion_cleanup WHERE monitor_id = ?", (monitor_id,))
     for removal in db.execute(
         "SELECT id, status FROM media_title_removals WHERE monitor_id = ? AND status <> 'complete'",
         (monitor_id,),
@@ -793,6 +796,14 @@ def keep_what_is_left(db: sqlite3.Connection, monitor_id: int) -> None:
                    WHERE id = ?""",
                 (_outcome_text(db, removal["id"]), removal["id"]),
             )
+
+
+def _still_to_delete(db: sqlite3.Connection, asset_id: int) -> bool:
+    """Someone can keep the title while a cleanup is already going through its copies."""
+    row = db.execute(
+        "SELECT outcome FROM media_title_removal_assets WHERE id = ?", (asset_id,)
+    ).fetchone()
+    return row is not None and row[0] in {"pending", "failed"}
 
 
 def _outcome_text(db: sqlite3.Connection, removal_id: int) -> str:
@@ -999,6 +1010,8 @@ async def process_provider_removals(
             except Exception:
                 provider = None
             for asset in pending:
+                if not _still_to_delete(db, asset["id"]):
+                    continue
                 if (
                     asset["provider_kind"] not in {"realdebrid", "qbittorrent", "local_import"}
                     or not asset["provider_asset_id"]
@@ -1048,6 +1061,8 @@ async def process_provider_removals(
                         )
                     ):
                         failed = True
+                        continue
+                    if not _still_to_delete(db, asset["id"]):
                         continue
                     options = (
                         {"delete_files": True} if asset["provider_kind"] == "qbittorrent" else {}
