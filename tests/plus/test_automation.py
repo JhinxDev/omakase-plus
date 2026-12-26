@@ -122,7 +122,14 @@ def test_search_and_download_uses_title_level_batch_preference():
     assert result["size"] == batch.size_display
 
 
-def test_search_and_download_does_not_take_a_show_of_the_same_name():
+@pytest.mark.parametrize(
+    "title, released, wrong, right",
+    [
+        ("Made Up Show", 1998, "Made Up Show (2021) (Season 1)", "Made Up Show (1998) (Season 1)"),
+        ("Made Up Show IV", 2024, "Made Up Show IV (2030) S04", "Made Up Show IV (2018) S04"),
+    ],
+)
+def test_search_and_download_does_not_take_a_show_of_the_same_name(title, released, wrong, right):
     from omakase.plus.automation import search_and_download
 
     def result(title, seeders):
@@ -140,8 +147,8 @@ def test_search_and_download_does_not_take_a_show_of_the_same_name():
 
     async def fake_search(title, trusted_only=False):
         return [
-            result("Made Up Show (2021) (Season 1) [1080p] (Batch)", 900),
-            result("Made Up Show (1998) (Season 1) [1080p] (Batch)", 20),
+            result(f"{wrong} [1080p] (Batch)", 900),
+            result(f"{right} [1080p] (Batch)", 20),
         ]
 
     added = []
@@ -161,7 +168,7 @@ def test_search_and_download_does_not_take_a_show_of_the_same_name():
         patch("omakase.plus.automation.search", side_effect=fake_search),
         patch("omakase.plus.automation.RealDebridClient", new=FakeRealDebridClient),
     ):
-        asyncio.run(search_and_download(db=None, user_id=1, title="Made Up Show", released=1998))
+        asyncio.run(search_and_download(db=None, user_id=1, title=title, released=released))
 
     assert added == ["magnet:?xt=urn:btih:20"]
 

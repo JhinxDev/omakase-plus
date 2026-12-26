@@ -96,6 +96,7 @@ async def publish_local_download(
     db.commit()
     published: list[Path] = []
     receipt_files: list[dict[str, Any]] = []
+    not_ours: set[str] = set()
     for src in source_paths:
         if (
             src.is_symlink()
@@ -119,23 +120,33 @@ async def publish_local_download(
             return {"published": 0, "receipt": None}
         heartbeat()
         size = dest.stat().st_size
+        relative_path = dest.resolve(strict=False).relative_to(lib_root).as_posix()
         if outcome == "existing" and size != src.stat().st_size:
-            continue  # another file of that name was there first, so it is not Omakase's
+            not_ours.add(relative_path)  # another file has that name
+            continue
         ep = 0 if is_movie else local_library.parse_anime_episode(src.name)
         receipt_files.append(
             {
                 "season_number": None if is_movie else season,
                 "episode_number": ep,
-                "relative_path": dest.resolve(strict=False).relative_to(lib_root).as_posix(),
+                "relative_path": relative_path,
                 "filename": dest.name,
                 "bytes": size,
             }
         )
+    domain = "anime_movie" if is_movie else "anime"
+    if not_ours:  # version 1.2.0 and older listed these as well
+        db.executemany(
+            """DELETE FROM package_receipt_files WHERE relative_path = ? AND receipt_id IN (
+                   SELECT id FROM package_receipts
+                   WHERE user_id = ? AND domain = ? AND canonical_id = ?)""",
+            [(path, user_id, domain, str(monitor["id"])) for path in sorted(not_ours)],
+        )
+        db.commit()
     if not receipt_files:
         return {"published": 0, "receipt": None}
 
     local_library.invalidate_cache()
-    domain = "anime_movie" if is_movie else "anime"
     # A title can come in several downloads. Its receipt names the files of all of them, or
     # nobody would know later that the extras of the first one came from Omakase as well.
     new = {file["relative_path"] for file in receipt_files}
@@ -154,7 +165,7 @@ async def publish_local_download(
         and _size_of(lib_root / row["relative_path"]) == row["bytes"]
     ] + receipt_files
     facts = ("season_number", "episode_number", "relative_path", "bytes")
-    if {tuple(row[fact] for fact in facts) for row in earlier} == {
+    if not not_ours and {tuple(row[fact] for fact in facts) for row in earlier} == {
         tuple(file[fact] for fact in facts) for file in receipt_files
     }:
         receipt_files = []  # the list is right already, and long shows have hundreds of files

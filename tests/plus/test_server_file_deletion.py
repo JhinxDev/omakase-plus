@@ -697,7 +697,8 @@ def test_the_extras_of_every_download_go_with_the_title(house, download, status)
 
 
 @pytest.mark.parametrize(
-    "when", ["replaced", "replaced last", "there first", "after a removal", "and back again"]
+    "when",
+    ["replaced", "replaced last", "there first", "listed by 1.2.0", "after a removal", "and again"],
 )
 def test_a_file_of_the_owner_under_the_name_of_an_extra_stays(house, download, when):
     db, lib = house
@@ -710,10 +711,16 @@ def test_a_file_of_the_owner_under_the_name_of_an_extra_stays(house, download, w
         put(lib, mine, b"my own file")
         if when == "replaced":
             download("Show - 02.mkv")
+    elif when == "listed by 1.2.0":
+        (lib / mine).unlink()
+        put(lib, mine, b"my own file")  # that version noted whatever had the name
+        db.execute("UPDATE package_receipt_files SET bytes = 11 WHERE filename = 'Show Bonus.mkv'")
+        download("Show - 01.mkv", "Show Bonus.mkv")
+        assert db.execute("SELECT file_count FROM package_receipts").fetchone()[0] == 1
     elif when != "there first":
         assert delete(db, OWNER, "anime", 2)["deleted_files"] == 2
         put(lib, mine, b"Show Bonus.mkv")  # even one that looks the same
-        if when == "and back again":
+        if when == "and again":
             download("Show - 01.mkv")
         else:
             put(lib, f"{SEASON}/Show - 01.mkv")

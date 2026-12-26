@@ -12,7 +12,7 @@ import re
 import uuid
 
 from omakase.plus.acquisition_policy import load_user_acquisition_policy
-from omakase.plus.identity import names_another_year
+from omakase.plus.identity import names_another_year, release_season_markers
 from omakase.plus.nyaa import NyaaTorrent, rank_best, search
 from omakase.plus.provider_limits import ProviderRateLimit, cooldown_hooks
 from omakase.plus.realdebrid import RealDebridClient, RealDebridProviderBlock
@@ -146,7 +146,8 @@ async def search_and_download(
             if not names_another_year(
                 candidate.title,
                 target_titles=(title, *aliases),
-                season=season_of(title) or 1,
+                # "Overlord IV" does not say its season in a way that can be read for certain
+                season=season_of(title) or max(release_season_markers(candidate.title), default=1),
                 media_format="TV",
                 released=released,
             )
