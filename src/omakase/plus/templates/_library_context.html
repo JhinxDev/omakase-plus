@@ -1,6 +1,6 @@
 {# Which library the page shows. Each choice is one press, with or without scripts. #}
 <div class="library-switch">
-  <details class="menu om-card-menu" data-library-context>
+  <details class="menu om-card-menu" data-align="start" data-library-context>
     <summary class="btn btn--quiet btn--small">{{ icon('people') }}<span class="sr-only">Library shown: </span><span>{% if current_library and current_library.kind == 'household' %}Shared library: {% endif %}{{ current_library.name if current_library else 'Choose a library' }}</span>{{ icon('down') }}</summary>
     <div class="om-card-menu-panel">
       <form method="post" action="/plus/settings/household/select">

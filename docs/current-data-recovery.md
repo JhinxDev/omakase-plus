@@ -1,6 +1,6 @@
 # Update and recover without losing current data
 
-Settings → About & updates checks release metadata; it never installs a release.
+Settings → Updates checks release metadata; it never installs a release.
 Administrators qualify and perform updates for their own installation.
 
 The legacy `omakase-local-upgrade.ps1` and `omakase-local-rollback.ps1` helpers
