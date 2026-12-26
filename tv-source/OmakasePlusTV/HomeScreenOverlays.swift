@@ -108,6 +108,10 @@ struct NativeHomeArtwork: View {
     let paths: [String?]
     let client: LiveLibraryClient
     var framing = Framing.fill
+    /// The longest side to decode, and the width to ask TMDB for. A card needs far less
+    /// than the picture behind the whole screen.
+    var maxPixelSize = 640
+    var tmdbWidth = "w780"
     @State private var image: UIImage?
     @State private var episodeImage: (path: String, image: UIImage)?
 
@@ -138,11 +142,14 @@ struct NativeHomeArtwork: View {
         .accessibilityHidden(true)
         .task(id: paths) {
             image = nil
+            let size = maxPixelSize
+            let width = tmdbWidth
             for path in paths.compactMap({ $0 }) {
                 guard !Task.isCancelled else { return }
-                let key = "home:\(path)"
-                if let loaded = await TVArtworkCache.shared.load(key: key, maxPixelSize: 640, fetch: {
-                    try await client.homeArtwork(path)
+                // The card size keeps the key the Home prefetch fills.
+                let key = size == 640 ? "home:\(path)" : "home-\(size):\(path)"
+                if let loaded = await TVArtworkCache.shared.load(key: key, maxPixelSize: size, fetch: {
+                    try await client.homeArtwork(path, tmdbWidth: width)
                 }) {
                     if !Task.isCancelled { image = loaded }
                     return

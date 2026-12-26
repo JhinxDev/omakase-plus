@@ -12,7 +12,8 @@ final class TVArtworkCache {
     private let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 120
-        cache.totalCostLimit = 48 * 1024 * 1024
+        // A full-screen picture takes about 8 MB once decoded.
+        cache.totalCostLimit = 96 * 1024 * 1024
         return cache
     }()
 
