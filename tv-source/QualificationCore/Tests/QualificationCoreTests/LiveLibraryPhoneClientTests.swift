@@ -422,6 +422,87 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testARatingSendsTheStatusAndProgressTheServerHasNow() async throws {
+        let session = StubProtocol.session(host: "rate") { request in
+            if request.url?.path.hasSuffix("/catalog") == true {
+                return .init(status: 200, body: #"{"items":[{"id":"7","title":"Show","note":"","watch_status":"watching","progress_episodes":5,"episode_total":12,"anilist_id":101}]}"#)
+            }
+            return .init(status: 200, body: #"{"status":"ok","watch_status":"watching","progress":5,"detail":"Saved."}"#)
+        }
+        let live = try client(host: "rate", session: session, lifetime: 100)
+        // The entry on screen is older: it was loaded before the last episodes were watched.
+        let shown = LiveLibraryEntry(homeTitleID: "7", title: "Show", note: "", watchPath: nil,
+                                     watchStatus: "unwatched", anilistID: 101,
+                                     progressEpisodes: 1, episodeTotal: 12)
+        let outcome = try await live.rate(shown, kind: .anime, score: 8.5)
+        guard case .saved = outcome else { return XCTFail("The rating should be saved") }
+        let post = try XCTUnwrap(StubProtocol.requests(host: "rate").last)
+        XCTAssertEqual(post.method, "POST")
+        XCTAssertEqual(post.url.path, base + "track")
+        let body = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(post.body)) as? [String: Any]
+        )
+        XCTAssertEqual(body["status"] as? String, "watching")
+        XCTAssertEqual(body["progress"] as? Int, 5)
+        XCTAssertEqual(body["score"] as? Double, 8.5)
+    }
+
+    @MainActor
+    func testARatingForSomethingNotStartedSendsNothing() async throws {
+        let session = StubProtocol.session(host: "norate") { _ in
+            .init(status: 200, body: #"{"items":[{"id":"7","title":"Show","note":"","watch_status":"unwatched","progress_episodes":0}]}"#)
+        }
+        let live = try client(host: "norate", session: session, lifetime: 100)
+        let shown = LiveLibraryEntry(homeTitleID: "7", title: "Show", note: "", watchPath: nil)
+        let outcome = try await live.rate(shown, kind: .anime, score: 8)
+        XCTAssertEqual(outcome, .refused(LiveRatingPlan.markFirst))
+        XCTAssertEqual(StubProtocol.requests(host: "norate").map(\.method), ["GET"])
+    }
+
+    @MainActor
+    func testEpisodesAfterTheFirstThirtyAreReadAndPlayFindsTheNextOne() async throws {
+        let session = StubProtocol.session(host: "episodes") { request in
+            let offset = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "offset" }?.value.flatMap(Int.init) ?? 0
+            let numbers = Array((offset + 1)...min(offset + 30, 62))
+            let items = numbers.map { number in
+                #"{"id":"\#(number)","title":"Episode \#(number)","note":"","watch_path":"/plus/watch/7/\#(number)","watched":\#(number <= 40)}"#
+            }.joined(separator: ",")
+            let next = offset + 30 < 62 ? String(offset + 30) : "null"
+            return .init(status: 200, body: #"{"items":[\#(items)],"next_offset":\#(next)}"#)
+        }
+        let live = try client(host: "episodes", session: session, lifetime: 100)
+        let title = LiveLibraryEntry(homeTitleID: "7", title: "Long Show", note: "", watchPath: nil)
+        let first = try await live.page(kind: .anime, title: title, offset: 0)
+        XCTAssertNil(LiveEpisodeList.unfinished(in: first.items))
+        let all = try await live.allEpisodes(kind: .anime, title: title, season: nil, after: first)
+        XCTAssertEqual(all.map(\.id), (1...62).map(String.init))
+        XCTAssertEqual(LiveEpisodeList.unfinished(in: all)?.id, "41")
+        XCTAssertEqual(StubProtocol.requests(host: "episodes").count, 3)
+    }
+
+    func testOpeningATitleOutwaitsTheServer() async throws {
+        let session = StubProtocol.session(host: "opening") { _ in .init(status: 503, body: "{}") }
+        let entry = LiveLibraryEntry(homeTitleID: "7", title: "Film", note: "", watchPath: "/plus/watch/7")
+        do {
+            _ = try await client(host: "opening", session: session, lifetime: 3600).play(entry)
+            XCTFail("A refused open has no pass")
+        } catch FixtureConnectionError.requestRejected {}
+        let sent = try XCTUnwrap(StubProtocol.requests(host: "opening").first)
+        XCTAssertGreaterThan(sent.timeout, 72, "the server may take 60 seconds and then 12")
+    }
+
+    func testADiscoverCardIsMatchedToItsLibraryRecordByMediaID() async throws {
+        let session = StubProtocol.session(host: "lookup") { _ in
+            .init(status: 200, body: #"{"items":[{"id":"3","title":"Show","note":"","anilist_id":99,"progress_episodes":2},{"id":"7","title":"Show","note":"","anilist_id":101,"progress_episodes":5,"watch_status":"watching"}]}"#)
+        }
+        let card = LiveRecommendation(id: "101", kind: "anime", title: "Show")
+        let found = try await client(host: "lookup", session: session, lifetime: 100).currentEntry(for: card)
+        XCTAssertEqual(found?.id, "7")
+        XCTAssertEqual(found?.progressEpisodes, 5)
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))
@@ -440,7 +521,13 @@ private final class StubProtocol: URLProtocol {
             self.headers = headers
         }
     }
-    struct Seen { let method: String; let url: URL; let authorization: String?; let body: Data? }
+    struct Seen {
+        let method: String
+        let url: URL
+        let authorization: String?
+        let body: Data?
+        let timeout: TimeInterval
+    }
 
     private static let lock = NSLock()
     private nonisolated(unsafe) static var handlers: [String: @Sendable (URLRequest) -> Reply] = [:]
@@ -476,7 +563,8 @@ private final class StubProtocol: URLProtocol {
         Self.lock.withLock {
             Self.histories[host, default: []].append(
                 Seen(method: request.httpMethod ?? "GET", url: url,
-                     authorization: request.value(forHTTPHeaderField: "Authorization"), body: Self.body(of: request))
+                     authorization: request.value(forHTTPHeaderField: "Authorization"), body: Self.body(of: request),
+                     timeout: request.timeoutInterval)
             )
         }
         let reply = handler(request)

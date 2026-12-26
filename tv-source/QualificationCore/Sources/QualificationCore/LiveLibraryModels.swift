@@ -657,35 +657,44 @@ public final class LiveResumeWriter {
         let position: Double
     }
 
+    /// Saves that have to fail in a row before the viewer is told.
+    static let troubleThreshold = 3
+    /// What a screen says while saving keeps failing.
+    public nonisolated static let troubleNotice = "Your place in this video isn’t being saved right now."
+
     private let onAccessLost: (LivePlaybackAccessLoss) -> Void
     private let onSaved: (Double) -> Void
+    private let onTrouble: (Bool) -> Void
     private let save: (Int, Double) async throws -> Void
+    private var failures = 0
     private var task: Task<Void, Never>?
     private var pending: Double?
     private var unsaved: Checkpoint?
     private var sequence = 0
-    private var superseded = false
+    private var stopped = false
     public private(set) var localPosition: Double?
 
     init(onAccessLost: @escaping (LivePlaybackAccessLoss) -> Void = { _ in },
          onSaved: @escaping (Double) -> Void = { _ in },
+         onTrouble: @escaping (Bool) -> Void = { _ in },
          save: @escaping (Int, Double) async throws -> Void) {
         self.onAccessLost = onAccessLost
         self.onSaved = onSaved
+        self.onTrouble = onTrouble
         self.save = save
     }
 
     public func offer(_ position: Double) {
         guard position.isFinite, position >= 0, localPosition != position else { return }
         localPosition = position
-        guard !superseded else { return }
+        guard !stopped else { return }
         pending = position
         if task == nil { task = Task { await drain() } }
     }
 
     public func flush(retryUnsaved: Bool = false) async {
         await task?.value
-        guard retryUnsaved, !superseded, task == nil, let unsaved else { return }
+        guard retryUnsaved, !stopped, task == nil, let unsaved else { return }
         task = Task { await drain(retrying: unsaved) }
         await task?.value
     }
@@ -693,7 +702,7 @@ public final class LiveResumeWriter {
     private func drain(retrying checkpoint: Checkpoint? = nil) async {
         defer { task = nil }
         if let checkpoint { await write(checkpoint) }
-        while let position = pending, !superseded {
+        while let position = pending, !stopped {
             pending = nil
             sequence += 1
             await write(Checkpoint(sequence: sequence, position: position))
@@ -704,10 +713,14 @@ public final class LiveResumeWriter {
         unsaved = nil
         do {
             try await saveWithRetry(checkpoint.sequence, checkpoint.position)
+            if failures >= Self.troubleThreshold { onTrouble(false) }
+            failures = 0
             onSaved(checkpoint.position)
         } catch LiveLibraryError.resumeSuperseded {
-            superseded = true
-            pending = nil
+            // The server will not take this sample, for instance because another device saved
+            // since. It is never sent again, so it cannot overwrite that; a later sample from
+            // playback that is still moving here may be taken.
+            saveFailed()
         } catch LiveLibraryError.copyUnavailable {
             accessLost(.media)
         } catch FixtureConnectionError.unauthorized {
@@ -715,11 +728,17 @@ public final class LiveResumeWriter {
         } catch {
             // A lost response may have saved this exact sample. Retry with the same sequence.
             unsaved = checkpoint
+            saveFailed()
         }
     }
 
+    private func saveFailed() {
+        failures += 1
+        if failures == Self.troubleThreshold { onTrouble(true) }
+    }
+
     private func accessLost(_ loss: LivePlaybackAccessLoss) {
-        superseded = true
+        stopped = true
         pending = nil
         onAccessLost(loss)
     }

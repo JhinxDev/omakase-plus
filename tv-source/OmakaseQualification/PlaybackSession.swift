@@ -50,6 +50,8 @@ final class PlaybackSession: ObservableObject {
     @Published private(set) var clientPlayingMilliseconds: Int?
     private var installedAt: ContinuousClock.Instant?
     @Published var canPlayNext = false
+    /// True while the position keeps failing to reach the server.
+    @Published var resumeNotSaving = false
     @Published private(set) var directTracks: [EngineTrack] = []
     @Published private(set) var isDirectPlaybackRequested = false
     private(set) var requiresFreshMediaPass = false
@@ -744,15 +746,11 @@ final class PlaybackSession: ObservableObject {
                 let options = group.options.filter { option in
                     characteristic != .legible || !option.hasMediaCharacteristic(.containsOnlyForcedSubtitles)
                 }
-                let preferred = options.first { option in
-                    if let tag = option.extendedLanguageTag, tag.lowercased().hasPrefix(language.lowercased()) {
-                        return true
-                    }
-                    if let locale = option.locale, locale.identifier.lowercased().hasPrefix(language.lowercased()) {
-                        return true
-                    }
-                    return option.displayName.localizedCaseInsensitiveContains(language)
-                } ?? (characteristic == .legible ? options.first : nil)
+                let match = LanguageMatch.bestIndex(for: language, in: options.map {
+                    LanguageMatch.Option(tag: $0.extendedLanguageTag ?? $0.locale?.identifier,
+                                         name: $0.displayName)
+                })
+                let preferred = match.map { options[$0] } ?? (characteristic == .legible ? options.first : nil)
                 if let preferred {
                     guard isCurrent(token), tracks.mayApplyDefault(kind: kind, revision: revision) else { return }
                     item.select(preferred, in: group)
@@ -975,6 +973,7 @@ final class PlaybackSession: ObservableObject {
         isPresenting = false
         directEngine = nil
         canPlayNext = false
+        resumeNotSaving = false
         if hadPlayer {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             if !preserveStatus { status = reachedEnd ? "End reached. Human review pending." : "Stopped; partial progress saved when duration was known" }
