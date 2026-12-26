@@ -243,6 +243,10 @@ def _discover_tests_for_file(
             and (repo_root / "tests/plus/test_genericity.py").exists()
         ):
             matched.add("tests/plus/test_genericity.py")
+        # Almost any server module can change what the apps receive.
+        contract = "tests/plus/test_native_app_contract.py"
+        if rel_path.startswith("src/omakase/plus/") and (repo_root / contract).exists():
+            matched.add(contract)
         if rel_path.startswith("scripts/") or rel_path.startswith("ops/"):
             for infra in sorted((repo_root / "tests/infra").glob("test_*.py")):
                 matched.add(infra.relative_to(repo_root).as_posix())

@@ -311,7 +311,8 @@ With fixed HLS you may add `?start_ms=<position>` so the server prepares that pl
 
 - `GET` and `HEAD`. One range per request. 206 for a range, 200 without one, 416 when the
   range is outside the file. Several ranges in one request are refused.
-- The `ETag` header is `direct.etag` in quotes. `If-Range` and `If-None-Match` work.
+- `If-Range` and `If-None-Match` work. Use the `ETag` header you received, not
+  `direct.etag`: for a local file they differ, and a wrong one returns the whole file.
 - 409 means the copy changed at the provider. Play the title again.
 - 429 means too many requests at once. Wait and try again.
 
@@ -358,7 +359,7 @@ Only when `resume_sync` is true. Else keep the position on the device.
 | Answer | What to do |
 |---|---|
 | 200 `{"saved_at": N}` | Saved |
-| 409 "Playback position changed" (with `position_seconds`, `saved_at`) | Someone else saved since. Do not send it again. Later saves work |
+| 409 "Playback position changed" (with `position_seconds`, `saved_at`) | Someone else saved since. Do not send it again. When the next save gets the same answer, play the title again: the watch status was changed and this pass can no longer save |
 | 409 "Stale resume checkpoint" | An old `seq`. Do not send it again |
 | 404 | The pass or the saving for this copy is gone |
 | 401 | The link is gone |

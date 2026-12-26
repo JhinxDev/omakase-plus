@@ -27,8 +27,8 @@ sealed interface PairingState {
 }
 
 object PairingMachine {
-    /** The state after one check. A null check means only time has passed. */
-    fun next(state: PairingState, check: DeviceCheck?, now: Long, deadline: Long): PairingState {
+    /** The state after one check. */
+    fun next(state: PairingState, check: DeviceCheck, now: Long, deadline: Long): PairingState {
         if (state !is PairingState.Waiting) return state
         fun waiting(offline: Boolean) =
             if (now >= deadline) PairingState.Expired else PairingState.Waiting(offline)
@@ -39,12 +39,14 @@ object PairingMachine {
             is DeviceCheck.Failed -> PairingState.Failed(check.failure)
             DeviceCheck.Pending -> waiting(offline = false)
             DeviceCheck.Unreachable -> waiting(offline = true)
-            null -> waiting(state.offline)
         }
     }
 }
 
-/** Asks every few seconds until the code is approved, refused or out of time. */
+/**
+ * Asks every few seconds until the code is approved, refused or out of time. When the time is up it
+ * asks once more: the approval may have come in the last seconds, or while the phone had the app asleep.
+ */
 suspend fun awaitApproval(
     api: LibraryApi,
     challenge: PairingChallenge,
@@ -54,11 +56,8 @@ suspend fun awaitApproval(
     var state: PairingState = PairingState.Waiting()
     while (state is PairingState.Waiting) {
         val remaining = challenge.deadline - clock.millis()
-        val check = if (remaining > 0) {
-            api.checkDevice(challenge.deviceToken, minOf(remaining, PairingRules.CHECK_TIMEOUT_MILLIS))
-        } else {
-            null
-        }
+        val limit = PairingRules.CHECK_TIMEOUT_MILLIS
+        val check = api.checkDevice(challenge.deviceToken, if (remaining > 0) minOf(remaining, limit) else limit)
         state = PairingMachine.next(state, check, clock.millis(), challenge.deadline)
         if (state is PairingState.Waiting) {
             onWaiting(state.offline)

@@ -51,6 +51,8 @@ def test_small_backend_fix_runs_targeted_tests_without_docker():
     assert "tests/plus/test_requests_delete_and_diagnostics.py" in targets
     assert "tests/plus/test_local_ui_and_transfers.py" in targets
     assert "tests/plus/test_genericity.py" in targets
+    # A change to what the apps receive has to show up before the merge.
+    assert "tests/plus/test_native_app_contract.py" in targets
 
 
 def test_version_only_bump_does_not_escalate_to_full(monkeypatch):

@@ -70,14 +70,15 @@ Update this table in the same change that moves a step.
 **5. Release**
 - See below.
 
-## What the server still has to learn
+## Known gaps
 
-Found while writing down the interface. Do these with the step that needs them.
+Found while writing down the interface and in the review. Do these with the step that needs them.
 
 | Gap | Needed for |
 | --- | --- |
 | A direct file comes without the times for Skip Intro. Only the HLS answers have them. | Step 2 |
 | History says "Apple TV" for everything a native app has played, and some error texts do too. | Step 2 |
+| A code lives only in the app's memory. If Android closes the app while the browser is open, an approval is lost and the entry stays on the Devices page until it is removed or its 30 days are over. Keep the waiting code in the protected storage. | Step 1 |
 | Plex titles and shared libraries have no original file for apps, only HLS or MP4. The app has to play those as well. | Step 2 |
 | A default installation has the app interface switched off (`OMAKASE_NATIVE_TV_*`). People need one clear switch and a guide. | Step 5 |
 

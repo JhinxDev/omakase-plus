@@ -25,18 +25,20 @@ public struct LiveLibraryClient: Sendable {
         func waitForApproval(pollInterval: Duration) async throws -> LiveLibraryClient {
             while true {
                 try Task.checkCancellation()
+                // After the end the server is asked once more: the approval may have come in the
+                // last seconds, or while the app was in the background.
+                let isLastCheck = expiresAt.timeIntervalSinceNow <= 0
                 if let client = try await check() { return client }
-                let remaining = expiresAt.timeIntervalSinceNow
-                guard remaining > 0 else { throw FixtureConnectionError.unauthorized }
+                guard !isLastCheck else { throw FixtureConnectionError.unauthorized }
+                let remaining = max(expiresAt.timeIntervalSinceNow, 0)
                 try await Task.sleep(for: min(pollInterval, .seconds(remaining)))
             }
         }
 
         private func check() async throws -> LiveLibraryClient? {
             let remaining = expiresAt.timeIntervalSinceNow
-            guard remaining > 0 else { throw FixtureConnectionError.unauthorized }
             var request = URLRequest(url: LiveLibraryClient.endpoint(origin, "device"),
-                                     timeoutInterval: min(remaining, 8))
+                                     timeoutInterval: remaining > 0 ? min(remaining, 8) : 8)
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             let data: Data
             let response: URLResponse

@@ -7,7 +7,10 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -98,6 +101,8 @@ class SessionControllerTest {
 
         assertEquals(SessionState.CodeEnded(SERVER, Notice.CodeExpired), controller.state.value)
         assertNull(store.saved.link)
+        // An approval whose answer got lost must not stay on the account.
+        assertEquals(listOf(FAKE_TOKEN), api.unlinked)
 
         controller.newCode()
         runCurrent()
@@ -255,6 +260,26 @@ class SessionControllerTest {
         runCurrent()
 
         assertEquals(SessionState.Address(SERVER), controller.state.value)
+        assertEquals(listOf(FAKE_TOKEN), api.unlinked)
+        assertNull(store.saved.link)
+    }
+
+    @Test
+    fun `signing out finishes when the app is closed meanwhile`() = runTest {
+        linked()
+        val gate = CompletableDeferred<Unit>()
+        api.unlinkGate = gate
+        val screen = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
+        val controller = SessionController(screen, store, { api }, DeviceKind.Tv, { currentTime })
+        controller.restore()
+        runCurrent()
+        controller.signOut()
+        runCurrent()
+
+        screen.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
         assertEquals(listOf(FAKE_TOKEN), api.unlinked)
         assertNull(store.saved.link)
     }

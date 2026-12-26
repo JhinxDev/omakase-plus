@@ -170,8 +170,10 @@ class SessionController(
         val (server, link) = signedIn ?: return
         current = now.copy(checking = false, problem = null, signingOut = true)
         start {
-            val confirmed = surrender(apiFor(server), link.token)
-            forget()
+            // Finishes even when the app is closed meanwhile; else the next start would be signed in again.
+            val confirmed = withContext(NonCancellable) {
+                surrender(apiFor(server), link.token).also { forget() }
+            }
             current = SessionState.Address(
                 server.origin,
                 notice = if (confirmed) null else Notice.SignOutUnconfirmed,
@@ -234,10 +236,9 @@ class SessionController(
                     abandoned = null
                     keep(api, server, DeviceLink(server.origin, challenge.deviceToken))
                 }
-                PairingState.Expired -> {
-                    abandoned = null
+                // Given back below as well: the last answer may not have reached the app.
+                PairingState.Expired ->
                     current = SessionState.CodeEnded(server.origin, Notice.CodeExpired)
-                }
                 is PairingState.Failed ->
                     current = SessionState.CodeEnded(server.origin, Notice.LinkingFailed(end.failure))
                 is PairingState.Waiting -> error("awaitApproval returned while still waiting")
