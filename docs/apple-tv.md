@@ -112,7 +112,12 @@ To publish signed internal builds to Apple TV via TestFlight without `tvsign`:
    certificate created during the CI run; pass `prune_stale_certs=true` (or
    `--prune-stale-api-dev-certs`) to also prune older orphaned API Development
    certificates without touching distribution or personal development certs.
-3. On macOS directly, run:
+3. Run the **TestFlight build status** workflow
+   (`.github/workflows/apple-build-status.yml`) with both new build numbers and
+   `wait_minutes=30`. It only reads, and it is green once Apple has processed
+   the builds and testers can install them. Without numbers it lists the newest
+   builds and the next free number.
+4. On macOS directly, run:
 
 ```bash
 bash scripts/deploy-testflight-tvos.sh --output /absolute/empty-output-directory
