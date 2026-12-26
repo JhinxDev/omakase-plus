@@ -25,8 +25,8 @@ const scenario = (name, options, run, server = 'main') => scenarios.push({name, 
 /* ---- small helpers ---------------------------------------------------- */
 const focused = locator => locator.evaluate(element => element === document.activeElement);
 
-async function until(page, what, check) {
-  const deadline = Date.now() + 5000;
+async function until(page, what, check, limit = 5000) {
+  const deadline = Date.now() + limit;
   while (!(await check())) {
     if (Date.now() > deadline) throw new assert.AssertionError({message: what});
     await page.waitForTimeout(50);
@@ -375,6 +375,20 @@ for (const [size, options] of [['desktop', DESKTOP], ['phone', PHONE]]) {
     await still(size === 'desktop' ? 'after resting on another row' : 'after opening the "More" sheet');
   });
 }
+
+// The Downloads tab asks every few seconds, so an app can stop answering while the page is open.
+scenario('downloads say when an app cannot be reached', DESKTOP, async page => {
+  let message = '';
+  await page.route('**/plus/api/transfers/live', route => route.fulfill({ json: { items: [], summary: {}, unreachable_message: message } }));
+  await open(page, '/plus/requests');
+  await page.click('#tab-requests-torrents');
+  const warning = page.locator('[data-transfers-unreachable]');
+  const idle = page.locator('[data-transfers-idle]');
+  await until(page, 'the page does not say that nothing is downloading', async () => await idle.isVisible() && !await warning.isVisible());
+  message = "Can't reach qBittorrent right now.";
+  await until(page, 'the page does not say that the app cannot be reached', async () => await warning.isVisible() && !await idle.isVisible(), 9000);
+  assert((await warning.innerText()).includes(message), 'the warning does not name the app');
+});
 
 /* ---- progress ------------------------------------------------------------------ */
 scenario('Continue Watching shows the saved percentage', DESKTOP, async page => {
