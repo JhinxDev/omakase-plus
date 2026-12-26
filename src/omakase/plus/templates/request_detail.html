@@ -48,12 +48,14 @@
         <details class="request-delete-menu">
           <summary class="btn btn--quiet">{{ icon('trash') }}Delete request</summary>
           <div class="request-delete-popover">
-            <p>Remove this request and any partial or downloaded files?</p>
+            <p>{% if may_delete_files | default(true) %}Remove this request and any partial or downloaded files?{% else %}Remove this request? Downloaded files stay, because everyone on this server plays the same files.{% endif %}</p>
             <div class="show-actions-row">
+              {% if may_delete_files | default(true) %}
               <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
                 {{ csrf(csrf_token) }}<input type="hidden" name="delete_files" value="1">
                 <button class="btn show-delete" type="submit" data-busy-label="Deleting…">Delete request &amp; files</button>
               </form>
+              {% endif %}
               <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
                 {{ csrf(csrf_token) }}<input type="hidden" name="delete_files" value="0">
                 <button class="btn" type="submit" data-busy-label="Removing…">Request only</button>

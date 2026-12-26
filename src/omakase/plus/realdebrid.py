@@ -193,7 +193,11 @@ class RealDebridClient:
     async def get_torrent(
         self, torrent_id: str, *, require_definite_absence: bool = False
     ) -> RDTorrent | None:
-        """Get one torrent. Removal callers can require a definite 404 for absence."""
+        """Get one torrent. ``None`` means Real-Debrid no longer has it.
+
+        Any other failed answer raises: an error is not proof that a copy is gone.
+        Removal callers can also require the stricter exact-item lookup.
+        """
         if require_definite_absence:
             return await self._exact_torrent(torrent_id)
         async with client_scope(
@@ -205,8 +209,10 @@ class RealDebridClient:
                 headers=self._headers(),
             )
             self._check_response(resp)
-            if resp.status_code != 200:
+            if resp.status_code == 404:
                 return None
+            if resp.status_code != 200:
+                raise ValueError(f"Real-Debrid did not answer the lookup ({resp.status_code})")
             return _torrent_from_payload(resp.json())
 
     async def _exact_torrent(self, torrent_id: str) -> RDTorrent | None:

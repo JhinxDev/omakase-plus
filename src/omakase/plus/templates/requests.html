@@ -111,15 +111,17 @@
             <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
               {{ csrf(csrf_token) }}
               <input type="hidden" name="delete_files" value="0">
-              <button class="btn" type="submit" data-busy-label="Removing…">Keep the files</button>
-              <p>Only the request is removed. Anything downloaded stays.</p>
+              <button class="btn" type="submit" data-busy-label="Removing…">{{ 'Keep the files' if may_delete_files | default(true) else 'Delete the request' }}</button>
+              <p>Only the request is removed. Anything downloaded stays{% if not may_delete_files | default(true) %}, because everyone on this server plays the same files{% endif %}.</p>
             </form>
+            {% if may_delete_files | default(true) %}
             <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/delete" data-busy-form data-single-flight>
               {{ csrf(csrf_token) }}
               <input type="hidden" name="delete_files" value="1">
               <button class="btn btn--danger" type="submit" data-busy-label="Deleting…">Delete the files too</button>
               <p>Partial and downloaded files are removed as well.</p>
             </form>
+            {% endif %}
             <button type="button" class="btn btn--quiet" data-close-delete-menu>Cancel</button>
           </div>
         </details>

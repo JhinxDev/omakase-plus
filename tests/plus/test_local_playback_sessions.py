@@ -87,7 +87,7 @@ def _seed_local_library(root, db, monkeypatch):
 
     monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(root))
     local_library.invalidate_cache()
-    monkeypatch.setattr(local_library, "probe_local_duration", lambda _path: 1420.0)
+    monkeypatch.setattr(local_library, "probe_local_duration", lambda _path, default=1440.0: 1420.0)
 
     db.execute(
         "UPDATE media_monitors SET expected_episodes=12, season_number=1, format='TV', "

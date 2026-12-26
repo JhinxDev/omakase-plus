@@ -76,12 +76,17 @@
   {% call note('warn', 'lock') %}<strong>Shared media is protected.</strong> A library membership or keep/use claim still needs this media. Physical removal is unavailable. Remove this library’s catalog membership in Household settings instead; personal history and files are retained.{% endcall %}
   {% elif removal.shared_plex_title %}
   {% call note('warn', 'lock') %}<strong>Removal is blocked.</strong> Another Omakase library uses this Plex title. Their media must stay available.{% endcall %}
+  {% elif removal.unclear_file_count | default(0) and not removal.server_file_count | default(0) %}
+  {% call note('warn', 'warn') %}<strong>Several titles share this name.</strong> Omakase can't tell which files belong to this one, so it deletes none of them. Add the year to the folder name, for example “{{ removal.title }} (2024)”, then try again.{% endcall %}
+  {% elif removal.server_file_count | default(0) and not removal.may_delete_files | default(true) %}
+  {% call note('', 'lock') %}<strong>These files stay on the server.</strong> Everyone here plays the same files, so only the server owner can delete them. You can still remove the title from your own list.{% endcall %}
   {% elif removal.asset_count == 0 %}
   {% call note() %}There is no managed media to remove for this title.{% endcall %}
   {% endif %}
   {% set blocked = removal.shared_plex_title or removal.household_blocked | default(false) or removal.asset_count == 0 %}
   {% set nothing_eligible = removal.cloud_only and removal.eligible_provider_count == 0 %}
   {% set nothing_to_delete = nothing_eligible and removal.local_file_count | default(0) == 0 %}
+  {% set can_delete = not blocked and removal.can_delete_media | default(not nothing_to_delete) %}
 
   <div class="show-decide">
     {% if removal.asset_count > 0 %}
@@ -121,7 +126,7 @@
         <label class="field"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ completion_review.comment | default('') }}</textarea></label>
         <p id="confirmation-help">{% if is_local %}A Package Receipt stays saved so you can re-download this copy anytime. {% endif %}{% if removal.eligible_provider_count %}Deleting {{ source }} downloads cannot be undone.{% elif not is_local %}Source files will be kept.{% if not removal.cloud_only %} This removes the managed Plex publication.{% endif %}{% endif %}</p>
         <div class="show-actions-row">
-          <button class="btn show-delete" type="submit" name="decision" value="delete" data-busy-label="Deleting media…" aria-describedby="confirmation-help" {% if blocked or nothing_eligible %}disabled{% endif %}>OK, delete media</button>
+          <button class="btn show-delete" type="submit" name="decision" value="delete" data-busy-label="Deleting media…" aria-describedby="confirmation-help" {% if not can_delete %}disabled{% endif %}>OK, delete media</button>
           <button class="btn" type="submit" name="decision" value="keep" data-busy-label="Saving…">Save rating &amp; keep media</button>
         </div>
       </form>
@@ -129,7 +134,7 @@
       <form class="show-form" method="post" action="{{ title_href }}/remove" data-busy-form>
         {{ csrf(csrf_token) }}<input type="hidden" name="quick_delete" value="1">
         <div class="show-actions-row">
-          <button class="btn show-delete" type="submit" data-busy-label="Deleting copy…" {% if blocked or nothing_to_delete %}disabled{% endif %}>Delete media copy</button>
+          <button class="btn show-delete" type="submit" data-busy-label="Deleting copy…" {% if not can_delete %}disabled{% endif %}>Delete media copy</button>
           <a class="btn btn--quiet" href="{{ title_href }}">Back to title</a>
         </div>
       </form>
@@ -139,7 +144,7 @@
         <label class="field" for="confirmation"><span>Type {{ removal.title }} to confirm</span><input id="confirmation" name="confirmation" type="text" autocomplete="off" spellcheck="false" required aria-describedby="confirmation-help"></label>
         <p id="confirmation-help">{% if removal.cloud_only %}A Package Receipt is saved automatically before downloads are deleted so you can re-download anytime.{% elif removal.eligible_provider_count %}Deleting downloads cannot be undone.{% else %}Source files will be kept. This removes the managed Plex publication.{% endif %}</p>
         <div class="show-actions-row">
-          <button class="btn show-delete" type="submit" data-busy-label="Starting removal…" {% if blocked or nothing_to_delete %}disabled{% endif %}>{% if removal.cloud_only %}{{ 'Remove from Real-Debrid' if source == 'Real-Debrid' else 'Remove source media' }}{% else %}Remove from Plex{% if removal.eligible_provider_count %} and provider{% endif %}{% endif %}</button>
+          <button class="btn show-delete" type="submit" data-busy-label="Starting removal…" {% if not can_delete %}disabled{% endif %}>{% if removal.cloud_only %}{{ 'Remove from Real-Debrid' if source == 'Real-Debrid' else 'Remove source media' }}{% else %}Remove from Plex{% if removal.eligible_provider_count %} and provider{% endif %}{% endif %}</button>
           <a class="btn btn--quiet" href="{{ title_href }}">Back to title</a>
         </div>
       </form>

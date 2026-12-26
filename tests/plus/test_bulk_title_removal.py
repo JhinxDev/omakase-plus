@@ -13,7 +13,7 @@ from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
 from starlette.datastructures import FormData
 
 from omakase.plus import db as plus_db
-from omakase.plus import local_library, package_receipts, routes
+from omakase.plus import local_library, routes
 from omakase.plus.media_store import (
     ensure_media_provider,
     record_sync_run,
@@ -322,15 +322,17 @@ BASE = "{% block page_intro %}{% endblock %}{% block eyebrow %}{% endblock %}{% 
 @pytest.mark.parametrize("kind", ["realdebrid", "qbittorrent"])
 @pytest.mark.parametrize("source", ["plex", "realdebrid", "local"])
 def test_bulk_cleanup_describes_what_happens_with_each_source(
-    db, monkeypatch, source, kind
+    db, monkeypatch, tmp_path, source, kind
 ) -> None:
     selection = playback.Selection(playback.PROVIDERS[source], saved=source, source="setting")
     monkeypatch.setattr(playback, "select", lambda *_: selection)
     monkeypatch.setattr(playback, "plex_linked", lambda *_: source == "plex")
-    files = {number: SimpleNamespace(path=Path(f"{number}.mkv")) for number in (1, 2)}
-    monkeypatch.setattr(local_library, "local_anime_episodes", lambda *_: files)
-    monkeypatch.setattr(local_library, "delete_local_title_files", lambda paths: (list(paths), []))
-    monkeypatch.setattr(package_receipts, "snapshot_before_delete", lambda *_, **__: None)
+    folder = tmp_path / "library" / "anime" / "Solo Leveling"
+    folder.mkdir(parents=True)
+    for number in (1, 2):
+        (folder / f"Solo Leveling - 0{number}.mkv").write_bytes(b"made up")
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(tmp_path / "library"))
+    local_library.invalidate_cache()
     monkeypatch.setattr(routes, "_require_csrf", lambda *_: None)
     owner = _user(db)
     title = _title(db, user_id=owner, anilist_id=151807, title="Solo Leveling")
