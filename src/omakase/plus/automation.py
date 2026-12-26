@@ -12,10 +12,12 @@ import re
 import uuid
 
 from omakase.plus.acquisition_policy import load_user_acquisition_policy
+from omakase.plus.identity import names_another_year, release_season_markers
 from omakase.plus.nyaa import NyaaTorrent, rank_best, search
 from omakase.plus.provider_limits import ProviderRateLimit, cooldown_hooks
 from omakase.plus.realdebrid import RealDebridClient, RealDebridProviderBlock
 from omakase.plus.secrets import read_secret
+from omakase.plus.title_matching import season_of
 
 MAX_RD_CANDIDATES = 5
 MAX_ATTEMPT_DETAIL_CHARS = 240
@@ -88,8 +90,11 @@ async def search_and_download(
     title: str,
     planning_id: int | None = None,
     search_titles: list[str] | None = None,
+    released: int | None = None,
 ) -> dict:
     """Search nyaa.si for an anime title and add the best torrent to Real-Debrid.
+
+    ``released`` is the title's year. It rules out another show of the same name.
 
     Returns a status dict suitable for JSON response:
       {"status": "ok", "rd_id": "...", "magnet": "...", "torrent_title": "..."}
@@ -135,7 +140,18 @@ async def search_and_download(
         if not results:
             continue
         saw_results = True
-        ranked = rank_best(results, expected_title=alias, policy=policy)
+        ranked = [
+            candidate
+            for candidate in rank_best(results, expected_title=alias, policy=policy)
+            if not names_another_year(
+                candidate.title,
+                target_titles=(title, *aliases),
+                # "Overlord IV" does not say its season in a way that can be read for certain
+                season=season_of(title) or max(release_season_markers(candidate.title), default=1),
+                media_format="TV",
+                released=released,
+            )
+        ]
         if ranked:
             candidates = ranked
             break

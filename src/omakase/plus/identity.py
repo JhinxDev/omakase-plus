@@ -42,6 +42,12 @@ _TECHNICAL_BRACKET_RE = re.compile(
     re.IGNORECASE,
 )
 _PUNCTUATION_RE = re.compile(r"[^\w]+", re.UNICODE)
+# "Show 2021 S01E03" and "Show (2017-2021) (Season 1+2)" name the year the show began.
+_YEAR = r"(?<![^\W_])(?:19|20)\d{2}(?![^\W_])"
+_FIRST_YEAR_RE = re.compile(
+    rf"({_YEAR})(?:\s*[-~–]\s*{_YEAR})?[)\]]?[\s._(\[-]+S(?:EASON)?[\s._-]*\d{{1,2}}(?!\d)",
+    re.IGNORECASE,
+)
 _INTRAWORD_APOSTROPHE_RE = re.compile(r"(?<=\w)'(?=\w)")
 
 
@@ -133,6 +139,37 @@ def _ordered_alias_match(alias: str, source: str) -> bool:
         except ValueError:
             return False
     return True
+
+
+def names_another_year(
+    source_title: str,
+    *,
+    target_titles: Sequence[str],
+    season: int,
+    media_format: str,
+    released: int | None,
+) -> bool:
+    """Is this release a show or movie of the same name from another year?
+
+    ``released`` is the year of this one season. A later season still goes by the year its
+    show began, so only a year after it counts there.
+    """
+    if released is None:
+        return False
+    source = normalize_release_identity(source_title)
+    years = {  # "Movie 2017 1080p", "Show (2021) - 03"
+        int(match[1])
+        for title in target_titles
+        if (name := normalize_release_identity(title))
+        for match in re.finditer(rf"\b{re.escape(name)} ({_YEAR})", source)
+    }
+    if media_format != "MOVIE" and (match := _FIRST_YEAR_RE.search(source_title)):
+        years = {int(match[1])}
+    # "Tokyo 2040" and "SAC_2045" are names, not years.
+    years -= {int(year) for title in target_titles for year in re.findall(_YEAR, title)}
+    if media_format == "MOVIE" or season == 1:
+        return bool(years) and all(abs(year - released) > 1 for year in years)
+    return bool(years) and min(years) > released + 1
 
 
 def identity_rejection_reason(

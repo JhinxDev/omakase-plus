@@ -657,6 +657,79 @@ def test_a_cut_off_copy_to_another_disk_is_not_a_finished_episode(house, tmp_pat
     assert (target / "Show - 01.mkv").read_bytes() == b"whole episode"
 
 
+SEASON = "anime/Made Up Show {anilist-2}/Season 01"
+
+
+@pytest.fixture
+def download(house, tmp_path):
+    """Put a finished download of these files into the library."""
+    db, _ = house
+    monitor = follow(db, 2, "Made Up Show", season=1)
+
+    def finish(*names):
+        files = [put(tmp_path / "dl", name, name.encode()) for name in names]
+        asyncio.run(
+            local_publisher.publish_local_download(
+                db, user_id=OWNER, monitor_id=monitor, source_paths=files
+            )
+        )
+        local_library.invalidate_cache()
+
+    return finish
+
+
+@pytest.mark.parametrize("status", ["active", "redownloading"])
+def test_the_extras_of_every_download_go_with_the_title(house, download, status):
+    db, lib = house
+    download("Show - 01.mkv", "Show NCOP.mkv", "Show Bonus.mkv")
+    (lib / SEASON / "Show Bonus.mkv").unlink()  # the owner's own doing
+    db.execute("UPDATE package_receipts SET status = ?", (status,))
+    download("Show - 02.mkv")
+    download("Show - 01.mkv", "Show NCOP.mkv")  # checked again, and nothing is new
+    put(lib, f"{SEASON}/Mine.mkv")  # and this did not come from Omakase
+    local_library.invalidate_cache()
+
+    named = db.execute("SELECT filename FROM package_receipt_files ORDER BY filename")
+    assert [row[0] for row in named] == ["Show - 01.mkv", "Show - 02.mkv", "Show NCOP.mkv"]
+    assert db.execute("SELECT file_count FROM package_receipts").fetchone()[0] == 3
+    assert delete(db, OWNER, "anime", 2)["deleted_files"] == 3
+    assert names_left(lib) == ["Mine.mkv"]
+
+
+@pytest.mark.parametrize(
+    "when",
+    ["replaced", "replaced last", "there first", "listed by 1.2.0", "after a removal", "and again"],
+)
+def test_a_file_of_the_owner_under_the_name_of_an_extra_stays(house, download, when):
+    db, lib = house
+    mine = f"{SEASON}/Show Bonus.mkv"
+    if when == "there first":
+        put(lib, mine, b"my own file")
+    download("Show - 01.mkv", "Show Bonus.mkv")
+    if when.startswith("replaced"):
+        (lib / mine).unlink()  # it shares its content with the download
+        put(lib, mine, b"my own file")
+        if when == "replaced":
+            download("Show - 02.mkv")
+    elif when == "listed by 1.2.0":
+        (lib / mine).unlink()
+        put(lib, mine, b"my own file")  # that version noted whatever had the name
+        db.execute("UPDATE package_receipt_files SET bytes = 11 WHERE filename = 'Show Bonus.mkv'")
+        download("Show - 01.mkv", "Show Bonus.mkv")
+        assert db.execute("SELECT file_count FROM package_receipts").fetchone()[0] == 1
+    elif when != "there first":
+        assert delete(db, OWNER, "anime", 2)["deleted_files"] == 2
+        put(lib, mine, b"Show Bonus.mkv")  # even one that looks the same
+        if when == "and again":
+            download("Show - 01.mkv")
+        else:
+            put(lib, f"{SEASON}/Show - 01.mkv")
+    local_library.invalidate_cache()
+
+    assert delete(db, OWNER, "anime", 2)["deleted_files"] == (2 if when == "replaced" else 1)
+    assert names_left(lib) == ["Show Bonus.mkv"]
+
+
 @pytest.mark.parametrize("given_up", [False, True])
 def test_others_can_save_while_a_download_is_copied(house, tmp_path, monkeypatch, given_up):
     """And a title that is removed during the copy does not come back through it."""

@@ -122,6 +122,57 @@ def test_search_and_download_uses_title_level_batch_preference():
     assert result["size"] == batch.size_display
 
 
+@pytest.mark.parametrize(
+    "title, released, wrong, right",
+    [
+        ("Made Up Show", 1998, "Made Up Show (2021) (Season 1)", "Made Up Show (1998) (Season 1)"),
+        ("Made Up Show IV", 2024, "Made Up Show IV (2030) S04", "Made Up Show IV (2018) S04"),
+    ],
+)
+def test_search_and_download_does_not_take_a_show_of_the_same_name(title, released, wrong, right):
+    from omakase.plus.automation import search_and_download
+
+    def result(title, seeders):
+        return NyaaTorrent(
+            title=title,
+            magnet=f"magnet:?xt=urn:btih:{seeders}",
+            seeders=seeders,
+            leechers=5,
+            size_bytes=28_000_000_000,
+            size_display="26.1 GiB",
+            pub_date=datetime.now(timezone.utc),
+            is_trusted=False,
+            is_batch=True,
+        )
+
+    async def fake_search(title, trusted_only=False):
+        return [
+            result(f"{wrong} [1080p] (Batch)", 900),
+            result(f"{right} [1080p] (Batch)", 20),
+        ]
+
+    added = []
+
+    class FakeRealDebridClient:
+        def __init__(self, api_key, **request_hooks): ...
+
+        async def add_magnet(self, magnet):
+            added.append(magnet)
+            return "rd-1"
+
+        async def select_files(self, torrent_id, files="all"):
+            return True
+
+    with (
+        patch("omakase.plus.automation.read_secret", return_value="rd-key"),
+        patch("omakase.plus.automation.search", side_effect=fake_search),
+        patch("omakase.plus.automation.RealDebridClient", new=FakeRealDebridClient),
+    ):
+        asyncio.run(search_and_download(db=None, user_id=1, title=title, released=released))
+
+    assert added == ["magnet:?xt=urn:btih:20"]
+
+
 def test_search_and_download_tries_aliases_until_torrents_rank():
     """Resolved AniList title aliases should be searched in order before giving up."""
     from omakase.plus.automation import search_and_download

@@ -503,8 +503,9 @@ def _what_it_says(
 
 
 def _omakase_put_it_there(db, monitor, entry: LocalMediaFile, season: int | None) -> bool:
-    """Is this exact path in the title's own receipt, in the season folder made for it?
+    """Is this exact file in the title's own receipt, in the season folder made for it?
 
+    A file of another size took its place, and a receipt of a deleted title is history.
     AniList can count a title's season differently later, and the folder keeps its number.
     """
     return (
@@ -512,8 +513,8 @@ def _omakase_put_it_there(db, monitor, entry: LocalMediaFile, season: int | None
             """SELECT 1 FROM package_receipt_files f
                JOIN package_receipts r ON r.id = f.receipt_id
                WHERE r.user_id = ? AND r.monitor_id = ? AND r.season_number = ?
-                 AND f.relative_path = ?""",
-            (monitor["user_id"], monitor["id"], season, entry.relpath),
+                 AND f.relative_path = ? AND f.bytes = ? AND r.status <> 'deleted'""",
+            (monitor["user_id"], monitor["id"], season, entry.relpath, entry.size),
         ).fetchone()
         is not None
     )

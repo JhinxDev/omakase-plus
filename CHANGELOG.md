@@ -6,6 +6,18 @@ GitHub Release.
 
 ## Unreleased
 
+## 1.2.1 - 2026-12-26
+
+Omakase no longer downloads a different show that has the same name, and extras go together with the anime they belong to.
+
+### Fixed
+
+- **The right show, not its namesake.** Omakase could download a live-action series or a remake for an anime of the same name, and even show an episode of it as an episode of the anime. It now compares the year in the name of a download with the year of the title. A later season that goes by the year its show began is still found.
+- **No leftover extras.** When an anime came in several downloads, Omakase only remembered the files of the last one. Openings, endings and bonus clips of the others stayed on the server when the title was deleted. It now remembers the files of every download, and still leaves alone a file of your own that took the place of one of them.
+- After an anime was removed, its removal page still says when files of an unclear name stayed on the server.
+
+For titles that are already in your library, extras of earlier downloads can still stay. The removal page tells you when that happens.
+
 ## 1.2.0 - 2026-12-26
 
 Deleting a title now deletes every copy of it, and finished titles can leave your server by themselves without Real-Debrid.

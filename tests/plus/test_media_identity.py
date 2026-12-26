@@ -7,6 +7,7 @@ import pytest
 from omakase.plus import direct
 from omakase.plus.identity import (
     identity_rejection_reason,
+    names_another_year,
     normalize_release_identity,
     release_season_markers,
 )
@@ -441,3 +442,53 @@ def test_unrelated_release_for_movie_returns_mismatch_instead_of_ambiguous():
         )
         == "TARGET_TITLE_MISMATCH"
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "released", "season", "another"),
+    [
+        ("Cowboy.Bebop.2021.S01.COMPLETE.1080p.NF.WEB.H264", 1998, 1, True),
+        ("Cowboy_Bebop_2021_S01E03_Dog_Star_Swing_1080p", 1998, 1, True),
+        ("Cowboy Bebop (2021) - S01E03", 1998, 1, True),
+        ("Cowboy Bebop (1998) (Season 1) [BD 1080p]", 1998, 1, False),
+        ("Cowboy Bebop 1999 S01E03", 1998, 1, False),  # the turn of a year
+        ("Cowboy Bebop S01E03 [BD 1920x1080] (2021)", 1998, 1, False),  # not the show's year
+        ("Cowboy Bebop S01E03", 1998, 1, False),
+        ("Cowboy Bebop 2021 S01E03", None, 1, False),  # nothing to compare it with
+        ("Fruits Basket 2001 S01E01", 2019, 1, True),
+        ("Black Clover (2017) S02E10", 2026, 2, False),  # a later season keeps the first year
+        ("Black Clover (2017-2021) (Season 1+2+3+4) [BDRip]", 2017, 1, False),
+        ("Black Clover (2030) S02E10", 2026, 2, True),
+        ("Cowboy Bebop (2021) - 03 [1080p]", 1998, 1, True),
+        ("Cowboy Bebop (2021) Complete Season 1", 1998, 1, True),
+        ("Cowboy Bebop (1998) - 03 [1080p]", 1998, 1, False),
+        ("Ghost in the Shell SAC_2045 (Season 1) [1080p]", 2020, 1, False),  # a name
+        ("Ghost in the Shell SAC 2045 S02E01", 2022, 2, False),
+        ("Bubblegum Crisis Tokyo 2040 S01E03 1080p", 1998, 1, False),
+    ],
+)
+def test_the_year_a_show_began_tells_two_of_the_same_name_apart(source, released, season, another):
+    names = (
+        "Cowboy Bebop",
+        "Black Clover",
+        "Fruits Basket",
+        "Ghost in the Shell: SAC_2045",
+        "Bubblegum Crisis Tokyo 2040",
+    )
+    facts = dict(target_titles=names, season=season, media_format="TV", released=released)
+    assert names_another_year(source, **facts) is another
+
+
+@pytest.mark.parametrize(
+    ("source", "another"),
+    [
+        ("Ghost in the Shell 2017 2160p UHD BluRay", True),
+        ("Ghost.in.the.Shell.(1995).2020.Remaster.1080p", False),
+        ("Ghost in the Shell 1996 1080p", False),
+        ("Ghost in the Shell 1080p BluRay 2017", False),
+        ("Ghost in the Shell [1920x1080]", False),
+    ],
+)
+def test_the_year_after_a_movie_title_tells_a_remake_apart(source, another):
+    facts = dict(target_titles=("Ghost in the Shell", ""), season=1, media_format="MOVIE")
+    assert names_another_year(source, released=1995, **facts) is another

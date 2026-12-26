@@ -22,6 +22,13 @@ def _safe_folder_name(title: str) -> str:
     return _CLEAN_SEGMENT.sub(" ", title).strip(" .")[:120] or "Untitled"
 
 
+def _size_of(path: Path) -> int | None:
+    try:
+        return path.stat().st_size if path.is_file() else None
+    except OSError:
+        return None
+
+
 def _link_or_copy(src: Path, dest: Path, lib_root: Path) -> str:
     dest.parent.mkdir(parents=True, exist_ok=True)
     resolved_dest = dest.resolve(strict=False)
@@ -89,6 +96,7 @@ async def publish_local_download(
     db.commit()
     published: list[Path] = []
     receipt_files: list[dict[str, Any]] = []
+    not_ours: set[str] = set()
     for src in source_paths:
         if (
             src.is_symlink()
@@ -111,24 +119,60 @@ async def publish_local_download(
         if given_up:
             return {"published": 0, "receipt": None}
         heartbeat()
+        size = dest.stat().st_size
+        relative_path = dest.resolve(strict=False).relative_to(lib_root).as_posix()
+        if outcome == "existing" and size != src.stat().st_size:
+            not_ours.add(relative_path)  # another file has that name
+            continue
         ep = 0 if is_movie else local_library.parse_anime_episode(src.name)
         receipt_files.append(
             {
                 "season_number": None if is_movie else season,
                 "episode_number": ep,
-                "relative_path": dest.resolve(strict=False).relative_to(lib_root).as_posix(),
+                "relative_path": relative_path,
                 "filename": dest.name,
-                "bytes": dest.stat().st_size,
+                "bytes": size,
             }
         )
+    domain = "anime_movie" if is_movie else "anime"
+    if not_ours:  # version 1.2.0 and older listed these as well
+        db.executemany(
+            """DELETE FROM package_receipt_files WHERE relative_path = ? AND receipt_id IN (
+                   SELECT id FROM package_receipts
+                   WHERE user_id = ? AND domain = ? AND canonical_id = ?)""",
+            [(path, user_id, domain, str(monitor["id"])) for path in sorted(not_ours)],
+        )
+        db.commit()
     if not receipt_files:
         return {"published": 0, "receipt": None}
 
     local_library.invalidate_cache()
+    # A title can come in several downloads. Its receipt names the files of all of them, or
+    # nobody would know later that the extras of the first one came from Omakase as well.
+    new = {file["relative_path"] for file in receipt_files}
+    earlier = db.execute(
+        """SELECT f.season_number, f.episode_number, f.relative_path, f.filename, f.bytes, f.sha256
+           FROM package_receipt_files f JOIN package_receipts r ON r.id = f.receipt_id
+           WHERE r.user_id = ? AND r.domain = ? AND r.canonical_id = ? AND r.season_number = ?
+             AND r.status <> 'deleted'
+           ORDER BY f.id""",
+        (user_id, domain, str(monitor["id"]), 0 if is_movie else season),
+    ).fetchall()
+    receipt_files = [
+        dict(row)
+        for row in earlier
+        if row["relative_path"] not in new
+        and _size_of(lib_root / row["relative_path"]) == row["bytes"]
+    ] + receipt_files
+    facts = ("season_number", "episode_number", "relative_path", "bytes")
+    if not not_ours and {tuple(row[fact] for fact in facts) for row in earlier} == {
+        tuple(file[fact] for fact in facts) for file in receipt_files
+    }:
+        receipt_files = []  # the list is right already, and long shows have hundreds of files
     receipt = package_receipts.record_package_receipt(
         db,
         user_id=user_id,
-        domain="anime_movie" if is_movie else "anime",
+        domain=domain,
         canonical_id=str(monitor["id"]),
         monitor_id=int(monitor["id"]),
         title=title,
