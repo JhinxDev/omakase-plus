@@ -222,13 +222,6 @@ async def save_discover_track(
             or effective_progress is not None
             or score is not None
         ):
-            prog = effective_progress if effective_progress is not None else 0
-            entry_status = (
-                "completed"
-                if status == "completed"
-                else ("watching" if (status == "watching" or prog > 0) else "unwatched")
-            )
-            completed_at = observed_at if entry_status == "completed" else None
             existing_entry = db.execute(
                 """SELECT id, episode_total, progress_episodes
                    FROM watch_entries
@@ -236,10 +229,21 @@ async def save_discover_track(
                    ORDER BY (season_number = 0) DESC, (monitor_id IS NOT NULL) DESC, id DESC LIMIT 1""",
                 (user_id, media_id),
             ).fetchone()
+            # A request without a progress keeps the saved one.
+            if effective_progress is not None:
+                prog = effective_progress
+            else:
+                prog = int(existing_entry["progress_episodes"] or 0) if existing_entry else 0
+            entry_status = (
+                "completed"
+                if status == "completed"
+                else ("watching" if (status == "watching" or prog > 0) else "unwatched")
+            )
+            completed_at = observed_at if entry_status == "completed" else None
             final_total = effective_total or (
                 existing_entry["episode_total"] if existing_entry else None
             )
-            if status == "completed" and prog == 0 and final_total:
+            if status == "completed" and (effective_progress is None or prog == 0) and final_total:
                 prog = final_total
             if final_total is not None and prog > final_total:
                 final_total = None
@@ -291,7 +295,7 @@ async def save_discover_track(
                         score,
                     ),
                 )
-            elif prog > 0:
+            elif effective_progress is not None and prog > 0:
                 db.execute(
                     """INSERT INTO watch_events
                        (watch_entry_id, user_id, source, event_key, kind, episode, confidence,
