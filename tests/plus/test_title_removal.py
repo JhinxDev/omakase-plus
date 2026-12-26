@@ -1226,7 +1226,7 @@ def test_a_receipt_names_real_debrid_only_for_copies_from_there(db, kind, outcom
 
     html = _render_removal(title_removal_preview(db, user_id=owner, monitor_id=monitor))
 
-    receipt = html.split('class="removal-status"', 1)[1].split("</details>", 1)[0]
+    receipt = html.split("removal-status", 1)[1].split("</details>", 1)[0]
     assert ("Real-Debrid" in receipt) is (kind == "realdebrid")
     assert ("Plex" in receipt) is plex
     if outcome == "deleted":
@@ -1324,7 +1324,7 @@ def test_a_local_removal_keeps_its_own_receipt(db, monkeypatch, copy, status, sa
         title = title_detail(db, user_id=owner, monitor_id=monitor)
         assert title["status_label"] == "Media removed"
     for html in _receipt_pages(db, monkeypatch, owner, monitor):
-        assert f"<h3>{heading}</h3><p>Removed from local storage." in html
+        assert f"<h2>{heading}</h2><p>Removed from local storage." in html
         assert "local storage item" not in html
 
 
@@ -1525,8 +1525,10 @@ def test_an_automatic_cleanup_that_a_local_file_blocked_can_be_made_up_for(
 
     assert f"<strong>Automatic cleanup needs attention.</strong> {stuck}" in page()
     assert "Try again</button>" in page() and "from Plex" not in page()
-    assert f"<strong>Plex removal needs attention.</strong> {stuck}" in page(direct_playback=False)
-    assert "Retry removal from Plex</button>" in page(direct_playback=False)
+    assert f"<strong>Removal from Plex needs attention.</strong> {stuck}" in page(
+        direct_playback=False
+    )
+    assert "Try the removal again</button>" in page(direct_playback=False)
     unknown = page(direct_playback=False, playback_unreadable=True)  # so Plex is a guess
     assert f"<strong>Automatic cleanup needs attention.</strong> {stuck}" in unknown
     assert "Try again</button>" in unknown and "from Plex" not in unknown
@@ -1579,17 +1581,10 @@ def test_local_only_title_removal_renders_single_clean_action_without_duplicate_
     assert html.index("Delete media copy") < html.index("Remove from Omakase list")
 
 
-def test_anime_detail_places_delete_in_top_utility_bar_and_home_hides_cover_trash():
+def test_a_title_page_offers_delete_once_and_home_covers_do_not():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2] / "src" / "omakase" / "plus" / "templates"
     title_src = (root / "title.html").read_text(encoding="utf-8")
-    assert "detail_top_bar(" in title_src
-    assert 'class="series-management"' in title_src
-    management_block = title_src.split('class="series-management">', 1)[1].split(
-        "{% elif slot == 'body' %}", 1
-    )[0]
-    assert "watchlist_action()" not in management_block
-    assert "om-card-quick-delete" not in (root / "_home_components.html").read_text(
-        encoding="utf-8"
-    )
+    assert title_src.count("menu-item--danger") == 1  # one place in the title's own menu
+    assert "poster-delete" not in (root / "_home_parts.html").read_text(encoding="utf-8")

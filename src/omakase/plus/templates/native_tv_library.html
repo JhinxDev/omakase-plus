@@ -102,7 +102,7 @@
     {% call group('Household devices', 'household', 'Devices your members chose to show you. They disconnect them from their own account.') %}
     {% if household_device_groups %}
     {% for members in household_device_groups %}
-    <h3 class="device-member">{{ members[0].member }}</h3>
+    <h3 class="device-member">{{ members[0].member }}{% if device_household %} · {{ device_household.name }}{% endif %}</h3>
     <ul class="device-list">{% for device in members %}<li class="device">{{ device_text(device, [device.label]) }}</li>{% endfor %}</ul>
     {% endfor %}
     {% else %}

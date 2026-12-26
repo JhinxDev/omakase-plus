@@ -402,9 +402,8 @@ def test_shared_movie_request_copy_truthfully_separates_backend_filters_and_pers
         page = member.get(f"/plus/libraries/{lib}/items/{items['movie']}")
         assert page.status_code == 200
         assert "Request shared movie media" in page.text
-        assert "Riven chooses its configured release filters" in page.text
-        assert "recorded for verification after delivery" in page.text
-        assert "does not change backend filters" in page.text
+        assert "download service and its own release filters" in page.text
+        assert "language and quality choices are saved and checked after delivery" in page.text
         assert "Your rating 9/10" not in page.text
         assert db.execute("SELECT COUNT(*) FROM movie_history WHERE user_id=2").fetchone()[0] == 0
     finally:

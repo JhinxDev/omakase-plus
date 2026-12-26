@@ -445,11 +445,12 @@ def test_real_home_and_history_routes_render_episode_identity_without_external_r
         for url in ("/plus/home", "/plus/activity?view=watch"):
             response = client.get(url)
             assert response.status_code == 200
-            assert "data-history-artwork" in response.text
             assert "/plus/history/artwork/anime/" in response.text
-            assert "data-history-placeholder" in response.text
-            assert "Image unavailable" in response.text
-            assert "Observed" in response.text
+        # The history page names a missing picture; Home shows the title behind it instead.
+        assert "data-history-artwork" in response.text
+        assert "data-history-placeholder" in response.text
+        assert "image unavailable" in response.text.lower()
+        assert "time not confirmed" in response.text.lower()
 
 
 def test_public_cdn_private_dns_rebinding_and_path_injection_are_rejected(monkeypatch):
@@ -586,8 +587,8 @@ def test_history_without_exact_episode_identity_offers_labeled_series_art(db):
     "name,mime",
     [
         ("history-artwork.js", "application/javascript"),
-        ("history-artwork.css", "text/css"),
-        ("series-detail.css", "text/css"),
+        ("lists.css", "text/css"),
+        ("title.css", "text/css"),
     ],
 )
 def test_root_wired_episode_assets_are_served_from_actual_static_allowlist(monkeypatch, name, mime):

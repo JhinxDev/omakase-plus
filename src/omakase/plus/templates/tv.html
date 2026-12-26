@@ -132,7 +132,7 @@
     {%- elif card.watched_episodes %}{{ sep }}{% if episodes.total >= card.watched_episodes %}<b>{{ card.watched_episodes }}&nbsp;of&nbsp;{{ episodes.total }}</b>&nbsp;watched{% else %}<b>{{ card.watched_episodes }}</b>&nbsp;{{ 'episode' if card.watched_episodes == 1 else 'episodes' }}&nbsp;watched{% endif %}
     {%- elif known %}{{ sep }}{{ card.watch_status_label | default(card.status | replace('_', ' ') | capitalize) }}
     {%- endif %}</span></span>{% endset %}
-  {% set mark = 'Availability unconfirmed' if not available and not unknown_now and not plex_blank else none %}
+  {% set mark = 'Availability unconfirmed' if not available and not plex_blank else none %}
   {% set delete = href ~ '/remove' if available or unknown_now else none %}
   {% set attrs %}data-collection-search="{{ (card.title ~ ' ' ~ (card.year or '') ~ ' ' ~ (card.tmdb_id or '')) | lower }}" data-card-id="tv-{{ card.tmdb_id }}" data-sort-title="{{ card.title }}" data-sort-year="{{ card.year or 0 }}" data-sort-progress="{{ percent or 0 }}"{% endset %}
   {% call poster_card(card.title, href, art, meta | trim, play_url=play, play_label=play_label, percent=part, percent_label=card.title ~ ': ' ~ part ~ '% ' ~ card.progress_scope | default('watched', true), mark=mark, attrs=attrs, pick=('item_id', card.tmdb_id) if cleanup and available else none, delete_url=delete) %}

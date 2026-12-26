@@ -33,7 +33,9 @@
 {% set matching = card.seasons | selectattr('season_number', 'equalto', wanted) | list if wanted is not none else [] %}
 {% set season = matching[0] if matching else default_season %}
 {% set chosen = season.season_number if season else none %}
-{% set total = regular | sum(attribute='episode_count') %}
+{% set total = regular | map(attribute='episode_count', default=0) | sum %}
+{% set reviews = reviews | default({}) %}
+{% set completed_seasons = completed_seasons | default([]) %}
 {% set seen = card.watched_episodes or 0 %}
 
 {% set up = namespace(episode=none) %}
@@ -155,7 +157,7 @@
   {% endif %}
 
   {% if playback_unreadable and not cloud_playback and not local_playback %}
-    {% set copy_name, copy_words = 'Your copy', 'Unconfirmed until saved settings can be read' %}
+    {% set copy_name, copy_words = 'Your copy', 'Unconfirmed until your saved settings can be read' %}
   {% elif cloud_playback %}
     {% set copy_name = 'On Real-Debrid' if found else 'Your copy' %}
     {% set copy_words = 'Could not check availability' if found is none else (found | length ~ (' episode' if found | length == 1 else ' episodes') ~ ' matched' ~ (' · check incomplete' if cloud_partial else '')) if found else 'Availability check incomplete' if cloud_partial else 'No matched episodes' %}

@@ -69,17 +69,16 @@ def test_watched_tabs_share_clean_selection_ui_without_poster_overlay(client, mo
     monkeypatch.setattr(tv_routes, "tv_ids", AsyncMock(return_value={1396}))
 
     movies_html = client.get("/plus/movies?view=completed").text
-    assert "Watched movies" in movies_html
-    assert "Clean up selected media" in movies_html
-    assert 'class="cleanup-select-pill"' in movies_html
+    assert "Pick watched movies to delete their files" in movies_html
+    assert "Review selected" in movies_html
+    assert 'name="item_id"' in movies_html
     assert "data-cleanup-select-all" in movies_html
     assert "completed-title-selector" not in movies_html
 
     tv_html = client.get("/plus/tv?view=completed").text
-    assert "Watched TV shows" in tv_html
-    assert "Explore TV shows" in tv_html
-    assert "Clean up selected media" in tv_html
-    assert 'class="cleanup-select-pill"' in tv_html
+    assert "Pick watched shows to delete their files" in tv_html
+    assert "Review selected" in tv_html
+    assert 'name="item_id"' in tv_html
     assert "data-cleanup-select-all" in tv_html
 
 

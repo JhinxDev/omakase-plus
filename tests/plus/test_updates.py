@@ -220,7 +220,7 @@ def test_auth_private_boundary_and_cold_get(browser, monkeypatch):
     response = client.get("/plus/settings/updates")
     assert response.status_code == 200 and updates.PRODUCT_VERSION in response.text
     assert (
-        "No check has been made" in response.text
+        "Not since Omakase started" in response.text
         and response.headers["cache-control"] == "private, no-store"
     )
     monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "false")
@@ -267,7 +267,10 @@ def test_explicit_check_rendering_cache_and_disabled(browser, monkeypatch):
     assert len(seen) == 1
     monkeypatch.setenv("OMAKASE_UPDATE_CHECKS", "false")
     disabled = client.post("/plus/settings/updates/check", data={"csrf_token": token})
-    assert disabled.status_code == 200 and "disabled by this host" in disabled.text
+    assert (
+        disabled.status_code == 200
+        and "turned off by this server&#39;s administrator" in disabled.text.replace("'", "&#39;")
+    )
     assert len(seen) == 1
 
 

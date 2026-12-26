@@ -118,7 +118,7 @@ class TestBrandedErrors:
         assert response.headers["location"] == "/plus/login?signed_out=1"
         page = client.get("/plus/login?signed_out=1")
         assert page.status_code == 200
-        assert "You have been signed out." in page.text
+        assert "You are signed out." in page.text
 
 
 class TestSignupPolicy:

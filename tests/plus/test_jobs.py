@@ -206,7 +206,7 @@ class TestJobLifecycle:
             html = client.get(f"/plus/discover?run={run_id}").text
             assert "Vinland Saga" in html
             assert "Monster" in html
-            assert "Your tasting menu" in html
+            assert "Picked for you" in html
         finally:
             os.environ.pop("OMAKASE_PLUS_INVITE", None)
 
@@ -266,7 +266,7 @@ class TestJobLifecycle:
         _signup_and_login(client)
         response = client.get("/plus/auth/google/account")
         assert response.status_code == 200
-        assert "not configured" in response.text
+        assert "Google sign-in is not set up on this server" in response.text
         monkeypatch.setenv("GOOGLE_CLIENT_ID", "fixture.apps.googleusercontent.com")
         monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "fixture-not-live")
         monkeypatch.setenv(

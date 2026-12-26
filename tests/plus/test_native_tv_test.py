@@ -616,7 +616,7 @@ def test_live_test_pass_is_scoped_and_revocable_without_watch_writes(system):
     assert (stream.status_code, stream.content) == (206, b"abcd")
     revoked = owner.post(PAGE + "/revoke", data={"csrf_token": csrf})
     assert revoked.status_code == 200
-    assert "Link revoked" in revoked.text and link not in revoked.text
+    assert "Link cancelled" in revoked.text and link not in revoked.text
     assert native.get(media).status_code == 404
     assert db.execute("SELECT count(*) FROM web_playback_resumes").fetchone()[0] == 0
     assert db.execute("SELECT count(*) FROM watch_events").fetchone()[0] == 0
@@ -1836,11 +1836,10 @@ def test_devices_page_lists_and_revokes_only_the_selected_device(system, monkeyp
     assert "Apple TV connected" in tv_page.text
     second = link("", kind="iphone")
     devices_page = owner.get(DEVICES_PAGE)
-    assert "2 linked" in devices_page.text
+    assert len(re.findall(r'<li class="device">', devices_page.text)) == 2
     assert "iPhone connected" in devices_page.text
     assert first not in devices_page.text and second not in devices_page.text
-    assert "Awaiting first connection" in devices_page.text
-    assert "<dt>Masked IP</dt><dd>Unavailable</dd>" in devices_page.text
+    assert "Not used yet" in devices_page.text and "Network " not in devices_page.text
     assert "93.184.216.0/24" not in devices_page.text
     spoofed = {"CF-Connecting-IP": "1.1.1.1", "X-Forwarded-For": "8.8.8.8"}
     assert native.get(device_url, headers=spoofed).status_code == 401
@@ -1852,29 +1851,27 @@ def test_devices_page_lists_and_revokes_only_the_selected_device(system, monkeyp
         == 200
     )
     seen = owner.get(DEVICES_PAGE).text
-    first_row = next(row for row in seen.split("</li>") if "<strong>Living room</strong>" in row)
-    second_row = next(row for row in seen.split("</li>") if "<strong>iPhone</strong>" in row)
-    assert "Apple TV · Linked by you" in first_row
-    assert "iPhone · Linked by you" in second_row
-    assert "Living room profile · The Home Cinema" in first_row
-    assert "<dt>Last seen</dt><dd><time" in first_row
-    assert "<dt>Masked IP</dt><dd>93.184.216.0/24</dd>" in first_row
-    assert "Awaiting first connection" in second_row
+    first_row = next(row for row in seen.split("</li>") if "<b>Living room</b>" in row)
+    second_row = next(row for row in seen.split("</li>") if "<b>iPhone</b>" in row)
+    assert "Apple TV" in first_row and "iPhone" in second_row
+    assert "Last used <time" in first_row
+    assert "Network 93.184.216.0/24" in first_row
+    assert "Not used yet" in second_row
     assert all(host not in seen for host in ("93.184.216.34", "1.1.1.1", "8.8.8.8"))
     first_reference = re.search(r'name="device_reference" value="([a-f0-9]{32})"', first_row)[1]
     assert "iPhone connected" not in seen
     other_devices = other.get(DEVICES_PAGE).text
     assert all(
         label not in other_devices
-        for label in ("<strong>Living room</strong>", "The Home Cinema", "93.184.216.0/24")
+        for label in ("<b>Living room</b>", "The Home Cinema", "93.184.216.0/24")
     )
     revoke = {"action": "disconnect", "device_reference": first_reference}
     assert other.post(DEVICES_PAGE, data=revoke | {"csrf_token": other_csrf}).status_code == 200
     assert native.get(device_url, headers={"Authorization": "Bearer " + first}).status_code == 200
     assert owner.post(DEVICES_PAGE, data=revoke).status_code == 403
     result = owner.post(DEVICES_PAGE, data=revoke | {"csrf_token": csrf})
-    assert "Device disconnected." in result.text and "<strong>iPhone</strong>" in result.text
-    assert "<strong>Living room</strong>" not in result.text
+    assert "Device disconnected." in result.text and "<b>iPhone</b>" in result.text
+    assert "<b>Living room</b>" not in result.text
     assert native.get(device_url, headers={"Authorization": "Bearer " + first}).status_code == 401
     assert native.get(device_url, headers={"Authorization": "Bearer " + second}).status_code == 200
 
@@ -1887,7 +1884,7 @@ def test_devices_page_lists_and_revokes_only_the_selected_device(system, monkeyp
     for _ in range(2):
         response = native.post(unlink_url, headers={"Authorization": "Bearer " + second})
         assert response.status_code == 200 and response.json() == {"unlinked": True}
-    assert "No devices linked" in owner.get(DEVICES_PAGE).text
+    assert "No devices yet." in owner.get(DEVICES_PAGE).text
 
     response = owner.post(
         DEVICES_PAGE, data={"action": "issue", "csrf_token": csrf}, follow_redirects=False
@@ -1959,30 +1956,28 @@ def test_household_device_sharing_identifies_the_member_without_granting_access(
             data={"action": action, "device_reference": ref, "csrf_token": csrf},
         )
 
-    assert "Device is visible to the household owner." in change(member, member_csrf, "share").text
+    assert (
+        "The household owner can now see this device." in change(member, member_csrf, "share").text
+    )
     _, phone = link(member, member_csrf, "Morgan’s phone", kind="iphone")
     _, office = link(peer, peer_csrf, "Office TV")
     change(member, member_csrf, "share", phone)
     change(peer, peer_csrf, "share", office)
     shared = owner.get(DEVICES_PAGE)
     assert "Household devices" in shared.text
-    assert "3 shared" in shared.text
-    groups = re.findall(r'<section class="device-member-group".*?</section>', shared.text, re.S)
-    assert len(groups) == 2 and all(
-        "Morgan <span>· Home cinema</span>" in group for group in groups
-    )
-    assert all(
-        name in groups[0] for name in ("Den screen", "Morgan’s phone", "<span>iPhone</span>")
-    )
+    groups = re.findall(r'<h3 class="device-member">.*?</ul>', shared.text, re.S)
+    assert len(groups) == 2 and all("Morgan · Home cinema</h3>" in group for group in groups)
+    assert sum(group.count('<li class="device">') for group in groups) == 3
+    assert all(name in groups[0] for name in ("Den screen", "Morgan’s phone", "iPhone"))
     assert "Office TV" in groups[1] and "Office TV" not in groups[0]
-    assert "<dt>Masked IP</dt><dd>93.184.216.0/24</dd>" in shared.text
+    assert "Network 93.184.216.0/24" in shared.text
     assert "Disconnect Den screen" not in shared.text
     assert "Rename Den screen" not in shared.text
     assert all(value not in shared.text for value in (token, reference, "93.184.216.34"))
     assert shared.headers["cache-control"] == "private, no-store"
     assert "Den screen" not in peer.get(DEVICES_PAGE).text
     assert "already disconnected" in change(owner, owner_csrf, "disconnect").text
-    assert "Device sharing is unavailable" in change(peer, peer_csrf, "unshare").text
+    assert "Sharing is not possible" in change(peer, peer_csrf, "unshare").text
     rename = {"action": "rename", "device_reference": reference, "device_name": "Cabin TV"}
     assert member.post(DEVICES_PAGE, data=rename).status_code == 403
     assert (
@@ -1990,12 +1985,13 @@ def test_household_device_sharing_identifies_the_member_without_granting_access(
         in owner.post(DEVICES_PAGE, data=rename | {"csrf_token": owner_csrf}).text
     )
     renamed = member.post(DEVICES_PAGE, data=rename | {"csrf_token": member_csrf})
-    assert "Device name updated." in renamed.text and "Shared with owner" in renamed.text
-    assert "<strong>Cabin TV</strong>" in owner.get(DEVICES_PAGE).text
+    assert "Device name updated." in renamed.text and "Shown to the household owner" in renamed.text
+    assert "<b>Cabin TV</b>" in owner.get(DEVICES_PAGE).text
     assert native.get(device_url, headers=headers).status_code == 200
 
     assert (
-        "Device is hidden from the household owner." in change(member, member_csrf, "unshare").text
+        "The household owner no longer sees this device."
+        in change(member, member_csrf, "unshare").text
     )
     assert "Cabin TV" not in owner.get(DEVICES_PAGE).text
     change(member, member_csrf, "share")

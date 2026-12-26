@@ -972,5 +972,5 @@ class TestRoutes:
         db.close()
 
         connected = client.get("/plus/settings/tracking")
-        assert "AniList linked" in connected.text
+        assert "Disconnect AniList" in connected.text
         assert 'formaction="/plus/integrations/anilist/disconnect"' in connected.text

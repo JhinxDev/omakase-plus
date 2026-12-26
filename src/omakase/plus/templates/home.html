@@ -9,14 +9,15 @@
 {% block notices %}{% endblock %}
 {% block content %}
 {# Everything in progress, whatever its type, newest first. Edit Home still decides which types take part. #}
-{% set mix = namespace(cards=[], domains=[]) %}
+{% set mix = namespace(cards=[], domains=[], every=[]) %}
+{% for row in home.rows if home %}{% set mix.every = mix.every + row.cards %}{% endfor %}
 {% for row in home.rows if home and row.id.startswith('continue-') %}
   {% set mix.cards = mix.cards + row.cards %}
   {% if row.cards %}{% set mix.domains = mix.domains + [row.domain] %}{% endif %}
 {% endfor %}
 {% set queue = mix.cards | sort(attribute='last_watch_at', reverse=true) %}
 {% set lead_id = home.banner.domain ~ '-' ~ home.banner.key if home and not home.banner.neutral else none %}
-{% set lead = queue | selectattr('id', 'equalto', lead_id) | first | default(queue | first | default(none)) %}
+{% set lead = (queue + mix.every) | selectattr('id', 'equalto', lead_id) | first | default(queue | first | default(none)) %}
 <div class="home-top">
   <div class="home-split">
     {% if lead %}
@@ -38,7 +39,7 @@
       <ol class="queue-list">{% for card in queue %}{{ queue_row(card) }}{% endfor %}</ol>
       {% else %}
       <div class="empty">
-        <h1 id="queue-heading">Nothing in progress yet</h1>
+        <h{{ 2 if lead else 1 }} id="queue-heading">Nothing in progress yet</h{{ 2 if lead else 1 }}>
         <p>Start anything from your library and it stays here until you finish it, with your place saved.</p>
         <div class="stage-actions"><a class="btn btn--play" href="/plus/discover">Find something to watch</a><a class="btn" href="/plus/library">Open your library</a>{% if home %}<button class="btn btn--quiet" type="button" data-edit-home-open aria-haspopup="dialog" aria-controls="edit-home">{{ icon('edit') }}Edit Home</button>{% endif %}</div>
       </div>

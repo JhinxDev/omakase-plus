@@ -3,7 +3,7 @@
 <section id="master-key" class="unreadable" aria-labelledby="master-key-heading">
   <h2 id="master-key-heading">Saved settings can't be read</h2>
   <p>{% if unreadable_settings.key_configured %}This server's master key doesn't match the one that encrypted these settings.{% else %}This server was started without its master key, so it can't open these settings.{% endif %} They are still saved. Nothing was changed or deleted.</p>
-  <ul aria-label="Settings that can't be read">
+  <ul class="master-key-items" aria-label="Settings that can't be read">
     {% for item in unreadable_settings.items %}<li>{{ item }}</li>{% endfor %}
   </ul>
   {% if unreadable_settings.waiting %}<p>Until this is fixed, {% if playback_selection and playback_selection.unreadable %}titles can't be played and {% endif %}{{ unreadable_settings.waiting }} for this account. Your library, history and ratings are not affected.</p>{% endif %}

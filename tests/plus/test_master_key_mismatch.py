@@ -259,7 +259,7 @@ def test_a_service_page_names_what_is_saved_but_unreadable(start, data, old_name
     assert not [value for value in PRIVATE_VALUES if value in page]
 
 
-UNKNOWN = "Unconfirmed until saved settings can be read"
+UNKNOWN = "Unconfirmed until your saved settings can be read"
 NO_REMOVAL = "Copies can't be removed while saved settings can't be read."
 # What each page says, and what it said while it took "unreadable" for "not set up".
 WORDING = {
@@ -279,16 +279,16 @@ WORDING = {
         "Settings > Connections explains what to do",
         "Try again in a moment",
     ),
-    "/plus/discover?mode=recommend": ("Saved, unreadable", "Unconfigured"),
+    "/plus/discover?mode=recommend": ("The saved AI key can't be read", "No AI is set up yet"),
     "/plus/health/overview": (
         "Saved, but this server cannot read it",
         "12 sources answered",
     ),
     "/plus/settings": ("Omakase does not switch to another source", "No media provider"),
-    "/plus/settings/preferences": ("Manage API key", "Add API key"),
+    "/plus/settings/preferences": ("Manage the API key", "Add an API key"),
     "/plus/onboarding?step=1": ("Choose a path to replace it, or none to keep it", "checked"),
-    "/plus/onboarding?step=3": ("Reconnect OAuth", "Tracking optional"),
-    "/plus/onboarding?step=4": ("0 configured, 9 unreadable", "Optional, link anytime"),
+    "/plus/onboarding?step=3": ("Reconnect AniList", "Tracking optional"),
+    "/plus/onboarding?step=4": ("Saved, unreadable", "Not set up:"),
 }
 
 

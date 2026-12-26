@@ -231,7 +231,7 @@ def test_name_only_save_is_private_encrypted_scoped_and_preserves_picture(browse
     assert avatar.get_avatar(db, 1).revision == before
     page = client.get("/plus/settings/profile")
     assert 'value="Alex Morgan"' in page.text
-    assert '<strong class="account-email">Alex Morgan</strong>' in page.text
+    assert 'aria-label="Open account menu for Alex Morgan"' in page.text
     assert "avatar1@example.invalid" in page.text
     assert (
         client.post(

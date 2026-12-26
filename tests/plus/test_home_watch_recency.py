@@ -143,15 +143,19 @@ def test_continue_cards_share_series_progress_with_or_without_an_episode_resume(
     }
     card["episode"] = {**card["episode"], "episode": watched + 1, "next_episode": watched + 1}
     card["detail_label"] = f"{resume['minutes_left']} min left" if resume else "Up next"
+    if resume:
+        card["progress"] = {
+            **card["progress"],
+            "percent": resume["percent"],
+            "remaining_label": card["detail_label"],
+        }
     html = render("home.html", **context)
-    shelf = html.split('data-home-row="continue-anime"', 1)[1].split("</section>", 1)[0]
+    shelf = html.split('<section class="queue"', 1)[1].split("</section>", 1)[0]
     text = " ".join(re.sub(r"<[^>]*>", " ", shelf).split())
-    assert f"Watched {watched}/12" in text
-    assert f"Episode {watched + 1} · {'23 min left' if resume else 'Up next'}" in text
-    assert len(re.findall(r"<progress\b", shelf)) == 1
-    assert f'value="{watched / 12 * 100}"' in shelf
-    assert f"{watched} of 12 episodes watched" in shelf
-    assert "saved position" not in shelf
+    assert f"{watched} of 12 watched" in text
+    assert f"Episode {watched + 1}" in text and ("23 min left" in text) is bool(resume)
+    # The bar is the place inside an episode, so there is none without one.
+    assert len(re.findall(r"<progress\b", shelf)) == bool(resume)
 
 
 def test_continue_card_does_not_invent_a_series_percentage_without_a_total(db):
@@ -171,9 +175,9 @@ def test_continue_card_does_not_invent_a_series_percentage_without_a_total(db):
     card["detail_label"] = "23 min left"
     card["progress"] = {**card["progress"], "percent": 8, "remaining_label": "23 min left"}
     html = render("home.html", **context)
-    shelf = html.split('data-home-row="continue-anime"', 1)[1].split("</section>", 1)[0]
+    shelf = html.split('<section class="queue"', 1)[1].split("</section>", 1)[0]
     assert "23 min left" in shelf
-    assert "<progress" not in shelf
+    assert " watched" not in shelf.replace("Mark as watched", "") and "of None" not in html
 
 
 @pytest.mark.parametrize("has_continue", [True, False])
@@ -206,13 +210,13 @@ def test_hero_uses_same_first_resume_card_even_when_partial_ready(db, has_contin
 
     context["home"]["banner"] = select_banner(rows)
     html = render("home.html", **context)
-    hero = html.split('<section class="cinema-hero"', 1)[1].split("</section>", 1)[0]
+    hero = html.split('<section class="stage"', 1)[1].split("</section>", 1)[0]
     expected = newer if has_continue else older
-    assert re.search(r'<h1 id="featured-title">([^<]+)</h1>', hero).group(1) == expected["title"]
+    assert re.search(r"<h1>([^<]+)</h1>", hero).group(1) == expected["title"]
     assert expected["detail_url"] in hero
     if has_continue:
         hero_text = " ".join(re.sub(r"<[^>]*>", " ", hero).split())
-        assert expected["subtitle"] in hero_text
+        assert f"Episode {expected['episode']['next_episode']}" in hero_text
 
 
 def test_shared_home_ranks_only_this_viewers_visible_scoped_titles(db, monkeypatch):

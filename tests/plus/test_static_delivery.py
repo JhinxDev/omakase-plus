@@ -54,7 +54,7 @@ def test_binary_font_is_not_gzipped(tmp_path):
 def test_packaged_stylesheet_has_a_meaningful_wire_size_reduction():
     from omakase.plus.static_delivery import static_response
 
-    path = Path(__file__).resolve().parents[2] / "src/omakase/plus/static/dashboard.css"
+    path = Path(__file__).resolve().parents[2] / "src/omakase/plus/static/core.css"
     request = Request({"type": "http", "headers": [(b"accept-encoding", b"gzip")]})
     result = static_response(path, "text/css", request)
     assert gzip.decompress(result.body) == path.read_bytes()

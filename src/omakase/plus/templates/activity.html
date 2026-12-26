@@ -40,7 +40,7 @@
         {%- if film -%}
           Movie
         {%- elif item.episode -%}
-          {%- if item.season_number is not none and (item.media_type == 'tv' or item.season_number > 1) %}S{{ item.season_number }} E{{ item.episode }}{% else %}Episode {{ item.episode }}{% endif -%}
+          {%- if item.season_number is defined and item.season_number is not none and (item.media_type == 'tv' or item.season_number > 1) %}S{{ item.season_number }} E{{ item.episode }}{% else %}Episode {{ item.episode }}{% endif -%}
           {%- if item.episode_title %} · {{ item.episode_title }}{% endif -%}
         {%- elif item.episode_title -%}
           {{ item.episode_title }}

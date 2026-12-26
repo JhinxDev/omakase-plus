@@ -27,7 +27,7 @@
     </summary>
     <div class="svc-body" id="connection-{{ connection.id }}">
       {% if health.code == 'indexer_cooldowns' %}
-      <div>
+      <div class="connection-attention">
         {% for indexer in health.indexers | default([]) if indexer.state == 'cooldown' %}<p><strong>{{ indexer.name }}</strong> is paused by Prowlarr until {{ when(indexer.disabled_till) }}.</p>{% endfor %}
         <p class="set-note">Other available indexers can still be used. Prowlarr controls this pause after source failures.</p>
       </div>

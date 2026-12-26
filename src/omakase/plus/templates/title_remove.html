@@ -37,15 +37,14 @@
   {% set copies_removed = progress.deleted_count ~ ' ' ~ from_source ~ ' item' ~ ('s' if progress.deleted_count != 1 else '') ~ ' removed' %}
   {% set local_files = progress.local_files | default(is_local) %}
   <div class="show-decide">
-    <section class="panel show-block">
+    <section class="panel show-block removal-status">
       <div class="show-block" role="status" aria-live="polite">
         {% if progress.without_plex | default(removal.cloud_only) %}
           {% if progress.status == 'plex_removed' %}
           <h2>In progress · removing {{ 'from local storage' if local_files else 'from Real-Debrid' if from_source == 'Real-Debrid' else 'source media' }}</h2>
           <p>{% if local_files %}Deleting managed local media files after saving a Package Receipt.{% else %}Deleting eligible Omakase-added {{ from_source }} items. Shared and adopted items are kept.{% endif %}</p>
           {% elif progress.status == 'provider_failed' %}
-          <h2>{{ 'Partially completed' if progress.deleted_count or local_files else 'Cleanup failed' }}</h2>
-          <p>{% if local_files %}Removed from local storage. {% endif %}{{ copies_removed }}; {{ progress.failed_count + progress.pending_count }} still {{ 'need' if progress.failed_count + progress.pending_count != 1 else 'needs' }} cleanup. Omakase will retry unfinished items automatically.</p>
+          <h2>{{ 'Partially completed' if progress.deleted_count or local_files else 'Cleanup failed' }}</h2><p>{% if local_files %}Removed from local storage. {% endif %}{{ copies_removed }}; {{ progress.failed_count + progress.pending_count }} still {{ 'need' if progress.failed_count + progress.pending_count != 1 else 'needs' }} cleanup. Omakase will retry unfinished items automatically.</p>
           {% elif progress.status == 'complete' %}
             {% if local_files %}<h2>Completed</h2><p>Removed from local storage. A Package Receipt stays saved so you can re-download anytime.{% if progress.deleted_count %} {{ copies_removed }}.{% endif %}</p>
             {% elif progress.deleted_count %}<h2>Completed</h2><p>{% if from_source == 'Real-Debrid' %}Removed from Real-Debrid. {% endif %}{{ copies_removed }}.</p>

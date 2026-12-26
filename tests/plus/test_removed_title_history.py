@@ -1,5 +1,6 @@
 """Removed media retains owner-scoped history without claiming current availability."""
 
+import re
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -84,11 +85,11 @@ def test_removed_monitor_detail_retains_history_without_current_media(scope):
     assert not title["publication_pending"]
     assert title["watch_timeline"][0]["episode"] == 12
     html = render("title.html", title=title)
-    assert "View episode history" in html
-    assert ("Media removed" in html) is (scope != "plex_only")
-    assert "Removed media is not available for playback" in html
+    assert f"<strong>{title['status_label']}.</strong>" in html
+    assert "Your history and ratings are kept" in html
+    assert "/plus/watch/" not in html
     assert "/retry" not in html and "Find missing episodes" not in html
-    assert "Your rating <strong>9 / 10</strong>" in html
+    assert re.search(r"9\s*/\s*10", html)
     assert db.total_changes == before
     assert title_detail(db, user_id=2, monitor_id=291) is None
     assert title_detail(db, user_id=1, monitor_id=999) is None
@@ -115,9 +116,7 @@ def test_pages_of_a_removed_title_do_not_claim_that_a_kept_copy_is_gone(proof, l
     assert title["status_label"] == title["removal"]["status_label"] == label
     for direct_playback in (True, False):
         html = render("title.html", title=title, direct_playback=direct_playback)
-        assert f"{label} · Your watch history" in html
-        assert f"<strong>{label}</strong>" in html  # the notice above the title
-        assert html.count(f'<span class="episode-readiness">{label}</span>') == 12
+        assert f"<strong>{label}.</strong> Your history and ratings are kept" in html
         assert "Media removed" not in html and "Library removal completed" not in html
     html = render("catalog_anime.html", card=catalog_card(db))
     assert f"{label} · history saved" in html and "Media removed" not in html
@@ -130,9 +129,13 @@ def test_the_title_page_names_plex_only_for_a_removal_that_went_through_plex(pro
     db = seeded_db(status=status)
     db.execute("UPDATE media_title_removals SET curator_run_id=?", (proof,))
     html = render("title.html", title=title_detail(db, user_id=1, monitor_id=291))
-    notice = html.split('<div class="product-notice', 1)[1].split("</div>", 1)[0]
+    notice = (
+        html.split('<div class="after-stage">', 1)[1]
+        .split('<div class="note', 1)[1]
+        .split("</div>", 1)[0]
+    )
     assert ("Plex" in notice) is (proof == "fixture" and status != "complete")
-    assert "View removal status" in notice
+    assert "See the removal" in notice
     db.close()
 
 
@@ -190,7 +193,7 @@ def test_old_library_link_renders_archived_html_and_foreign_id_is_404(monkeypatc
     app.dependency_overrides[require_user] = lambda: SimpleNamespace(id=1)
     with TestClient(app) as client:
         response = client.get("/plus/library/291")
-        assert response.status_code == 200 and "View episode history" in response.text
+        assert response.status_code == 200 and "Your history and ratings are kept" in response.text
         assert client.get("/plus/library/999").status_code == 404
         app.dependency_overrides[require_user] = lambda: SimpleNamespace(id=2)
         assert client.get("/plus/library/291").status_code == 404

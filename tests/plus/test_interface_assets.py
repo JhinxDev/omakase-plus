@@ -27,7 +27,7 @@ def test_every_base_stylesheet_is_served_with_exact_source_bytes():
     )
     styles = Stylesheets()
     styles.feed(document)
-    assert any("/interface.css?" in url for url in styles.urls)
+    assert any("/core.css?" in url for url in styles.urls)
     app = FastAPI()
     app.include_router(routes.router)
     source = Path(routes.__file__).parent / "static"
