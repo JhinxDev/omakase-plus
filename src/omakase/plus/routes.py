@@ -36,7 +36,7 @@ from omakase.adapters.anilist import AniListCatalogError
 from omakase.engine import LLMOutputParseError
 from omakase.engine import run as run_pipeline
 from omakase.llm.codex import request_context
-from omakase.plus import discover_hub, households, title_matching
+from omakase.plus import discover_hub, households, server_files, title_matching
 from omakase.plus.acquisition_policy import (
     ACQUISITION_POLICY_STORAGE_KEY,
     SUPPORTED_RESOLUTIONS,
@@ -78,11 +78,13 @@ from omakase.plus.completion_cleanup import (
     get_completion_cleanup_preference,
     get_completion_prompt_preference,
     remove_from_realdebrid,
+    removes_from_server,
     retry_completion_cleanup,
     set_completion_cleanup_preference,
     set_completion_prompt_preference,
     set_keep_completed_in_plex,
     set_realdebrid_cleanup_preference,
+    set_server_cleanup_preference,
 )
 from omakase.plus.connections_routes import create_connections_router
 from omakase.plus.db import in_worker_thread
@@ -156,8 +158,6 @@ from omakase.plus.product_views import (
 from omakase.plus.product_views import (
     normalize_lane as _normalize_lane,
 )
-from omakase.plus.provider_limits import cooldown_hooks
-from omakase.plus.providers.realdebrid import RealDebridProvider
 from omakase.plus.prowlarr import ProwlarrConfigurationError, parse_positive_ids
 from omakase.plus.receipts_routes import create_receipts_router
 from omakase.plus.repairs import (
@@ -396,13 +396,6 @@ def _canonical_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _removal_provider(db, user_id: int) -> RealDebridProvider:
-    api_key = read_secret(db, user_id, "realdebrid_api_key")
-    if not api_key:
-        raise ValueError("Real-Debrid is not connected")
-    return RealDebridProvider(api_key, **cooldown_hooks(db, user_id))
-
-
 @router.get("/health")
 async def private_plus_health():
     """Expose a secret-free exact-source receipt only when the private router exists."""
@@ -592,11 +585,7 @@ async def curator_receipts(request: Request, db=Depends(get_db)):
     if result["stored"]:
         confirm_plex_removals(db, payload)
         reconcile_curator_blocked_assets(db, payload)
-        await process_provider_removals(
-            db,
-            provider_factory=lambda user_id: _removal_provider(db, user_id),
-            completed_at=_canonical_now(),
-        )
+        await process_provider_removals(db, completed_at=_canonical_now())
     return _machine_response(result, 200)
 
 
@@ -1967,7 +1956,7 @@ def _completion_message(result) -> str:
         message += f" {cleanup['detail']}. Your history and rating are saved."
     elif cleanup.get("status") == "blocked":
         message += " Automatic cleanup needs attention; your history and rating are saved."
-    elif cleanup.get("status") == "kept":
+    elif cleanup.get("status") in {"kept", "deferred"}:
         message += f" {cleanup['detail']}."
     return message
 
@@ -2164,6 +2153,25 @@ async def retry_completed_plex_cleanup(
     }
     message = answers.get(result["status"]) or result["detail"]
     return _watch_action_redirect(monitor_id, message, completed=True)
+
+
+@router.post("/library/{monitor_id}/keep-files")
+async def keep_finished_files(
+    monitor_id: int,
+    request: Request,
+    csrf_token: str = Form(""),
+    user=Depends(require_user),
+    db=Depends(get_db),
+):
+    """Call off the automatic deletion of a finished anime."""
+    _require_csrf(request, csrf_token)
+    if not db.execute(
+        "SELECT 1 FROM media_monitors WHERE id = ? AND user_id = ?", (monitor_id, user.id)
+    ).fetchone():
+        raise HTTPException(404, "Media title not found")
+    server_files.keep_anime(db, monitor_id)
+    db.commit()
+    return _watch_action_redirect(monitor_id, "The files stay on this server.", completed=True)
 
 
 @router.post("/library/{monitor_id}/watch/reopen")
@@ -2502,7 +2510,7 @@ async def remove_title_media(
     user=Depends(require_user),
     db=Depends(get_db),
 ):
-    from omakase.plus import server_files, title_reviews
+    from omakase.plus import title_reviews
     from omakase.plus.notifications import dismiss_title_notifications
 
     _require_csrf(request, csrf_token)
@@ -2581,11 +2589,7 @@ async def remove_title_media(
             requested_at=_canonical_now(),
         )
         if receipt.get("status") == "plex_removed":
-            await process_provider_removals(
-                db,
-                provider_factory=lambda uid: _removal_provider(db, uid),
-                completed_at=_canonical_now(),
-            )
+            await process_provider_removals(db, completed_at=_canonical_now())
         dismiss_title_notifications(
             db, user_id=user.id, media_type="anime", item_id=str(monitor_id)
         )
@@ -3806,6 +3810,8 @@ async def settings_page(
             "remove_completed_from_plex": get_completion_cleanup_preference(db, user_id=user.id),
             "movie_cleanup_enabled": movie_cleanup_enabled(),
             "remove_completed_from_realdebrid": remove_from_realdebrid(db, user_id=user.id),
+            "remove_completed_from_server": removes_from_server(db, user_id=user.id),
+            "may_delete_server_files": server_files.may_delete(db, user.id),
             "remove_completed_movies": movie_cleanup_preference(db, user.id),
             "prompt_delete_on_completion": get_completion_prompt_preference(db, user_id=user.id),
         },
@@ -3837,6 +3843,18 @@ async def settings_post(
         with db:
             set_completion_prompt_preference(db, user_id=user_id, enabled=choice == "1")
         saved_keys.append("completion delete prompt preference")
+
+    if form.get("server_cleanup_present") == "1":
+        choice = form.get("remove_completed_from_server")
+        if (
+            section != "tracking"
+            or choice not in {"0", "1"}
+            or not server_files.may_delete(db, user_id)
+        ):
+            raise HTTPException(422, "Choose what happens to finished titles on this server")
+        with db:
+            set_server_cleanup_preference(db, user_id=user_id, enabled=choice == "1")
+        saved_keys.append("finished titles on this server")
 
     if form.get("realdebrid_cleanup_present") == "1":
         choice = form.get("remove_completed_from_realdebrid")

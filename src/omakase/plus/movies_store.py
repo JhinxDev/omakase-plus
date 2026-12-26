@@ -198,6 +198,16 @@ def ensure_request(
         "(user_id, imdb_id, requested_edition, detail, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
         (user_id, imdb_id, edition, "Requested; delivery has not been verified.", now, now),
     )
+    if existing and existing["code"] == "copy_removed":
+        # Its copy was deleted since, so this is a new request. Downloads that are still at
+        # Real-Debrid belong to it, so that they are not taken for somebody else's.
+        for change in (
+            "movie_requests SET created_at = ?",
+            "movie_fallback_transfers SET request_created_at = ?",
+        ):
+            conn.execute(
+                f"UPDATE {change} WHERE user_id = ? AND imdb_id = ?", (now, user_id, imdb_id)
+            )
     from omakase.plus.server_files import keep_files
 
     keep_files(conn, imdb_id, "movie")  # asked for again: nothing is left to delete

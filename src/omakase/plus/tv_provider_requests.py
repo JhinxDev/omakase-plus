@@ -309,6 +309,29 @@ def remember(db, user_id, tmdb_id, seasons, *, origin="viewer", submission="acce
     return inserted == 1
 
 
+def stop(db, user_id, tmdb_id) -> None:
+    """End the request for a show. Nothing is fetched until it is asked for again.
+
+    The caller commits.
+    """
+    for table in ("tv_fallback_transfers", "tv_season_pack_transfers", "tv_provider_requests"):
+        db.execute(f"DELETE FROM {table} WHERE user_id=? AND title_id=?", (user_id, tmdb_id))
+    for table in ("for_you_requests", "request_candidates"):
+        db.execute(
+            f"DELETE FROM {table} WHERE user_id=? AND kind='tv' AND title_id=?", (user_id, tmdb_id)
+        )
+    pause(db, user_id, tmdb_id)
+
+
+def pause(db, user_id, tmdb_id) -> None:
+    """Fetch nothing for a show until it is asked for again. ``keep_files`` takes this back."""
+    db.execute(
+        """INSERT INTO show_request_stops (user_id, tmdb_id, stopped_at) VALUES (?, ?, ?)
+           ON CONFLICT (user_id, tmdb_id) DO UPDATE SET stopped_at = excluded.stopped_at""",
+        (user_id, tmdb_id, _stamp()),
+    )
+
+
 def _write_snapshot(db, user_id, tmdb_id, snapshot):
     checked = _stamp()
     serialized = json.dumps(
@@ -610,7 +633,8 @@ async def refresh(
         )
         prior_snap = (existing or {}).get("snapshot") or {}
         sonarr_checked_at = prior_snap.get("sonarr_checked_at")
-        if missing_released:
+        # A show that was only rated or marked as watched is not one to download.
+        if missing_released and (has_request or ready):
             last_sonarr = _provider_time(sonarr_checked_at)
             if last_sonarr is None or last_sonarr <= datetime.now(UTC) - timedelta(hours=4):
                 import httpx
@@ -991,6 +1015,10 @@ async def _refresh_local_pending(db, *, heartbeat):
             FROM tv_provider_requests r
             LEFT JOIN tv_catalog c ON c.user_id = r.user_id AND c.tmdb_id = r.title_id
             WHERE r.user_id IN ({placeholders})
+              AND NOT EXISTS (
+                  SELECT 1 FROM show_request_stops s
+                  WHERE s.user_id = r.user_id AND s.tmdb_id = r.title_id
+              )
               AND (
                   r.attempted_at IS NULL
                   OR (
@@ -1039,6 +1067,10 @@ async def _refresh_local_pending(db, *, heartbeat):
               AND NOT EXISTS (
                   SELECT 1 FROM for_you_requests q
                   WHERE q.user_id = c.user_id AND q.kind = 'tv' AND q.title_id = c.tmdb_id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM show_request_stops s
+                  WHERE s.user_id = c.user_id AND s.tmdb_id = c.tmdb_id
               )
               AND (
                   c.updated_at IS NULL

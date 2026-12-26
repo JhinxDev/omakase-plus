@@ -52,8 +52,8 @@ See [current-data recovery](../current-data-recovery.md).
 2. Capture the failing logs/config/revision without secrets.
 3. Keep the current database and fix forward. Restore data only as a deliberate
    disaster restoration, together with the matching image. Version 1.0.13 and
-   older refuse a database that 1.1.0 has changed, and 1.1.0 refuses one that
-   1.1.1 has changed.
+   older refuse a database that 1.1.0 has changed, 1.1.0 refuses one that
+   1.1.1 has changed, and 1.1.1 refuses one that 1.2.0 has changed.
 4. Restore Plex config before rebuilding libraries.
 5. Verify mounts and media reads before starting Plex scans.
 6. Start import-only first; re-enable qBittorrent/VPN only after tunnel proof.

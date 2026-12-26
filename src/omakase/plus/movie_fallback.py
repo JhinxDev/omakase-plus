@@ -480,7 +480,8 @@ async def advance(
             if adopted is not None:
                 cursor = db.execute(
                     """INSERT INTO movie_fallback_transfers(user_id,imdb_id,request_created_at,
-                       account_binding,torrent_hash,torrent_id,state) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
+                       account_binding,torrent_hash,torrent_id,state,found_there)
+                       VALUES(?,?,?,?,?,?,?,1) ON CONFLICT DO NOTHING""",
                     (*key, binding, digest, adopted["id"], "submitted"),
                 )
                 db.commit()

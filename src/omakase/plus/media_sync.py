@@ -1915,7 +1915,7 @@ async def _refresh_existing_assets(
     provider_id, provider_kind, storage_backend = _provider_context(db, monitor, rd)
     rows = db.execute(
         """SELECT * FROM media_assets
-           WHERE monitor_id = ?
+           WHERE monitor_id = ? AND status <> 'removed'
              AND (provider_asset_id <> '' OR rd_torrent_id <> '')
            ORDER BY id""",
         (monitor_id,),
@@ -2466,7 +2466,7 @@ async def _reconcile_monitor_active(
     metadata_excluded_hashes = frozenset(
         str(row[0]).upper()
         for row in db.execute(
-            """SELECT torrent_hash FROM media_assets WHERE monitor_id = ?
+            """SELECT torrent_hash FROM media_assets WHERE monitor_id = ? AND status <> 'removed'
            UNION SELECT torrent_hash FROM media_candidate_attempts
            WHERE monitor_id = ? AND provider_kind = ? AND decision = 'PROVIDER_BLOCK'
              AND created_at >= datetime(?, '-7 days')""",
@@ -2516,7 +2516,8 @@ async def _reconcile_monitor_active(
     existing_hashes = {
         str(row["torrent_hash"])
         for row in db.execute(
-            "SELECT torrent_hash FROM media_assets WHERE monitor_id = ?", (monitor_id,)
+            "SELECT torrent_hash FROM media_assets WHERE monitor_id = ? AND status <> 'removed'",
+            (monitor_id,),
         )
     }
     candidates = tuple(
@@ -2675,6 +2676,18 @@ def _lease_is_held(db: sqlite3.Connection, lease_owner: str, now: str) -> bool:
     return bool(row and row["owner"] == lease_owner and row["expires_at"] >= now)
 
 
+def _holder(db: sqlite3.Connection, removal: sqlite3.Row, provider):
+    """The service that holds the copy of one removal, which may not be the one that fetches."""
+    kind, user_id = str(removal["provider_kind"]), int(removal["user_id"])
+    if capabilities(provider).kind == kind and capabilities(provider).deletion:
+        return provider
+    from omakase.plus import connections, server_files
+
+    if kind == "qbittorrent" and not server_files.may_delete(db, user_id):
+        return None
+    return connections.removal_provider(db, user_id, kind)
+
+
 async def process_pending_asset_removals(
     db: sqlite3.Connection,
     *,
@@ -2687,9 +2700,12 @@ async def process_pending_asset_removals(
     if not _lease_is_held(db, lease_owner, now):
         return 0
     rows = db.execute(
-        """SELECT removal.*, asset.provider_asset_id, asset.rd_torrent_id
+        """SELECT removal.*, asset.provider_asset_id, asset.rd_torrent_id, monitor.user_id,
+                  COALESCE(provider.kind, 'realdebrid') AS provider_kind
            FROM media_asset_removals AS removal
            JOIN media_assets AS asset ON asset.id = removal.asset_id
+           JOIN media_monitors AS monitor ON monitor.id = asset.monitor_id
+           LEFT JOIN media_providers AS provider ON provider.id = asset.provider_id
            WHERE removal.outcome = 'pending'
              AND (? IS NULL OR asset.monitor_id = ?)
            ORDER BY removal.id""",
@@ -2702,7 +2718,8 @@ async def process_pending_asset_removals(
         ).fetchone()
         if source_monitor is None or _monitor_withdrawn(db, int(source_monitor["monitor_id"])):
             continue
-        if not capabilities(rd).deletion:
+        holder = _holder(db, removal, rd)
+        if holder is None or not capabilities(holder).deletion:
             db.execute(
                 """UPDATE media_asset_removals
                    SET outcome = 'failed', completed_at = ?, detail = ?
@@ -2732,14 +2749,17 @@ async def process_pending_asset_removals(
             continue
         external_id = str(removal["provider_asset_id"] or removal["rd_torrent_id"])
         try:
-            item = await get_item(rd, external_id)
+            item = await get_item(holder, external_id)
             if _monitor_withdrawn(db, int(source_monitor["monitor_id"])):
                 continue
-            deleted = item is None or await delete_item(rd, external_id)
+            deleted = item is None or await delete_item(holder, external_id)
         except ProviderRateLimit:
             raise
         except Exception:
             deleted = False
+        finally:
+            if holder is not rd and callable(close := getattr(holder, "close", None)):
+                await close()
         db.execute(
             """UPDATE media_asset_removals
                SET outcome = ?, completed_at = ?, detail = ?
@@ -3084,17 +3104,16 @@ async def run_media_sync(
             cleanup_failures,
         )
         if monitor_ids is None:
-            from omakase.plus import movie_fallback, tv_provider_requests
+            from omakase.plus import finished_titles, movie_fallback, tv_provider_requests
             from omakase.plus.movie_cleanup_worker import process_movie_cleanup_jobs
             from omakase.plus.title_removal import process_provider_removals
 
             for step, run in (
                 (
                     "removed titles",
-                    lambda: process_provider_removals(
-                        db, provider_factory=provider_factory, completed_at=started_at
-                    ),
+                    lambda: process_provider_removals(db, completed_at=started_at),
                 ),
+                ("finished movies and shows", lambda: finished_titles.process(db)),
                 ("removed movies", lambda: process_movie_cleanup_jobs(db, heartbeat=heartbeat)),
                 (
                     "TV requests",

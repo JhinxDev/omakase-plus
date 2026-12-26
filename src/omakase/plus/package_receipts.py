@@ -514,6 +514,10 @@ async def redownload_receipt(
         from omakase.plus.server_files import keep_files
 
         keep_files(db, receipt["canonical_id"], domain)
+        if arr_client is not None:
+            from omakase.plus.for_you import save_arr_request
+
+            save_arr_request(db, user_id, domain, receipt["canonical_id"], title=receipt["title"])
     stamp = _now_iso(now)
     db.execute(
         """UPDATE package_receipts

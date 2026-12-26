@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 from xml.etree import ElementTree
 
+from omakase.plus import finished_titles
 from omakase.plus import movies_store as store
 from omakase.plus.movie_cleanup import record_movie_cleanup_intent
 from omakase.plus.movies import MovieError, MovieService, _base, _imdb, _iso, _positive
@@ -245,6 +246,14 @@ class MovieHistoryService:
                 after=result,
                 now=_iso(self.movies._clock()),
             )
+            if result["status"] == "completed" and before["status"] != "completed":
+                finished_titles.note(
+                    self.db,
+                    user_id=user_id,
+                    kind="movie",
+                    canonical_id=imdb_id,
+                    finished_at=_iso(self.movies._clock()),
+                )
         assert result is not None
         return result
 

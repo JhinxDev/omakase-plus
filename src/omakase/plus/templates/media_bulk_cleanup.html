@@ -3,22 +3,22 @@
 {% block title %}Clean up watched {{ cleanup.kind_label }} · Omakase{% endblock %}
 {% block page_css %}<link rel="stylesheet" href="/plus/static/show.css?v={{ asset_version }}">{% endblock %}
 {% block content %}
-{% set store = cleanup.storage_label | default('Real-Debrid') %}
-{% set total = cleanup.eligible | length %}
+{% set total = cleanup.eligible_ids | length %}
 <div class="show-narrow">
 <a class="show-back" href="{{ cleanup.back_href }}">{{ icon('back') }}{{ cleanup.back_label }}</a>
-<header class="head show-head"><div><h1>Delete watched copies</h1><p>Frees space in {{ store }}. Your watched status, ratings and history stay.</p></div></header>
+<header class="head show-head"><div><h1>Delete watched copies</h1><p>Frees up space. Your watched status, ratings and history stay.</p></div></header>
 {% if error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ error }}</div></div>{% endif %}
 <div class="show-decide">
   <section class="panel show-block" aria-labelledby="cleanup-heading">
-    <h2 id="cleanup-heading">{{ count_of(total, 'title') }} to delete from {{ store }}</h2>
+    <h2 id="cleanup-heading">{{ count_of(total, 'title') }} to delete</h2>
     {% if cleanup.eligible %}
     <div class="show-rows" role="group" aria-label="Selected watched {{ cleanup.kind_label }}">
       {% for item in cleanup.eligible %}
       <article>
         <strong>{{ item.title }}{% if item.year %} ({{ item.year }}){% endif %}</strong>
         {% if item.files %}
-        <ul class="show-list show-files">{% for f in item.files %}<li><span>{{ f.filename }}</span>{% if f.size_label %}<small>{{ f.size_label }}</small>{% endif %}</li>{% endfor %}</ul>
+        <ul class="show-list show-files">{% for f in item.files %}<li><span>{{ f.filename }}</span><small>{% if f.size_label %}{{ f.size_label }} · {% endif %}{{ f.place }}</small></li>{% endfor %}</ul>
+        {% if item.staying %}<p>{{ count_of(item.staying, 'more file') }} on this server {{ 'stay' if item.staying != 1 else 'stays' }}, because Omakase can't tell which title {{ 'they belong' if item.staying != 1 else 'it belongs' }} to.</p>{% endif %}
         {% else %}
         <p>This copy is in Plex. <a class="link" href="{{ item.detail_href }}">Review it on its own page</a> to delete it.</p>
         {% endif %}
@@ -28,19 +28,21 @@
     {% else %}
     <p>None of the selected titles can be deleted. Go back and pick at least one with a saved copy.</p>
     {% endif %}
+    {% if cleanup.cloud_silent %}<p role="status">Real-Debrid did not answer, so copies there are not listed. They stay.</p>{% endif %}
     {% if cleanup.blocked %}
     <details class="show-sub"><summary>{{ count_of(cleanup.blocked | length, 'title') }} skipped</summary><ul class="show-list">{% for item in cleanup.blocked %}<li>{{ item.title }}<small>{{ item.reason }}</small></li>{% endfor %}</ul></details>
     {% endif %}
   </section>
-  {% if cleanup.eligible and cleanup.cloud_playback %}
+  {% if cleanup.eligible_ids %}
   <section class="panel show-block" aria-labelledby="cleanup-confirm">
-    <h2 id="cleanup-confirm">Delete {{ 'this copy' if total == 1 else 'these ' ~ total ~ ' copies' }}?</h2>
-    <p>Only the files listed here are deleted from {{ store }}. This can't be undone.</p>
+    <h2 id="cleanup-confirm">Delete {{ 'this title\'s copies' if total == 1 else 'the copies of these ' ~ total ~ ' titles' }}?</h2>
+    <p>The files listed here are deleted, and any downloads of these titles in qBittorrent. This can't be undone, but a receipt is saved, so you can download them again.</p>
     <form class="show-form" method="post" action="{{ cleanup.execute_action }}" data-busy-form>
       {{ csrf(csrf_token) }}
+      {% if cleanup.cloud_silent %}<input type="hidden" name="keep_cloud" value="1">{% endif %}
       {% for item_id in cleanup.eligible_ids %}<input type="hidden" name="item_id" value="{{ item_id }}">{% endfor %}
       <div class="show-actions-row">
-        <button class="btn show-delete" type="submit" data-busy-label="Deleting…">Delete {{ 'copy' if total == 1 else total ~ ' copies' }}</button>
+        <button class="btn show-delete" type="submit" data-busy-label="Deleting…">Delete {{ 'copies' if total == 1 else total ~ ' titles' }}</button>
         <a class="btn btn--quiet" href="{{ cleanup.back_href }}">Keep {{ 'it' if total == 1 else 'them' }}</a>
       </div>
     </form>

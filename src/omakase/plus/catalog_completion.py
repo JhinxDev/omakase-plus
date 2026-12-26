@@ -91,6 +91,16 @@ def credit_movie_completion(db, target, stamp, *, source):
             "updated_at=? WHERE user_id=? AND imdb_id=?",
             (source, stamp, stamp, stamp, target.user_id, target.canonical_id),
         )
+    if history is None or history["status"] != "completed":
+        from omakase.plus import finished_titles
+
+        finished_titles.note(
+            db,
+            user_id=target.user_id,
+            kind="movie",
+            canonical_id=target.canonical_id,
+            finished_at=stamp,
+        )
     return True
 
 

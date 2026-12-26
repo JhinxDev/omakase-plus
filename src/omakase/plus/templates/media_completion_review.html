@@ -20,21 +20,26 @@
 
 <form method="post" action="{{ review.post_href }}" data-busy-form>
   {{ csrf(csrf_token) }}
+  {% if review.cloud_silent | default(false) %}<input type="hidden" name="keep_cloud" value="1">{% endif %}
   {% if review.confirmation %}<input type="hidden" name="confirmation" value="{{ review.confirmation }}">{% endif %}
   <div class="show-decide">
     <section class="panel show-block" aria-labelledby="removal-what">
       <h2 id="removal-what">What gets deleted</h2>
       {% if review.files %}
-      <p>{{ 'These files on your local storage:' if review.local_playback else 'This Real-Debrid copy:' }}</p>
-      <ul class="show-list show-files">{% for f in review.files %}<li>{{ f.filename }}{% if f.size_label %} <small>{{ f.size_label }}</small>{% endif %}</li>{% endfor %}</ul>
+      {% for place, files in review.files | groupby('place') %}
+      <h3>{{ 'On this server' if place == 'This server' else 'At ' ~ place }}</h3>
+      <ul class="show-list show-files">{% for f in files %}<li>{{ f.filename }}{% if f.size_label %} <small>{{ f.size_label }}</small>{% endif %}</li>{% endfor %}</ul>
+      {% endfor %}
+      {% if review.downloads | default(false) %}<p>If it is in qBittorrent, that download goes too.</p>{% endif %}
       {% if review.staying_count | default(0) %}<p>{{ review.staying_count }} more file{{ 's stay' if review.staying_count != 1 else ' stays' }} on the server, because Omakase can't tell whether {{ 'they belong' if review.staying_count != 1 else 'it belongs' }} to this title.</p>{% endif %}
-      {% elif review.can_delete and not review.cloud_playback %}
+      {% elif review.can_delete %}
       <p>A verified Plex and Real-Debrid copy, which is queued for removal.</p>
       {% elif review.blocked_reason %}
       <p role="status">{{ review.blocked_reason }}</p>
       {% else %}
       <p role="status">No removable copy was found to delete. You can still save your rating and keep everything as is.</p>
       {% endif %}
+      {% if review.cloud_silent | default(false) %}<p role="status">Real-Debrid did not answer, so a copy there is not listed. It stays.</p>{% endif %}
       <p class="show-stays"><strong>Your watch status, progress and ratings stay saved.</strong> A receipt is saved, so you can download it again.</p>
     </section>
 

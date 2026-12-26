@@ -921,6 +921,19 @@ def qbittorrent_provider_for_user(
     )
 
 
+def removal_provider(db, user_id: int, kind: str):
+    """The service that holds copies of ``kind``, allowed to delete. None: not connected."""
+    if kind == "qbittorrent":
+        return qbittorrent_provider_for_user(db, user_id, allow_delete=True, delete_files=True)
+    if kind != "realdebrid":
+        return None
+    from omakase.plus.provider_limits import cooldown_hooks
+    from omakase.plus.providers.realdebrid import RealDebridProvider
+
+    api_key = read_secret(db, user_id, "realdebrid_api_key")  # an unreadable key raises
+    return RealDebridProvider(api_key, **cooldown_hooks(db, user_id)) if api_key else None
+
+
 def radarr_client_for_user(db, user_id: int):
     """Build a RadarrClient when configured for this user. Raises when it is unreadable."""
     from omakase.plus.radarr_sonarr import RadarrClient

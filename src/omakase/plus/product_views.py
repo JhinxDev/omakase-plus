@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from omakase.plus.anime_synopsis import cached_synopsis
 from omakase.plus.catalog_config import configured_catalogs
+from omakase.plus.completion_cleanup import leaves_server_at
 from omakase.plus.episode_quality import (
     contracted_assets,
     episode_qualities,
@@ -924,6 +925,9 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
         "removal": removal,
         "cleanup_block": clean_detail(cleanup_block["detail"]) if cleanup_block else "",
         "keep_completed_in_plex": bool(monitor["keep_completed_in_plex"]),
+        "files_leave_at": leaves_server_at(
+            db, user_id=int(monitor["user_id"]), monitor_id=monitor_id
+        ),
         "score_ten": score["score_ten"] if score else None,
     }
 

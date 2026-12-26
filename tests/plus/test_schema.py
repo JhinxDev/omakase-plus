@@ -215,6 +215,10 @@ def test_all_tables_exist(_fresh_db):
         "package_receipts",
         "package_receipt_sources",
         "package_receipt_files",
+        "completion_server_preferences",
+        "completion_server_removals",
+        "finished_title_removals",
+        "show_request_stops",
     }
     assert tables == expected, (
         f"Mismatch — missing: {expected - tables}, extra: {tables - expected}"

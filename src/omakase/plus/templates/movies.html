@@ -69,7 +69,8 @@
 </div>
 
 {% if notice == 'saved' %}{% call note('good', 'check') %}Your watched status and rating were saved.{% endcall %}
-{% elif notice == 'cleaned' %}{% call note('good', 'check') %}Selected movie copies were removed from {{ 'local storage' if local_playback else 'Real-Debrid' }}.{% if local_playback %} A receipt stays saved, so you can download it again.{% endif %} Your watch history and ratings stay saved.{% endcall %}
+{% elif notice == 'cleaned' %}{% call note('good', 'check') %}The selected movies were deleted. A receipt is saved, so you can download them again. Your watch history and ratings stay.{% endcall %}
+{% elif notice == 'cleaned_server' %}{% call note('warn', 'warn') %}Files on this server were deleted. Real-Debrid did not answer, so a copy there may still exist.{% endcall %}
 {% elif notice in ['updated', 'synced'] %}{% call note() %}Check finished. Review the current result below.{% endcall %}{% endif %}
 {% if sync_result and not direct_playback %}
 {% call note() %}Imported {{ sync_result.imported }} viewing records. {{ sync_result.skipped }} skipped.{% if sync_result.remaining %} {{ sync_result.remaining }} movies remain to check.<form method="post" action="/plus/movies/sync" data-busy-form>{{ csrf(csrf_token) }}<button class="btn btn--small" type="submit" data-busy-label="Reading Plex history…">Continue import</button></form>{% else %} This import pass is complete.{% endif %}{% endcall %}

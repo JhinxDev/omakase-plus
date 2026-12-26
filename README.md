@@ -108,6 +108,7 @@ Setup is a short guide, and the same pages fit a phone:
 - **Modern web player:** Stream eligible local or connected libraries in the browser via Shaka Player with HLS/DASH, non-reloading VOD seeking, styled ASS/SSA (JASSUB WebAssembly) and WebVTT subtitles, 85% completion tracking, and cross-device resume. See [Web player](docs/web-player.md).
 - **Native Apple TV & iPhone apps:** Native SwiftUI and AVPlayer apps (`tv-source/`, `ios-source/`) sharing `QualificationCore` with one-time PIN pairing, Household profile switching, Top Shelf Continue Watching, **Skip Intro**, 10s **Up Next**, PiP/AirPlay, **Media Info** track inspector, and built-in **Demo Mode** (Blender Open Movies) for instant zero-server evaluation.
 - **Households, receipts & language rules:** Share library access while keeping watch state, ratings, tracker accounts, and audio/subtitle preferences separate per viewer ([Households](docs/households.md), [Audio & subtitles](docs/language-settings.md)), alongside full **Receipts** recovery and completion notifications.
+- **Clean up after watching:** Delete a title from your library, qBittorrent and Real-Debrid in one step, with a receipt to download it again. Or let finished titles leave your server by themselves after one day; that is off until you switch it on ([Automatic removal](docs/completion-plex-cleanup.md)).
 - **Scoped CLI & MCP automation:** Account-scoped JSON CLI and optional stdio MCP tools with explicit write grants and audit logs ([Agent tools](docs/agent-tools.md)).
 
 ## Video overview
