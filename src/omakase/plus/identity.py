@@ -156,20 +156,20 @@ def names_another_year(
     """
     if released is None:
         return False
-    if media_format == "MOVIE":  # "Movie 2017 1080p"
-        source = normalize_release_identity(source_title)
-        years = [
-            int(match[1])
-            for title in target_titles
-            if (name := normalize_release_identity(title))
-            for match in re.finditer(rf"\b{re.escape(name)} ({_YEAR})", source)
-        ]
+    source = normalize_release_identity(source_title)
+    years = {  # "Movie 2017 1080p", "Show (2021) - 03"
+        int(match[1])
+        for title in target_titles
+        if (name := normalize_release_identity(title))
+        for match in re.finditer(rf"\b{re.escape(name)} ({_YEAR})", source)
+    }
+    if media_format != "MOVIE" and (match := _FIRST_YEAR_RE.search(source_title)):
+        years = {int(match[1])}
+    # "Tokyo 2040" and "SAC_2045" are names, not years.
+    years -= {int(year) for title in target_titles for year in re.findall(_YEAR, title)}
+    if media_format == "MOVIE" or season == 1:
         return bool(years) and all(abs(year - released) > 1 for year in years)
-    match = _FIRST_YEAR_RE.search(source_title)
-    if match is None:
-        return False
-    began = int(match[1])
-    return began > released + 1 or (season == 1 and began < released - 1)
+    return bool(years) and min(years) > released + 1
 
 
 def identity_rejection_reason(

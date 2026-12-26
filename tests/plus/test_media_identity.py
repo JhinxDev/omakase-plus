@@ -459,10 +459,22 @@ def test_unrelated_release_for_movie_returns_mismatch_instead_of_ambiguous():
         ("Black Clover (2017) S02E10", 2026, 2, False),  # a later season keeps the first year
         ("Black Clover (2017-2021) (Season 1+2+3+4) [BDRip]", 2017, 1, False),
         ("Black Clover (2030) S02E10", 2026, 2, True),
+        ("Cowboy Bebop (2021) - 03 [1080p]", 1998, 1, True),
+        ("Cowboy Bebop (2021) Complete Season 1", 1998, 1, True),
+        ("Cowboy Bebop (1998) - 03 [1080p]", 1998, 1, False),
+        ("Ghost in the Shell SAC_2045 (Season 1) [1080p]", 2020, 1, False),  # a name
+        ("Ghost in the Shell SAC 2045 S02E01", 2022, 2, False),
+        ("Bubblegum Crisis Tokyo 2040 S01E03 1080p", 1998, 1, False),
     ],
 )
 def test_the_year_a_show_began_tells_two_of_the_same_name_apart(source, released, season, another):
-    names = ("Cowboy Bebop", "Black Clover", "Fruits Basket")
+    names = (
+        "Cowboy Bebop",
+        "Black Clover",
+        "Fruits Basket",
+        "Ghost in the Shell: SAC_2045",
+        "Bubblegum Crisis Tokyo 2040",
+    )
     facts = dict(target_titles=names, season=season, media_format="TV", released=released)
     assert names_another_year(source, **facts) is another
 

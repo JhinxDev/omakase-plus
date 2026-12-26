@@ -524,6 +524,34 @@ def test_what_an_earlier_removal_left_can_be_deleted_from_the_page(
     assert "Something is still there" not in web.get(f"/plus/library/{monitor}/remove").text
 
 
+def test_after_a_removal_the_page_still_counts_the_files_that_stayed(
+    web,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    lib = tmp_path / "shared-library"
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(lib))
+    owner, csrf = _sign_up(web, "owner@example.com")
+    season = "anime/Made Up Show {anilist-5}/Season 01"
+    put(lib, f"{season}/Made Up Show - 01.mkv")
+    put(lib, f"{season}/Something Else.mkv")
+
+    def seed(db):
+        monitor = add_anime(db, owner)
+        db.execute("UPDATE media_monitors SET expected_episodes = 2 WHERE id = ?", (monitor,))
+        finish_watching(db, owner, monitor)
+        return monitor
+
+    monitor = _with_db(web, seed)
+    page = f"/plus/library/{monitor}/remove"
+    assert "1 more file stays on the server." in web.get(page).text
+
+    web.post(page, data={"csrf_token": csrf, "quick_delete": "1"}, follow_redirects=False)
+
+    assert [path.name for path in lib.rglob("*.mkv")] == ["Something Else.mkv"]
+    assert "1 file stays on the server." in web.get(page).text
+
+
 def _before(monkeypatch, name):
     """The database as it was before one migration."""
     db = sqlite3.connect(":memory:")

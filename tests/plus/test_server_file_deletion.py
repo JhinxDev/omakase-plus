@@ -657,23 +657,36 @@ def test_a_cut_off_copy_to_another_disk_is_not_a_finished_episode(house, tmp_pat
     assert (target / "Show - 01.mkv").read_bytes() == b"whole episode"
 
 
-def test_the_extras_of_every_download_go_with_the_title(house, tmp_path):
-    db, lib = house
+SEASON = "anime/Made Up Show {anilist-2}/Season 01"
+
+
+@pytest.fixture
+def download(house, tmp_path):
+    """Put a finished download of these files into the library."""
+    db, _ = house
     monitor = follow(db, 2, "Made Up Show", season=1)
 
-    def download(*names):
+    def finish(*names):
         files = [put(tmp_path / "dl", name, name.encode()) for name in names]
         asyncio.run(
             local_publisher.publish_local_download(
                 db, user_id=OWNER, monitor_id=monitor, source_paths=files
             )
         )
+        local_library.invalidate_cache()
 
+    return finish
+
+
+@pytest.mark.parametrize("status", ["active", "redownloading"])
+def test_the_extras_of_every_download_go_with_the_title(house, download, status):
+    db, lib = house
     download("Show - 01.mkv", "Show NCOP.mkv", "Show Bonus.mkv")
-    folder = next((lib / "anime").iterdir()).name
-    (lib / f"anime/{folder}/Season 01/Show Bonus.mkv").unlink()  # the owner's own doing
+    (lib / SEASON / "Show Bonus.mkv").unlink()  # the owner's own doing
+    db.execute("UPDATE package_receipts SET status = ?", (status,))
     download("Show - 02.mkv")
-    put(lib, f"anime/{folder}/Season 01/Mine.mkv")  # and this did not come from Omakase
+    download("Show - 01.mkv", "Show NCOP.mkv")  # checked again, and nothing is new
+    put(lib, f"{SEASON}/Mine.mkv")  # and this did not come from Omakase
     local_library.invalidate_cache()
 
     named = db.execute("SELECT filename FROM package_receipt_files ORDER BY filename")
@@ -681,6 +694,33 @@ def test_the_extras_of_every_download_go_with_the_title(house, tmp_path):
     assert db.execute("SELECT file_count FROM package_receipts").fetchone()[0] == 3
     assert delete(db, OWNER, "anime", 2)["deleted_files"] == 3
     assert names_left(lib) == ["Mine.mkv"]
+
+
+@pytest.mark.parametrize(
+    "when", ["replaced", "replaced last", "there first", "after a removal", "and back again"]
+)
+def test_a_file_of_the_owner_under_the_name_of_an_extra_stays(house, download, when):
+    db, lib = house
+    mine = f"{SEASON}/Show Bonus.mkv"
+    if when == "there first":
+        put(lib, mine, b"my own file")
+    download("Show - 01.mkv", "Show Bonus.mkv")
+    if when.startswith("replaced"):
+        (lib / mine).unlink()  # it shares its content with the download
+        put(lib, mine, b"my own file")
+        if when == "replaced":
+            download("Show - 02.mkv")
+    elif when != "there first":
+        assert delete(db, OWNER, "anime", 2)["deleted_files"] == 2
+        put(lib, mine, b"Show Bonus.mkv")  # even one that looks the same
+        if when == "and back again":
+            download("Show - 01.mkv")
+        else:
+            put(lib, f"{SEASON}/Show - 01.mkv")
+    local_library.invalidate_cache()
+
+    assert delete(db, OWNER, "anime", 2)["deleted_files"] == (2 if when == "replaced" else 1)
+    assert names_left(lib) == ["Show Bonus.mkv"]
 
 
 @pytest.mark.parametrize("given_up", [False, True])

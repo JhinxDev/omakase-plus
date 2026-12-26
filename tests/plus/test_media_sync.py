@@ -160,6 +160,32 @@ def test_download_link_block_tries_another_release_without_false_coverage(db, mo
     rd.delete_torrent.assert_not_awaited()
 
 
+def test_the_year_never_takes_away_a_copy_that_is_here(db, monitor_id):
+    from omakase.plus.media_sync import _refresh_existing_assets
+
+    record_release_year(db, 999, 1998)
+    asset = upsert_asset(
+        db,
+        monitor_id=monitor_id,
+        torrent_hash="A" * 40,
+        source_title="Show 2021 S01E01 [1080p]",
+        rd_torrent_id="rd-1",
+        status="downloaded",
+    )
+    rd = _rd()
+    rd.get_torrent.return_value = _downloaded(
+        "rd-1", RDFile(1, "Show 2021 S01E01.mkv", 100, True), filename="Show 2021 S01E01"
+    )
+    rd.verify_download = AsyncMock(return_value=True)
+
+    asyncio.run(
+        _refresh_existing_assets(db, _monitor(db, monitor_id), rd=rd, now="2026-12-26T08:00:00Z")
+    )
+
+    row = db.execute("SELECT status, last_error FROM media_assets WHERE id = ?", (asset,))
+    assert tuple(row.fetchone()) == ("downloaded", "")
+
+
 def test_a_show_of_the_same_name_from_another_year_is_not_downloaded(db, monitor_id):
     record_release_year(db, 999, 1998)
     remake = replace(_candidate("A", {1}), source_title="Show 2021 S01E01 [1080p]")

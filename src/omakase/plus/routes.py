@@ -4670,7 +4670,10 @@ async def plan_and_download(
     # 2. Search nyaa.si for the best torrent
     from omakase.plus.automation import search_and_download
 
-    result = await search_and_download(db, user.id, title, planning_id=planning_id)
+    released = title_matching.release_year(db, anilist_id, title)
+    result = await search_and_download(
+        db, user.id, title, planning_id=planning_id, released=released
+    )
     return result
 
 

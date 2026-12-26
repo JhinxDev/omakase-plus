@@ -1557,6 +1557,7 @@ async def _reconcile_candidates_active(
                 candidate,
                 policy=policy,
                 enforce_seeders=enforce_seeders,
+                released=released,
             )
         ]
         attempted_count = sum(candidate.torrent_hash in attempted_1080 for candidate in alias_1080)
