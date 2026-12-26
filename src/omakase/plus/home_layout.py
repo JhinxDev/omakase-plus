@@ -66,6 +66,8 @@ _REMOVED_ROW_IDS = frozenset({"new-episodes", "continue-watching", "for-you"})
 _RESUME_FIELD_LIMIT = 4096
 _LAYOUT_ROW_FIELDS = ("rows", "spotlight_domain", "hidden_continue")
 _SPOTLIGHT_DOMAINS = frozenset({"anime", "movie", "tv"})
+# The phone app also offers "Remove from Continue Watching" on its cloud tab.
+_CONTINUE_DOMAINS = _SPOTLIGHT_DOMAINS | {"cloud"}
 _CARD_KEY_RE = re.compile(r"^[A-Za-z0-9:._-]{1,120}$")
 _MAX_HIDDEN_CONTINUE = 48
 _ISO_HINT = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -115,7 +117,7 @@ def _normalize_hidden_continue(raw: Any) -> dict[str, str]:
         if not isinstance(raw_key, str) or ":" not in raw_key:
             continue
         domain, _, card_key = raw_key.partition(":")
-        if domain not in _SPOTLIGHT_DOMAINS or not _CARD_KEY_RE.fullmatch(card_key):
+        if domain not in _CONTINUE_DOMAINS or not _CARD_KEY_RE.fullmatch(card_key):
             continue
         stamp = _stamp_text(raw_stamp)
         if stamp:
@@ -302,7 +304,7 @@ def hide_continue_card(
     if cleaned_domain == "movies":
         cleaned_domain = "movie"
     cleaned_key = str(card_id or "").strip()
-    if cleaned_domain not in _SPOTLIGHT_DOMAINS or not _CARD_KEY_RE.fullmatch(cleaned_key):
+    if cleaned_domain not in _CONTINUE_DOMAINS or not _CARD_KEY_RE.fullmatch(cleaned_key):
         raise HomeLayoutError("Choose a valid Continue Watching item")
     current = load_layout(db, user_id)
     hidden = dict(current.get("hidden_continue") or {})

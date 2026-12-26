@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 from contextlib import closing, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -34,6 +35,7 @@ from omakase.plus import web_playback_store as store
 from omakase.plus.auth import create_session, delete_session
 from omakase.plus.db import run_migrations
 from omakase.plus.deps import get_db
+from omakase.plus.home_layout import hide_continue_card, load_layout
 from omakase.plus.media_store import upsert_asset
 from omakase.plus.media_sync import _inventory_fingerprint
 from omakase.plus.native_tv_test import COOKIE, create_native_tv_test_router
@@ -3340,3 +3342,102 @@ def test_a_changed_watch_status_keeps_refusing_the_old_pass(system, monkeypatch)
         assert native.post(resume, json={"seq": seq, "position_seconds": 200}).status_code == 409
 
     assert db.execute(_SAVED_POSITION).fetchone()[0] == 100
+
+
+def test_a_movie_removed_from_continue_watching_stays_away_from_the_movies_tab(system):
+    _, db, _, _ = system
+    before, hidden_at, after = 1_796_000_000, datetime(2026, 12, 25, tzinfo=UTC), 1_798_300_000
+    for actor in (1, 2):
+        library = personal_scope(db, actor).library_id
+        for imdb_id, tmdb, played in (("tt0000001", 1, before), ("tt0000002", 2, before + 60)):
+            db.execute(
+                """INSERT INTO movie_catalog(user_id,imdb_id,tmdb_id,title,updated_at)
+                   VALUES(?,?,?,?,'fixture')""",
+                (actor, imdb_id, tmdb, f"Film {tmdb}"),
+            )
+            db.execute(
+                """INSERT INTO movie_requests(user_id,imdb_id,code,detail,created_at,updated_at)
+                   VALUES(?,?,'requested','fixture','fixture','fixture')""",
+                (actor, imdb_id),
+            )
+            db.execute(
+                """INSERT INTO web_playback_resumes(
+                       target_key,user_id,library_id,domain,canonical_id,season_number,
+                       episode_number,media_version,duration_seconds,position_seconds,updated_at
+                   ) VALUES (?,?,?,'movie',?,0,0,?,1200,300,?)""",
+                (f"{actor}-{imdb_id}", actor, library, imdb_id, "f" * 64, played),
+            )
+    db.commit()
+
+    def movies(actor=1):
+        reply = native_tv_library.collection(db, personal_scope(db, actor), "movie", 0)
+        featured = reply["featured"] if reply["featured_recent"] else None
+        return {row["id"] for row in reply["continue_watching"]}, featured and featured["id"]
+
+    assert movies() == ({"tt0000001", "tt0000002"}, "tt0000002")
+
+    hide_continue_card(db, 1, domain="movie", card_id="tt0000002", now=hidden_at)
+
+    assert movies() == ({"tt0000001"}, "tt0000001")
+    assert movies(2) == ({"tt0000001", "tt0000002"}, "tt0000002")
+    # Watching it again brings it back, as on Home.
+    db.execute(
+        "UPDATE web_playback_resumes SET updated_at=? WHERE target_key='1-tt0000002'", (after,)
+    )
+    db.commit()
+    assert movies() == ({"tt0000001", "tt0000002"}, "tt0000002")
+
+
+def test_a_series_removed_from_continue_watching_stays_away_from_the_anime_tab(system, monkeypatch):
+    _, db, _, _ = system
+    scope = personal_scope(db, 1)
+    card = {
+        "id": 41,
+        "anilist_id": 100,
+        "title": "Fixture series",
+        "format": "TV",
+        "season_number": 1,
+        "play_url": "/plus/watch/41/3",
+        "play_episode": 3,
+        "progress_episodes": 2,
+        "lifecycle": "in_progress",
+        "lifecycle_label": "Watching",
+        "progress_percent": 20,
+        "native_resume_at": "2026-12-01T00:00:00Z",
+    }
+    monkeypatch.setattr(native_tv_library, "_anime", lambda *_args, **_options: [card])
+
+    def anime():
+        reply = native_tv_library.collection(db, scope, "anime", 0)
+        return [row["id"] for row in reply["continue_watching"]]
+
+    assert anime() == ["41"]
+
+    hide_continue_card(db, 1, domain="anime", card_id="41", now=datetime(2026, 12, 25, tzinfo=UTC))
+
+    assert anime() == []
+    card["native_resume_at"] = "2026-12-26T00:00:00Z"
+    assert anime() == ["41"]
+
+
+def test_a_card_on_the_cloud_tab_can_be_removed_from_continue_watching(system, monkeypatch):
+    app, db, sessions, _ = system
+    monkeypatch.setenv("OMAKASE_NATIVE_TV_LIBRARY", "1")
+    owner, csrf = browser(app, sessions[1])
+    device = TestClient(app, base_url=ORIGIN)
+    issued = owner.post(LIBRARY_PAGE, data={"csrf_token": csrf, "action": "issue"})
+    link = re.search(r"https://testserver#library-([A-F0-9]{20})", issued.text)[1]
+    paired = device.post(LIBRARY_API + "/redeem", json={"code": link})
+    device.headers["Authorization"] = "Bearer " + paired.json()["token"]
+
+    reply = device.post(
+        LIBRARY_API + "/home/continue/hide", json={"domain": "cloud", "card_id": "t-ABC123-1"}
+    )
+
+    assert reply.status_code == 200, reply.text
+    assert list(load_layout(db, 1)["hidden_continue"]) == ["cloud:t-ABC123-1"]
+    assert load_layout(db, 2)["hidden_continue"] == {}
+    spotlight = device.post(
+        LIBRARY_API + "/home/layout", json={"action": "spotlight", "target": "cloud"}
+    )
+    assert spotlight.status_code == 422

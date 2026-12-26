@@ -126,6 +126,34 @@ def _filter_hidden_signals(
     return kept
 
 
+def removed_continue_keys(
+    db,
+    *,
+    user_id: int,
+    domain: str,
+    library_id: str,
+    personal: bool = True,
+    titles: list[dict[str, Any]] | None = None,
+) -> set[str]:
+    """Card keys this viewer removed from Continue Watching and has not watched since.
+
+    The native library tabs build their own rows, so they ask here for what Home leaves out.
+    """
+    hidden = load_layout(db, user_id).get("hidden_continue") or {}
+    prefix = f"{domain}:"
+    removed = {key for key in hidden if key.startswith(prefix)}
+    if not removed:
+        return set()
+    if domain == "anime":
+        signals = anime_signals(db, user_id=user_id, titles=titles or [])
+    elif domain == "movie":
+        signals = movie_signals(db, user_id=user_id, library_id=library_id)
+    else:
+        signals = tv_signals(db, user_id=user_id, library_id=library_id, personal=personal)
+    watched_since = {f"{s.domain}:{s.key}" for s in _filter_hidden_signals(signals, hidden)}
+    return {key.removeprefix(prefix) for key in removed - watched_since}
+
+
 # ---------------------------------------------------------------------------
 # Continue Watching fold
 # ---------------------------------------------------------------------------

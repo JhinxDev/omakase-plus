@@ -156,7 +156,7 @@ def _shared_cards(db, scope, kind, offset, query, *, view="collection"):
             "items": entries,
             "next_offset": offset + PAGE_SIZE if page["has_more"] else None,
         }
-        return _feature(db, scope, response, entries, kind, offset, query)
+        return _feature(db, scope, response, entries, kind, offset, query, titles=cards)
     entries = []
     for card in page["cards"]:
         key = card["canonical_id"]
@@ -720,7 +720,8 @@ def collection(
             entries.append(entry)
     if query:
         entries = [entry for entry in entries if query.casefold() in entry["title"].casefold()]
-    return _feature(db, scope, _page(entries, offset), entries, kind, offset, query)
+    titles = cards if kind == "anime" else None
+    return _feature(db, scope, _page(entries, offset), entries, kind, offset, query, titles=titles)
 
 
 def _latest_played_entry(db, scope, kind, entries):
@@ -757,10 +758,21 @@ def _latest_played_entry(db, scope, kind, entries):
     return None
 
 
-def _feature(db, scope, response, entries, kind, offset, query):
+def _feature(db, scope, response, entries, kind, offset, query, *, titles=None):
     if not query and offset == 0:
-        latest = _latest_played_entry(db, scope, kind, entries)
-        continue_watching = [row for row in entries if row.get("watching")]
+        from omakase.plus.home_shell import removed_continue_keys
+
+        removed = removed_continue_keys(
+            db,
+            user_id=scope.viewer_id,
+            domain=kind,
+            library_id=scope.library_id,
+            personal=scope.kind == "personal",
+            titles=titles,
+        )
+        shown = [row for row in entries if row["id"] not in removed]
+        latest = _latest_played_entry(db, scope, kind, shown)
+        continue_watching = [row for row in shown if row.get("watching")]
         continue_watching.sort(key=lambda row: row.get("_activity") or "", reverse=True)
         continue_watching = continue_watching[:8]
         response["continue_watching"] = continue_watching
