@@ -113,7 +113,7 @@
 {% elif notice == 'kept' %}{% call note('good', 'check') %}The files stay on this server.{% endcall %}
 {% elif notice == 'updated' %}{% call note('', 'info') %}Check finished. Review the current result below.{% endcall %}{% endif %}
 {% if files_leave_at %}
-  {% call note('', 'clock') %}<strong>The files on this server are deleted after <time datetime="{{ files_leave_at }}" data-local-datetime="{{ files_leave_at }}">{{ files_leave_at[:10] }}</time>.</strong> You finished this show and automatic removal is on. Your history and ratings stay.<form method="post" action="/plus/tv/{{ card.tmdb_id }}/keep-files">{{ csrf(csrf_token) }}<button class="btn btn--small" type="submit">Keep the files</button></form>{% endcall %}
+  {% call note('', 'clock') %}<strong>The files on this server are deleted after <time datetime="{{ files_leave_at }}" data-local-datetime="{{ files_leave_at }}" data-local-datetime-compact>{{ files_leave_at[:10] }}</time>.</strong> You finished this show and automatic removal is on. Your history and ratings stay.<form method="post" action="/plus/tv/{{ card.tmdb_id }}/keep-files">{{ csrf(csrf_token) }}<button class="btn btn--small" type="submit">Keep the files</button></form>{% endcall %}
 {% endif %}
 {% if tv_error %}{% call note('bad', 'warn') %}{{ tv_error }}{% endcall %}{% endif %}
 </div>

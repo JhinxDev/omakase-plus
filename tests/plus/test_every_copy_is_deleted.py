@@ -376,9 +376,9 @@ def test_a_download_that_someone_else_needs_stays(anime, why):  # noqa: F811
 
 
 def test_what_an_earlier_removal_left_can_be_deleted_from_the_page(
-    web,
+    web,  # noqa: F811
     tmp_path,
-    monkeypatch,  # noqa: F811
+    monkeypatch,
 ):
     (tmp_path / "shared-library" / "anime").mkdir(parents=True)
     monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(tmp_path / "shared-library"))

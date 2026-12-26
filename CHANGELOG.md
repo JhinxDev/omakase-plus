@@ -6,6 +6,36 @@ GitHub Release.
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-26
+
+Deleting a title now deletes every copy of it, and finished titles can leave your server by themselves without Real-Debrid.
+
+### Before you update
+
+- **Back up your app data and your encryption key first.** Migration 082 adds tables, and older versions refuse the database afterwards.
+- **Did you use automatic removal at Real-Debrid to clear your own server as well?** That setting now covers only the copies in your Real-Debrid account. Switch on the new **Finished titles on this server** under **Settings / Watch history** to keep removing files here too.
+
+### Added
+
+- **Automatic removal for your own server**, with or without Real-Debrid. **Settings / Watch history / Finished titles on this server** deletes the files of a finished anime, movie or show and its download in qBittorrent, one day after you finish it. Until then the title's page shows the date and a **Keep the files** button. It is off until the server owner switches it on, it leaves alone what you finished before that, and it waits while someone is watching.
+- **Delete what is left.** When a copy was kept or came back after a removal, the removal page of an anime lists it and can delete it. Earlier versions wrote down some downloads in qBittorrent as deleted that were never deleted. The update finds them, and this is the button for them. Nothing is deleted by the update itself.
+
+### Changed
+
+- The pages for deleting name every place a copy goes from, with the number of files and their size: this server, qBittorrent and Real-Debrid. That includes the pages for several titles at once.
+- Deleting movies and shows covers the files on the server and the copies at Real-Debrid in one step. If Real-Debrid does not answer, you can still delete what is on the server.
+- The question after the last episode of an anime also appears when its copy is in qBittorrent.
+
+### Fixed
+
+- **The download in qBittorrent stayed** when an anime was deleted while Real-Debrid was connected, and Omakase wrote it down as deleted. Each copy is now deleted at the app that holds it, and an app that does not answer is asked again later.
+- **A deleted show came back.** Minutes after its files were deleted, Sonarr was asked for all of it again. A deleted show now stays away, new episodes included, until you ask for it again.
+- **A deleted movie or show stayed "On the way"** in the list of requests for good.
+- **Rating a show or marking it as watched started a download** on servers that keep their files locally. Only a request does that now.
+- Deleting a request together with its files also deletes the downloads that Omakase added for it, in qBittorrent and at Real-Debrid.
+- After a removal, asking for the same anime again works, and it can be deleted again later.
+- **Download again** on a receipt shows the title under **Requests** while it is on the way.
+
 ## 1.1.1 - 2026-12-26
 
 A small release that prepares the server for the Android app.

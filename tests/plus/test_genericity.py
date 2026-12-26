@@ -171,6 +171,7 @@ PROVIDER_DOMAINS = frozenset(DECLARED_PROVIDER_DOMAINS) | UNAPPROVED_PROVIDER_DO
 # Everything listed here predates the gate. Code added outside these modules must
 # stay provider agnostic and read the provider from settings instead.
 PROVIDER_ID_MODULES: Mapping[str, str] = {
+    "omakase/plus/completion_cleanup.py": "which copies each automatic removal covers",
     "omakase/plus/connections.py": "connection specs and per-integration credentials",
     "omakase/plus/connections_routes.py": "credential routes that validate an integration id",
     "omakase/plus/debrid_routes.py": "playback provider preference routing",

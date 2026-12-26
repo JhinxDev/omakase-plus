@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import time
 from types import SimpleNamespace
 
@@ -222,6 +223,33 @@ def test_a_finished_title_leaves_qbittorrent_too(home, monkeypatch, kind):
     check(home.db, DAY)
 
     assert home.qb.removed == ["a" * 40]
+
+
+@KINDS
+def test_deleting_by_hand_settles_what_was_waiting(home, kind):
+    """The page went on to say that the files are deleted tomorrow."""
+    key = HEAT if kind == "movie" else 111
+    switch_on(home.db)
+    finish(home.db, kind)
+    assert finished_titles.shown_date(home.db, OWNER, kind, key)
+
+    asyncio.run(for_you.delete_from_server(home.db, OWNER, kind, key, title="Made Up", year=None))
+
+    assert waiting(home.db) == 0
+    assert finished_titles.shown_date(home.db, OWNER, kind, key) is None
+
+
+@KINDS
+def test_no_date_is_shown_for_a_title_without_files_here(home, kind):
+    key = HEAT if kind == "movie" else 111
+    switch_on(home.db)
+    finish(home.db, kind)
+    shutil.rmtree(home.lib)
+    home.lib.mkdir()
+    local_library.invalidate_cache()
+
+    assert finished_titles.leaves_at(home.db, OWNER, kind, key)
+    assert finished_titles.shown_date(home.db, OWNER, kind, key) is None
 
 
 @KINDS

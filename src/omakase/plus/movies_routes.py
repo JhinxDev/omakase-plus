@@ -489,7 +489,7 @@ def create_movies_router(
                 "movies_error": "",
                 "cleanup_enabled": movie_cleanup_enabled(),
                 "cleanup_status": removal,
-                "files_leave_at": finished_titles.leaves_at(db, user.id, "movie", imdb_id),
+                "files_leave_at": finished_titles.shown_date(db, user.id, "movie", imdb_id),
                 "removal_refresh": request.query_params.get("removal_refresh") != "1",
                 "watch_in_app": web_player_enabled(),
                 "review_comment": title_reviews.read(db, user.id, "movie", imdb_id)

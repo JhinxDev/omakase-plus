@@ -1,4 +1,39 @@
-# Completed anime in Plex
+# Automatic removal after finishing
+
+Three separate choices under **Settings / Watch history** decide what happens to
+a finished title. All of them are off until someone switches them on.
+
+| Setting | Who | What goes | When |
+| --- | --- | --- | --- |
+| Finished titles on this server | The server owner | Files in the library and the download in qBittorrent, for anime, movies and shows | One day after finishing |
+| Finished anime at Real-Debrid | Each account | Copies that Omakase added to that account | At the next check |
+| Finished anime in Plex | Each account | The title in the managed Plex library | At the next library sync |
+
+## Files on this server
+
+- `completion_server_preferences` holds the choice. Only new completions count:
+  the person or a player of theirs marked the title as finished. Imported history
+  does not.
+- Anime waits in `deferred_completion_cleanup` and is deleted through the same
+  removal record as a deletion by hand (`title_removal.py`). Movies and shows wait
+  in `finished_title_removals` (`finished_titles.py`).
+- After the wait everything is asked again: the setting, the owner, whether the
+  title is still finished, and whether anybody is watching. A service that does not
+  answer is asked again at the next check. **Keep the files** on the title's page,
+  and any new request for the title, cancel it.
+- A Package Receipt is saved before the first file goes.
+- Each copy is deleted at the app that holds it. A copy that Omakase did not add,
+  or that another title or account uses, stays.
+- When nothing is left, the request ends. A show is also written to
+  `show_request_stops`, so neither the check of Sonarr nor a new season fetches it
+  again. A new request removes that record.
+
+Migration 082 also corrects removals from before 1.2.0 that wrote down a copy in
+qBittorrent as absent without having asked qBittorrent. Those copies are shown as
+kept, and the removal page offers **Delete what is left**. The migration deletes
+nothing.
+
+## Completed anime in Plex
 
 An owner can choose **Remove completed anime from Plex** in Settings. The policy
 is off for every account until that owner explicitly enables it. Enabling it does
@@ -18,7 +53,7 @@ and confirmed absent states. A blocked completion can retry its own withdrawal;
 there is no automatic retrospective batch. Existing separately confirmed full
 media cleanup retains its previous eligible-provider deletion behavior.
 
-## Proof and durability
+### Proof and durability
 
 Migration 021 gives removal records an explicit scope and stores owner policy and
 per-monitor exceptions. The accepted watch transition and Plex-only request share
@@ -38,7 +73,7 @@ awaits. An already-sent provider acquisition cannot be retroactively cancelled;
 its returned source identity is retained, with subsequent selection and deletion
 stopped. No database transaction spans these network waits.
 
-## Verification
+### Verification
 
 Backend and migration checks cover owner isolation, default-off behavior,
 transaction rollback, uncertain/duplicate/score-only events, empty pending titles,

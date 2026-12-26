@@ -1795,6 +1795,8 @@ async def delete_from_server(db, user_id, kind, key, *, title, year) -> ServerDe
 
     Raises ``DeletionRefused`` before anything is touched when these files may not go now.
     """
+    from omakase.plus import finished_titles
+
     find = (
         local_library.local_movie_deletion if kind == "movie" else local_library.local_tv_deletion
     )
@@ -1815,6 +1817,9 @@ async def delete_from_server(db, user_id, kind, key, *, title, year) -> ServerDe
         _, errors = server_files.finish(db, titles=[(kind, key)])
         left = server_files.still_there(files, errors)
     local_library.invalidate_cache()
+    if not left:  # an automatic removal that still waited has nothing left to do
+        finished_titles.forget(db, user_id, kind, key)
+        db.commit()
     return ServerDeletion(
         deleted=max(0, len(files) - left),
         left=left,

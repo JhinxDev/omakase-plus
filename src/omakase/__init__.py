@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 
 # Load .env file at import time so CLI and web entry points pick up env vars
 # without needing python-dotenv or manual export. Docker compose handles this

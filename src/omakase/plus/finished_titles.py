@@ -65,6 +65,20 @@ def leaves_at(db: sqlite3.Connection, user_id: int, kind: Kind, canonical_id: ob
     return after_wait(row["finished_at"])
 
 
+def shown_date(
+    db: sqlite3.Connection, user_id: int, kind: Kind, canonical_id: object
+) -> str | None:
+    """The date for the title's page: only when there are files here that would go."""
+    leaves = leaves_at(db, user_id, kind, canonical_id)
+    return leaves if leaves and _files(db, user_id, kind, canonical_id) else None
+
+
+def _files(db, user_id, kind, canonical_id) -> list:
+    if kind == "movie":
+        return local_library.local_movie_deletion(db, user_id, str(canonical_id))[0]
+    return local_library.local_tv_deletion(db, user_id, int(canonical_id))[0]
+
+
 def _still_finished(db, user_id, kind, canonical_id) -> bool:
     """Whether the person, or a player of theirs, says so. An imported history does not count."""
     if kind == "movie":
@@ -130,12 +144,7 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
             db.commit()
         if leaves != after_wait(row["finished_at"]):
             continue  # kept, or finished again, since the list was read
-        find = (
-            local_library.local_movie_deletion
-            if kind == "movie"
-            else local_library.local_tv_deletion
-        )
-        files, _ = find(db, user_id, key)
+        files = _files(db, user_id, kind, key)
         shared = not personal_legacy_visible(
             db, personal_scope(db, user_id), domain=kind, canonical_id=str(key)
         )

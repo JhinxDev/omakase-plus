@@ -69,10 +69,14 @@ def test_the_migration_keeps_every_saved_row_and_guard(tmp_path, monkeypatch):
     manager.run_migrations(db)
 
     assert {table: _rows(db, table) for table in tables} == before
-    # The one addition is the index for the sync log.
-    added = ("index", "idx_media_candidate_attempts_release")
+    # Later migrations add an index for the sync log and two tables with a key of their own.
+    added = [
+        ("index", "idx_media_candidate_attempts_release"),
+        ("index", "sqlite_autoindex_finished_title_removals_1"),
+        ("index", "sqlite_autoindex_show_request_stops_1"),
+    ]
     assert [tuple(row) for row in db.execute(schema)] == sorted(
-        [*guards, added], key=lambda g: g[1]
+        [*guards, *added], key=lambda g: g[1]
     )
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

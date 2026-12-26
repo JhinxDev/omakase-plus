@@ -17,7 +17,7 @@
 <div class="show-decide">
   <section class="panel show-block" aria-labelledby="cleanup-heading">
     <h2 id="cleanup-heading">What gets deleted</h2>
-    <p>{% if cleanup.cloud_only %}Only copies that Omakase added itself and that no one else uses are deleted.{% else %}Each title leaves Plex first. Once Plex confirms, the copies that Omakase added go too, unless someone else uses them.{% endif %}</p>
+    <p>{% if cleanup.cloud_only %}Files in your library go, and copies that Omakase added itself and that no one else uses.{% else %}Each title leaves Plex first. Once Plex confirms, the copies that Omakase added go too, unless someone else uses them.{% endif %}</p>
     {% if cleanup.eligible %}
     <div class="show-rows">
       {% for item in cleanup.eligible %}

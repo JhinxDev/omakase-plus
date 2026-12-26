@@ -537,7 +537,7 @@ def create_tv_router(
                 if watch_in_app
                 else None,
                 "tv_error": "",
-                "files_leave_at": finished_titles.leaves_at(db, user.id, "tv", tmdb_id),
+                "files_leave_at": finished_titles.shown_date(db, user.id, "tv", tmdb_id),
                 "notice": notice
                 if notice in {"saved", "cleaned", "cleaned_server", "kept"}
                 else "",

@@ -23,7 +23,8 @@ def after_wait(finished_at: str) -> str:
 
 
 def stamp(clock: float) -> str:
-    return datetime.fromtimestamp(clock, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    moment = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=clock)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def get_completion_cleanup_preference(db: sqlite3.Connection, *, user_id: int) -> bool:
@@ -85,7 +86,9 @@ def set_server_cleanup_preference(db: sqlite3.Connection, *, user_id: int, enabl
 
 
 def leaves_server_at(db: sqlite3.Connection, *, user_id: int, monitor_id: int) -> str | None:
-    """When the files of a finished anime are deleted, or ``None`` when they stay."""
+    """When the files of a finished anime are deleted, or ``None`` when there are none to go."""
+    from omakase.plus import local_library
+
     row = db.execute(
         """SELECT d.requested_at FROM deferred_completion_cleanup d
            JOIN media_monitors m ON m.id = d.monitor_id AND m.user_id = d.user_id
@@ -95,6 +98,13 @@ def leaves_server_at(db: sqlite3.Connection, *, user_id: int, monitor_id: int) -
         (monitor_id, user_id),
     ).fetchone()
     if row is None or not removes_from_server(db, user_id=user_id):
+        return None
+    downloaded = db.execute(
+        """SELECT 1 FROM media_assets a JOIN media_providers p ON p.id = a.provider_id
+           WHERE a.monitor_id = ? AND p.kind = 'qbittorrent' AND a.status <> 'removed'""",
+        (monitor_id,),
+    ).fetchone()
+    if not downloaded and not local_library.local_anime_deletion(db, user_id, monitor_id)[0]:
         return None
     return after_wait(row["requested_at"])
 
@@ -216,7 +226,7 @@ def queue_completion_cleanup(
             automatic=automatic,
             commit=False,
         )
-        if not result["idempotent"]:
+        if automatic and not result["idempotent"]:
             if "realdebrid" in automatic:
                 db.execute(
                     "INSERT INTO completion_realdebrid_removals VALUES(?,?)",
