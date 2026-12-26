@@ -4,10 +4,26 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from omakase.plus import server_files
 from omakase.plus.master_key import PAUSED, background_paused, paused_accounts
 from omakase.plus.title_removal import TitleRemovalError, request_title_removal
+
+# Files on this server cannot be fetched back quickly, so a mistake can be undone for a day.
+SERVER_WAIT_SECONDS = 24 * 60 * 60
+
+
+def after_wait(finished_at: str) -> str:
+    """When the files of a title finished at ``finished_at`` are deleted."""
+    finished = datetime.fromisoformat(finished_at)
+    return (finished + timedelta(seconds=SERVER_WAIT_SECONDS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def stamp(clock: float) -> str:
+    return datetime.fromtimestamp(clock, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def get_completion_cleanup_preference(db: sqlite3.Connection, *, user_id: int) -> bool:
@@ -47,6 +63,42 @@ def set_realdebrid_cleanup_preference(db, *, user_id, enabled):
     )
 
 
+def removes_from_server(db: sqlite3.Connection, *, user_id: int) -> bool:
+    """Whether finished titles leave this server by themselves. Only its owner can choose it."""
+    row = db.execute(
+        "SELECT enabled FROM completion_server_preferences WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    return bool(row and row[0]) and server_files.may_delete(db, user_id)
+
+
+def set_server_cleanup_preference(db: sqlite3.Connection, *, user_id: int, enabled: bool) -> None:
+    """Save the choice. Switched off, everything that still waits is kept."""
+    if enabled and not server_files.may_delete(db, user_id):
+        raise ValueError(server_files.NOT_OWNER)
+    db.execute(
+        """INSERT INTO completion_server_preferences (user_id, enabled) VALUES (?, ?)
+           ON CONFLICT (user_id) DO UPDATE SET enabled = excluded.enabled""",
+        (user_id, int(enabled)),
+    )
+    if not enabled:
+        db.execute("DELETE FROM finished_title_removals WHERE user_id = ?", (user_id,))
+
+
+def leaves_server_at(db: sqlite3.Connection, *, user_id: int, monitor_id: int) -> str | None:
+    """When the files of a finished anime are deleted, or ``None`` when they stay."""
+    row = db.execute(
+        """SELECT d.requested_at FROM deferred_completion_cleanup d
+           JOIN media_monitors m ON m.id = d.monitor_id AND m.user_id = d.user_id
+           JOIN watch_entries w ON w.monitor_id = d.monitor_id AND w.user_id = d.user_id
+           WHERE d.monitor_id = ? AND d.user_id = ? AND w.status = 'completed'
+             AND m.keep_completed_in_plex = 0""",
+        (monitor_id, user_id),
+    ).fetchone()
+    if row is None or not removes_from_server(db, user_id=user_id):
+        return None
+    return after_wait(row["requested_at"])
+
+
 def get_completion_prompt_preference(db: sqlite3.Connection, *, user_id: int) -> bool:
     """Default-ON prompt preference asking the owner to rate and confirm deletion."""
     row = db.execute(
@@ -83,9 +135,19 @@ def set_keep_completed_in_plex(
 
 
 def queue_completion_cleanup(
-    db: sqlite3.Connection, *, user_id: int, monitor_id: int, requested_at: str, now=None
+    db: sqlite3.Connection,
+    *,
+    user_id: int,
+    monitor_id: int,
+    requested_at: str,
+    now: float | None = None,
+    finished_at: str | None = None,
 ) -> dict[str, Any]:
-    """Called only for a newly accepted completion, inside the watch transaction."""
+    """Called for a newly accepted completion, inside the watch transaction.
+
+    What has to wait is noted in ``deferred_completion_cleanup`` with ``finished_at`` and
+    comes back here through ``process_deferred_completion_cleanup``.
+    """
     monitor = db.execute(
         """SELECT title, keep_completed_in_plex FROM media_monitors
            WHERE id = ? AND user_id = ?""",
@@ -103,47 +165,68 @@ def queue_completion_cleanup(
         (user_id, monitor_id),
     ).fetchone()
     provider_cleanup = bool(trusted_completion and remove_from_realdebrid(db, user_id=user_id))
+    server_cleanup = bool(trusted_completion and removes_from_server(db, user_id=user_id))
     waiting = background_paused(db, user_id)
     token = account_token(db, user_id) if provider_cleanup and not waiting else None
-    if not plex and not token and not (provider_cleanup and waiting):
+    if not plex and not token and not server_cleanup and not (provider_cleanup and waiting):
         return {"status": "disabled"}
     if monitor["keep_completed_in_plex"]:
-        return {"status": "kept", "detail": "Kept in Plex for this title"}
-    if waiting or has_active_playback_hold(db, user_id=user_id, monitor_id=monitor_id, now=now):
+        return {"status": "kept", "detail": "Kept for this title"}
+    finished_at = finished_at or requested_at
+    clock = time.time() if now is None else now
+    too_soon = server_cleanup and after_wait(finished_at) > stamp(clock)
+    if (
+        waiting
+        or too_soon
+        or has_active_playback_hold(db, user_id=user_id, monitor_id=monitor_id, now=now)
+    ):
         db.execute(
-            "INSERT INTO deferred_completion_cleanup(monitor_id,user_id,requested_at) VALUES(?,?,?) ON CONFLICT(monitor_id) DO NOTHING",
-            (monitor_id, user_id, requested_at),
+            """INSERT INTO deferred_completion_cleanup (monitor_id, user_id, requested_at)
+               VALUES (?, ?, ?)
+               ON CONFLICT (monitor_id) DO UPDATE SET requested_at = excluded.requested_at""",
+            (monitor_id, user_id, finished_at),
         )
         return {
             "status": "deferred",
-            "detail": PAUSED if waiting else "Waiting for active playback to finish",
+            "detail": PAUSED
+            if waiting
+            else "Waiting one day before the files on this server are deleted"
+            if too_soon
+            else "Waiting for active playback to finish",
         }
     try:
-        remove_provider = bool(
-            token
-            and title_removal_preview(db, user_id=user_id, monitor_id=monitor_id)[
-                "eligible_provider_count"
-            ]
-        )
-        if not remove_provider and not plex:
-            return {
-                "status": "kept",
-                "detail": "No Omakase-owned Real-Debrid copy eligible for removal",
-            }
+        automatic: set[str] = set()
+        if token or server_cleanup:
+            preview = title_removal_preview(db, user_id=user_id, monitor_id=monitor_id)
+            if token and "Real-Debrid" in preview["copies"]:
+                automatic.add("realdebrid")
+            if server_cleanup and (
+                preview["local_file_count"] or "qBittorrent" in preview["copies"]
+            ):
+                automatic |= {"qbittorrent", "local_import"}
+        if not automatic and not plex:
+            return {"status": "kept", "detail": "No copy that Omakase may delete by itself"}
         result = request_title_removal(
             db,
             user_id=user_id,
             monitor_id=monitor_id,
             confirmation=str(monitor["title"]),
             requested_at=requested_at,
-            scope="plex_and_provider" if remove_provider else "plex_only",
+            scope="plex_and_provider" if automatic else "plex_only",
+            automatic=automatic,
             commit=False,
         )
-        if remove_provider and not result["idempotent"]:
-            db.execute(
-                "INSERT INTO completion_realdebrid_removals VALUES(?,?)",
-                (result["id"], account_binding(token)),
-            )
+        if not result["idempotent"]:
+            if "realdebrid" in automatic:
+                db.execute(
+                    "INSERT INTO completion_realdebrid_removals VALUES(?,?)",
+                    (result["id"], account_binding(token)),
+                )
+            if "local_import" in automatic:
+                db.execute(
+                    "INSERT INTO completion_server_removals (removal_id) VALUES (?)",
+                    (result["id"],),
+                )
     except TitleRemovalError as exc:
         detail = str(exc)[:500]
         db.execute(
@@ -161,8 +244,8 @@ def queue_completion_cleanup(
     db.execute("DELETE FROM completion_plex_cleanup_blocks WHERE monitor_id = ?", (monitor_id,))
     return {
         **result,
-        "detail": "Waiting for library verification before Real-Debrid removal"
-        if remove_provider
+        "detail": "Waiting for the next check before the copies are deleted"
+        if automatic
         else "Waiting for native Plex absence proof; source media retained",
     }
 
@@ -170,7 +253,10 @@ def queue_completion_cleanup(
 def retry_completion_cleanup(
     db: sqlite3.Connection, *, user_id: int, monitor_id: int, requested_at: str
 ) -> dict[str, Any]:
-    """Retry only an existing blocked, still-completed owner title; never sweep history."""
+    """Retry only an existing blocked, still-completed owner title; never sweep history.
+
+    A person asks for it here, so nothing waits another day.
+    """
     row = db.execute(
         """SELECT 1 FROM completion_plex_cleanup_blocks block
            JOIN watch_entries entry ON entry.monitor_id = block.monitor_id
@@ -185,6 +271,7 @@ def retry_completion_cleanup(
         user_id=user_id,
         monitor_id=monitor_id,
         requested_at=requested_at,
+        finished_at="1970-01-01T00:00:00Z",
     )
 
 
@@ -342,11 +429,16 @@ def process_deferred_completion_cleanup(db, *, now=None, limit=20):
     if type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("Choose a cleanup limit from 1 to 20")
     handled = []
+    clock = time.time() if now is None else now
+    # Titles that wait their day are left out, so they never fill up the list.
     rows = db.execute(
-        "SELECT * FROM deferred_completion_cleanup "
-        "WHERE user_id NOT IN (SELECT value FROM json_each(?)) "
-        "ORDER BY requested_at,monitor_id LIMIT ?",
-        (json.dumps(paused_accounts(db)), limit),
+        """SELECT * FROM deferred_completion_cleanup AS waiting
+           WHERE user_id NOT IN (SELECT value FROM json_each(?))
+             AND (requested_at <= ? OR NOT EXISTS (
+                 SELECT 1 FROM completion_server_preferences AS choice
+                 WHERE choice.user_id = waiting.user_id AND choice.enabled = 1))
+           ORDER BY requested_at, monitor_id LIMIT ?""",
+        (json.dumps(paused_accounts(db)), stamp(clock - SERVER_WAIT_SECONDS), limit),
     ).fetchall()
     for row in rows:
         if has_active_playback_hold(
@@ -362,8 +454,9 @@ def process_deferred_completion_cleanup(db, *, now=None, limit=20):
                 db,
                 user_id=row["user_id"],
                 monitor_id=row["monitor_id"],
-                requested_at=row["requested_at"],
+                requested_at=max(row["requested_at"], stamp(clock)),
                 now=now,
+                finished_at=row["requested_at"],
             )
             if result["status"] == "deferred":
                 continue

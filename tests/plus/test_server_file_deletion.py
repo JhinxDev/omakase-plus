@@ -365,7 +365,7 @@ def test_a_crash_while_deleting_a_requested_anime_is_finished_later(house, monke
 
     asyncio.run(
         title_removal.process_provider_removals(
-            db, provider_factory=lambda _: None, completed_at=NOW
+            db, provider_factory=lambda *_: None, completed_at=NOW
         )
     )
 
@@ -831,7 +831,7 @@ def test_a_radarr_request_from_the_movie_page_is_stored(web, monkeypatch):
     )
 
 
-def test_a_cloud_cleanup_that_real_debrid_refused_is_not_reported_as_done(web, monkeypatch):
+def test_a_cleanup_that_was_refused_is_not_reported_as_done(web, monkeypatch):
     from omakase.plus import media_cleanup_bulk
     from omakase.plus.providers import playback
 
@@ -840,9 +840,10 @@ def test_a_cloud_cleanup_that_real_debrid_refused_is_not_reported_as_done(web, m
     monkeypatch.setattr(playback, "select", lambda *_: cloud)
 
     async def refused(*_, **__):
-        return {"removed_titles": 0, "removed_torrents": 0, "failed": 1}
+        stays = {"id": HEAT, "title": "Heat", "reason": server_files.CLOUD_REFUSED}
+        return {"removed": ["tt0000001"], "failures": [stays], "cloud_silent": False}
 
-    monkeypatch.setattr(media_cleanup_bulk, "execute_cloud_cleanup", refused)
+    monkeypatch.setattr(media_cleanup_bulk, "execute_cleanup", refused)
 
     answer = web.post(
         "/plus/movies/completed/cleanup/execute",
@@ -850,7 +851,8 @@ def test_a_cloud_cleanup_that_real_debrid_refused_is_not_reported_as_done(web, m
         follow_redirects=False,
     )
 
-    assert answer.status_code == 502 and server_files.CLOUD_REFUSED in answer.text
+    assert answer.status_code == 409
+    assert f"1 title was deleted. Heat: {server_files.CLOUD_REFUSED}" in answer.text
 
 
 # -- a page of anime does each file's work once -------------------------------------
@@ -1416,7 +1418,7 @@ def a_title(db, lib, kind):
 def sweep(db):
     asyncio.run(
         title_removal.process_provider_removals(
-            db, provider_factory=lambda _: None, completed_at=NOW
+            db, provider_factory=lambda *_: None, completed_at=NOW
         )
     )
 
@@ -1584,12 +1586,11 @@ def _open_removal(db, monkeypatch, monitor) -> int:
     ]
 
 
-def _removal(db, removal_id) -> tuple[str, str]:
-    return tuple(
-        db.execute(
-            "SELECT status, detail FROM media_title_removals WHERE id = ?", (removal_id,)
-        ).fetchone()
-    )
+def _removal(db, removal_id) -> tuple[str, str] | None:
+    row = db.execute(
+        "SELECT status, detail FROM media_title_removals WHERE id = ?", (removal_id,)
+    ).fetchone()
+    return row and tuple(row)
 
 
 @pytest.mark.parametrize("then", ["added again", "receipt"])
@@ -1614,13 +1615,13 @@ def test_an_anime_that_is_wanted_after_all_closes_its_open_removal(house, monkey
         db.commit()
     sweep(db)
 
-    assert path.exists() and outcomes(db) == ["retained"]
-    assert _removal(db, removal) == ("complete", "1 local file kept on this server.")
+    assert path.exists() and "deleted" not in outcomes(db)
+    assert _removal(db, removal) is None  # left there, it would keep the title away for good
     # Deleting it later is a new removal, which does delete.
     title_removal.request_title_removal(
         db, user_id=OWNER, monitor_id=monitor, confirmation="Made Up Show", requested_at=NOW
     )
-    assert not path.exists() and outcomes(db) == ["retained", "deleted"]
+    assert not path.exists() and outcomes(db) == ["deleted"]
 
 
 def test_keeping_an_anime_whose_removal_failed_keeps_it(web, heat, monkeypatch):
@@ -1665,7 +1666,7 @@ def test_a_cloud_copy_of_a_kept_anime_is_not_deleted_either(house, monkeypatch):
     cloud = _Recorder()
     asyncio.run(
         title_removal.process_provider_removals(
-            db, provider_factory=lambda _: cloud, completed_at=NOW
+            db, provider_factory=lambda *_: cloud, completed_at=NOW
         )
     )
 
@@ -1716,7 +1717,7 @@ def test_a_title_kept_while_a_cleanup_runs_keeps_its_other_copies(house, monkeyp
 
     asyncio.run(
         title_removal.process_provider_removals(
-            db, provider_factory=lambda _: Cloud(), completed_at=NOW
+            db, provider_factory=lambda *_: Cloud(), completed_at=NOW
         )
     )
 

@@ -1047,7 +1047,7 @@ class TestProductShell:
             )
             assert preview.status_code == 200
             assert "REMOVE 1 COMPLETED TITLES" in preview.text
-            assert "1 Real-Debrid item eligible" in preview.text
+            assert "1 copy at Real-Debrid" in preview.text
             assert "AniList progress stays intact" in preview.text
 
             requested = client.post(
@@ -1151,10 +1151,10 @@ class TestTitleRemovalRoutes:
             assert "Type Solo Leveling to confirm" in confirmation.text
             assert "AniList" in confirmation.text
             assert "Removing media never changes AniList" in confirmation.text
-            assert confirmation.text.index("Remove from Plex") < confirmation.text.index(
-                "Delete eligible Real-Debrid downloads"
+            assert "takes it out of Plex. Once Plex confirms, these copies go too." in (
+                confirmation.text
             )
-            assert "Omakase-owned Real-Debrid" in confirmation.text
+            assert "1 copy at Real-Debrid" in confirmation.text
         finally:
             os.environ.pop("OMAKASE_PLUS_INVITE", None)
 

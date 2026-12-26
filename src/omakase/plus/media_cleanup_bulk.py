@@ -1,12 +1,20 @@
-"""Proof-backed Watched-media bulk cleanup for personal Movies and TV Shows."""
+"""Deleting the copies of personal movies and TV shows, one title or many.
+
+A title can have files on this server and copies at Real-Debrid. The review lists both, each
+with its place, and the deletion takes both.
+"""
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Literal
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
 
-from omakase.plus import movies_store
+import httpx
+
+from omakase.plus import local_library, package_receipts, server_files
 from omakase.plus.debrid_catalog import (
     CatalogTitle,
     _alternates,
@@ -22,23 +30,47 @@ from omakase.plus.debrid_library import (
     catalog_library,
 )
 from omakase.plus.household_media import personal_legacy_visible
+from omakase.plus.radarr_sonarr import ArrError
 from omakase.plus.realdebrid import RealDebridClient
 
+Kind = Literal["movie", "tv"]
 _IMDB = re.compile(r"tt[0-9]{7,10}\Z")
+REAL_DEBRID = "Real-Debrid"
+SERVER = "This server"
+NOTHING_FOUND = "No copy was found that Omakase can delete."
+_CONNECT = "Connect Real-Debrid in Settings to review removable copies."
+_WATCHED_FIRST = {
+    "movie": "Mark this movie as Watched before cleaning up its copy.",
+    "tv": "Mark this TV show as Watched before cleaning up its copy.",
+}
+_PAGES = {
+    "movie": {
+        "kind_label": "movies",
+        "back_href": "/plus/movies?view=completed",
+        "back_label": "Back to watched movies",
+        "execute_action": "/plus/movies/completed/cleanup/execute",
+    },
+    "tv": {
+        "kind_label": "TV shows",
+        "back_href": "/plus/tv?view=completed",
+        "back_label": "Back to watched TV shows",
+        "execute_action": "/plus/tv/completed/cleanup/execute",
+    },
+}
 
 
 class MediaCleanupBulkError(ValueError):
     """Safe validation or ownership failure during bulk cleanup."""
 
 
-def _personal_guard(db, scope, *, domain: Literal["movie", "tv"], canonical_id: str) -> None:
+def _personal_guard(db, scope, *, domain: Kind, canonical_id: str) -> None:
     if scope.kind != "personal" or scope.viewer_id != scope.operational_owner_id:
         raise MediaCleanupBulkError("Cleanup is only available from your personal library.")
     if not personal_legacy_visible(db, scope, domain=domain, canonical_id=canonical_id):
         raise MediaCleanupBulkError("Shared library titles cannot be removed from here.")
 
 
-def _normalize_ids(kind: Literal["movie", "tv"], raw_ids: list[str]) -> list[str]:
+def _normalize_ids(kind: Kind, raw_ids: list[str]) -> list[str]:
     cleaned: list[str] = []
     seen: set[str] = set()
     for raw in raw_ids:
@@ -60,16 +92,8 @@ def _normalize_ids(kind: Literal["movie", "tv"], raw_ids: list[str]) -> list[str
     return cleaned
 
 
-def _format_bytes(size: int) -> str:
-    if size <= 0:
-        return ""
-    units = ("B", "KB", "MB", "GB", "TB")
-    val = float(size)
-    idx = 0
-    while val >= 1024 and idx < len(units) - 1:
-        val /= 1024.0
-        idx += 1
-    return f"{val:.1f} {units[idx]}" if idx >= 2 else f"{int(val)} {units[idx]}"
+def _size(size: int) -> str:
+    return local_library.format_bytes(size) if size > 0 else ""
 
 
 def _match_movie_torrents(torrents: dict, title: CatalogTitle) -> list[dict]:
@@ -95,7 +119,8 @@ def _match_movie_torrents(torrents: dict, title: CatalogTitle) -> list[dict]:
                     "id": str(torrent_id),
                     "filename": filename,
                     "bytes": size,
-                    "size_label": _format_bytes(size),
+                    "size_label": _size(size),
+                    "place": REAL_DEBRID,
                 }
             )
     return matches
@@ -129,283 +154,324 @@ def _match_tv_torrents(
                     "id": tid,
                     "filename": filename,
                     "bytes": size,
-                    "size_label": _format_bytes(size),
+                    "size_label": _size(size),
+                    "place": REAL_DEBRID,
                 }
             )
     return matches
 
 
-async def preview_movie_cleanup(
-    db,
-    scope,
-    raw_ids: list[str],
-    *,
-    cloud_playback: bool,
-    require_completed: bool = True,
-    library=None,
-) -> dict:
-    lib = catalog_library if library is None else library
-    imdb_ids = _normalize_ids("movie", raw_ids)
-    torrents: dict = {}
-    if cloud_playback:
-        token = account_token(db, scope.viewer_id)
-        if not token:
-            raise MediaCleanupBulkError(
-                "Connect Real-Debrid in Settings to review removable copies."
-            )
-        try:
-            torrents = await lib.fresh_torrents(token)
-        except DebridLibraryError as exc:
-            raise MediaCleanupBulkError(str(exc)) from exc
+@dataclass(frozen=True)
+class _Title:
+    id: str
+    name: str
+    year: int | None
+    original: str = ""
+    seasons: tuple = ()
 
-    eligible = []
-    blocked = []
-    for imdb_id in imdb_ids:
-        try:
-            _personal_guard(db, scope, domain="movie", canonical_id=imdb_id)
-        except MediaCleanupBulkError as exc:
-            blocked.append({"id": imdb_id, "title": imdb_id, "reason": str(exc)})
-            continue
-        join_kw = "JOIN" if require_completed else "LEFT JOIN"
+    def key(self, kind: Kind) -> str | int:
+        return self.id if kind == "movie" else int(self.id)
+
+    def copies(self, kind: Kind, torrents: dict) -> list[dict]:
+        """The copies of this title at Real-Debrid, by name."""
+        if kind == "tv":
+            return _match_tv_torrents(torrents, self.name, self.id, self.year, list(self.seasons))
+        if not self.year:
+            return []
+        wanted = CatalogTitle(
+            "movie",
+            self.id,
+            self.name,
+            self.year,
+            alternate_titles=_alternates(self.name, self.original),
+        )
+        return _match_movie_torrents(torrents, wanted)
+
+
+def _find_title(db, scope, kind: Kind, item_id: str, *, require_completed: bool) -> _Title | None:
+    """The title in this person's catalog, or ``None`` when it may not be cleaned up."""
+    if kind == "movie":
         row = db.execute(
-            f"""SELECT c.imdb_id, c.title, c.original_title, c.year, h.status
-               FROM movie_catalog c
-               {join_kw} movie_history h ON h.user_id=c.user_id AND h.imdb_id=c.imdb_id
+            """SELECT c.title, c.original_title, c.year, h.status FROM movie_catalog c
+               LEFT JOIN movie_history h ON h.user_id=c.user_id AND h.imdb_id=c.imdb_id
                WHERE c.user_id=? AND c.imdb_id=?""",
-            (scope.viewer_id, imdb_id),
+            (scope.viewer_id, item_id),
         ).fetchone()
-        if row is None or (require_completed and row["status"] != "completed"):
-            blocked.append(
-                {
-                    "id": imdb_id,
-                    "title": row["title"] if row else imdb_id,
-                    "reason": "Mark this movie as Watched before cleaning up its copy.",
-                }
-            )
-            continue
-        if cloud_playback:
-            catalog_title = CatalogTitle(
-                "movie",
-                imdb_id,
-                row["title"],
-                row["year"],
-                alternate_titles=_alternates(row["title"], row["original_title"]),
-            )
-            files = _match_movie_torrents(torrents, catalog_title) if row["year"] else []
-            if not files:
-                blocked.append(
-                    {
-                        "id": imdb_id,
-                        "title": row["title"],
-                        "reason": "No matching Real-Debrid copy found to remove.",
-                    }
-                )
-                continue
-            eligible.append(
-                {
-                    "id": imdb_id,
-                    "title": row["title"],
-                    "year": row["year"],
-                    "files": files,
-                    "detail_href": f"/plus/movies/{imdb_id}",
-                }
-            )
-        else:
-            eligible.append(
-                {
-                    "id": imdb_id,
-                    "title": row["title"],
-                    "year": row["year"],
-                    "files": [],
-                    "detail_href": f"/plus/movies/{imdb_id}#movie-after-watch",
-                }
-            )
-
-    return {
-        "kind": "movie",
-        "kind_label": "movies",
-        "back_href": "/plus/movies?view=completed",
-        "back_label": "Back to watched movies",
-        "execute_action": "/plus/movies/completed/cleanup/execute",
-        "cloud_playback": cloud_playback,
-        "eligible": eligible,
-        "eligible_ids": [item["id"] for item in eligible],
-        "blocked": blocked,
-    }
-
-
-async def preview_tv_cleanup(
-    db,
-    scope,
-    raw_ids: list[str],
-    *,
-    cloud_playback: bool,
-    require_completed: bool = True,
-    library=None,
-) -> dict:
-    lib = catalog_library if library is None else library
-    tmdb_ids = _normalize_ids("tv", raw_ids)
-    torrents: dict = {}
-    if cloud_playback:
-        token = account_token(db, scope.viewer_id)
-        if not token:
-            raise MediaCleanupBulkError(
-                "Connect Real-Debrid in Settings to review removable copies."
-            )
-        try:
-            torrents = await lib.fresh_torrents(token)
-        except DebridLibraryError as exc:
-            raise MediaCleanupBulkError(str(exc)) from exc
-
-    eligible = []
-    blocked = []
-    for tmdb_str in tmdb_ids:
-        tmdb_id = int(tmdb_str)
-        try:
-            _personal_guard(db, scope, domain="tv", canonical_id=tmdb_str)
-        except MediaCleanupBulkError as exc:
-            blocked.append({"id": tmdb_str, "title": tmdb_str, "reason": str(exc)})
-            continue
-        join_kw = "JOIN" if require_completed else "LEFT JOIN"
+    else:
         row = db.execute(
-            f"""SELECT c.tmdb_id, c.metadata_json, h.status
-               FROM tv_catalog c
-               {join_kw} tv_history h ON h.user_id=c.user_id AND h.tmdb_id=c.tmdb_id
+            """SELECT c.metadata_json, h.status FROM tv_catalog c
+               LEFT JOIN tv_history h ON h.user_id=c.user_id AND h.tmdb_id=c.tmdb_id
                WHERE c.user_id=? AND c.tmdb_id=?""",
-            (scope.viewer_id, tmdb_id),
+            (scope.viewer_id, int(item_id)),
         ).fetchone()
-        if row is None or (require_completed and row["status"] != "completed"):
-            blocked.append(
-                {
-                    "id": tmdb_str,
-                    "title": tmdb_str,
-                    "reason": "Mark this TV show as Watched before cleaning up its copy.",
-                }
-            )
-            continue
-        try:
-            meta = json.loads(row["metadata_json"])
-        except (ValueError, TypeError):
-            meta = {}
-        title_str = str(meta.get("title") or meta.get("name") or tmdb_str)
-        year = meta.get("year") if type(meta.get("year")) is int else None
-        seasons = meta.get("seasons") if isinstance(meta.get("seasons"), list) else []
-        if cloud_playback:
-            files = _match_tv_torrents(torrents, title_str, tmdb_str, year, seasons)
-            if not files:
-                blocked.append(
-                    {
-                        "id": tmdb_str,
-                        "title": title_str,
-                        "reason": "No matching Real-Debrid copy found to remove.",
-                    }
-                )
-                continue
-            eligible.append(
-                {
-                    "id": tmdb_str,
-                    "title": title_str,
-                    "year": year,
-                    "files": files,
-                    "detail_href": f"/plus/tv/{tmdb_id}",
-                }
-            )
-        else:
-            eligible.append(
-                {
-                    "id": tmdb_str,
-                    "title": title_str,
-                    "year": year,
-                    "files": [],
-                    "detail_href": f"/plus/tv/{tmdb_id}",
-                }
-            )
-
-    return {
-        "kind": "tv",
-        "kind_label": "TV shows",
-        "back_href": "/plus/tv?view=completed",
-        "back_label": "Back to watched TV shows",
-        "execute_action": "/plus/tv/completed/cleanup/execute",
-        "cloud_playback": cloud_playback,
-        "eligible": eligible,
-        "eligible_ids": [item["id"] for item in eligible],
-        "blocked": blocked,
-    }
-
-
-async def execute_cloud_cleanup(
-    db,
-    scope,
-    *,
-    kind: Literal["movie", "tv"],
-    raw_ids: list[str],
-    now: str,
-    require_completed: bool = True,
-    library=None,
-    client_factory=None,
-) -> dict:
-    lib = catalog_library if library is None else library
-    factory = RealDebridClient if client_factory is None else client_factory
-    preview = (
-        await preview_movie_cleanup(
-            db,
-            scope,
-            raw_ids,
-            cloud_playback=True,
-            require_completed=require_completed,
-            library=lib,
-        )
-        if kind == "movie"
-        else await preview_tv_cleanup(
-            db,
-            scope,
-            raw_ids,
-            cloud_playback=True,
-            require_completed=require_completed,
-            library=lib,
-        )
+    if row is None or (require_completed and row["status"] != "completed"):
+        return None
+    if kind == "movie":
+        return _Title(item_id, row["title"], row["year"], row["original_title"] or "")
+    try:
+        meta = json.loads(row["metadata_json"])
+    except (ValueError, TypeError):
+        meta = {}
+    seasons = meta.get("seasons")
+    return _Title(
+        item_id,
+        str(meta.get("title") or meta.get("name") or item_id),
+        meta["year"] if type(meta.get("year")) is int else None,
+        seasons=tuple(seasons) if isinstance(seasons, list) else (),
     )
-    if not preview["eligible"]:
-        raise MediaCleanupBulkError("No eligible Real-Debrid copies were found to remove.")
+
+
+def _on_this_server(db, user_id: int, kind: Kind, key) -> tuple[list, list]:
+    """Library files of a title, and files nobody can tell apart. Empty for everyone else."""
+    if not server_files.may_delete(db, user_id):
+        return [], []
+    find = (
+        local_library.local_movie_deletion if kind == "movie" else local_library.local_tv_deletion
+    )
+    files, unclear = find(db, user_id, key)
+    return list(files), list(unclear)
+
+
+async def _at_real_debrid(db, scope, selection, library) -> tuple[dict, bool]:
+    """Everything in this person's Real-Debrid account, and whether it did not answer.
+
+    With Plex playback a copy there is managed by the Plex setup, so none is looked up. With
+    files on this server, a silent Real-Debrid does not stop those from being deleted.
+    """
+    if not selection.direct_playback_route:
+        return {}, False
     token = account_token(db, scope.viewer_id)
     if not token:
-        raise MediaCleanupBulkError("Connect Real-Debrid in Settings to remove copies.")
-    rd = factory(token)
-    removed_titles = 0
-    removed_torrents = 0
-    failed = 0
-    for item in preview["eligible"]:
-        item_deleted = 0
-        for file_entry in item["files"]:
-            try:
-                ok = await rd.delete_torrent(file_entry["id"], require_exact_id=True)
-            except Exception:
-                ok = False
-            if ok:
-                removed_torrents += 1
-                item_deleted += 1
-            else:
-                failed += 1
-        if item_deleted > 0:
-            removed_titles += 1
-            if kind == "movie":
-                existing_req = movies_store.get_request(db, scope.viewer_id, item["id"])
-                if existing_req:
-                    movies_store.update_request(
-                        db,
-                        scope.viewer_id,
-                        item["id"],
-                        now=now,
-                        state="unavailable",
-                        code="copy_removed",
-                        detail=movies_store.COPY_REMOVED_DETAIL,
-                    )
-    binding = account_binding(token)
-    lib.cache.pop(binding, None)
-    lib.last_good.pop(binding, None)
+        if selection.cloud_route:
+            raise MediaCleanupBulkError(_CONNECT)
+        return {}, False
+    try:
+        return await library.fresh_torrents(token), False
+    except DebridLibraryError as exc:
+        if selection.cloud_route:
+            raise MediaCleanupBulkError(str(exc)) from exc
+        return {}, True
+
+
+def _why_not(db, scope, kind: Kind, selection, *, unclear: Sequence) -> str:
+    """Why a title without any copy to delete is skipped."""
+    if unclear:
+        return server_files.UNCLEAR
+    if selection.local_route and not server_files.may_delete(db, scope.viewer_id):
+        return server_files.NOT_OWNER
+    if selection.direct_playback_route:
+        return NOTHING_FOUND
+    return f"This {'movie' if kind == 'movie' else 'show'} is only in Plex. Delete it there."
+
+
+async def preview_cleanup(
+    db,
+    scope,
+    kind: Kind,
+    raw_ids: list[str],
+    *,
+    selection,
+    require_completed: bool = True,
+    library=None,
+) -> dict[str, Any]:
+    """What deleting these titles would take away, title by title. Changes nothing."""
+    from omakase.plus.movie_cleanup import movie_cleanup_enabled
+
+    ids = _normalize_ids(kind, raw_ids)
+    torrents, silent = await _at_real_debrid(
+        db, scope, selection, catalog_library if library is None else library
+    )
+    eligible: list[dict] = []
+    blocked: list[dict] = []
+    for item_id in ids:
+        try:
+            _personal_guard(db, scope, domain=kind, canonical_id=item_id)
+        except MediaCleanupBulkError as exc:
+            blocked.append({"id": item_id, "title": item_id, "reason": str(exc)})
+            continue
+        title = _find_title(db, scope, kind, item_id, require_completed=require_completed)
+        if title is None:
+            blocked.append({"id": item_id, "title": item_id, "reason": _WATCHED_FIRST[kind]})
+            continue
+        entry = {
+            "id": item_id,
+            "title": title.name,
+            "year": title.year,
+            "detail_href": f"/plus/{'movies' if kind == 'movie' else 'tv'}/{item_id}",
+        }
+        # The Plex cleanup proves the exact copy itself, on the movie's own page.
+        if kind == "movie" and not selection.direct_playback_route and movie_cleanup_enabled():
+            entry["detail_href"] += "/remove"
+            eligible.append({**entry, "files": [], "staying": 0})
+            continue
+        local, unclear = _on_this_server(db, scope.viewer_id, kind, title.key(kind))
+        files = [
+            {
+                "filename": f.path.name if kind == "movie" else f.relpath,
+                "bytes": f.size,
+                "size_label": _size(f.size),
+                "place": SERVER,
+            }
+            for f in local
+        ] + title.copies(kind, torrents)
+        if files:
+            eligible.append({**entry, "files": files, "staying": len(unclear)})
+        else:
+            reason = _why_not(db, scope, kind, selection, unclear=unclear)
+            blocked.append({**entry, "reason": reason})
     return {
-        "removed_titles": removed_titles,
-        "removed_torrents": removed_torrents,
-        "failed": failed,
+        "kind": kind,
+        **_PAGES[kind],
+        "eligible": eligible,
+        "eligible_ids": [item["id"] for item in eligible if item["files"]],
+        "blocked": blocked,
+        "cloud_silent": silent,
     }
+
+
+def no_preview(kind: Kind) -> dict[str, Any]:
+    """An empty review page, for when the check itself was refused."""
+    return {
+        "kind": kind,
+        **_PAGES[kind],
+        "eligible": [],
+        "eligible_ids": [],
+        "blocked": [],
+        "cloud_silent": False,
+    }
+
+
+async def execute_cleanup(
+    db,
+    scope,
+    kind: Kind,
+    raw_ids: list[str],
+    *,
+    selection,
+    now: str,
+    require_completed: bool = True,
+    keep_cloud: bool = False,
+    preview: dict | None = None,
+    library=None,
+) -> dict[str, Any]:
+    """Delete every copy of these titles and commit after each one.
+
+    Files on this server go first: they are the part that can be refused. ``keep_cloud``
+    leaves Real-Debrid alone, for a review that could not list what is there. ``preview`` is
+    a check made just now. Returns the titles that are gone and, for the others, why not.
+    """
+    from omakase.plus.notifications import dismiss_title_notifications
+
+    preview = preview or await preview_cleanup(
+        db,
+        scope,
+        kind,
+        raw_ids,
+        selection=selection,
+        require_completed=require_completed,
+        library=library,
+    )
+    titles = [item for item in preview["eligible"] if item["files"]]
+    if not titles:
+        reasons = {item["reason"] for item in preview["blocked"]}
+        raise MediaCleanupBulkError(reasons.pop() if len(reasons) == 1 else NOTHING_FOUND)
+    removed: list[str] = []
+    failures: list[dict] = []
+    for item in titles:
+        try:
+            await _delete_copies(db, scope.viewer_id, kind, item, now=now, keep_cloud=keep_cloud)
+        except MediaCleanupBulkError as exc:
+            failures.append({"id": item["id"], "title": item["title"], "reason": str(exc)})
+            continue
+        dismiss_title_notifications(
+            db, user_id=scope.viewer_id, media_type=kind, item_id=item["id"]
+        )
+        db.commit()
+        removed.append(item["id"])
+    return {
+        "removed": removed,
+        "failures": failures,
+        "cloud_silent": keep_cloud or preview["cloud_silent"],
+    }
+
+
+async def check_deletable(db, scope, kind: Kind, item_id: str, *, selection) -> dict[str, Any]:
+    """The preview of one title. Raises when nothing of it may be deleted now.
+
+    Asked before a rating from the same form is saved, so a refusal changes nothing.
+    """
+    preview = await preview_cleanup(
+        db, scope, kind, [item_id], selection=selection, require_completed=False
+    )
+    if preview["blocked"]:
+        raise MediaCleanupBulkError(preview["blocked"][0]["reason"])
+    if any(f["place"] == SERVER for f in preview["eligible"][0]["files"]):
+        key = item_id if kind == "movie" else int(item_id)
+        files, unclear = _on_this_server(db, scope.viewer_id, kind, key)
+        reason = server_files.refusal(
+            db, scope.viewer_id, domain=kind, canonical_id=key, files=files, unclear=unclear
+        )
+        if reason:
+            raise MediaCleanupBulkError(reason)
+    return preview
+
+
+def what_stayed(result: dict) -> str:
+    """One sentence for what went, and why each of the other titles did not."""
+    gone = len(result["removed"])
+    lead = [f"{gone} {'title was' if gone == 1 else 'titles were'} deleted."] if gone else []
+    return " ".join([*lead, *(f"{f['title']}: {f['reason']}" for f in result["failures"])])
+
+
+async def _delete_copies(db, user_id: int, kind: Kind, item: dict, *, now: str, keep_cloud) -> None:
+    from omakase.plus import for_you
+
+    key = item["id"] if kind == "movie" else int(item["id"])
+    cloud = [f["id"] for f in item["files"] if f["place"] == REAL_DEBRID and not keep_cloud]
+    if any(f["place"] == SERVER for f in item["files"]):
+        try:
+            done = await for_you.delete_from_server(
+                db, user_id, kind, key, title=item["title"], year=item["year"]
+            )
+        except for_you.DeletionRefused as exc:
+            raise MediaCleanupBulkError(
+                server_files.SILENT_REMOVAL + for_you.already_removed(exc.removed)
+                if exc.code == "silent"
+                else str(exc)
+            ) from None
+        except (ArrError, httpx.HTTPError, OSError):
+            raise MediaCleanupBulkError(server_files.SILENT_REMOVAL) from None
+        if done.left:
+            raise MediaCleanupBulkError(" ".join(done.errors) or server_files.CHANGED)
+        if not cloud:
+            for_you.end_request(db, user_id, kind, key, now=now)
+    elif cloud:
+        package_receipts.snapshot_before_delete(
+            db,
+            user_id=user_id,
+            domain=kind,
+            canonical_id=item["id"],
+            title=item["title"],
+            year=item["year"],
+        )
+    if not cloud:
+        return
+    token = account_token(db, user_id)
+    if not token:
+        raise MediaCleanupBulkError(_CONNECT)
+    client = RealDebridClient(token)
+    gone = 0
+    for torrent_id in cloud:
+        try:
+            gone += bool(await client.delete_torrent(torrent_id, require_exact_id=True))
+        except Exception:  # the others can still go; what is left is reported
+            continue
+    binding = account_binding(token)
+    catalog_library.cache.pop(binding, None)
+    catalog_library.last_good.pop(binding, None)
+    if gone:
+        for_you.end_request(db, user_id, kind, key, now=now)
+    if gone < len(cloud):
+        db.commit()
+        raise MediaCleanupBulkError(server_files.CLOUD_REFUSED)
+    package_receipts.mark_deleted(db, user_id, kind, [item["id"]])

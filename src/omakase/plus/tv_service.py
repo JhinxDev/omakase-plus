@@ -592,10 +592,24 @@ class TVService(MovieService):
                 (user_id, tmdb_id, now),
             )
             if status is not UNSET:
+                before = self.db.execute(
+                    "SELECT status FROM tv_history WHERE user_id=? AND tmdb_id=?",
+                    (user_id, tmdb_id),
+                ).fetchone()[0]
                 self.db.execute(
                     "UPDATE tv_history SET status=?,status_source='manual',updated_at=? WHERE user_id=? AND tmdb_id=?",
                     (status, now, user_id, tmdb_id),
                 )
+                if status == "completed" and before != "completed":
+                    from omakase.plus import finished_titles
+
+                    finished_titles.note(
+                        self.db,
+                        user_id=user_id,
+                        kind="tv",
+                        canonical_id=tmdb_id,
+                        finished_at=now,
+                    )
             if rating is not UNSET:
                 self.db.execute(
                     "UPDATE tv_history SET rating=?,rating_source='manual',updated_at=? WHERE user_id=? AND tmdb_id=?",

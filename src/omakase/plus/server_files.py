@@ -183,7 +183,8 @@ def record(
 def keep_files(db: sqlite3.Connection, canonical_id: object, *domains: str) -> None:
     """Forget deletions of one title that have not happened: its files stay.
 
-    For whenever someone keeps a title or asks for it again. The caller commits.
+    For whenever someone keeps a title or asks for it again. A finished movie or show that
+    waits to be deleted is kept as well, and a show may be fetched again. The caller commits.
     """
     db.execute(
         f"""UPDATE server_file_removals SET outcome = 'retained'
@@ -191,6 +192,14 @@ def keep_files(db: sqlite3.Connection, canonical_id: object, *domains: str) -> N
               AND removal_id IS NULL AND outcome IN ('pending', 'failed')""",
         (str(canonical_id), *domains),
     )
+    db.executemany(
+        "DELETE FROM finished_title_removals WHERE canonical_id = ? AND kind = ?",
+        [(str(canonical_id), domain) for domain in domains],
+    )
+    if "tv" in domains:
+        db.execute(
+            "DELETE FROM show_request_stops WHERE CAST(tmdb_id AS TEXT) = ?", (str(canonical_id),)
+        )
 
 
 def keep_anime(db: sqlite3.Connection, monitor_id: int) -> None:
@@ -202,9 +211,32 @@ def keep_anime(db: sqlite3.Connection, monitor_id: int) -> None:
 
 
 def resume_anime(db: sqlite3.Connection, monitor_id: int) -> None:
-    """An anime is asked for again: fetch it, and forget deletions that had not happened."""
+    """An anime is asked for again: fetch it, and forget deletions that had not happened.
+
+    A finished removal would keep it away for good, so its record goes. What was deleted
+    stays on the Package Receipt. A removal that still waits for Plex is left alone.
+    """
     db.execute("DELETE FROM anime_request_stops WHERE monitor_id = ?", (monitor_id,))
     keep_anime(db, monitor_id)
+    db.execute(
+        "DELETE FROM media_title_removals WHERE monitor_id = ? AND status = 'complete'",
+        (monitor_id,),
+    )
+    # A deleted copy may be fetched again, and says nothing about what is there now.
+    db.execute(
+        """UPDATE media_assets
+           SET usable_coverage_json = '[]', inventory_fingerprint = '',
+               inventory_verified_at = NULL, progress = 0
+           WHERE monitor_id = ? AND status = 'removed'""",
+        (monitor_id,),
+    )
+    # A copy that was kept is checked again at the next look, and used if it is still there.
+    db.execute(
+        """UPDATE media_assets SET status = 'error', last_error = ''
+           WHERE monitor_id = ? AND status = 'quarantined'
+             AND last_error = 'USER_REMOVAL_REQUESTED'""",
+        (monitor_id,),
+    )
 
 
 def _delete_one(db: sqlite3.Connection, row: sqlite3.Row) -> tuple[str, str]:

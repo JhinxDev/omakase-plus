@@ -1433,6 +1433,48 @@ def test_stalled_owned_asset_plans_then_executes_deletion_under_lease(
     )
 
 
+@pytest.mark.parametrize("connected", [True, False])
+def test_a_stalled_copy_is_deleted_at_the_app_that_holds_it(
+    db: sqlite3.Connection, monitor_id: int, monkeypatch, connected: bool
+) -> None:
+    """Asked at the app that fetches now, a copy in the other one looked deleted."""
+    from omakase.plus import connections
+
+    source_id, _ = _removal_fixture(db, monitor_id)
+    plan_stalled_asset_removals(db, monitor_id=monitor_id, now="2026-07-15T08:00:00Z")
+    db.execute("UPDATE media_providers SET kind = 'qbittorrent'")
+    db.execute(
+        """INSERT INTO media_sync_lease
+           (id, owner, acquired_at, heartbeat_at, expires_at, entrypoint)
+           VALUES (1, 'test-lease', '2026-07-15T07:59:00Z', '2026-07-15T08:00:00Z',
+                   '2026-07-15T08:30:00Z', 'test')"""
+    )
+    fetching = _rd()
+
+    class Holding:
+        capabilities = SimpleNamespace(kind="qbittorrent", deletion=True)
+        asked: list[str] = []
+
+        async def get_item(self, external_id):
+            self.asked.append(external_id)
+            return None
+
+    monkeypatch.setattr(
+        connections, "removal_provider", lambda *_: Holding() if connected else None
+    )
+
+    asyncio.run(
+        process_pending_asset_removals(
+            db, rd=fetching, lease_owner="test-lease", now="2026-07-15T08:01:00Z"
+        )
+    )
+
+    fetching.get_torrent.assert_not_awaited()
+    assert len(Holding.asked) == connected
+    outcome = db.execute("SELECT outcome FROM media_asset_removals").fetchone()[0]
+    assert (outcome == "failed") is not connected
+
+
 @pytest.mark.parametrize(
     "failed_guard",
     [

@@ -66,6 +66,9 @@
   {% call note('good', 'check') %}<strong>Finished. Keep it or free up space?</strong> Your history is saved either way. <a class="link" href="#watch-tracking" data-open-details>Rate it</a> or <a class="link" href="/plus/library/{{ title.id }}/remove">review what can be deleted</a>. Shared and adopted files are protected.{% endcall %}
   {% endif %}
 {% endif %}
+{% if title.files_leave_at and not title.removal %}
+  {% call note('', 'clock') %}<strong>The files on this server are deleted after <time datetime="{{ title.files_leave_at }}" data-local-datetime="{{ title.files_leave_at }}">{{ title.files_leave_at[:10] }}</time>.</strong> You finished this title and automatic removal is on. Your history and ratings stay.<form method="post" action="/plus/library/{{ title.id }}/keep-files">{{ csrf(csrf_token) }}<button class="btn btn--small" type="submit">Keep the files</button></form>{% endcall %}
+{% endif %}
 {% if title.removal and (archived or not (finished and completed)) %}
   {% call note('bad' if title.removal.status == 'provider_failed' else '', 'warn' if title.removal.status == 'provider_failed' else 'info') %}<strong>{% if direct_playback or title.removal.without_plex %}{{ {'complete': 'Removed from your library' if title.status_label == 'Media removed' else title.status_label, 'provider_failed': 'Library cleanup needs attention'}.get(title.removal.status, 'Removing from your library') }}{% elif title.removal.status == 'awaiting_plex' %}Queued, waiting for Plex{% elif title.removal.status == 'provider_failed' %}Removed from Plex, but the cleanup needs attention{% elif title.removal.status == 'plex_removed' %}Removed from Plex, still cleaning up{% else %}{{ title.removal.status_label }}{% endif %}.</strong> Your history and ratings are kept. Removing media never changes AniList. <a class="link" href="/plus/library/{{ title.id }}/remove">See the removal</a>{% endcall %}
 {% endif %}

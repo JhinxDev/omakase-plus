@@ -230,7 +230,7 @@ def test_bulk_preview_blocks_shared_plex_title_and_non_rd_media(
     assert preview["eligible_ids"] == ()
     assert {item["reason"] for item in preview["blocked"]} == {
         "Shared Plex title",
-        "No eligible Real-Debrid media",
+        "No copy that Omakase may delete",
     }
 
 
@@ -360,13 +360,13 @@ def test_bulk_cleanup_describes_what_happens_with_each_source(
     )
     message = unquote(answer.headers["location"].split("message=", 1)[1])
 
-    assert ("1 Real-Debrid item eligible" in html) is (kind == "realdebrid")
-    assert ("1 source item eligible" in html) is (kind == "qbittorrent")
+    assert ("1 copy at Real-Debrid" in html) is (kind == "realdebrid")
+    assert ("1 download in qBittorrent" in html) is (kind == "qbittorrent")
     assert "Cleanup already open" in page()
     for text in (html, message, page()):
         assert ("plex" in text.lower()) is (source == "plex")
         assert kind == "realdebrid" or "Real-Debrid" not in text
-    assert ("2 local files" in html) is ("local storage" in html) is (source == "local")
+    assert "2 files on this server" in html
     assert "could not be removed" not in message
 
 

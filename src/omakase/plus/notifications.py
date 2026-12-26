@@ -120,7 +120,9 @@ SELECT 'removal_reminder:anime:'||n.monitor_id||':'||n.created_at,
                      AND (r.status!='complete' OR r.completed_at>=n.created_at))
  AND EXISTS (
   SELECT 1 FROM media_assets a JOIN media_providers p ON p.id=a.provider_id
-  WHERE a.monitor_id=n.monitor_id AND p.user_id=:user_id AND p.kind='realdebrid'
+  WHERE a.monitor_id=n.monitor_id AND p.user_id=:user_id
+    AND (p.kind='realdebrid'
+         OR (p.kind='qbittorrent' AND :user_id=(SELECT MIN(id) FROM users)))
     AND a.provider_asset_id!='' AND a.ownership='monitor_owned'
     AND a.provenance='omakase_created' AND a.created_by_run_id IS NOT NULL
     AND a.shared_reference_count=0 AND a.downloaded_once=1 AND a.status='downloaded'

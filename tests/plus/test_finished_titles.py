@@ -1,0 +1,661 @@
+"""Finished titles leave this server by themselves, for whoever switched that on."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from omakase.plus import (
+    completion_cleanup,
+    connections,
+    finished_titles,
+    for_you,
+    local_library,
+    movies_store,
+    realdebrid,
+    server_files,
+    title_removal,
+    tv_provider_requests,
+)
+from omakase.plus.media_store import ensure_media_provider, record_sync_run, upsert_asset
+from omakase.plus.movies import MovieConnections, MovieService
+from omakase.plus.product_views import title_detail
+from omakase.plus.radarr_sonarr import ArrError
+from omakase.plus.tv_service import TVService
+from tests.plus.test_server_file_deletion import (
+    HEAT,
+    OTHER,
+    OWNER,
+    _Arr,
+    _clear_login_state,  # noqa: F401
+    _Downloads,
+    _sign_up,
+    _web_client,  # noqa: F401
+    _with_db,
+    add_anime,
+    add_movie,
+    anime_file,
+    count,
+    house,  # noqa: F401
+    put,
+    use,
+    watch,
+    web,  # noqa: F401
+)
+
+DAY = completion_cleanup.SERVER_WAIT_SECONDS
+FINISHED = "2026-12-03T12:00:00Z"
+CLOCK = 1796299200.0  # the same moment
+HASH = "A" * 40
+
+
+def switch_on(db, *, server=True, cloud=False):
+    completion_cleanup.set_server_cleanup_preference(db, user_id=OWNER, enabled=server)
+    completion_cleanup.set_realdebrid_cleanup_preference(db, user_id=OWNER, enabled=cloud)
+    db.commit()
+
+
+def play_from(db, provider="local"):
+    from omakase.plus.secrets import store_secret
+
+    store_secret(db, OWNER, "preferred_playback_provider", provider)
+    db.commit()
+
+
+@pytest.fixture
+def home(house, monkeypatch):  # noqa: F811
+    """The owner's server with a movie and a show in the library, and every service answering."""
+    db, lib = house
+    monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "a" * 64)
+    play_from(db)
+    put(lib, f"movies/Heat (1995) {{imdb-{HEAT}}}/Heat.mkv")
+    add_movie(db, OWNER)
+    put(lib, "tv/Made Up Series {tmdb-111}/Season 01/Made Up Series S01E01.mkv")
+    db.execute(
+        "INSERT INTO tv_catalog (user_id, tmdb_id, metadata_json, updated_at) VALUES (?, 111, ?, ?)",
+        (OWNER, json.dumps(SHOW), FINISHED),
+    )
+    db.execute(
+        "INSERT INTO for_you_requests (user_id, kind, title_id, title) VALUES (?, 'tv', 111, ?)",
+        (OWNER, SHOW["title"]),
+    )
+    db.commit()
+    arr, qb = _Arr(), _Downloads({})
+    use(monkeypatch, arr=arr, qb=qb)
+    return SimpleNamespace(db=db, lib=lib, arr=arr, qb=qb)
+
+
+SHOW = {
+    "tmdb_id": 111,
+    "imdb_id": "tt1110000",
+    "title": "Made Up Series",
+    "year": 2023,
+    "status": "Returning Series",
+    "seasons": [
+        {"season_number": 1, "name": "Season 1", "episode_count": 2, "released": True},
+    ],
+}
+
+
+def at(seconds: float):
+    from datetime import UTC, datetime
+
+    return lambda: datetime.fromtimestamp(CLOCK + seconds, UTC)
+
+
+def finish(db, kind, *, status="completed", after=0.0):
+    """Mark the movie or show the way its page does."""
+    from omakase.plus.movie_history import MovieHistoryService
+
+    off = MovieConnections(enabled=False)
+    if kind == "movie":
+        movies = MovieService(db, off)
+        movies._clock = at(after)
+        history = MovieHistoryService(movies)
+        history._guard = lambda _: None
+        asyncio.run(history.save(OWNER, imdb_id=HEAT, tmdb_id=949, status=status))
+    else:
+        shows = TVService(db, off)
+        shows._clock = at(after)
+        asyncio.run(shows.save_history(OWNER, 111, status=status))
+
+
+def check(db, after: float) -> int:
+    return asyncio.run(finished_titles.process(db, now=CLOCK + after))
+
+
+def files(lib) -> int:
+    return len(list(lib.rglob("*.mkv")))
+
+
+def waiting(db) -> int:
+    return count(db, "finished_title_removals")
+
+
+KINDS = pytest.mark.parametrize("kind", ["movie", "tv"])
+
+
+# -- the choice ----------------------------------------------------------------------
+
+
+@KINDS
+def test_nothing_leaves_unless_it_is_switched_on(home, kind):
+    finish(home.db, kind)
+
+    assert waiting(home.db) == 0
+    assert check(home.db, 10 * DAY) == 0 and files(home.lib) == 2
+
+
+def test_only_the_owner_can_switch_it_on(house):  # noqa: F811
+    db, _ = house
+
+    with pytest.raises(ValueError, match="server owner"):
+        completion_cleanup.set_server_cleanup_preference(db, user_id=OTHER, enabled=True)
+    db.execute("INSERT INTO completion_server_preferences VALUES (?, 1)", (OTHER,))
+
+    assert not completion_cleanup.removes_from_server(db, user_id=OTHER)
+    assert not completion_cleanup.removes_from_server(db, user_id=OWNER)
+
+
+def test_the_settings_page_offers_and_saves_the_choice(web):  # noqa: F811
+    owner, csrf = _sign_up(web, "owner@example.com")
+
+    def save(choice, token=csrf):
+        return web.post(
+            "/plus/settings",
+            data={
+                "csrf_token": token,
+                "settings_section": "tracking",
+                "server_cleanup_present": "1",
+                "remove_completed_from_server": choice,
+            },
+            follow_redirects=False,
+        )
+
+    def on(user):
+        return _with_db(web, lambda db: completion_cleanup.removes_from_server(db, user_id=user))
+
+    assert "Finished titles on this server" in web.get("/plus/settings/tracking").text
+    assert not on(owner)
+    assert save("1").status_code < 400 and on(owner)
+    assert save("yes").status_code == 422 and on(owner)
+    assert save("0").status_code < 400 and not on(owner)
+
+    other, token = _sign_up(web, "other@example.com")
+    assert "Finished titles on this server" not in web.get("/plus/settings/tracking").text
+    assert save("1", token).status_code == 422 and not on(other)
+
+
+# -- movies and shows ----------------------------------------------------------------
+
+
+@KINDS
+def test_a_finished_title_leaves_after_one_day(home, kind):
+    switch_on(home.db)
+    finish(home.db, kind)
+
+    assert finished_titles.leaves_at(home.db, OWNER, kind, HEAT if kind == "movie" else 111) == (
+        "2026-12-04T12:00:00Z"
+    )
+    assert check(home.db, DAY - 60) == 0 and files(home.lib) == 2 and home.arr.deleted == 0
+
+    assert check(home.db, DAY) == 1
+
+    assert files(home.lib) == 1 and home.arr.deleted == 1 and waiting(home.db) == 0
+    folder = "movies" if kind == "movie" else "tv"
+    assert not list((home.lib / folder).rglob("*.mkv"))
+    receipt = home.db.execute("SELECT domain, status FROM package_receipts").fetchone()
+    assert tuple(receipt) == (kind, "deleted")
+
+
+@KINDS
+def test_a_finished_title_leaves_qbittorrent_too(home, monkeypatch, kind):
+    name = "Heat 1995 1080p" if kind == "movie" else "Made Up Series 2023 S01 1080p"
+    home.qb.names = {"a": name, "b": "Another Film 2001 1080p"}
+    switch_on(home.db)
+    finish(home.db, kind)
+
+    check(home.db, DAY)
+
+    assert home.qb.removed == ["a" * 40]
+
+
+@KINDS
+def test_keeping_the_files_calls_it_off(home, kind):
+    switch_on(home.db)
+    finish(home.db, kind)
+
+    server_files.keep_files(home.db, HEAT if kind == "movie" else 111, kind)
+    home.db.commit()
+
+    assert check(home.db, 10 * DAY) == 0 and files(home.lib) == 2
+
+
+@KINDS
+@pytest.mark.parametrize("status", ["watching", "dropped"])
+def test_a_title_that_is_no_longer_finished_stays(home, kind, status):
+    switch_on(home.db)
+    finish(home.db, kind)
+    finish(home.db, kind, status=status, after=60)
+
+    assert check(home.db, 10 * DAY) == 0 and files(home.lib) == 2 and waiting(home.db) == 0
+
+
+@KINDS
+def test_finishing_it_again_starts_the_day_again(home, kind):
+    switch_on(home.db)
+    finish(home.db, kind)
+    finish(home.db, kind, status="watching", after=DAY / 4)
+    finish(home.db, kind, after=DAY / 2)
+
+    assert check(home.db, DAY + 60) == 0 and files(home.lib) == 2
+    assert check(home.db, DAY * 1.5) == 1
+
+
+@KINDS
+def test_saving_a_finished_title_again_changes_nothing(home, kind):
+    """A rating a week later is not a reason to delete a title that was finished before."""
+    finish(home.db, kind)
+    switch_on(home.db)
+    finish(home.db, kind, after=60)
+
+    assert waiting(home.db) == 0
+
+
+@KINDS
+def test_switching_it_off_keeps_what_was_waiting(home, kind):
+    switch_on(home.db)
+    finish(home.db, kind)
+    switch_on(home.db, server=False)
+    switch_on(home.db)  # and on again: only what is finished from now on
+
+    assert check(home.db, 10 * DAY) == 0 and files(home.lib) == 2
+
+
+@pytest.mark.parametrize("source", ["plex", "simkl"])
+def test_an_imported_history_deletes_nothing(home, source):
+    switch_on(home.db)
+    home.db.execute(
+        """INSERT INTO movie_history (user_id, imdb_id, tmdb_id, status, status_source,
+               status_source_detail, created_at, updated_at)
+           VALUES (?, ?, 949, 'completed', 'plex', ?, ?, ?)""",
+        (OWNER, HEAT, source, FINISHED, FINISHED),
+    )
+    # Even when something noted it by mistake.
+    home.db.execute(
+        "INSERT INTO finished_title_removals VALUES (?, 'movie', ?, ?)", (OWNER, HEAT, FINISHED)
+    )
+    home.db.commit()
+
+    assert check(home.db, 10 * DAY) == 0 and files(home.lib) == 2 and waiting(home.db) == 0
+
+
+@KINDS
+@pytest.mark.parametrize("viewer", [OWNER, OTHER], ids=["myself", "someone else"])
+def test_a_title_that_is_playing_waits(home, monkeypatch, kind, viewer):
+    path = next((home.lib / ("movies" if kind == "movie" else "tv")).rglob("*.mkv"))
+    where = {} if kind == "movie" else {"season": 1, "episode": 1}
+    switch_on(home.db)
+    finish(home.db, kind)
+    watch(home.db, viewer, kind, HEAT if kind == "movie" else 111, path, **where)
+
+    assert check(home.db, DAY) == 0 and path.exists() and waiting(home.db) == 1
+
+    home.db.execute("DELETE FROM native_playback_holds")
+    home.db.commit()
+    assert check(home.db, DAY + 600) == 1 and not path.exists()
+
+
+@KINDS
+def test_a_service_that_does_not_answer_is_asked_again(home, monkeypatch, kind):
+    def silent():
+        raise ArrError("no answer")
+
+    switch_on(home.db)
+    finish(home.db, kind)
+    with monkeypatch.context() as down:
+        use(down, arr=_Arr(silent), qb=home.qb)
+        assert check(home.db, DAY) == 0
+    assert files(home.lib) == 2 and waiting(home.db) == 1
+
+    assert check(home.db, DAY + 600) == 1 and waiting(home.db) == 0
+
+
+def test_a_title_of_another_account_is_left_alone(home):
+    """The switch belongs to the owner. What someone else finished stays."""
+    switch_on(home.db)
+    home.db.execute(
+        "INSERT INTO finished_title_removals VALUES (?, 'movie', ?, ?)", (OTHER, HEAT, FINISHED)
+    )
+    home.db.commit()
+
+    assert check(home.db, 10 * DAY) == 0 and files(home.lib) == 2 and waiting(home.db) == 0
+
+
+# -- nothing comes back by itself ----------------------------------------------------
+
+
+def _sonarr(monkeypatch) -> list[int]:
+    asked: list[int] = []
+
+    class Sonarr(_Arr):
+        async def request_series(self, tmdb_id, *, search=True):
+            asked.append(tmdb_id)
+            return {"id": 1, "tmdbId": tmdb_id}
+
+    monkeypatch.setattr(connections, "sonarr_client_for_user", lambda *_: Sonarr())
+
+    async def same_show(self, tmdb_id):
+        return dict(SHOW)
+
+    async def no_season(self, *_):
+        return None
+
+    monkeypatch.setattr(TVService, "_metadata_tv", same_show)
+    monkeypatch.setattr(TVService, "season", no_season)
+    return asked
+
+
+def _look_for_shows(db):
+    db.execute("UPDATE tv_provider_requests SET attempted_at = NULL")
+    db.execute("UPDATE tv_catalog SET updated_at = '2026-01-01T00:00:00Z'")
+    db.commit()
+    asyncio.run(tv_provider_requests.refresh_pending(db, heartbeat=lambda: None))
+
+
+@pytest.mark.parametrize("how", ["finished", "request deleted", "request deleted, files kept"])
+def test_a_show_that_was_deleted_is_not_fetched_again(home, monkeypatch, how):
+    """Sonarr was asked for it again within minutes, and all of it came back."""
+    asked = _sonarr(monkeypatch)
+    switch_on(home.db)
+    finish(home.db, "tv")
+    _look_for_shows(home.db)
+    assert asked == [111]  # wanted, and an episode is missing
+    asked.clear()
+
+    if how == "finished":
+        assert check(home.db, DAY) == 1
+    else:
+        asyncio.run(
+            for_you.delete_request(home.db, OWNER, "tv", "111", delete_files="kept" not in how)
+        )
+    for _ in range(2):
+        _look_for_shows(home.db)
+    assert asked == []
+    assert count(home.db, "for_you_requests") == count(home.db, "tv_provider_requests") == 0
+
+    asyncio.run(for_you.submit_request(home.db, OWNER, "tv", "111"))
+    assert asked and count(home.db, "show_request_stops") == 0
+
+
+def test_a_show_that_was_only_rated_is_never_fetched(home, monkeypatch):
+    asked = _sonarr(monkeypatch)
+    home.db.execute("DELETE FROM for_you_requests")
+    home.db.commit()
+    next((home.lib / "tv").rglob("*.mkv")).unlink()
+    local_library.invalidate_cache()
+    finish(home.db, "tv", status="watching")
+
+    _look_for_shows(home.db)
+
+    assert asked == []
+
+
+def test_a_show_on_this_server_still_gets_its_new_episodes(home, monkeypatch):
+    asked = _sonarr(monkeypatch)
+    home.db.execute("DELETE FROM for_you_requests")
+    home.db.commit()
+    finish(home.db, "tv", status="watching")
+
+    _look_for_shows(home.db)
+
+    assert asked == [111]
+
+
+def test_a_movie_that_left_is_not_on_the_way_any_more(home, monkeypatch):
+    movies_store.update_request(
+        home.db, OWNER, HEAT, now=FINISHED, state="requested", code="requested"
+    )
+    switch_on(home.db)
+    finish(home.db, "movie")
+
+    check(home.db, DAY)
+
+    assert movies_store.get_request(home.db, OWNER, HEAT)["code"] == "copy_removed"
+    status = for_you.request_status(home.db, OWNER, "movie", HEAT)
+    assert status is None or status["category"] == "history"
+
+
+# -- anime ---------------------------------------------------------------------------
+
+
+def _downloaded(db, monitor, kind="qbittorrent", number=0, user=OWNER):
+    provider = ensure_media_provider(
+        db, user_id=user, kind=kind, label=kind, capabilities={"deletion": True}, config={}
+    )
+    digest = f"{number:x}" * 40 if number else HASH
+    run = record_sync_run(db, monitor_id=monitor, outcome="downloaded", detail="made up")
+    return upsert_asset(
+        db,
+        monitor_id=monitor,
+        torrent_hash=digest,
+        source_title="Made Up Show 01",
+        provider_id=provider,
+        provider_asset_id=digest.lower() if kind == "qbittorrent" else "rd-1",
+        ownership="monitor_owned",
+        provenance="omakase_created",
+        created_by_run_id=run,
+        status="downloaded",
+        downloaded_once=True,
+        planned_coverage=(1,),
+        usable_coverage=(1,),
+    )
+
+
+class _Holder:
+    """qBittorrent or Real-Debrid with the anime's download in it."""
+
+    def __init__(self, external_id, digest=HASH):
+        self.there = {external_id: digest}
+        self.deleted: list[str] = []
+
+    def __call__(self, _token):
+        return self
+
+    async def get_item(self, external_id, **_):
+        digest = self.there.get(external_id)
+        return digest and SimpleNamespace(
+            id=external_id, external_id=external_id, torrent_hash=digest, content_hash=digest
+        )
+
+    async def delete_item(self, external_id, **_):
+        self.deleted.append(external_id)
+        return bool(self.there.pop(external_id, None))
+
+    get_torrent, delete_torrent = get_item, delete_item
+
+    async def close(self):
+        return None
+
+
+@pytest.fixture
+def anime(house, monkeypatch):  # noqa: F811
+    """A finished anime with a file here, a copy in qBittorrent and one at Real-Debrid."""
+    from omakase.plus.secrets import store_secret
+
+    db, lib = house
+    monkeypatch.setenv("OMAKASE_PLUS_MASTER_KEY", "a" * 64)
+    play_from(db)
+    store_secret(db, OWNER, "realdebrid_api_key", "made-up")
+    episode = anime_file(lib)
+    monitor = add_anime(db, OWNER)
+    db.execute("UPDATE media_monitors SET keep_completed_in_plex = 0")
+    _downloaded(db, monitor)
+    _downloaded(db, monitor, "realdebrid", number=11)
+    db.commit()
+    qb, cloud = _Holder(HASH.lower()), _Holder("rd-1", "B" * 40)
+    monkeypatch.setattr(
+        connections,
+        "removal_provider",
+        lambda _db, _user, kind: {"qbittorrent": qb, "realdebrid": cloud}[kind],
+    )
+    monkeypatch.setattr(realdebrid, "RealDebridClient", cloud)
+    return SimpleNamespace(db=db, episode=episode, monitor=monitor, qb=qb, cloud=cloud)
+
+
+def finish_anime(home, *, source="manual"):
+    db = home.db
+    db.execute(
+        """INSERT INTO watch_entries (user_id, monitor_id, anilist_id, season_number, status,
+               progress_episodes, episode_total, completed_at, last_source)
+           VALUES (?, ?, 5, 1, 'completed', 1, 1, ?, ?)
+           ON CONFLICT DO UPDATE SET status = 'completed'""",
+        (OWNER, home.monitor, FINISHED, source),
+    )
+    result = completion_cleanup.queue_completion_cleanup(
+        db, user_id=OWNER, monitor_id=home.monitor, requested_at=FINISHED, now=CLOCK
+    )
+    db.commit()
+    return result
+
+
+def check_anime(home, after: float) -> None:
+    completion_cleanup.process_deferred_completion_cleanup(home.db, now=CLOCK + after)
+    home.db.commit()
+    asyncio.run(title_removal.process_provider_removals(home.db, completed_at=FINISHED))
+
+
+def left(home) -> tuple[bool, bool, bool]:
+    return home.episode.exists(), not home.qb.deleted, not home.cloud.deleted
+
+
+@pytest.mark.parametrize(
+    "server,cloud,stays",
+    [
+        (False, False, (True, True, True)),
+        (True, False, (False, False, True)),
+        (False, True, (True, True, False)),
+        (True, True, (False, False, False)),
+    ],
+    ids=["neither", "this server", "Real-Debrid", "both"],
+)
+def test_each_switch_covers_its_own_copies(anime, server, cloud, stays):
+    switch_on(anime.db, server=server, cloud=cloud)
+    finish_anime(anime)
+
+    check_anime(anime, DAY)
+
+    assert left(anime) == stays
+
+
+def test_a_finished_anime_waits_one_day(anime):
+    switch_on(anime.db)
+
+    assert finish_anime(anime)["status"] == "deferred"
+    check_anime(anime, DAY - 60)
+    assert left(anime) == (True, True, True)
+    title = title_detail(anime.db, user_id=OWNER, monitor_id=anime.monitor)
+    assert title["files_leave_at"] == "2026-12-04T12:00:00Z"
+
+    check_anime(anime, DAY)
+    assert left(anime) == (False, False, True)
+
+
+@pytest.mark.parametrize("why", ["kept", "watching again", "switched off", "imported"])
+def test_a_finished_anime_that_stays(anime, why):
+    switch_on(anime.db)
+    finish_anime(anime, source="plex" if why == "imported" else "manual")
+    if why == "kept":
+        server_files.keep_anime(anime.db, anime.monitor)
+    elif why == "watching again":
+        anime.db.execute("UPDATE watch_entries SET status = 'watching', completed_at = NULL")
+    elif why == "switched off":
+        switch_on(anime.db, server=False)
+    anime.db.commit()
+
+    for days in (1, 2, 10):
+        check_anime(anime, days * DAY)
+
+    assert left(anime) == (True, True, True)
+
+
+def test_the_choice_is_checked_again_right_before_the_deletion(anime):
+    switch_on(anime.db)
+    finish_anime(anime)
+    completion_cleanup.process_deferred_completion_cleanup(anime.db, now=CLOCK + DAY)
+    switch_on(anime.db, server=False)  # between the request and the deletion
+
+    asyncio.run(title_removal.process_provider_removals(anime.db, completed_at=FINISHED))
+
+    assert not anime.qb.deleted
+
+
+def test_a_download_with_other_contents_is_not_deleted_by_itself(anime):
+    anime.qb.there = {HASH.lower(): "C" * 40}
+    switch_on(anime.db)
+    finish_anime(anime)
+
+    check_anime(anime, DAY)
+
+    assert not anime.qb.deleted
+    outcome = anime.db.execute(
+        "SELECT outcome FROM media_title_removal_assets WHERE provider_kind = 'qbittorrent'"
+    ).fetchone()[0]
+    assert outcome == "retained"
+
+
+def test_titles_that_wait_do_not_hold_up_the_others(anime):
+    """Only twenty are looked at in one go, and the oldest come first."""
+    switch_on(anime.db)
+    for number in range(30):
+        monitor = add_anime(anime.db, OTHER, anilist_id=100 + number, title=f"Title {number}")
+        anime.db.execute(
+            "INSERT INTO deferred_completion_cleanup VALUES (?, ?, ?)",
+            (monitor, OTHER, "2026-12-01T00:00:00Z"),
+        )
+    anime.db.execute("INSERT INTO completion_server_preferences VALUES (?, 1)", (OTHER,))
+    finish_anime(anime)
+
+    for _ in range(3):
+        check_anime(anime, DAY)
+
+    assert left(anime) == (False, False, True)
+
+
+def test_the_page_of_a_finished_anime_can_keep_its_files(web, tmp_path, monkeypatch):  # noqa: F811
+    lib = tmp_path / "shared-library"
+    monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(lib))
+    episode = anime_file(lib)
+    owner, csrf = _sign_up(web, "owner@example.com")
+
+    def seed(db):
+        completion_cleanup.set_server_cleanup_preference(db, user_id=owner, enabled=True)
+        monitor = add_anime(db, owner)
+        db.execute("UPDATE media_monitors SET keep_completed_in_plex = 0")
+        db.execute(
+            """INSERT INTO watch_entries (user_id, monitor_id, anilist_id, season_number, status,
+                   progress_episodes, episode_total, completed_at, last_source)
+               VALUES (?, ?, 5, 1, 'completed', 1, 1, ?, 'manual')""",
+            (owner, monitor, FINISHED),
+        )
+        completion_cleanup.queue_completion_cleanup(
+            db,
+            user_id=owner,
+            monitor_id=monitor,
+            requested_at=completion_cleanup.stamp(time.time()),
+        )
+        return monitor
+
+    monitor = _with_db(web, seed)
+    action = f'action="/plus/library/{monitor}/keep-files"'
+    assert action in web.get(f"/plus/library/{monitor}").text
+
+    answer = web.post(f"/plus/library/{monitor}/keep-files", data={"csrf_token": csrf})
+
+    assert answer.status_code == 200 and action not in answer.text
+    assert _with_db(web, lambda db: count(db, "deferred_completion_cleanup")) == 0
+    assert episode.exists()

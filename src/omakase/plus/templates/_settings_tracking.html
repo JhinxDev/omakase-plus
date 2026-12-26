@@ -4,6 +4,7 @@
 <input type="hidden" name="prompt_delete_present" value="1">
 <input type="hidden" name="completion_cleanup_present" value="1">
 <input type="hidden" name="realdebrid_cleanup_present" value="1">
+{% if may_delete_server_files %}<input type="hidden" name="server_cleanup_present" value="1">{% endif %}
 {% if movie_cleanup_enabled %}<input type="hidden" name="movie_cleanup_present" value="1">{% endif %}
 
 <div class="set-cols" id="tracking-connections">
@@ -15,9 +16,16 @@
         <span class="row-help">After an anime, movie or show ends, keep the files and ask before deleting.</span>
         <select id="prompt_delete_on_completion" name="prompt_delete_on_completion"><option value="1"{% if prompt_delete %} selected{% endif %}>Ask me</option><option value="0"{% if not prompt_delete %} selected{% endif %}>Don't ask</option></select>
       </label>
+      {% if may_delete_server_files %}
       <label class="row">
-        <span class="row-name">{{ 'Finished anime copies' if is_local_store else 'Finished anime in Real-Debrid' }}</span>
-        <span class="row-help">{{ 'Works only while Real-Debrid is connected. Removing then deletes the copy in your account and, if you may delete files here, the files on this server, without asking.' if is_local_store else 'Removing takes away copies Omakase added to your account, without asking.' }}</span>
+        <span class="row-name">Finished titles on this server</span>
+        <span class="row-help">Removing deletes the files of a finished anime, movie or show and its download in qBittorrent, one day after you finish it. Until then you can keep it on its page.</span>
+        <select id="remove_completed_from_server" name="remove_completed_from_server"><option value="0"{% if not remove_completed_from_server %} selected{% endif %}>Keep the files</option><option value="1"{% if remove_completed_from_server %} selected{% endif %}>Remove after one day</option></select>
+      </label>
+      {% endif %}
+      <label class="row">
+        <span class="row-name">Finished anime at Real-Debrid</span>
+        <span class="row-help">Removing deletes copies Omakase added to your account, without asking.</span>
         <select id="remove_completed_from_realdebrid" name="remove_completed_from_realdebrid"><option value="0"{% if not remove_completed_from_realdebrid %} selected{% endif %}>Keep the copy</option><option value="1"{% if remove_completed_from_realdebrid %} selected{% endif %}>Remove after finishing</option></select>
       </label>
       <label class="row">

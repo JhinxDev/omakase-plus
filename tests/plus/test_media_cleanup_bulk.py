@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
-from omakase.plus import media_cleanup_bulk
+from omakase.plus import connections, media_cleanup_bulk
 from omakase.plus.debrid_library import DebridLibrary
 from omakase.plus.providers import playback as playback_providers
 from omakase.plus.secrets import store_secret
@@ -193,7 +193,7 @@ def test_movie_and_tv_completed_cleanup_preview_and_execute_preserve_history(cli
 
 
 def test_completed_media_two_step_review_rates_and_confirms_delete_or_keep(client, monkeypatch):
-    from omakase.plus import notifications, routes, title_reviews
+    from omakase.plus import notifications, title_reviews
     from omakase.plus.media_store import (
         ensure_media_provider,
         record_sync_run,
@@ -333,7 +333,7 @@ def test_completed_media_two_step_review_rates_and_confirms_delete_or_keep(clien
             deleted.append(external_id)
             return True
 
-    monkeypatch.setattr(routes, "_removal_provider", lambda _db, _uid: FakeAnimeProvider())
+    monkeypatch.setattr(connections, "removal_provider", lambda *_: FakeAnimeProvider())
 
     # Opening review pages never deletes anything on GET.
     assert "OK, delete copy" in client.get("/plus/movies/tt1375666/remove").text

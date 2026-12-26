@@ -95,11 +95,17 @@
   {% call note('warn', 'warn') %}Playing in the browser is switched off on this server. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker settings, then run <code>docker compose up -d</code> to turn it on.{% endcall %}
 {% endif %}
 {% if notice == 'saved' and history.status != 'completed' %}{% call note('good', 'check') %}Your viewing changes were saved.{% endcall %}
+{% elif notice == 'cleaned' %}{% call note('good', 'check') %}This movie was deleted. A receipt is saved, so you can download it again.{% endcall %}
+{% elif notice == 'cleaned_server' %}{% call note('warn', 'warn') %}Files on this server were deleted. Real-Debrid did not answer, so a copy there may still exist.{% endcall %}
+{% elif notice == 'kept' %}{% call note('good', 'check') %}The files stay on this server.{% endcall %}
 {% elif notice == 'updated' %}{% call note('', 'info') %}Check finished. Review the current result below.{% endcall %}
 {% elif notice == 'request_updated' %}{% call note('', 'info') %}Request checked. The reported state changed.{% endcall %}
 {% elif notice == 'request_unchanged' %}{% call note('', 'info') %}No change reported. This check did not submit another request.{% endcall %}
 {% elif notice == 'request_saved' %}{% call note('', 'info') %}Request check skipped. Review the latest available status below.{% endcall %}
 {% elif notice == 'request_failed' %}{% call note('bad', 'warn') %}The request check did not complete. Review the connection details below.{% endcall %}{% endif %}
+{% if files_leave_at %}
+  {% call note('', 'clock') %}<strong>The files on this server are deleted after <time datetime="{{ files_leave_at }}" data-local-datetime="{{ files_leave_at }}">{{ files_leave_at[:10] }}</time>.</strong> You finished this movie and automatic removal is on. Your history and ratings stay.<form method="post" action="/plus/movies/{{ card.imdb_id }}/keep-files">{{ csrf(csrf_token) }}<button class="btn btn--small" type="submit">Keep the files</button></form>{% endcall %}
+{% endif %}
 {% if direct_playback and finished and in_library %}
   <div id="movie-after-watch" tabindex="-1">
   {% call note('good', 'check') %}<strong>Watched. Keep it or free up space?</strong> Your watch history and rating stay saved when you remove a copy.

@@ -16,8 +16,17 @@
   </form>
 </section>
 {%- endmacro %}
+{# Every place a copy goes from, in plain words. #}
+{% macro what_goes() -%}
+{% set files = removal.local_file_count | default(0) %}
+{% if files %}<li><strong>{{ files }} file{{ 's' if files != 1 else '' }} on this server</strong><small>{% if removal.local_file_size | default('') %}{{ removal.local_file_size }}. {% endif %}{{ 'They leave' if files != 1 else 'It leaves' }} your library folder.</small></li>{% endif %}
+{% for app, count in (removal.copies | default({})).items() %}
+{% if app == 'qBittorrent' %}<li><strong>{{ count }} download{{ 's' if count != 1 else '' }} in qBittorrent</strong><small>Removed from qBittorrent together with {{ 'their' if count != 1 else 'its' }} files.</small></li>
+{% else %}<li><strong>{{ count }} cop{{ 'ies' if count != 1 else 'y' }} at {{ app }}</strong><small>Removed from your {{ app }} account.</small></li>{% endif %}
+{% endfor %}
+{%- endmacro %}
 {% set is_local = removal.local_only | default(false) %}
-{% set source = removal.source | default('Real-Debrid', true) %}
+{% set goes = what_goes() | trim %}
 {% set title_href = '/plus/library/' ~ removal.monitor_id %}
 
 <div class="show-narrow">
@@ -42,7 +51,7 @@
         {% if progress.without_plex | default(removal.cloud_only) %}
           {% if progress.status == 'plex_removed' %}
           <h2>In progress · removing {{ 'from local storage' if local_files else 'from Real-Debrid' if from_source == 'Real-Debrid' else 'source media' }}</h2>
-          <p>{% if local_files %}Deleting managed local media files after saving a receipt.{% else %}Deleting eligible Omakase-added {{ from_source }} items. Shared and adopted items are kept.{% endif %}</p>
+          <p>{% if local_files %}Deleting the files on this server after saving a receipt. {% endif %}{% if progress.pending_count %}Copies that Omakase added are next. Copies that someone else uses are kept.{% endif %}</p>
           {% elif progress.status == 'provider_failed' %}
           <h2>{{ 'Partially completed' if progress.deleted_count or local_files else 'Cleanup failed' }}</h2><p>{% if local_files %}Removed from local storage. {% endif %}{{ copies_removed }}; {{ progress.failed_count + progress.pending_count }} still {{ 'need' if progress.failed_count + progress.pending_count != 1 else 'needs' }} cleanup. Omakase will retry unfinished items automatically.</p>
           {% elif progress.status == 'complete' %}
@@ -55,7 +64,7 @@
         <p>Monitoring has stopped. Omakase is waiting for the next library sync to confirm removal from Plex. {% if progress.scope == 'plex_only' %}Source media will be kept.{% else %}Source downloads stay in place until then.{% endif %}</p>
         {% elif progress.status == 'plex_removed' %}
         <h2>In progress · removed from Plex</h2>
-        <p>{% if progress.scope == 'plex_only' %}The library update is finishing. Source media is kept.{% else %}Eligible {{ from_source }} items are next. Shared and adopted items are kept.{% endif %}</p>
+        <p>{% if progress.scope == 'plex_only' %}The library update is finishing. Source media is kept.{% else %}Copies that Omakase added are next. Copies that someone else uses are kept.{% endif %}</p>
         {% elif progress.status == 'provider_failed' %}
         <h2>{{ 'Partially completed' if progress.deleted_count else 'Cleanup failed' }}</h2>
         <p>Removed from Plex. {{ copies_removed }}; {{ progress.failed_count + progress.pending_count }} still {{ 'need' if progress.failed_count + progress.pending_count != 1 else 'needs' }} cleanup. Omakase will retry unfinished items automatically.</p>
@@ -69,7 +78,17 @@
       <details class="show-tech"><summary>Technical details</summary><p>{{ progress.detail }}</p></details>
       <div class="show-actions-row"><a class="btn" href="{{ title_href }}">Back to title</a><a class="btn btn--quiet" href="/plus/library">Your anime</a></div>
     </section>
-    <div class="show-column">{% if progress.status == "complete" %}{{ list_choice() }}{% endif %}</div>
+    <div class="show-column">
+    {% if progress.something_left | default(false) and removal.can_delete_media | default(true) %}
+    <section class="panel show-block" aria-labelledby="removal-left-heading">
+      <h2 id="removal-left-heading">Something is still there</h2>
+      <p>These were kept or came back after this removal. Deleting them can't be undone.</p>
+      <ul class="show-list">{{ goes | safe }}</ul>
+      <form method="post" action="{{ title_href }}/remove" data-busy-form>{{ csrf(csrf_token) }}<input type="hidden" name="quick_delete" value="1"><button class="btn show-delete" type="submit" data-busy-label="Deleting…">Delete what is left</button></form>
+    </section>
+    {% endif %}
+    {% if progress.status == "complete" %}{{ list_choice() }}{% endif %}
+    </div>
   </div>
 {% else %}
   {% if removal.household_blocked | default(false) %}
@@ -95,21 +114,10 @@
   <div class="show-decide">
     {% if removal.asset_count > 0 %}
     <section class="panel show-block" aria-labelledby="removal-media-heading">
-      <h2 id="removal-media-heading">{{ 'Remove local media' if is_local else ('Remove ' ~ source ~ ' media' if removal.cloud_only else 'Remove managed media') }}</h2>
-      <p>{% if is_local %}Delete this title’s media files from local storage{% if removal.eligible_provider_count %} and eligible {{ source }} downloads added by Omakase,{% endif %} and save a receipt, so you can download it again.{% elif removal.cloud_only %}Delete eligible {{ source }} downloads added by Omakase and stop automatic monitoring.{% else %}Remove this anime’s managed media from Plex{% if removal.eligible_provider_count %} and delete eligible {{ source }} downloads{% endif %}. Automatic monitoring will stop.{% endif %}</p>
-      <ol class="show-list" aria-label="Removal order">
-        {% if not removal.cloud_only %}
-        <li><strong>Remove from Plex</strong><small>This title and season leave the managed library after a sync. Automatic monitoring stops.</small></li>
-        <li><strong>Wait for Plex to finish</strong><small>Source downloads stay in place until Plex confirms removal.</small></li>
-        <li><strong>{% if removal.eligible_provider_count %}Delete eligible {{ source }} downloads{% else %}Keep source downloads{% endif %}</strong><small>{% if removal.eligible_provider_count %}{{ removal.eligible_provider_count }} Omakase-owned {{ source }} item{% if removal.eligible_provider_count != 1 %}s{% endif %} eligible. {% endif %}{{ removal.retained_asset_count }} adopted, shared, or unsupported source item{% if removal.retained_asset_count != 1 %}s{% endif %} kept.</small></li>
-        {% else %}
-        <li><strong>Stop monitoring and dismiss reminders</strong><small>Omakase stops searching for this title and clears active media reminders.</small></li>
-        <li><strong>{% if is_local %}Delete local media files &amp; save receipt{% elif removal.eligible_provider_count %}Delete eligible {{ source }} downloads{% else %}No Omakase-added {{ source }} items to delete{% endif %}</strong><small>{% if is_local %}{{ removal.local_file_count | default(0) }} local media file{% if (removal.local_file_count | default(0)) != 1 %}s{% endif %} removed from NAS storage after recording torrent hashes and file maps.{% else %}{% if removal.eligible_provider_count %}{{ removal.eligible_provider_count }} Omakase-owned {{ source }} item{% if removal.eligible_provider_count != 1 %}s{% endif %} eligible. {% endif %}{{ removal.retained_asset_count }} adopted, shared, or unsupported source item{% if removal.retained_asset_count != 1 %}s{% endif %} kept.{% endif %}</small></li>
-        {% if is_local and removal.eligible_provider_count %}
-        <li><strong>Delete eligible {{ source }} downloads</strong><small>{{ removal.eligible_provider_count }} Omakase-owned {{ source }} item{% if removal.eligible_provider_count != 1 %}s{% endif %} eligible. Shared and adopted items are kept.</small></li>
-        {% endif %}
-        {% endif %}
-      </ol>
+      <h2 id="removal-media-heading">What gets deleted</h2>
+      <p>{% if removal.cloud_only %}Omakase stops looking for this title and deletes these copies. A receipt is saved first, so you can download it again.{% else %}Omakase stops looking for this title and takes it out of Plex. {{ 'Once Plex confirms, these copies go too.' if goes else 'The downloads stay.' }}{% endif %}</p>
+      {% if goes %}<ul class="show-list" aria-label="What gets deleted">{{ goes | safe }}</ul>{% elif removal.cloud_only %}<p>Omakase has no copy here that it may delete.</p>{% endif %}
+      {% if removal.retained_asset_count %}<p>{{ removal.retained_asset_count }} other cop{{ 'ies stay' if removal.retained_asset_count != 1 else 'y stays' }}, because Omakase did not add {{ 'them' if removal.retained_asset_count != 1 else 'it' }} or someone else uses {{ 'them' if removal.retained_asset_count != 1 else 'it' }}.</p>{% endif %}
       <p class="show-stays"><strong>Watch history and ratings are kept. Removing media never changes AniList.</strong> Episode progress stays saved too.</p>
     </section>
     {% endif %}
@@ -128,7 +136,7 @@
           </select>
         </label>
         <label class="field"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ completion_review.comment | default('') }}</textarea></label>
-        <p id="confirmation-help">{% if is_local %}A receipt stays saved, so you can download this copy again. {% endif %}{% if removal.eligible_provider_count %}Deleting {{ source }} downloads cannot be undone.{% elif not is_local %}Source files will be kept.{% if not removal.cloud_only %} This removes the managed Plex publication.{% endif %}{% endif %}</p>
+        <p id="confirmation-help">{% if goes %}Deleting can't be undone, but the receipt lets you download it again.{% else %}The downloads stay.{% endif %}</p>
         <div class="show-actions-row">
           <button class="btn show-delete" type="submit" name="decision" value="delete" data-busy-label="Deleting media…" aria-describedby="confirmation-help" {% if not can_delete %}disabled{% endif %}>OK, delete media</button>
           <button class="btn" type="submit" name="decision" value="keep" data-busy-label="Saving…">Save rating &amp; keep media</button>
@@ -146,9 +154,9 @@
       <form class="show-form" method="post" action="{{ title_href }}/remove" data-busy-form>
         {{ csrf(csrf_token) }}
         <label class="field" for="confirmation"><span>Type {{ removal.title }} to confirm</span><input id="confirmation" name="confirmation" type="text" autocomplete="off" spellcheck="false" required aria-describedby="confirmation-help"></label>
-        <p id="confirmation-help">{% if removal.cloud_only %}A receipt is saved before downloads are deleted, so you can download them again.{% elif removal.eligible_provider_count %}Deleting downloads cannot be undone.{% else %}Source files will be kept. This removes the managed Plex publication.{% endif %}</p>
+        <p id="confirmation-help">{% if goes %}Deleting can't be undone, but the receipt lets you download it again.{% else %}The downloads stay.{% endif %}</p>
         <div class="show-actions-row">
-          <button class="btn show-delete" type="submit" data-busy-label="Starting removal…" {% if not can_delete %}disabled{% endif %}>{% if removal.cloud_only %}{{ 'Remove from Real-Debrid' if source == 'Real-Debrid' else 'Remove source media' }}{% else %}Remove from Plex{% if removal.eligible_provider_count %} and provider{% endif %}{% endif %}</button>
+          <button class="btn show-delete" type="submit" data-busy-label="Starting removal…" {% if not can_delete %}disabled{% endif %}>{% if removal.cloud_only %}Delete these copies{% else %}Remove from Plex{{ ' and delete the copies' if goes else '' }}{% endif %}</button>
           <a class="btn btn--quiet" href="{{ title_href }}">Back to title</a>
         </div>
       </form>
