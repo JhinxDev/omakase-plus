@@ -510,6 +510,10 @@ async def redownload_receipt(
             "No magnet/BTIH source or connected download client is available to re-download automatically."
         )
 
+    if domain in {"movie", "tv"}:
+        from omakase.plus.server_files import keep_files
+
+        keep_files(db, receipt["canonical_id"], domain)
     stamp = _now_iso(now)
     db.execute(
         """UPDATE package_receipts

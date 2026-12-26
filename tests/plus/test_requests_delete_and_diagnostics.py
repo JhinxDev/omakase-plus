@@ -529,9 +529,8 @@ def test_the_notice_after_deleting_a_request_says_what_happened_to_its_files(
 
     monkeypatch.setattr(local_library, "local_movie_deletion", lambda *_: found("movies"))
     monkeypatch.setattr(local_library, "local_tv_deletion", lambda *_: found("tv"))
-    monkeypatch.setattr(
-        local_library, "delete_local_title_files", lambda _: ([] if errors else ["1.mkv"], errors)
-    )
+    if errors:
+        monkeypatch.setattr(local_library, "delete_local_title_files", lambda _: ([], errors))
     with sqlite3.connect(client.db_path) as db:
         db.row_factory = sqlite3.Row
         upsert_monitor(

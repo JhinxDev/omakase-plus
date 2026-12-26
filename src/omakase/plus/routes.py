@@ -2497,7 +2497,7 @@ async def remove_title_media(
     user=Depends(require_user),
     db=Depends(get_db),
 ):
-    from omakase.plus import title_reviews
+    from omakase.plus import server_files, title_reviews
     from omakase.plus.notifications import dismiss_title_notifications
 
     _require_csrf(request, csrf_token)
@@ -2553,6 +2553,8 @@ async def remove_title_media(
             if saved_rating:
                 kept = f"Your {'comment' if score is None else 'rating'} was saved."
             if decision == "keep":
+                server_files.keep_files(db, monitor_id, "anime", "anime_movie")
+                db.commit()
                 dismiss_title_notifications(
                     db, user_id=user.id, media_type="anime", item_id=str(monitor_id)
                 )
