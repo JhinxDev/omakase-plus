@@ -196,7 +196,7 @@ def test_setup_status_api_and_onboarding_realdebrid_only(tmp_path, monkeypatch):
         assert prefs.status_code == 200
         assert "Test connection" in prefs.text
         assert "/plus/settings/anilist/test" in prefs.text
-        assert "For You works without one." in prefs.text
+        assert "For You works without them." in prefs.text
 
         onboard = client.get("/plus/onboarding?step=1")
         assert onboard.status_code == 200

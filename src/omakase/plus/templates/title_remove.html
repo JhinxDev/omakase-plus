@@ -77,7 +77,7 @@
   {% elif removal.shared_plex_title %}
   {% call note('warn', 'lock') %}<strong>Removal is blocked.</strong> Another Omakase library uses this Plex title. Their media must stay available.{% endcall %}
   {% elif removal.unclear_file_count | default(0) and not removal.server_file_count | default(0) %}
-  {% call note('warn', 'warn') %}<strong>Several titles share this name.</strong> Omakase can't tell which files belong to this one, so it deletes none of them. Add the year to the folder name, for example “{{ removal.title }} (2024)”, then try again.{% endcall %}
+  {% call note('warn', 'warn') %}<strong>Omakase can't tell which files belong to this title</strong>, so it deletes none of them. Files of another season stay. If several titles share this name, add the year to the folder name, for example “{{ removal.title }} (2024)”, then try again.{% endcall %}
   {% elif removal.server_file_count | default(0) and not removal.may_delete_files | default(true) %}
   {% call note('', 'lock') %}<strong>These files stay on the server.</strong> Everyone here plays the same files, so only the server owner can delete them. You can still remove the title from your own list.{% endcall %}
   {% elif removal.asset_count == 0 %}
