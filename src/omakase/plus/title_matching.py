@@ -132,6 +132,12 @@ def _season_of(title: str) -> tuple[tuple[str, ...], int] | None:
     return tuple(match[1].split()), int(match[2] or match[3])
 
 
+def season_of(title: str) -> int | None:
+    """The season a title names itself, such as 2 for "Show 2nd Season"."""
+    found = _season_of(title)
+    return found[1] if found else None
+
+
 def anime_rivals(db) -> list[AnimeRival]:
     """Every anime any account follows or plans, to compare names against."""
     rows = db.execute(

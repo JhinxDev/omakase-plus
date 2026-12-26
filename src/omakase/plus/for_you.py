@@ -1355,6 +1355,9 @@ async def retry_request(db, user_id, kind, title_id):
         raise ForYouError("Request not found.", 404)
     if not status["can_retry"]:
         return status
+    if kind != "anime":
+        server_files.keep_files(db, title_id, kind)  # it is wanted, so nothing is left to delete
+        db.commit()
     if kind == "tv":
         _require_visible(db, scope, kind, title_id)
         if local_route and (sonarr := connections.sonarr_client_for_user(db, user_id)):
@@ -1785,12 +1788,12 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                 arr=connections.sonarr_client_for_user(db, user_id),
             )
             if local_files:
-                deleted, errors = server_files.finish(db, titles=[("tv", tmdb_id)])
-                removed_files += deleted
-                failed_files += len(errors)
+                _, errors = server_files.finish(db, titles=[("tv", tmdb_id)])
+                failed_files = server_files.still_there(local_files, errors)
+                removed_files = max(0, len(local_files) - failed_files)
             canonical_candidates = [str(tmdb_id)] + ([imdb_id] if imdb_id else [])
             placeholders = ",".join("?" for _ in canonical_candidates)
-            if not failed_files and removed_files == len(local_files):
+            if not failed_files:
                 db.execute(
                     f"UPDATE package_receipts SET status='deleted', "
                     f"deleted_at=COALESCE(deleted_at, ?), updated_at=? "
@@ -1851,10 +1854,10 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
                 arr=connections.radarr_client_for_user(db, user_id),
             )
             if local_files:
-                deleted, errors = server_files.finish(db, titles=[("movie", imdb_id)])
-                removed_files += deleted
-                failed_files += len(errors)
-            if not failed_files and removed_files == len(local_files):
+                _, errors = server_files.finish(db, titles=[("movie", imdb_id)])
+                failed_files = server_files.still_there(local_files, errors)
+                removed_files = max(0, len(local_files) - failed_files)
+            if not failed_files:
                 db.execute(
                     "UPDATE package_receipts SET status='deleted', "
                     "deleted_at=COALESCE(deleted_at, ?), updated_at=? "
@@ -1942,12 +1945,13 @@ async def delete_request(db, user_id, kind, title_id, *, delete_files: bool = Tr
 
     db.commit()  # the stop and the list of files are on disk before the first one goes
     if stopped:
-        deleted, errors = server_files.finish(
+        _, errors = server_files.finish(
             db,
             titles=[(domain, key) for key in stopped for domain in ("anime", "anime_movie")],
         )
-        removed_files += deleted
-        failed_files += len(errors)
+        asked = [f for files in found.values() for f in files]
+        failed_files = server_files.still_there(asked, errors)
+        removed_files = max(0, len(asked) - failed_files)
     local_library.invalidate_cache()
     return {
         "deleted": True,

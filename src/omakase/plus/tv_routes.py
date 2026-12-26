@@ -1032,7 +1032,10 @@ def create_tv_router(
                     rating=parsed_rating,
                     **review_kwargs,
                 )
-            if decision == "delete":
+            if decision == "keep":
+                server_files.keep_files(db, tmdb_id, "tv")
+                db.commit()
+            else:
                 sel = playback_providers.select(db, user.id)
                 local_files = local_library.local_tv_deletion(db, user.id, tmdb_id)[0]
                 package_receipts.snapshot_before_delete(
@@ -1095,8 +1098,10 @@ def create_tv_router(
                         )
                     if local_files:
                         _, errors = server_files.finish(db, titles=[("tv", tmdb_id)])
-                        if errors:
-                            raise MediaCleanupBulkError(" ".join(dict.fromkeys(errors)))
+                        if server_files.still_there(local_files, errors):
+                            raise MediaCleanupBulkError(
+                                " ".join(dict.fromkeys(errors)) or server_files.CHANGED
+                            )
                     removed = not local_files  # finish() marks the receipt for files
                 else:
                     raise HTTPException(

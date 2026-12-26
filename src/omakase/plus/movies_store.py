@@ -198,6 +198,9 @@ def ensure_request(
         "(user_id, imdb_id, requested_edition, detail, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
         (user_id, imdb_id, edition, "Requested; delivery has not been verified.", now, now),
     )
+    from omakase.plus.server_files import keep_files
+
+    keep_files(conn, imdb_id, "movie")  # asked for again: nothing is left to delete
     conn.commit()
     result = get_request(conn, user_id, imdb_id)
     assert result is not None

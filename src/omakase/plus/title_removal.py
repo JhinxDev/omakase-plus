@@ -571,7 +571,8 @@ def _request_title_removal_impl(
     if owner and unclear and not found and commit:
         raise TitleRemovalError(
             "Omakase can't tell which files belong to this show, so nothing was deleted. "
-            f"Add {{anilist-{monitor['anilist_id']}}} to the folder name, then try again."
+            "Files of another season stay. If several shows share this name, add "
+            f"{{anilist-{monitor['anilist_id']}}} to the folder name, then try again."
         )
     if not assets and not local_eps and scope != "plex_only":
         if found:

@@ -17,7 +17,12 @@ SILENT_REMOVAL = "The download service did not answer, so this title was not rem
 CLOUD_REFUSED = "Real-Debrid did not delete every copy. Try again."
 UNCLEAR = (
     "Omakase can't tell which files belong to this title, so nothing was deleted. "
-    "Add the year to the folder name, then try again."
+    "Files of another season stay. If several titles share this name, add the year to the "
+    "folder name, then try again."
+)
+CHANGED = (
+    "Some files changed or were in use while they were being deleted, so they are still there. "
+    "Try again."
 )
 _WATCHING_SECONDS = 300
 # A movie or show delete records its files, then waits for qBittorrent, Radarr or Sonarr.
@@ -116,6 +121,11 @@ def refusal(
     return ""
 
 
+def still_there(files: Iterable, errors: list[str]) -> int:
+    """How many of ``files`` a removal left, also when it had a good reason to."""
+    return max(len(errors), sum(f.path.exists() for f in files))
+
+
 def _folder_id(folder: Path) -> str:
     """Which directory this is. An unmounted disk leaves a different one behind."""
     stat = folder.stat()
@@ -164,7 +174,10 @@ def record(
 
 
 def keep_files(db: sqlite3.Connection, canonical_id: object, *domains: str) -> None:
-    """Forget deletions of one title that have not happened: its files stay."""
+    """Forget deletions of one title that have not happened: its files stay.
+
+    For whenever someone keeps a title or asks for it again. The caller commits.
+    """
     db.execute(
         f"""UPDATE server_file_removals SET outcome = 'retained'
             WHERE canonical_id = ? AND receipt_domain IN ({",".join("?" for _ in domains)})

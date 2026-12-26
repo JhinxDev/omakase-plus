@@ -441,27 +441,20 @@ def _anime_library(db, entries: tuple[LocalMediaFile, ...]) -> _AnimeLibrary:
     return library
 
 
-def _outside_season(files: list[LocalMediaFile], season: int, last_episode: int) -> set[str]:
-    """Paths in one folder that cannot surely be counted to the entry of ``season``.
+def _maybe_another_season(files: list[LocalMediaFile], season: int, last_episode: int) -> set[str]:
+    """Paths in one folder that may belong to another entry than the one for ``season``.
 
-    Of several seasons only its own is sure. When the numbers run on from season to
-    season, the entry of the first one also owns those up to its last episode.
+    Only its own season is sure, and only up to its last episode. Files without a season go
+    with it when no other season is there. This must not depend on what an earlier removal
+    left behind, or removing season 1 a second time would take season 2.
     """
-    numbers: dict[int, list[int]] = {}
-    for entry in files:
-        if entry.season is not None and entry.episode:
-            numbers.setdefault(entry.season, []).append(entry.episode)
-    if len(numbers) < 2:
-        return set()
-    seasons = sorted(number for number in numbers if number > 0)
-    runs_on = seasons[:1] == [season] and all(
-        max(numbers[first]) < min(numbers[then]) for first, then in zip(seasons, seasons[1:])
-    )
+    numbered = [entry for entry in files if entry.episode]
+    seasons = {entry.season for entry in numbered if entry.season is not None}
+    own = {season, None} if seasons <= {season} else {season}
     return {
         entry.relpath
-        for entry in files
-        if entry.season != season
-        and not (runs_on and entry.season and entry.episode and entry.episode <= last_episode)
+        for entry in numbered
+        if entry.season not in own or (last_episode and entry.episode > last_episode)
     }
 
 
@@ -471,12 +464,13 @@ def _match_anime_entries(
     monitor: dict | object,
     *,
     deleting: bool = False,
-) -> tuple[dict[int, LocalMediaFile], list[LocalMediaFile]]:
-    """Return this entry's episodes and the same-named files nobody can tell apart.
+) -> tuple[dict[int, LocalMediaFile], list[LocalMediaFile], list[LocalMediaFile]]:
+    """Return this entry's episodes, the files nobody can tell apart, and all its files.
 
     A recorded exact path or an {anilist-N} tag settles it. A folder found only by
     name has to agree on the year too when another entry goes by that name.
-    ``deleting`` is stricter: in a folder of several seasons, another season is unclear.
+    ``deleting`` is stricter: a file that may be another season's is unclear. The third
+    list also holds second copies of an episode, which only a removal needs.
     """
     anilist_id = int(monitor["anilist_id"])
     is_movie = str(monitor["format"] or "").upper() == "MOVIE"
@@ -562,9 +556,12 @@ def _match_anime_entries(
     doubtful: dict[str, LocalMediaFile] = {}
     if deleting and not is_movie:
         last_episode = monitor["expected_episodes"] or monitor["aired_episodes"] or 0
+        own_season = monitor["season_number"] or title_matching.season_of(title) or 1
         outside = cache(
-            lambda folder: _outside_season(
-                [e for e in library.folders[folder] if e.category == "anime"], season, last_episode
+            lambda folder: _maybe_another_season(
+                [e for e in library.folders[folder] if e.category == "anime"],
+                own_season,
+                last_episode,
             )
         )
         for entry in (*sure, *named):
@@ -578,16 +575,23 @@ def _match_anime_entries(
                 doubtful[entry.relpath] = entry
 
     episodes: dict[int, LocalMediaFile] = {}
+    files: dict[str, LocalMediaFile] = {}
     for entry in stored:
         episodes.setdefault(0 if is_movie else (entry.episode or 1), entry)
+        files[entry.relpath] = entry
+    unnumbered: dict[str, LocalMediaFile] = {}
     for entry in (*sure, *named):
-        if entry.relpath in doubtful:
+        if entry.relpath in doubtful or entry.relpath in files:
             continue
-        if is_movie:
-            episodes.setdefault(0, entry)
-        elif entry.episode is not None and entry.episode > 0:
-            episodes.setdefault(entry.episode, entry)
-    return episodes, [*unclear, *disputed.values(), *doubtful.values()]
+        if is_movie or entry.episode:
+            episodes.setdefault(0 if is_movie else entry.episode, entry)
+            files[entry.relpath] = entry
+        else:
+            unnumbered[entry.relpath] = entry
+    left = {e.relpath: e for e in (*unclear, *disputed.values(), *doubtful.values())}
+    if deleting and files:  # an opening or an extra beside the episodes, which stays
+        left |= unnumbered
+    return episodes, list(left.values()), list(files.values())
 
 
 def local_movie_ids(db, user_id: int) -> set[str]:
@@ -751,16 +755,16 @@ def local_tv_episode_ids(db, user_id: int, tmdb_id: int) -> set[tuple[int, int]]
 
 def _anime_matches(
     db, user_id: int, monitor_id: int, *, deleting: bool = False
-) -> tuple[dict[int, LocalMediaFile], list[LocalMediaFile]]:
+) -> tuple[dict[int, LocalMediaFile], list[LocalMediaFile], list[LocalMediaFile]]:
     monitor = db.execute(
         "SELECT * FROM media_monitors WHERE user_id=? AND id=?",
         (user_id, monitor_id),
     ).fetchone()
     if monitor is None:
-        return {}, []
+        return {}, [], []
     entries = _scan_library()
     if not entries:
-        return {}, []
+        return {}, [], []
     return _match_anime_entries(db, entries, monitor, deleting=deleting)
 
 
@@ -772,8 +776,8 @@ def local_anime_deletion(
     db, user_id: int, monitor_id: int
 ) -> tuple[list[LocalMediaFile], list[LocalMediaFile]]:
     """The files deleting this anime would remove, and the unclear ones that stay."""
-    episodes, unclear = _anime_matches(db, user_id, monitor_id, deleting=True)
-    return list(episodes.values()), unclear
+    _, unclear, files = _anime_matches(db, user_id, monitor_id, deleting=True)
+    return files, unclear
 
 
 def local_anime_unclear(db, user_id: int, monitor_id: int) -> list[LocalMediaFile]:
