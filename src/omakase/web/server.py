@@ -149,11 +149,13 @@ def _body_limits() -> dict:
     }
     if _PLUS_MOUNTED:
         from omakase.plus import avatar_routes
+        from omakase.plus.error_pages import error_response
 
         limits["path_limits"]["/plus/settings/profile"] = (
             avatar_routes.MAX_FORM_BYTES,
             avatar_routes.TOO_LARGE,
         )
+        limits["respond"] = error_response
     return limits
 
 
@@ -254,6 +256,7 @@ app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static"
 
 # Conditionally mount Plus routes in private mode (workstation/self-hosted app).
 if _PLUS_MOUNTED:
+    from omakase.plus.error_pages import install_error_pages  # noqa: E402
     from omakase.plus.routes import router as plus_router  # noqa: E402
     from omakase.plus.routes import saved_settings_unavailable  # noqa: E402
     from omakase.plus.secrets import MasterKeyMissing, SecretUnreadable  # noqa: E402
@@ -261,6 +264,7 @@ if _PLUS_MOUNTED:
     app.include_router(plus_router)
     for _error in (SecretUnreadable, MasterKeyMissing):
         app.add_exception_handler(_error, saved_settings_unavailable)
+    install_error_pages(app)
 
 
 @app.get("/docs", include_in_schema=False)
