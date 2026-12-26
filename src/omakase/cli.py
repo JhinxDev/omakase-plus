@@ -234,6 +234,9 @@ def sync_media_command():
     for failure in receipt.cleanup_failures:
         click.echo(f"Cleanup did not finish for {failure}", err=True)
     _warn_about_master_key()
+    if receipt.cleanup_failures:
+        # The rest was done, but a timer or a script should notice this.
+        raise SystemExit(1)
 
 
 @plus.command("plan-existing-movies")

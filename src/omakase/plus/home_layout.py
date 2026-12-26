@@ -322,6 +322,23 @@ def hide_continue_card(
     )
 
 
+def show_continue_card(db, user_id: int, *, domain: str, card_id: str) -> None:
+    """Undo ``hide_continue_card`` for a title its viewer is watching again."""
+    current = load_layout(db, user_id)
+    hidden = dict(current.get("hidden_continue") or {})
+    if hidden.pop(f"{domain}:{card_id}", None) is None:
+        return
+    save_layout(
+        db,
+        user_id,
+        current["rows"],
+        spotlight_domain=current.get("spotlight_domain"),
+        preserve_spotlight=False,
+        hidden_continue=hidden,
+        preserve_hidden=False,
+    )
+
+
 def apply_layout_action(
     current: list[dict[str, Any]], action: str, target: str
 ) -> list[dict[str, Any]]:

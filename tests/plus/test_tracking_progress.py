@@ -9,6 +9,7 @@ import pytest
 
 from omakase.plus import db as manager
 from omakase.plus.discover_tracking import save_discover_track
+from omakase.plus.home_layout import load_layout
 
 ANIME = 151807
 
@@ -78,3 +79,28 @@ def test_a_sent_episode_number_still_replaces_the_saved_one(viewer):
     _track(db, user, status="watching", progress=0)
 
     assert _entry(db)[1] == 0
+
+
+@pytest.mark.parametrize("status", ["paused", "dropped"])
+def test_a_paused_or_dropped_anime_leaves_continue_watching_until_it_is_watched_again(
+    viewer, status
+):
+    db, user = viewer
+    monitor = db.execute(
+        "INSERT INTO media_monitors(user_id, anilist_id, title) VALUES (?, ?, 'Synthetic title')",
+        (user, ANIME),
+    ).lastrowid
+    db.commit()
+    card = f"anime:{monitor}"
+    _track(db, user, status="watching", progress=5, episode_total=12)
+    assert card not in load_layout(db, user)["hidden_continue"]
+
+    _track(db, user, status=status)
+
+    assert _entry(db) == ("unwatched", 5, 12)
+    assert card in load_layout(db, user)["hidden_continue"]
+
+    _track(db, user, status="watching")
+
+    assert _entry(db) == ("watching", 5, 12)
+    assert card not in load_layout(db, user)["hidden_continue"]

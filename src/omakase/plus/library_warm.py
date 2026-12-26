@@ -20,10 +20,12 @@ _LOG = logging.getLogger(__name__)
 _PROBE = "local://v1/" + "0" * 64
 
 
+# These never show the library, so they do not wait for the disk either.
+_WITHOUT_LIBRARY = ("/plus/static/", "/plus/health", "/plus/login", "/plus/signup", "/plus/logout")
+
+
 def _may_read_library(path: str) -> bool:
-    if not path.startswith("/plus/") or path == "/plus/health":
-        return False
-    return not path.startswith("/plus/static/")
+    return path.startswith("/plus/") and not path.startswith(_WITHOUT_LIBRARY)
 
 
 class LocalLibraryWarmMiddleware:

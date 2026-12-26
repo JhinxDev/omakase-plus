@@ -34,13 +34,16 @@ The web app has a new design, deleting files is safer, and a long list of faults
 
 ### Fixed
 
-- **Deleting files.** A file is never deleted while another account is playing it, and Omakase writes down what it is about to delete before it deletes it, so an interrupted removal can be finished or explained.
+- **Deleting files.** A file is never deleted while another account is playing it, in the browser or in an app, and Omakase writes down what it is about to delete before it deletes it, so an interrupted removal can be finished or explained. If qBittorrent had already deleted something before a removal stopped, the page says so.
+- **Deleting one season** of an anime leaves the other seasons in the same folder alone, and deleting a show leaves the downloads of other titles with that name alone. The page says how many files stay because nobody can tell whose they are.
+- A disk that is not connected no longer counts as deleted files.
 - **Titles with the same name.** Two shows or films with one name, such as a remake, no longer share files. If Omakase cannot tell which one a folder belongs to, it deletes nothing and says how to name the folder.
 - **Requests.** A deleted request stays deleted, the message says what really happened to its files, and a request is kept when Radarr or Sonarr does not answer.
 - An episode file that was cut off is no longer counted as finished, and Omakase only treats a Real-Debrid copy as gone when Real-Debrid says so. One failed question to a download app no longer gives up a finished copy.
-- One failing clean-up step no longer stops every episode check, and the reason is written to the log.
+- One failing clean-up step no longer stops every episode check. The reason is written to the log, and `omakase plus sync-media` ends with an error so a timer notices it.
+- The health check inside the container image asks the right address, so a private server started from `compose-plus.yaml` is no longer shown as unhealthy.
 - Subtitles that were cut off half way are no longer kept.
-- Updating a title without a progress keeps the progress that was saved.
+- Updating a title without a progress keeps the progress that was saved. An anime you mark as dropped or paused leaves Continue Watching until you watch it again.
 - Titles you removed no longer come back to the list after a later removal, and **Mark as watched** on a watchlist card marks the right title.
 - When qBittorrent, Radarr or Sonarr cannot be reached, the Downloads page says so instead of claiming that nothing is downloading.
 - The commands that `install.sh` prints at the end include `sudo` when your setup needs it.

@@ -27,6 +27,7 @@
       {% if review.files %}
       <p>{{ 'These files on your local storage:' if review.local_playback else 'This Real-Debrid copy:' }}</p>
       <ul class="show-list show-files">{% for f in review.files %}<li>{{ f.filename }}{% if f.size_label %} <small>{{ f.size_label }}</small>{% endif %}</li>{% endfor %}</ul>
+      {% if review.staying_count | default(0) %}<p>{{ review.staying_count }} more file{{ 's stay' if review.staying_count != 1 else ' stays' }} on the server, because Omakase can't tell whether {{ 'they belong' if review.staying_count != 1 else 'it belongs' }} to this title.</p>{% endif %}
       {% elif review.can_delete and not review.cloud_playback %}
       <p>A verified Plex and Real-Debrid copy, which is queued for removal.</p>
       {% elif review.blocked_reason %}

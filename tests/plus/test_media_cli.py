@@ -36,7 +36,8 @@ def test_sync_media_cli_names_a_cleanup_step_that_did_not_finish():
     with patch("omakase.plus.media_cli.sync_media_once", return_value=receipt):
         result = CliRunner().invoke(cli, ["plus", "sync-media"])
 
-    assert result.exit_code == 0
+    # The rest ran, but the timer that started this has to see that something is wrong.
+    assert result.exit_code == 1
     assert "Cleanup did not finish for removed movies: TimeoutError" in result.output
 
 

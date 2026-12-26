@@ -171,6 +171,16 @@ def _render_removal(preview, **more):
     return _render("title_remove.html", removal=preview, **more)
 
 
+@pytest.mark.parametrize("staying,says", [(1, "1 more file stays"), (13, "13 more files stay")])
+def test_the_removal_page_names_the_files_it_leaves(db, staying, says):
+    owner, monitor, _ = _seed_title(db, provenance="pre_existing")
+    preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)
+    preview |= {"asset_count": 11, "local_file_count": 11, "server_file_count": 11}
+
+    assert "on the server.</strong>" not in _render_removal(preview)
+    assert says in _render_removal(preview | {"unclear_file_count": staying})
+
+
 def test_removal_review_names_only_eligible_deletion_destination_and_protects_history(db):
     owner, monitor, _ = _seed_title(db, provenance="pre_existing")
     preview = title_removal_preview(db, user_id=owner, monitor_id=monitor)

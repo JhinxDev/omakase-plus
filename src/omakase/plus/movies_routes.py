@@ -1171,6 +1171,7 @@ def create_movies_router(
         local_playback = selection.local_route
         files: list[dict] = []
         confirmation = ""
+        staying = 0  # files nobody can tell apart, left on the server
         blocked_reason = ""
         can_delete = False
         if background_paused(db, user.id):
@@ -1193,6 +1194,7 @@ def create_movies_router(
                 blocked_reason = str(exc)
         elif local_playback:
             local_files, unclear = local_library.local_movie_deletion(db, user.id, imdb_id)
+            staying = len(unclear) if local_files else 0
             files = [
                 {
                     "filename": f.path.name,
@@ -1258,6 +1260,7 @@ def create_movies_router(
                     "rating": history.get("rating") if history else None,
                     "comment": comment,
                     "files": files,
+                    "staying_count": staying,
                     "can_delete": can_delete,
                     "may_delete_files": server_files.may_delete(db, user.id),
                     "cloud_playback": cloud_playback,

@@ -17,6 +17,7 @@ from omakase.plus.anilist import AniListWriteError, save_media_list_entry, with_
 from omakase.plus.connections import movie_connections
 from omakase.plus.db import in_worker_thread
 from omakase.plus.feedback import save_feedback
+from omakase.plus.home_layout import hide_continue_card, show_continue_card
 from omakase.plus.movies import MovieError, MovieService
 from omakase.plus.secrets import read_secret_for_display, secret_is_unreadable
 from omakase.plus.tracker_sync import (
@@ -237,7 +238,11 @@ async def save_discover_track(
             entry_status = (
                 "completed"
                 if status == "completed"
-                else ("watching" if (status == "watching" or prog > 0) else "unwatched")
+                else (
+                    "watching"
+                    if status == "watching" or (prog > 0 and status not in {"paused", "dropped"})
+                    else "unwatched"
+                )
             )
             completed_at = observed_at if entry_status == "completed" else None
             final_total = effective_total or (
@@ -314,6 +319,11 @@ async def save_discover_track(
         if status in {"completed", "dropped"}:
             _clear_resumes(db, user_id, ("anime", "anime-film"), str(media_id))
         db.commit()
+        if monitor and status in {"paused", "dropped"}:
+            # The episode number stays, so the card has to be told to go. Watching brings it back.
+            hide_continue_card(db, user_id, domain="anime", card_id=str(monitor["id"]))
+        elif monitor and status == "watching":
+            show_continue_card(db, user_id, domain="anime", card_id=str(monitor["id"]))
         if status == "completed":
             save_feedback(db, user_id, "anilist", media_id, title, "already_watched", None)
         elif status == "dropped":

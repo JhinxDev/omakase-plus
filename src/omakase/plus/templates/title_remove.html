@@ -83,6 +83,10 @@
   {% elif removal.asset_count == 0 %}
   {% call note() %}There is no managed media to remove for this title.{% endcall %}
   {% endif %}
+  {% set staying = removal.unclear_file_count | default(0) if removal.local_file_count | default(0) else 0 %}
+  {% if staying %}
+  {% call note('warn', 'info') %}<strong>{{ staying }} more file{{ 's stay' if staying != 1 else ' stays' }} on the server.</strong> Omakase can't tell whether {{ 'they belong' if staying != 1 else 'it belongs' }} to this title or to another season or show in the same folder.{% endcall %}
+  {% endif %}
   {% set blocked = removal.shared_plex_title or removal.household_blocked | default(false) or removal.asset_count == 0 %}
   {% set nothing_eligible = removal.cloud_only and removal.eligible_provider_count == 0 %}
   {% set nothing_to_delete = nothing_eligible and removal.local_file_count | default(0) == 0 %}

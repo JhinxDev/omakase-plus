@@ -53,6 +53,8 @@ def _pages():
     @app.get("/plus/library")
     @app.get("/plus/health")
     @app.get("/plus/static/app.js")
+    @app.get("/plus/login")
+    @app.get("/plus/signup")
     @app.get("/elsewhere")
     async def page():
         return {"files": len(local_library._scan_library())}
@@ -70,7 +72,9 @@ def test_the_folder_is_read_in_a_thread_and_the_page_finds_it_ready(disk_reads):
     assert disk_reads == [False]
 
 
-@pytest.mark.parametrize("path", ["/plus/health", "/plus/static/app.js", "/elsewhere"])
+@pytest.mark.parametrize(
+    "path", ["/plus/health", "/plus/static/app.js", "/plus/login", "/plus/signup", "/elsewhere"]
+)
 def test_addresses_without_library_pages_are_left_alone(disk_reads, monkeypatch, path):
     looked = []
     monkeypatch.setattr(local_library, "resolve_local_uri", looked.append)
@@ -97,7 +101,7 @@ def test_the_served_app_reads_the_folder_off_the_event_loop(disk_reads, monkeypa
     previous = sys.modules.pop("omakase.web.server", None)
     try:
         app = importlib.import_module("omakase.web.server").app
-        TestClient(app).get("/plus/login")
+        TestClient(app).get("/plus/home", follow_redirects=False)
     finally:
         sys.modules.pop("omakase.web.server", None)
         if previous is not None:
