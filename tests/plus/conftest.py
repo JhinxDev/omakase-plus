@@ -15,6 +15,29 @@ def cached_title_synopses_only(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fresh_master_key(monkeypatch):
+    """The app keeps its key for the whole process, so no test may inherit another one's key."""
+    from omakase.plus import secrets
+
+    monkeypatch.setattr(secrets, "_KEY", None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_anilist(monkeypatch):
+    """Saving a user name asks AniList. Without a transport of its own, a test gets no answer."""
+    from omakase.plus import setup_status
+
+    pin = setup_status.pin_destination
+
+    async def pinned(url, *, transport=None, **options):
+        if transport is None and url == setup_status._ANILIST_ENDPOINT:
+            raise setup_status.OutboundError("offline in tests")
+        return await pin(url, transport=transport, **options)
+
+    monkeypatch.setattr(setup_status, "pin_destination", pinned)
+
+
+@pytest.fixture(autouse=True)
 def fresh_signup_limit():
     """Every test client has one address, so start each test with no sign-up attempts."""
     from omakase.plus.routes import _signup_attempts

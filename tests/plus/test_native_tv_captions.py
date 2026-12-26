@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from omakase.plus.native_tv_captions import rendition
+from omakase.plus.native_tv_captions import master, rendition
 from omakase.plus.web_playback_delivery import DeliveryError
 
 
@@ -38,3 +40,20 @@ def test_alternate_subtitle_segments_keep_the_video_timeline_and_crossing_cues(t
         rendition(tmp_path, "captions-2.m3u8", 2)
     with pytest.raises(DeliveryError):
         rendition(tmp_path, "captions-1-00003.vtt", 2)
+
+
+def test_a_playlist_that_is_being_replaced_is_read_a_moment_later(tmp_path, monkeypatch):
+    """Windows refuses to open a file while FFmpeg puts the next version in its place."""
+    playlist = tmp_path / "index.m3u8"
+    playlist.write_text("#EXTM3U\n", encoding="utf-8")
+    real, refused = Path.open, []
+
+    def busy_twice(self, *args, **options):
+        if self == playlist and len(refused) < 2:
+            refused.append(1)
+            raise PermissionError(13, "in use")
+        return real(self, *args, **options)
+
+    monkeypatch.setattr(Path, "open", busy_twice)
+
+    assert master(playlist, []) == b"#EXTM3U\n" and len(refused) == 2

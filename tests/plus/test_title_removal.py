@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
@@ -464,6 +465,48 @@ def test_absent_curator_receipt_deletes_only_owned_realdebrid_media(db):
     ) == ("complete", "2026-07-28T08:06:09Z")
 
 
+@pytest.mark.parametrize(
+    "copy_in,asked", [("qbittorrent", "realdebrid"), ("realdebrid", "qbittorrent")]
+)
+def test_a_copy_in_the_other_download_app_is_not_reported_as_deleted(db, copy_in, asked):
+    """The other app does not know the copy. Its "not found" said "deleted" before."""
+    user_id, monitor_id, asset_id = _seed_title(db)
+    db.execute("UPDATE media_providers SET kind = ?", (copy_in,))
+    removal = request_title_removal(
+        db,
+        user_id=user_id,
+        monitor_id=monitor_id,
+        confirmation="Solo Leveling",
+        requested_at="2026-07-28T08:05:00Z",
+    )
+    confirm_plex_removals(db, _curator_receipt(include_title=False))
+
+    class OtherApp:
+        capabilities = SimpleNamespace(kind=asked)
+
+        async def get_item(self, _):
+            return None
+
+        async def delete_item(self, _, **__):
+            raise AssertionError("nothing may be deleted here")
+
+    asyncio.run(
+        process_provider_removals(
+            db, provider_factory=lambda _: OtherApp(), completed_at="2026-07-28T08:07:00Z"
+        )
+    )
+
+    name = {"qbittorrent": "qBittorrent", "realdebrid": "Real-Debrid"}[copy_in]
+    assert tuple(
+        db.execute(
+            "SELECT outcome, detail FROM media_title_removal_assets WHERE removal_id = ?",
+            (removal["id"],),
+        ).fetchone()
+    ) == ("retained", f"Kept in {name}: another download app is in use")
+    status = db.execute("SELECT status FROM media_assets WHERE id = ?", (asset_id,)).fetchone()[0]
+    assert status != "removed"
+
+
 def test_provider_completion_timestamp_never_precedes_plex_proof(db):
     """A slower host clock cannot violate the durable removal chronology."""
     user_id, monitor_id, _asset_id = _seed_title(db)
@@ -862,7 +905,6 @@ def test_plex_only_movie_native_absence_requires_exact_movie_identity(db):
 def test_cloud_only_title_removal_queues_provider_cleanup_and_template_exposes_rd_form(
     db, monkeypatch
 ):
-    from types import SimpleNamespace
 
     from omakase.plus import local_list, title_removal
 

@@ -43,11 +43,13 @@ The web app has a new design, deleting files is safer, and a long list of faults
 - An episode file that was cut off is no longer counted as finished, and Omakase only treats a Real-Debrid copy as gone when Real-Debrid says so. One failed question to a download app no longer gives up a finished copy.
 - One failing clean-up step no longer stops every episode check. The reason is written to the log, and `omakase plus sync-media` ends with an error so a timer notices it.
 - The health check inside the container image asks the right address, so a private server started from `compose-plus.yaml` is no longer shown as unhealthy.
+- When Real-Debrid and qBittorrent are both connected and a title is removed, a download in the app that was not asked is reported as kept. Before, the page said it was deleted.
+- The settings say what **Remove after finishing** really does with files on your own server.
 - Subtitles that were cut off half way are no longer kept.
 - Updating a title without a progress keeps the progress that was saved. An anime you mark as dropped or paused leaves Continue Watching until you watch it again.
 - Titles you removed no longer come back to the list after a later removal, and **Mark as watched** on a watchlist card marks the right title.
 - When qBittorrent, Radarr or Sonarr cannot be reached, the Downloads page says so instead of claiming that nothing is downloading.
-- The commands that `install.sh` prints at the end include `sudo` when your setup needs it.
+- The commands that `install.sh` prints at the end include `sudo` when your setup needs it, and it says how to remove the old updater after you turn automatic updates off.
 - "Remove from Continue Watching" also counts in the apps, and playback saves its position again after another device was ahead.
 - **iPhone:** the player stays open when the next episode starts, and **Track and rate** opens on the real status and keeps what you typed.
 - **Apple TV:** rating a title no longer marks the whole show as watched, Back works while a page is loading, Home and title pages refresh after watching, the Top Shelf no longer empties after six hours, and large pictures are sharp.

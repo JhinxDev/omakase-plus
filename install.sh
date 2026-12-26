@@ -147,6 +147,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# /dev/tty also looks readable without a terminal. Only opening it tells.
+has_terminal() {
+  { : < /dev/tty; } 2>/dev/null
+}
+
 prompt_input() {
   local prompt_text="$1"
   local default_val="$2"
@@ -160,7 +165,7 @@ prompt_input() {
   if [[ -t 0 ]]; then
     printf '%s [%s]: ' "$prompt_text" "$default_val" >&2
     IFS= read -r reply || true
-  elif [[ -r /dev/tty ]]; then
+  elif has_terminal; then
     printf '%s [%s]: ' "$prompt_text" "$default_val" >&2
     IFS= read -r reply < /dev/tty || true
   else
@@ -358,6 +363,9 @@ EOF
 } >&2
 
 stop_without_docker() {
+  if [[ "$(id -u 2>/dev/null)" == "0" ]]; then
+    fail "Docker does not answer. Nothing was changed. Start Docker and run the installer again."
+  fi
   fail "Docker does not answer. Nothing was changed. Start Docker and run the installer again.
 If only root may use Docker here, use this command:
   $(again "$INSTALL_DIR" "${1:-}" sudo)
@@ -378,7 +386,7 @@ extract_host_from_url() {
   printf '%s' "${authority%%:*}"
 }
 
-if [[ "$NON_INTERACTIVE" != "true" ]] && { [[ -t 0 ]] || [[ -r /dev/tty ]]; }; then
+if [[ "$NON_INTERACTIVE" != "true" ]] && { [[ -t 0 ]] || has_terminal; }; then
   printf '\nOmakase Plus quick setup (Bring Your Own Media, software only)\n\n'
 fi
 
@@ -947,4 +955,8 @@ printf '  Web UI      : %s/plus\n' "${PUBLIC_URL%/}"
 printf '  Directory   : %s\n' "$INSTALL_DIR"
 printf '  Secrets     : %s (back up with %s)\n' "$SECRETS_FILE" "$DATA_DIR"
 printf '  Auto updates: %s\n' "$( [[ "$AUTO_UPDATE" == "true" ]] && printf 'enabled (nightly via Watchtower)' || printf 'disabled' )"
-printf '  Update      : cd %q && %s pull && %s up -d\n\n' "$INSTALL_DIR" "$docker_command" "$docker_command"
+printf '  Update      : cd %q && %s pull && %s up -d\n' "$INSTALL_DIR" "$docker_command" "$docker_command"
+if [[ "$AUTO_UPDATE" != "true" ]] && docker container inspect omakase-watchtower >/dev/null 2>&1; then
+  printf '  Old updater : omakase-watchtower still runs but updates nothing. Remove it with: %s rm -f omakase-watchtower\n' "${docker_command%% compose*}"
+fi
+printf '\n'

@@ -98,6 +98,15 @@ def _household_removal_denied(db, monitor):
 _SERVER_PROVIDERS = {"qbittorrent", "local_import"}  # their files are on this server
 
 
+_APP_NAMES = {"realdebrid": "Real-Debrid", "qbittorrent": "qBittorrent"}
+
+
+def _held_by_another_app(provider: Any, asset: sqlite3.Row) -> bool:
+    """Say whether this copy is in a different download app than the one that is asked."""
+    asked = getattr(getattr(provider, "capabilities", None), "kind", None)
+    return {asked, asset["provider_kind"]} == set(_APP_NAMES)
+
+
 def _provider_deletion_eligible(asset: sqlite3.Row, *, owner: bool) -> bool:
     return (
         asset["provider_kind"] in ({"realdebrid"} | (_SERVER_PROVIDERS if owner else set()))
@@ -1051,6 +1060,18 @@ async def process_provider_removals(
                             (outcome, _AUTOMATIC_DETAIL[outcome], asset["id"]),
                         )
                         failed = failed or outcome == "failed"
+                        continue
+                    if _held_by_another_app(provider, asset):
+                        # The other app does not know this copy. Its "not found" is no deletion.
+                        db.execute(
+                            """UPDATE media_title_removal_assets
+                               SET outcome = 'retained', detail = ? WHERE id = ?""",
+                            (
+                                f"Kept in {_APP_NAMES[asset['provider_kind']]}: "
+                                "another download app is in use",
+                                asset["id"],
+                            ),
+                        )
                         continue
                     item = await provider.get_item(str(asset["provider_asset_id"]))
                     if (

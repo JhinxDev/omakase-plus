@@ -757,7 +757,7 @@ def test_every_printed_docker_command_uses_the_same_sudo_rule():
     ending = script[script.index('if [[ "$NO_START" == "true" ]]; then\n  info') :]
     printed = [line for line in ending.splitlines() if re.match(r"\s*(printf|warn) ", line)]
     assert not [line for line in printed if "docker compose" in line]
-    assert sum("docker_command" in line for line in printed) == 3
+    assert sum("docker_command" in line for line in printed) == 4
 
 
 needs_a_locked_file = pytest.mark.skipif(
