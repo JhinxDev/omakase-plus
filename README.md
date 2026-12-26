@@ -131,6 +131,6 @@ uv run --frozen omakase --help
 ```
 
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release checks](docs/release-checklist.md) · [Updates](docs/updates.md) · [Browser QA](docs/browser-qa.md)
-- Source code: [MIT License](LICENSE) · Bundled Geist font: [SIL OFL](src/omakase/plus/static/GEIST-OFL.txt)
+- Source code: [MIT License](LICENSE) · Bundled Archivo font: [SIL OFL](src/omakase/plus/static/ARCHIVO-OFL.txt)
 - Third-party notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [JASSUB notices](THIRD-PARTY/jassub-2.5.23/README.md)
 - Apple TV (`tv-source/`) and iPhone (`ios-source/`) official App Store apps (`1.0.0`) are currently in Apple App Review with strict BYOM enforcement and built-in Demo Mode ([App Store release docs](docs/app-store/README.md)). Automated checks do not substitute for physical-device playback verification.

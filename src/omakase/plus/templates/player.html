@@ -1,10 +1,10 @@
 {% extends "base.html" %}
+{% from "_ui.html" import icon with context %}
 {% block title %}{{ title }} · Watch · Omakase Plus{% endblock %}
-{% block extra_head %}
+{% block page_css %}
 <link rel="stylesheet" href="/plus/static/shaka-controls-5.3.3.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/plus/static/web-player.css?v={{ asset_version }}">
 {% endblock %}
-{% block masthead %}{% endblock %}
 {% block content %}
 {% set episodic = episode_number > 0 %}
 {% set media = "episode" if episodic else "movie" %}
@@ -14,7 +14,7 @@
 <section class="web-player" data-web-player aria-label="{{ media | capitalize }} player">
   <h1 class="sr-only">{{ title }} · {{ media_title }}</h1>
   <div class="web-player-stage" data-player-container{% if start_immediately %} aria-busy="true"{% endif %}>
-    <a class="web-player-quiet-back shaka-no-propagation" href="{{ overview_url }}" aria-label="Back to title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7 7-7-7 7-7"/></svg></a>
+    <a class="web-player-quiet-back shaka-no-propagation" href="{{ overview_url }}" aria-label="Back to title">{{ icon('back') }}</a>
     <video data-player-video playsinline disablepictureinpicture preload="none" aria-label="{{ title }}{% if episodic %}, episode {{ episode_number }}{% endif %}"></video>
     <div class="web-player-timeline shaka-no-propagation"><input type="range" min="0" max="1" step="any" value="0" aria-label="Seek {{ media }}" data-player-timeline disabled></div>
     <button class="web-player-skip shaka-no-propagation" type="button" data-player-skip hidden>Skip Intro</button>
@@ -57,12 +57,12 @@
       {% if episodic %}<a class="web-player-series" href="{{ overview_url }}">{{ title }}</a>{% endif %}
       <h2 id="episode-heading" data-player-episode-heading>{{ media_title }}{% if episodic and initial_episode_name %} · {{ initial_episode_name }}{% endif %}</h2>
       {% if episodic %}<p class="web-player-synopsis" data-player-episode-synopsis{% if not initial_episode_summary %} hidden{% endif %}>{{ initial_episode_summary }}</p>{% endif %}
-      {% if description_preview %}<div data-player-series-synopsis{% if episodic and initial_episode_summary %} hidden{% endif %}>{% if episodic %}<h3 class="web-player-description-label">About the series</h3>{% endif %}<p class="web-player-synopsis">{{ description_preview }}</p>{% if description_credit %}<p class="web-player-synopsis-credit">{{ description_credit }}</p>{% endif %}{% if description_more %}<details class="web-player-more"><summary>Read synopsis</summary><p>{{ description_more }}</p></details>{% endif %}</div>{% endif %}
-      <details class="web-player-tools"><summary>Playback options & credits</summary>
+      {% if description_preview %}<div data-player-series-synopsis{% if episodic and initial_episode_summary %} hidden{% endif %}>{% if episodic %}<h3 class="web-player-description-label">About the series</h3>{% endif %}<p class="web-player-synopsis">{{ description_preview }}</p>{% if description_credit %}<p class="web-player-synopsis-credit">{{ description_credit }}</p>{% endif %}{% if description_more %}<details class="web-player-more"><summary>Read more</summary><p>{{ description_more }}</p></details>{% endif %}</div>{% endif %}
+      <details class="web-player-tools"><summary>Playback options and credits</summary>
 
         <p class="web-player-save" role="status" data-player-save></p>
         <div class="web-player-tools-actions"><button type="button" data-player-restart disabled>Restart {{ media }}</button>
-        <a data-player-plex hidden target="_blank" rel="noopener noreferrer">Open this {{ media }} in Plex <span aria-hidden="true">↗</span></a></div>
+        <a data-player-plex hidden target="_blank" rel="noopener noreferrer">Open this {{ media }} in Plex{{ icon('out') }}</a></div>
         <p data-player-fallback>Open the title for other playback options.</p>
         <label class="web-player-caption-default" for="web-player-caption-default">Default subtitles on this device
           <select id="web-player-caption-default" data-player-caption-default>
@@ -79,9 +79,9 @@
       <h2>Episodes</h2>
       {% if episodic and season_number is not none %}<p>{{ "Season " ~ season_number if season_number else "Specials" }}</p>{% endif %}
       <nav aria-label="Episode navigation">
-        <a data-player-sidebar-next {% if next_url %}href="{{ next_url }}"{% else %}hidden{% endif %}>Next episode <span aria-hidden="true">→</span></a>
-        {% if previous_url %}<a data-player-previous href="{{ previous_url }}">Previous episode <span aria-hidden="true">←</span></a>{% endif %}
-        <a href="{{ overview_url }}">All episodes <span aria-hidden="true">☰</span></a>
+        <a data-player-sidebar-next {% if next_url %}href="{{ next_url }}"{% else %}hidden{% endif %}>Next episode{{ icon('right') }}</a>
+        {% if previous_url %}<a data-player-previous href="{{ previous_url }}">Previous episode{{ icon('left') }}</a>{% endif %}
+        <a href="{{ overview_url }}">All episodes{{ icon('list') }}</a>
       </nav>
       {% if genres %}<p class="web-player-genres">{{ genres | join(' · ') }}</p>{% endif %}
     </aside>

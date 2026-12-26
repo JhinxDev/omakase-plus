@@ -452,7 +452,7 @@ def seed_library_fixture(db, *, user_id: int, state: str):
         )
 
 
-def create_showcase(data: Path, catalog, *, library_state="personal", design="current"):
+def create_showcase(data: Path, catalog, *, library_state="personal", sample="basic"):
     environment = prepare_environment(data)
     sys.path.insert(0, str(ROOT / "src"))
     prohibit_outbound()
@@ -467,10 +467,10 @@ def create_showcase(data: Path, catalog, *, library_state="personal", design="cu
     from omakase.plus.watch.models import WatchEvent
     from omakase.plus.watch.service import ingest_watch_event
 
-    if design != "current":
-        import design_preview
+    if sample == "full":
+        import showcase_data
 
-        design_preview.prepare_catalog(catalog)
+        showcase_data.prepare_catalog(catalog)
     db = _connect()
     uid = db.execute(
         "INSERT INTO users(email,password_hash) VALUES(?,?)",
@@ -590,8 +590,8 @@ def create_showcase(data: Path, catalog, *, library_state="personal", design="cu
         (uid, "anilist", "sample-layout-fixture", json.dumps(picks), STAMP),
     ).lastrowid
     db.commit()
-    if design != "current":
-        design_preview.seed(db, uid, catalog)
+    if sample == "full":
+        showcase_data.seed(db, uid, catalog)
         db.commit()
     session = create_session(db, uid)
     db.close()
@@ -1101,7 +1101,7 @@ def create_showcase(data: Path, catalog, *, library_state="personal", design="cu
             raise HTTPException(404, "Cached demo artwork not found")
         wide = variant in {"banner", "backdrop"}
         target = row["banner" if wide else "poster"]
-        if design != "current":
+        if sample == "full":
             # The preview measures loading, so it serves what the app serves.
             body, media_type = optimized_artwork(
                 Path(target).read_bytes(), kind=wide_artwork_kind(size) if wide else "poster"
@@ -1148,9 +1148,9 @@ def create_showcase(data: Path, catalog, *, library_state="personal", design="cu
         ):
             raise RuntimeError("Showcase dotenv isolation failed")
 
-    if design != "current":
-        design_preview.configure(app, routes, catalog, uid, templates=design == "next")
-    extra_paths, extra_prefixes = design_preview.reachable() if design != "current" else (set(), ())
+    if sample == "full":
+        showcase_data.configure(app, routes, catalog, uid)
+    extra_paths, extra_prefixes = showcase_data.reachable() if sample == "full" else (set(), ())
 
     assert_isolated()
     app.state.showcase_check_environment = assert_isolated
@@ -1161,12 +1161,12 @@ def create_showcase(data: Path, catalog, *, library_state="personal", design="cu
         if request.url.hostname not in {"127.0.0.1", "localhost", "testserver"}:
             return JSONResponse({"detail": "Loopback showcase only"}, 421)
         if request.method not in {"GET", "HEAD"}:
-            if design == "next" and "text/html" in request.headers.get("accept", ""):
-                return design_preview.closed_page(
+            if sample == "full" and "text/html" in request.headers.get("accept", ""):
+                return showcase_data.closed_page(
                     routes.templates,
                     request,
                     "Nothing was changed",
-                    "This is a design preview with sample data, so buttons that save or delete are switched off.",
+                    "This demo uses sample data, so buttons that save or delete are switched off.",
                     405,
                 )
             return JSONResponse(
@@ -1214,12 +1214,12 @@ def create_showcase(data: Path, catalog, *, library_state="personal", design="cu
             )
         )
         allowed = allowed or path in extra_paths
-        if design == "next" and path.startswith("/plus/watch/"):
-            return design_preview.closed_page(
+        if sample == "full" and path.startswith("/plus/watch/"):
+            return showcase_data.closed_page(
                 routes.templates,
                 request,
                 "The player would open here",
-                "This is a design preview with sample data, so there is no video behind the play button.",
+                "This demo uses sample data, so there is no video behind the play button.",
                 200,
             )
         if not allowed:
@@ -1388,15 +1388,14 @@ def main():
     parser.add_argument("--art-dir", type=Path, required=True)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--library-state", choices=LIBRARY_STATES, default="personal")
-    # "sample" is the current design with the richer sample data of the next one.
-    parser.add_argument("--design", choices=("current", "sample", "next"), default="current")
+    parser.add_argument("--sample", choices=("basic", "full"), default="full")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Use an unprivileged local port")
     catalog = load_manifest(args.manifest, args.art_dir)
     with tempfile.TemporaryDirectory(prefix="omakase-sample-showcase-") as temporary:
         app = create_showcase(
-            Path(temporary), catalog, library_state=args.library_state, design=args.design
+            Path(temporary), catalog, library_state=args.library_state, sample="basic" if args.check else args.sample
         )
         if args.check:
             check(app, catalog)

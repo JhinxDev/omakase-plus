@@ -1,27 +1,44 @@
-<section id="security" class="editorial-panel settings-section">
-  <header class="panel-heading"><div><h2>Password &amp; sessions</h2><p>Signed in as {{ account_email }}.</p></div></header>
-  <form method="post" action="/plus/settings/security/password" class="settings-layout" autocomplete="off" data-form-type="other">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="settings-field">
-      <div><label for="current_password">Current password</label><p>Required before changing your password.</p></div>
-      <div class="field-control"><input type="password" id="current_password" name="current_password" autocomplete="current-password" required></div>
-    </div>
-    <div class="settings-field">
-      <div><label for="new_password">New password</label><p>At least 8 characters.</p></div>
-      <div class="field-control"><input type="password" id="new_password" name="new_password" autocomplete="new-password" minlength="8" maxlength="1024" required></div>
-    </div>
-    <div class="settings-field">
-      <div><label for="confirm_password">Confirm new password</label></div>
-      <div class="field-control"><input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" minlength="8" maxlength="1024" required></div>
-    </div>
-    <div class="settings-submit"><p>Changing your password signs out every other signed-in session.</p><button class="button button-primary" type="submit">Update password</button></div>
-  </form>
-  <form method="post" action="/plus/settings/security/sessions" class="settings-layout">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="settings-field">
-      <div><label>Other sessions</label><p>{% if other_session_count %}{{ other_session_count }} other signed-in session(s) on other devices or browsers.{% else %}No other signed-in sessions.{% endif %}</p></div>
-      <div class="field-control"><button class="button" type="submit" {% if not other_session_count %}disabled{% endif %}>Sign out other sessions</button></div>
-    </div>
-  </form>
-  <p class="form-hint">Forgot your password? Ask the instance operator to run <code>python -m omakase.plus.admin set-password --email {{ account_email }}</code> on the server.</p>
-</section>
+{% from "_ui.html" import csrf %}
+{% from "_settings_parts.html" import group %}
+<div class="set-cols">
+  <div class="set-col">
+    {% call group('Password', 'password', 'Changing it signs out every other session.', 'security') %}
+    <form method="post" action="/plus/settings/security/password" autocomplete="off" data-form-type="other">
+      {{ csrf(csrf_token) }}
+      <div>
+        <label class="row">
+          <span class="row-name">Current password</span>
+          <input type="password" id="current_password" name="current_password" autocomplete="current-password" required>
+        </label>
+        <label class="row">
+          <span class="row-name">New password</span>
+          <span class="row-help">At least 8 characters.</span>
+          <input type="password" id="new_password" name="new_password" autocomplete="new-password" minlength="8" maxlength="1024" required>
+        </label>
+        <label class="row">
+          <span class="row-name">Confirm new password</span>
+          <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" minlength="8" maxlength="1024" required>
+        </label>
+      </div>
+      <div class="group-actions"><button class="btn btn--play" type="submit">Update password</button></div>
+    </form>
+    {% endcall %}
+  </div>
+
+  <div class="set-col">
+    {% call group('Signed-in sessions', 'sessions') %}
+    <form method="post" action="/plus/settings/security/sessions">
+      {{ csrf(csrf_token) }}
+      <div class="row">
+        <span class="row-name">Other sessions</span>
+        <span class="row-help">{% if other_session_count %}{{ other_session_count }} other signed-in {{ 'session' if other_session_count == 1 else 'sessions' }} on other devices or browsers.{% else %}No other signed-in sessions.{% endif %}</span>
+        <div class="row-control"><button class="btn" type="submit" {% if not other_session_count %}disabled{% endif %}>Sign out other sessions</button></div>
+      </div>
+    </form>
+    {% endcall %}
+
+    {% call group('Forgot your password?', 'forgot', 'Whoever runs this server can set a new one with this command.') %}
+    <pre class="cmd cmd--wrap"><code>python -m omakase.plus.admin set-password --email {{ account_email }}</code></pre>
+    {% endcall %}
+  </div>
+</div>

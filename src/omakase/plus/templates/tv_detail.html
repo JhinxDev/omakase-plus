@@ -1,209 +1,250 @@
 {% extends "base.html" %}
-{% from "_media_components.html" import playback_link %}
-{% from "_series_components.html" import episode_frame %}
-{% from "_title_detail.html" import detail_back, detail_top_bar, detail_hero %}
+{% from "_ui.html" import icon, csrf, note with context %}
+{% from "_title_parts.html" import title_stage, place, strip, episode_row, facts with context %}
+{% from "_season_picker.html" import season_picker, season_counts, season_name, day_words %}
+{% from "_request_timeline.html" import request_timeline %}
 {% from "_device_components.html" import apple_tv_link %}
-{% from "_season_picker.html" import season_picker %}
 {% from "_watch_status.html" import watch_status_field %}
 {% from "_rating_picker.html" import rating_picker %}
-{% from "_request_timeline.html" import request_timeline %}
+{% block title %}{{ card.title }} · Omakase{% endblock %}
 {% block page_css %}
-  <link rel="stylesheet" href="/plus/static/tv.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/stage.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/title.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/plus/static/show.css?v={{ asset_version }}">
 {% endblock %}
-{% block title %}{{ card.title }} · TV Shows · Omakase{% endblock %}
-{% block extra_head %}
-<link rel="stylesheet" href="/plus/static/series-detail.css?v={{ asset_version }}"><script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>
-{% endblock %}
-{% block masthead %}{% endblock %}
+{% block extra_head %}<script src="/plus/static/more-like-this.js?v={{ asset_version }}" defer></script>{% endblock %}
+{% block notices %}{% endblock %}
 {% block content %}
-{% set reviews = reviews | default({}) %}
-{% set completed_seasons = completed_seasons | default([]) %}
-<div class="tv-page">
-{% if notice in ['saved','updated'] %}<p class="product-notice" role="status">{% if notice == 'saved' %}Your watch history and rating were saved.{% else %}Check finished. Review the current result below.{% endif %}</p>{% endif %}
-{% if tv_error %}<p class="product-notice notice-danger" role="status">{{ tv_error }}</p>{% endif %}
-{% if not watch_in_app and ((cloud_playback and cloud_episodes) or (local_playback and local_episodes) or card.in_plex_episodes) %}
-<p class="product-notice" role="status">In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles here.</p>
-{% endif %}
-{% call detail_top_bar() %}
-  {{ detail_back('/plus/tv', 'Your TV shows', back_href | default(none, true), back_label | default(none, true)) }}
-  {% if (cloud_playback and cloud_episodes) or (local_playback and local_episodes) %}<div class="detail-top-actions title-library-actions" role="group" aria-label="Library actions"><a class="detail-delete-action" href="/plus/tv/{{ card.tmdb_id }}/remove"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span>{{ 'Rate & delete copy' if card.status == 'completed' else 'Delete copy' }}</span></a></div>{% endif %}
-{% endcall %}
-{% set series_art = '/plus/tv/' ~ card.tmdb_id ~ '/artwork' if card.poster_url else '' %}
-{% call(slot) detail_hero(
-  'tv-detail-hero series-hero',
-  'tv-title',
-  card.title,
-  backdrop_url=('/plus/tv/' ~ card.tmdb_id ~ '/artwork?variant=backdrop' if card.backdrop_url else series_art),
-  backdrop_class=('' if card.backdrop_url else 'series-backdrop--poster'),
-  series_backdrop=(series_art if card.backdrop_url else '') if (card.backdrop_url or series_art) else none,
-  copy_class='tv-detail-copy'
-) %}
-{% if slot == 'header_extra' %}
-<div class="detail-meta">{% if card.year %}<span>{{ card.year }}</span>{% endif %}<span>TV series</span>{% set regular_season_count = card.seasons | default([]) | rejectattr('season_number', 'equalto', 0) | list | length %}{% if regular_season_count %}<span>{{ regular_season_count }} {% if card.catalog_subset %}cached {% endif %}{{ 'season' if regular_season_count == 1 else 'seasons' }}</span>{% endif %}</div>
-{% if card.genres %}<ul class="genre-chips" aria-label="Genres">{% for genre in card.genres %}{% set name = genre.name if genre is mapping else genre %}<li data-genre="{{ name | lower }}">{{ name }}</li>{% endfor %}</ul>{% endif %}
-{% elif slot == 'actions' %}
-<div class="tv-actions series-hero-actions">
-  {% if featured_episode %}
-    {% set action = 'Continue watching' if featured_episode.continue else 'Play' %}
-    {% set episode_label = 'S' ~ featured_episode.season ~ ' E' ~ featured_episode.episode %}
-    {{ playback_link(featured_episode.url, action ~ ' · ' ~ episode_label, action ~ ' ' ~ card.title ~ ', season ' ~ featured_episode.season ~ ', episode ' ~ featured_episode.episode) }}
-  {% elif not cloud_playback and card.plex_url %}<a class="button button-primary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>{% endif %}
-  {% set has_tv_media = (cloud_playback and cloud_episodes) or (local_playback and local_episodes) or (card.plex_snapshot_current and card.in_plex_episodes) %}
-  {% set regular_seasons_for_dl = card.seasons | default([]) | rejectattr('season_number', 'equalto', 0) | list %}
-  {% set tv_dl_meta = ((card.year | string ~ ' · ') if card.year else '') ~ (regular_seasons_for_dl | length ~ (' season' if regular_seasons_for_dl | length == 1 else ' seasons') if regular_seasons_for_dl else 'TV series') %}
-  {% if personal_requests | default(false) and not title_request and not has_tv_media %}
-  <form
-    method="post"
-    action="/plus/discover/requests/submit"
-    data-busy-form
-    data-single-flight
-    data-download-confirm
-    data-confirm-title="{{ card.title }}"
-    data-confirm-kind="TV Show"
-    data-confirm-meta="{{ tv_dl_meta }}"
-    data-confirm-poster="{{ series_art }}"
-    data-confirm-action="Download show"
-  >
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="kind" value="tv">
-    <input type="hidden" name="title_id" value="{{ card.tmdb_id }}">
-    <input type="hidden" name="next" value="/plus/tv/{{ card.tmdb_id }}">
-    <button class="button {{ 'button-secondary' if featured_episode or (not cloud_playback and card.plex_url) else 'button-primary' }}" type="submit" data-busy-label="Starting download…">Download show</button>
-  </form>
-  {% endif %}
-  <a class="button {{ 'button-secondary' if featured_episode or (not cloud_playback and card.plex_url) or (personal_requests | default(false) and not title_request and not has_tv_media) else 'button-primary' }}" href="{{ '?season=' ~ featured_episode.season if featured_episode and featured_episode.season != selected_season else '' }}#tv-seasons">Explore episodes</a>
-  {% if card.trailer %}
-  <button type="button" class="button button-secondary" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">Watch trailer</button>
-  {% endif %}
-  {% if back_label == 'For You' or not (card.in_plex_episodes or (cloud_playback and cloud_episodes)) %}
-  <button type="button" class="button button-secondary" data-detail-dismiss data-kind="tv" data-media-id="{{ card.tmdb_id }}" data-title="{{ card.title }}">Not for me</button>
-  {% endif %}
-</div>
-{% elif slot == 'synopsis' %}
-{% if card.overview %}<div class="tv-overview"><p>{{ card.overview | truncate(300, false, '…') }}</p>{% if card.overview | length > 300 %}<details><summary>Read full synopsis</summary><p>{{ card.overview }}</p></details>{% endif %}</div>{% else %}<p class="tv-overview tv-muted">A catalog synopsis is not available for this show yet.</p>{% endif %}
-{% elif slot == 'facts' %}
-  <dl class="series-facts">
-    <div data-fact-tone="viewing"><dt>Viewing progress</dt><dd>{{ card.watched_episodes | default(0) }} {{ "episode" if card.watched_episodes == 1 else "episodes" }} watched</dd></div>
-    {% if cloud_playback %}
-    <div data-fact-tone="{{ 'pending' if cloud_error or cloud_partial else 'ready' if cloud_episodes else 'neutral' }}"><dt>Real-Debrid</dt><dd>{% if cloud_error %}Could not check availability{% elif cloud_episodes %}{{ cloud_episodes | length }} {{ 'episode' if cloud_episodes | length == 1 else 'episodes' }} matched{% if cloud_partial %} · Check incomplete{% endif %}{% elif cloud_partial %}Availability check incomplete{% else %}No matched episodes{% endif %}</dd></div>
-    {% elif local_playback %}
-    <div data-fact-tone="{{ 'ready' if local_episodes else 'neutral' }}"><dt>Local storage</dt><dd>{% if local_episodes %}{{ local_episodes | length }} {{ 'episode' if local_episodes | length == 1 else 'episodes' }} on storage{% else %}No local episodes matched{% endif %}</dd></div>
-    {% elif playback_unreadable and not (card.plex_snapshot_current and card.in_plex_episodes) %}
-    <div data-fact-tone="neutral"><dt>Availability</dt><dd>Unconfirmed until saved settings can be read</dd></div>
-    {% else %}
-    <div data-fact-tone="{{ 'ready' if card.plex_snapshot_current and card.in_plex_episodes else 'neutral' }}"><dt>Plex</dt><dd>{% if card.plex_snapshot_current and card.in_plex_episodes %}{{ card.in_plex_episodes }} {{ 'episode' if card.in_plex_episodes == 1 else 'episodes' }} in library{% else %}Availability unconfirmed{% endif %}</dd></div>
-    {% endif %}
-  </dl>
-  {% if title_request %}
-  <div class="movie-request-progress tv-request-status">
-    <div class="request-card-heading">
-      <strong>{{ title_request.label }}</strong>
-      {% if title_request.can_check %}
-      <form method="post" action="/plus/discover/requests/check" data-busy-form data-single-flight>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="kind" value="tv">
-        <input type="hidden" name="title_id" value="{{ card.tmdb_id }}">
-        <input type="hidden" name="next" value="/plus/tv/{{ card.tmdb_id }}">
-        <button class="text-action" type="submit" data-busy-label="Checking…">Check status</button>
-      </form>
-      {% endif %}
-    </div>
-    {% if title_request.detail %}<p class="hub-meta">{{ title_request.detail }}</p>{% endif %}
-    {% if title_request.timeline %}{{ request_timeline(title_request) }}{% endif %}
+{# What could be checked. `found` is the set of (season, episode) pairs, or none when
+   the source could not be asked. Unknown is never shown as missing. #}
+{% set found = (cloud_episodes | default(none)) if cloud_playback else (local_episodes | default(none)) if local_playback else none %}
+{% set kind = 'debrid' if cloud_playback else 'storage' if local_playback else 'plex' if not playback_unreadable and card.plex_snapshot_current else '' %}
+{% set where = {'debrid': 'Real-Debrid', 'storage': 'local storage', 'plex': 'Plex'}.get(kind, 'Plex') %}
+{% set has_copy = (cloud_playback and found) or (local_playback and found) %}
+{% set has_media = has_copy or (card.plex_snapshot_current and card.in_plex_episodes) %}
+{% set can_download = personal_requests and not title_request and not has_media %}
+{% set featured = featured_episode | default(none) %}
+{% set art = '/plus/tv/' ~ card.tmdb_id ~ '/artwork' %}
+
+{% set regular = card.seasons | rejectattr('season_number', 'equalto', 0) | list %}
+{% set specials = card.seasons | selectattr('season_number', 'equalto', 0) | list %}
+{% set default_season = regular[0] if regular else (card.seasons[0] if card.seasons else none) %}
+{% set wanted = selected_season | int if selected_season is defined and selected_season is not none else none %}
+{% set matching = card.seasons | selectattr('season_number', 'equalto', wanted) | list if wanted is not none else [] %}
+{% set season = matching[0] if matching else default_season %}
+{% set chosen = season.season_number if season else none %}
+{% set total = regular | sum(attribute='episode_count') %}
+{% set seen = card.watched_episodes or 0 %}
+
+{% set up = namespace(episode=none) %}
+{% if featured %}{% for one in card.seasons if one.season_number == featured.season %}{% for row in one.episodes if row.episode_number == featured.episode %}{% set up.episode = row %}{% endfor %}{% endfor %}{% endif %}
+{% set resume = up.episode.resume | default(none) if up.episode and not up.episode.watched else none %}
+
+{% set genres = [] %}
+{% for genre in card.genres | default([], true) %}{% set _ = genres.append(genre.name if genre is mapping else genre) %}{% endfor %}
+{% set rating_words = card.rating | string | replace('.0', '') if card.rating else '' %}
+{% set status_known = card.status_source and card.status_source != 'none' %}
+{% set status_word = {'unwatched': 'Not watched', 'watching': 'Watching', 'completed': 'Watched', 'dropped': 'Stopped watching'}.get(card.status, 'Not recorded') if status_known else 'Not recorded' %}
+
+{% call(slot) title_stage(card.title, [art ~ '?variant=backdrop' if card.backdrop_url else '', art if card.poster_url else ''], back_href | default('/plus/tv', true), back_label | default('Your TV shows', true)) %}
+{% if slot == 'meta' %}
+  {% if card.year %}<span>{{ card.year }}</span>{% endif %}
+  <span>{% if regular %}{{ regular | length }} season{{ 's' if regular | length != 1 else '' }}{{ ' and specials' if specials else '' }}{{ ' listed so far' if card.catalog_subset else '' }}{% elif specials %}Specials only{% else %}No seasons listed{% endif %}</span>
+  {% if genres %}<span>{{ genres[:3] | join(', ') }}</span>{% endif %}
+{% elif slot == 'story' %}
+  {% if card.overview %}
+  <div class="stage-story{{ ' show-story-clamp' if card.overview | length > 230 else '' }}">
+    <p>{{ card.overview }}</p>
+    {% if card.overview | length > 230 %}<details><summary class="link">Read full synopsis</summary><p>{{ card.overview }}</p></details>{% endif %}
   </div>
   {% endif %}
-  <section id="tv-history" class="tv-history" aria-labelledby="tv-history-title">
-    <details class="series-personal-controls"{% if notice == 'saved' %} open{% endif %}>
-      <summary id="tv-history-title">Watch status &amp; rating</summary>
-      <form class="product-form" method="post" action="/plus/tv/history" data-busy-form>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
-        {{ watch_status_field(card.status if card.status_source and card.status_source != 'none' else '', 'tv-watch-status') }}
-        <div class="rating-field-group"><span class="rating-field-label">Your rating / 10</span>{{ rating_picker('rating', card.rating if card.rating is not none else '', 'tv-rating-' ~ card.tmdb_id, allow_half=true, placeholder='Not rated') }}</div>
-        <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ reviews.get(0, {}).get('comment', '') }}</textarea></label>
-        <button class="button button-primary" type="submit" data-busy-label="Saving…">Save</button>
-      </form>
-    </details>
-  </section>
-  {% if featured_episode and (native_tv_test_enabled or (not direct_playback and card.plex_url)) %}
-  <details class="series-device-options"><summary>More ways to watch</summary>
-    {{ apple_tv_link(featured_episode.url, native_tv_test_enabled, csrf_token) }}
-    {% if not direct_playback and card.plex_url %}<a class="button button-secondary" href="{{ card.plex_url }}" rel="noopener noreferrer" target="_blank">Open in Plex</a>{% endif %}
-  </details>
-  {% endif %}
-  {% if cloud_playback and cloud_episodes and card.status == 'completed' %}
-  <section class="movie-after-watch">
-    <form method="post" action="/plus/tv/completed/cleanup/preview" data-busy-form>
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="item_id" value="{{ card.tmdb_id }}">
-      <button class="button button-secondary" type="submit" data-busy-label="Checking copy…">Review copy removal</button>
+{% elif slot == 'place' %}
+  {% if resume %}{{ place(resume.percent, 100, resume.minutes_left ~ ' min left in S' ~ featured.season ~ ' E' ~ featured.episode, 'Your place in this episode') }}
+  {% elif seen and total and seen <= total %}{{ place(seen, total, seen ~ ' of ' ~ total ~ ' episodes watched') }}{% endif %}
+{% elif slot == 'actions' %}
+  <div class="show-actions">
+    {% if featured %}
+    {% set verb = 'Resume' if resume else 'Play' %}
+    <a class="btn btn--play btn--big" href="{{ featured.url }}" aria-label="{{ verb }} {{ card.title }}, season {{ featured.season }}, episode {{ featured.episode }}">{{ icon('play') }}{{ verb }} S{{ featured.season }} E{{ featured.episode }}</a>
+    {% elif not cloud_playback and card.plex_url %}
+    <a class="btn btn--play btn--big" href="{{ card.plex_url }}" target="_blank" rel="noopener noreferrer">{{ icon('out') }}Open in Plex</a>
+    {% endif %}
+    {% if can_download %}
+    {% set count_words = (regular | length ~ (' season' if regular | length == 1 else ' seasons')) if regular else 'TV series' %}
+    <form method="post" action="/plus/discover/requests/submit" data-busy-form data-single-flight data-download-confirm
+          data-confirm-title="{{ card.title }}" data-confirm-kind="TV Show"
+          data-confirm-meta="{{ (card.year ~ ' · ' ~ count_words) if card.year else count_words }}"
+          data-confirm-poster="{{ art if card.poster_url else '' }}" data-confirm-action="Download show">
+      {{ csrf(csrf_token) }}<input type="hidden" name="kind" value="tv"><input type="hidden" name="title_id" value="{{ card.tmdb_id }}"><input type="hidden" name="next" value="/plus/tv/{{ card.tmdb_id }}">
+      <button class="btn btn--big{{ ' btn--play' if not featured and not (not cloud_playback and card.plex_url) else '' }}" type="submit" data-busy-label="Starting download…">{{ icon('download') }}Download show</button>
     </form>
-  </section>
-  {% endif %}
+    {% endif %}
+    <a class="btn btn--big" href="#watch-tracking" data-open-details>{{ icon('star') }}{{ rating_words ~ ' / 10' if rating_words else 'Rate' }}</a>
+    {% if card.trailer %}<button type="button" class="btn btn--big" data-trailer-open data-trailer-id="{{ card.trailer.id }}" data-trailer-title="{{ card.title }}">{{ icon('video') }}Trailer</button>{% endif %}
+
+    {% set other_season = featured and featured.season != chosen %}
+    {% set dismissable = back_label == 'For You' or not (card.in_plex_episodes or (cloud_playback and found)) %}
+    {% if other_season or (featured and not direct_playback and card.plex_url) or (featured and native_tv_test_enabled) or dismissable or has_copy %}
+    <details class="menu om-card-menu">
+      <summary class="icon-btn" aria-label="More for {{ card.title }}">{{ icon('more') }}</summary>
+      <div class="om-card-menu-panel">
+        {% if other_season %}<a class="menu-item" href="/plus/tv/{{ card.tmdb_id }}?season={{ featured.season }}#tv-seasons">{{ icon('list') }}Explore episodes of season {{ featured.season }}</a>{% endif %}
+        {% if featured and not direct_playback and card.plex_url %}<a class="menu-item" href="{{ card.plex_url }}" target="_blank" rel="noopener noreferrer">{{ icon('out') }}Open in Plex</a>{% endif %}
+        {% if featured %}{{ apple_tv_link(featured.url, native_tv_test_enabled, csrf_token) }}{% endif %}
+        {% if dismissable %}<button type="button" class="menu-item" data-detail-dismiss data-kind="tv" data-media-id="{{ card.tmdb_id }}" data-title="{{ card.title }}">{{ icon('hide') }}Not for me</button>{% endif %}
+        {% if has_copy %}<div class="menu-rule"></div><a class="menu-item menu-item--danger" href="/plus/tv/{{ card.tmdb_id }}/remove">{{ icon('trash') }}{{ 'Rate & delete copy…' if card.status == 'completed' else 'Delete copy…' }}</a>{% endif %}
+      </div>
+    </details>
+    {% endif %}
+  </div>
 {% endif %}
 {% endcall %}
-{% if not direct_playback and not playback_unreadable %}<section class="tv-availability" aria-labelledby="tv-availability-title"><div><h2 id="tv-availability-title">Plex availability</h2><p>{{ card.detail or 'Check Plex for an exact match. Catalog listings and watched history do not establish playable availability.' }}</p></div><form method="post" action="/plus/tv/{{ card.tmdb_id }}/check" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Checking Plex…">Check in Plex</button></form></section>{% elif cloud_playback and cloud_error %}<p class="product-notice" role="status">Could not check the Real-Debrid library right now.</p>{% endif %}
-<section id="tv-seasons" class="tv-seasons" aria-labelledby="tv-seasons-title"><header class="stream-section-heading"><h2 id="tv-seasons-title">Episodes</h2></header>
-{% if cloud_partial %}<p class="product-notice" role="status">Some Real-Debrid files are still unchecked. Refresh this page to check more episodes.</p>{% endif %}
-{% if card.seasons %}
-{% set regular_seasons = card.seasons | rejectattr('season_number', 'equalto', 0) | list %}
-{% set default_season = regular_seasons[0] if regular_seasons else card.seasons[0] %}
-{% set chosen = selected_season | int if selected_season is defined and selected_season is not none else default_season.season_number %}
-{% for season in card.seasons %}{% if chosen == season.season_number %}
-<div class="tv-episodes-toolbar">
-  {{ season_picker(card, chosen) }}
-  {% if season.air_date %}<span class="tv-episodes-toolbar-meta">{% if season.released %}First aired{% else %}Expected{% endif %} <time datetime="{{ season.air_date }}">{{ season.air_date }}</time></span>{% endif %}
+
+<div class="after-stage">
+{% include "_notices.html" %}
+{% if not watch_in_app and (has_copy or card.in_plex_episodes) %}
+  {% call note('warn', 'warn') %}In-browser playback is turned off on this host. Set <code>OMAKASE_PLUS_WEB_PLAYER_ENABLED=true</code> in your Docker environment and restart to play titles here.{% endcall %}
+{% endif %}
+{% if notice == 'saved' %}{% call note('good', 'check') %}Your watch history and rating were saved.{% endcall %}
+{% elif notice == 'updated' %}{% call note('', 'info') %}Check finished. Review the current result below.{% endcall %}{% endif %}
+{% if tv_error %}{% call note('bad', 'warn') %}{{ tv_error }}{% endcall %}{% endif %}
 </div>
-{% set pending_reviews = completed_seasons | reject('in', reviews) | sort %}
-{% if pending_reviews and chosen not in pending_reviews %}
-<nav class="season-review-links" aria-label="Finished seasons to rate">
-  {% for number in pending_reviews %}<a href="/plus/tv/{{ card.tmdb_id }}?season={{ number }}#season-review">Rate Season {{ number }}</a>{% endfor %}
-</nav>
-{% endif %}
-{% if chosen in completed_seasons %}
-{% set review = reviews.get(chosen, {}) %}
-<details id="season-review" class="series-personal-controls season-review"{% if not review %} open{% endif %}>
-  <summary>{{ 'Edit Season ' ~ chosen ~ ' rating' if review else 'Rate Season ' ~ chosen }}{% if review.rating %} <span class="watch-state" data-watch-state="watched">{{ review.rating }} / 10</span>{% endif %}</summary>
-  <form method="post" action="/plus/tv/{{ card.tmdb_id }}/season-review" class="product-form" data-busy-form>
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="season" value="{{ chosen }}">
-    <div class="rating-field-group"><span class="rating-field-label">Your rating / 10</span>{{ rating_picker('rating', review.rating or '', 'tv-season-rating-' ~ card.tmdb_id ~ '-' ~ chosen, allow_half=true, placeholder='Not rated') }}</div>
-    <label class="review-comment"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="2">{{ review.comment | default('') }}</textarea></label>
-    <button class="button button-secondary" type="submit" data-busy-label="Saving…">Save review</button>
-  </form>
-</details>
-{% endif %}
-{% if season.episodes and not season.episodes_loaded %}<div class="tv-season-empty"><p>{% if card.plex_snapshot_current and (season.episodes | rejectattr('in_plex') | list | length) == 0 %}Showing episodes observed in Plex.{% else %}Showing cached episode details.{% endif %} Load the season to see its full catalog listing.</p><form method="post" action="/plus/tv/{{ card.tmdb_id }}/season/{{ season.season_number }}" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Loading episodes…">Load full season listing</button></form></div>{% endif %}
-{% if season.episodes %}<ol class="series-episode-grid" aria-label="{{ season.name or 'Season ' ~ season.season_number }} episodes">
-  {% for episode in season.episodes %}
-  {% set number = episode.episode_number %}
-  {% set episode_name = episode.title if episode.title and episode.title != 'Episode ' ~ number else '' %}
-  {% set in_source = (season.season_number, number) in cloud_episodes if cloud_playback else ((season.season_number, number) in local_episodes if local_playback else episode.in_plex) %}
-  {% set episode_url = '/plus/watch/title/tv/' ~ card.tmdb_id ~ '/' ~ season.season_number ~ '/' ~ number ~ '?play=1' if watch_in_app and in_source else none %}
-  {% set up_next = featured_episode and featured_episode.season == season.season_number and featured_episode.episode == number %}
-  {% set state = 'Watched' if episode.watched else 'Up next' if up_next else 'Not watched' %}
-  {% set still = '/plus/series/artwork/tv/' ~ card.tmdb_id ~ '/' ~ season.season_number ~ '/' ~ number if episode.still_url is undefined or episode.still_url or in_source else '' %}
-  <li id="tv-episode-{{ number }}" class="series-episode{% if episode.watched %} is-watched{% elif episode.resume or up_next %} is-next{% endif %}">
-    {{ episode_frame(number, state, episode.resume|default(none), episode_url, series_art, still, episode_name) }}
-    <div class="series-episode-copy">
-      <h4><span class="series-episode-number">Episode {{ number }}</span>{% if episode_name %}<span>{{ episode_name }}</span>{% endif %}</h4>
-      {% if episode.air_date %}<p class="series-episode-facts"><time datetime="{{ episode.air_date }}">{{ episode.air_date }}</time>{% if episode.released is sameas false %}<span>Upcoming</span>{% endif %}</p>{% endif %}
-      <form class="series-episode-form" method="post" action="/plus/tv/episode" data-busy-form>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+<div class="strips">
+  {% set unrated = completed_seasons | reject('in', reviews) | sort %}
+  {# The bar at the top already counts episodes unless it is showing a saved place. #}
+  {% set mine = [status_word, (seen ~ ' of ' ~ total ~ ' watched') if resume and seen and total and seen <= total else '', ('rated ' ~ rating_words ~ ' out of 10') if rating_words else 'not rated'] | select | list %}
+  {% call strip('watch-tracking', 'Your progress', mine | join(' · '), 'check', notice == 'saved') %}
+    {% if unrated and chosen not in unrated %}
+    <nav class="show-rate-links" aria-label="Finished seasons to rate"><span>Finished and not rated yet:</span>{% for number in unrated %}<a class="link" href="/plus/tv/{{ card.tmdb_id }}?season={{ number }}#season-review">Rate Season {{ number }}</a>{% endfor %}</nav>
+    {% endif %}
+    <form class="strip-form" method="post" action="/plus/tv/history" data-busy-form>
+      {{ csrf(csrf_token) }}<input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
+      <div class="strip-two">
+        <div class="strip-form">
+          {{ watch_status_field(card.status if status_known else '', 'tv-watch-status') }}
+          <div class="rating-field-group"><span class="rating-field-label">Your rating out of 10</span>{{ rating_picker('rating', card.rating or '', 'tv-rating-' ~ card.tmdb_id, allow_half=true, placeholder='Not rated') }}</div>
+        </div>
+        <label class="field"><span>Private note</span><textarea name="comment" maxlength="500" rows="3" placeholder="Only you can see this">{{ reviews.get(0, {}).get('comment', '') }}</textarea></label>
+      </div>
+      <button class="btn" type="submit" data-busy-label="Saving…">Save</button>
+    </form>
+  {% endcall %}
+
+  {% if season and chosen in completed_seasons %}
+  {% set review = reviews.get(chosen, {}) %}
+  {% set review_words = ('rated ' ~ (review.rating | string | replace('.0', '')) ~ ' out of 10') if review.rating else 'saved without a rating' if review else 'finished, not rated yet' %}
+  {% call strip('season-review', season_name(season) ~ ' review', review_words, 'star', not review) %}
+    <form class="strip-form" method="post" action="/plus/tv/{{ card.tmdb_id }}/season-review" data-busy-form>
+      {{ csrf(csrf_token) }}<input type="hidden" name="season" value="{{ chosen }}">
+      <div class="strip-two">
+        <div class="rating-field-group"><span class="rating-field-label">Your rating out of 10</span>{{ rating_picker('rating', review.rating or '', 'tv-season-rating-' ~ card.tmdb_id ~ '-' ~ chosen, allow_half=true, placeholder='Not rated') }}</div>
+        <label class="field"><span>Private comment <small>Optional</small></span><textarea name="comment" maxlength="500" rows="3">{{ review.comment | default('') }}</textarea></label>
+      </div>
+      <button class="btn" type="submit" data-busy-label="Saving…">Save review</button>
+    </form>
+  {% endcall %}
+  {% endif %}
+
+  {% if title_request %}
+  {% call strip('tv-request', 'Request', title_request.label, 'requests', not has_media) %}
+    <p class="show-strip-lead">{{ title_request.detail }}</p>
+    {% if title_request.can_check %}<form method="post" action="/plus/discover/requests/check" data-busy-form data-single-flight>{{ csrf(csrf_token) }}<input type="hidden" name="kind" value="tv"><input type="hidden" name="title_id" value="{{ card.tmdb_id }}"><input type="hidden" name="next" value="/plus/tv/{{ card.tmdb_id }}"><button class="btn" type="submit" data-busy-label="Checking…">{{ icon('refresh') }}Check status</button></form>{% endif %}
+    {{ request_timeline(title_request) }}
+  {% endcall %}
+  {% endif %}
+
+  {% if playback_unreadable and not cloud_playback and not local_playback %}
+    {% set copy_name, copy_words = 'Your copy', 'Unconfirmed until saved settings can be read' %}
+  {% elif cloud_playback %}
+    {% set copy_name = 'On Real-Debrid' if found else 'Your copy' %}
+    {% set copy_words = 'Could not check availability' if found is none else (found | length ~ (' episode' if found | length == 1 else ' episodes') ~ ' matched' ~ (' · check incomplete' if cloud_partial else '')) if found else 'Availability check incomplete' if cloud_partial else 'No matched episodes' %}
+  {% elif local_playback %}
+    {% set copy_name = 'On local storage' if found else 'Your copy' %}
+    {% set copy_words = (found | length ~ (' episode' if found | length == 1 else ' episodes')) if found else 'No local episodes matched' %}
+  {% else %}
+    {% set copy_name = 'In Plex' if card.in_plex_episodes else 'Your copy' %}
+    {% set copy_words = (card.in_plex_episodes ~ (' episode' if card.in_plex_episodes == 1 else ' episodes') ~ ' in your library') if card.in_plex_episodes else 'Availability unconfirmed' %}
+  {% endif %}
+  {% call strip('tv-copy', copy_name, copy_words, 'disk') %}
+    {% if not direct_playback and not playback_unreadable %}
+    <p class="show-strip-lead">{{ card.detail or 'Check Plex for an exact match. Catalog listings and watched history do not establish playable availability.' }}</p>
+    {% elif cloud_playback and cloud_error %}
+    <p class="show-strip-lead">Could not check the Real-Debrid library right now.</p>
+    {% elif has_copy %}
+    <p class="show-strip-lead">{{ 'Playback uses your Real-Debrid library.' if cloud_playback else 'Playback uses the files on your local storage.' }}</p>
+    {% elif playback_unreadable %}
+    <p class="show-strip-lead">Omakase can check for a copy once your saved settings can be read.</p>
+    {% else %}
+    <p class="show-strip-lead">{{ 'Use Download show at the top to get it.' if can_download else 'Catalog listings and watched history do not mean a copy is available.' }}</p>
+    {% endif %}
+    {% set cleanup = cloud_playback and found and card.status == 'completed' %}
+    {% if (not direct_playback and not playback_unreadable) or cleanup or has_copy %}
+    <div class="show-buttons">
+      {% if not direct_playback and not playback_unreadable %}<form method="post" action="/plus/tv/{{ card.tmdb_id }}/check" data-busy-form>{{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Checking Plex…">{{ icon('refresh') }}Check in Plex</button></form>{% endif %}
+      {% if cleanup %}<form method="post" action="/plus/tv/completed/cleanup/preview" data-busy-form>{{ csrf(csrf_token) }}<input type="hidden" name="item_id" value="{{ card.tmdb_id }}"><button class="btn" type="submit" data-busy-label="Checking copy…">Review copy removal</button></form>{% endif %}
+      {% if has_copy %}<a class="btn btn--quiet" href="/plus/tv/{{ card.tmdb_id }}/remove">{{ icon('trash') }}{{ 'Rate & delete copy…' if card.status == 'completed' else 'Delete copy…' }}</a>{% endif %}
+    </div>
+    {% endif %}
+  {% endcall %}
+</div>
+
+<section class="episodes show-season" id="tv-seasons" aria-labelledby="tv-seasons-heading">
+{% if season %}
+  <header class="episodes-head show-season-head">
+    <h2 id="tv-seasons-heading" class="sr-only">Episodes</h2>
+    {{ season_picker(card, chosen, found, kind, cloud_partial) }}
+    <p class="show-season-facts">{{ season_counts(season, found, kind, cloud_partial) }}{% if season.air_date and (season.episodes or season.episode_count) %} · {{ 'First aired' if season.released else 'Expected' }} <time datetime="{{ season.air_date }}">{{ day_words(season.air_date) }}</time>{% endif %}</p>
+  </header>
+
+  {% if cloud_partial %}<div class="show-season-note"><p>Some Real-Debrid files are still unchecked. Refresh this page to check more episodes.</p></div>{% endif %}
+  {% if season.episodes and not season.episodes_loaded %}
+  <div class="show-season-note">
+    <p>{% if card.plex_snapshot_current and (season.episodes | rejectattr('in_plex') | list | length) == 0 %}These are the episodes seen in Plex.{% else %}These are the episode details saved so far.{% endif %} Load the season to see every episode.</p>
+    <form method="post" action="/plus/tv/{{ card.tmdb_id }}/season/{{ season.season_number }}" data-busy-form>{{ csrf(csrf_token) }}<button class="btn btn--small" type="submit" data-busy-label="Loading episodes…">Load full season listing</button></form>
+  </div>
+  {% endif %}
+
+  {% if season.episodes %}
+  {# Only a finished check can say an episode is missing. #}
+  {% set can_say_missing = (cloud_playback and found is not none and not cloud_partial) or (local_playback and found is not none) or (not direct_playback and not playback_unreadable and card.plex_snapshot_current and card.coverage_complete) %}
+  {# A season with nothing at all says so once, above; a row only marks the exception. #}
+  {% set some = namespace(here=false) %}
+  {% for episode in season.episodes %}{% if (((season.season_number, episode.episode_number) in (found or [])) if direct_playback else episode.in_plex) %}{% set some.here = true %}{% endif %}{% endfor %}
+  <ol class="eps" aria-label="{{ season_name(season) }} episodes">
+    {% for episode in season.episodes %}
+    {% set number = episode.episode_number %}
+    {% set episode_name = episode.title if episode.title and episode.title != 'Episode ' ~ number else '' %}
+    {% set in_source = (season.season_number, number) in (found or []) if direct_playback else episode.in_plex %}
+    {% set url = '/plus/watch/title/tv/' ~ card.tmdb_id ~ '/' ~ season.season_number ~ '/' ~ number ~ '?play=1' if watch_in_app and in_source else none %}
+    {% set up_next = featured and featured.season == season.season_number and featured.episode == number and not episode.watched %}
+    {% set saved = episode.resume | default(none) if not episode.watched else none %}
+    {% set upcoming = episode.air_date and episode.released is sameas false %}
+    {% set state = 'watched' if episode.watched else 'upcoming' if upcoming else 'next' if saved or up_next else 'ready' if in_source or not can_say_missing else 'waiting' %}
+    {% set still = '/plus/series/artwork/tv/' ~ card.tmdb_id ~ '/' ~ season.season_number ~ '/' ~ number if episode.still_url is undefined or episode.still_url or in_source else '' %}
+    {% set line %}{% if saved %}<b>{{ saved.minutes_left }} min left</b> · {% elif up_next %}<b>Up next</b> · {% elif episode.watched %}Watched · {% elif upcoming %}Upcoming · airs {% endif %}{% if episode.air_date %}<time datetime="{{ episode.air_date }}">{{ day_words(episode.air_date) }}</time>{% else %}Air date not announced{% endif %}{% if can_say_missing and some.here and not in_source and not upcoming and episode.released %} · Not {{ 'in' if kind == 'plex' else 'on' }} {{ where }}{% endif %}{% endset %}
+    {% call episode_row(number, state, line=line, name=episode_name, play_url=url, still=still, resume=saved, overview=episode.overview | default('', true)) %}
+      <form method="post" action="/plus/tv/episode" data-busy-form>
+        {{ csrf(csrf_token) }}
         <input type="hidden" name="tmdb_id" value="{{ card.tmdb_id }}">
         <input type="hidden" name="season_number" value="{{ season.season_number }}">
         <input type="hidden" name="episode_number" value="{{ number }}">
         <input type="hidden" name="watched" value="{{ 'false' if episode.watched else 'true' }}">
-        <button class="text-action" type="submit" aria-label="Mark episode {{ number }} {{ 'not watched' if episode.watched else 'watched' }}" data-busy-label="Saving…" {% if not episode.watched and not episode.released %}disabled title="Air date is not confirmed as released"{% endif %}>{{ 'Mark not watched' if episode.watched else 'Mark watched' }}</button>
+        <button class="icon-btn ep-check{{ ' is-on' if episode.watched else '' }}" type="submit" aria-label="Mark episode {{ number }} {{ 'not watched' if episode.watched else 'watched' }}" data-busy-label="Saving…" {% if not episode.watched and not episode.released %}disabled title="Air date is not confirmed as released"{% else %}title="{{ 'Mark not watched' if episode.watched else 'Mark watched' }}"{% endif %}>{{ icon('check') }}</button>
       </form>
-    </div>
-  </li>
-  {% endfor %}
-</ol>
-{% else %}<div class="tv-season-empty"><p>Episode details have not been loaded for this season.</p><form method="post" action="/plus/tv/{{ card.tmdb_id }}/season/{{ season.season_number }}" data-busy-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button button-secondary" type="submit" data-busy-label="Loading episodes…">Load season episodes</button></form></div>{% endif %}
-{% endif %}{% endfor %}
-{% else %}<div class="tv-season-empty"><h3>No seasons listed yet</h3><p>Season metadata is not available for this show. You can still save your watch status and rating.</p></div>{% endif %}</section>
+    {% endcall %}
+    {% endfor %}
+  </ol>
+  {% else %}
+  <div class="empty">
+    <p>{% if season.air_date and not season.released %}This season has not aired yet. It is expected {{ day_words(season.air_date) }}.{% else %}Episode details have not been loaded for this season.{% endif %}</p>
+    <form method="post" action="/plus/tv/{{ card.tmdb_id }}/season/{{ season.season_number }}" data-busy-form>{{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Loading episodes…">Load season episodes</button></form>
+  </div>
+  {% endif %}
+{% else %}
+  <h2 id="tv-seasons-heading">Episodes</h2>
+  <div class="empty"><h3>No seasons listed yet</h3><p>Season metadata is not available for this show. You can still save your watch status and rating.</p></div>
+{% endif %}
+</section>
 <div class="more-like-this-slot" data-similar-url="/plus/similar/tv/{{ card.tmdb_id }}" aria-live="polite"></div>
-
-</div>
 {% endblock %}

@@ -1,267 +1,140 @@
 <!DOCTYPE html>
-{% from "_icons.html" import icon %}
+{% from "_ui.html" import icon, csrf with context %}
 {% from "_rating_picker.html" import rating_picker, episode_stepper %}
 {% set library_choices = household_navigation.libraries if household_navigation and household_navigation.available else [] %}
 {% set current_library = library_choices | selectattr('id', 'equalto', household_navigation.selected_id) | first | default(none) if library_choices else none %}
+{% set account_name = display_name | default('', true) | trim %}
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#090b10">
+  <meta name="theme-color" content="#0d0b12">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>{% block title %}Omakase{% endblock %}</title>
-  <link rel="preload" href="/plus/static/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/plus/static/archivo.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="/plus/static/omakase-icon.svg?v={{ asset_version }}">
-  <script src="/plus/static/theme-boot.js?v={{ asset_version }}"></script>
+  <script src="/plus/static/boot.js?v={{ asset_version }}"></script>
+  <link rel="stylesheet" href="/plus/static/core.css?v={{ asset_version }}">
+  {% block page_css %}{% endblock %}
   <script src="/plus/static/product-shell.js?v={{ asset_version }}" defer></script>
   <script src="/plus/static/listbox.js?v={{ asset_version }}" defer></script>
-  <link rel="stylesheet" href="/plus/static/dashboard.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/streaming.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/atmosphere.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/cinema.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/refinement.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/status-clarity.css?v={{ asset_version }}">
-  {% block page_css %}{% endblock %}
-  <link rel="stylesheet" href="/plus/static/episode-states.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/semantic-states.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/notifications.css?v={{ asset_version }}">
   <script src="/plus/static/notifications.js?v={{ asset_version }}" defer></script>
-  <link rel="stylesheet" href="/plus/static/history-artwork.css?v={{ asset_version }}">
-  {% if households_enabled %}<link rel="stylesheet" href="/plus/static/household.css?v={{ asset_version }}">{% endif %}
-  <link rel="stylesheet" href="/plus/static/interface.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/product-shell.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/overview.css?v={{ asset_version }}">
   <script src="/plus/static/history-artwork.js?v={{ asset_version }}" defer></script>
   <script src="/plus/static/shelves.js?v={{ asset_version }}" defer></script>
   <script src="/plus/static/navigation-restore.js?v={{ asset_version }}" defer></script>
   <script src="/plus/static/search.js?v={{ asset_version }}" defer></script>
   <script src="/plus/static/dashboard.js?v={{ asset_version }}" defer></script>
+  <script src="/plus/static/ui.js?v={{ asset_version }}" defer></script>
   {% block extra_head %}{% endblock %}
 </head>
 <body class="product-body page-{{ active_page }}">
   <a class="skip-link" href="#main-content">Skip to content</a>
   <div id="navigation-loading" class="navigation-loading" role="status" aria-live="polite" aria-atomic="true" hidden><span class="navigation-loading-track" aria-hidden="true"></span><span class="navigation-loading-label sr-only">Loading…</span></div>
+  <div class="room" data-room aria-hidden="true"><canvas width="48" height="30"></canvas><canvas width="48" height="30"></canvas></div>
 
-  {% set viewer_nav = [('home', '/plus/home', 'Home', 'home'), ('library', '/plus/library', 'Anime', 'library')] %}
-  {% if movies_enabled %}{% set viewer_nav = viewer_nav + [('movies', '/plus/movies', 'Movies', 'movies'), ('tv', '/plus/tv', 'TV Shows', 'tv')] %}{% endif %}
-  {% set viewer_nav = viewer_nav + [('watchlist', '/plus/watchlist', 'Watchlist', 'watchlist'), ('discover', '/plus/discover', 'For You', 'discover'), ('requests', '/plus/requests', 'Requests', 'requests'), ('receipts', '/plus/receipts', 'Receipts', 'receipt'), ('activity', '/plus/activity', 'History', 'history')] %}
-
-  {% macro project_links(class_name, link_version=true) -%}
-  <nav class="{{ class_name }} project-links" aria-label="Project links">
-    <div class="project-credit-row">
-      <a class="project-credit" href="https://jhinx.dev" target="_blank" rel="noopener noreferrer"><span>Made by <strong>Jhinx Dev</strong></span></a>
-      {% if app_version | default('') %}
-        {% if link_version %}
-      <a class="project-version" href="/plus/settings/updates" title="About &amp; updates" aria-label="Version {{ app_version }}, open About and updates">v{{ app_version }}</a>
-        {% else %}
-      <span class="project-version" aria-label="Version {{ app_version }}">v{{ app_version }}</span>
-        {% endif %}
-      {% endif %}
-    </div>
-    <div>
-      <a href="https://omakase-plus.jhinx.dev/docs" target="_blank" rel="noopener noreferrer">Documentation</a>
-      <a class="project-github" href="https://github.com/JhinxDev/omakase-plus" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">
-        <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.08.55-.17.55-.38v-1.49c-2.23.48-2.7-.95-2.7-.95-.37-.93-.9-1.18-.9-1.18-.73-.5.06-.49.06-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.88 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.13 0 0 .67-.22 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.11.16 1.93.08 2.13.51.56.82 1.28.82 2.15 0 3.07-1.87 3.74-3.66 3.94.29.25.54.74.54 1.49v2.21c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
-      </a>
-    </div>
-  </nav>
+  {% set watch_nav = [('home', '/plus/home', 'Home', 'home'), ('discover', '/plus/discover', 'For You', 'discover'), ('watchlist', '/plus/watchlist', 'Watchlist', 'watchlist')] %}
+  {% set shelf_nav = [('library', '/plus/library', 'Anime', 'library')] %}
+  {% if movies_enabled %}{% set shelf_nav = shelf_nav + [('movies', '/plus/movies', 'Movies', 'movies'), ('tv', '/plus/tv', 'TV Shows', 'tv')] %}{% endif %}
+  {% set keep_nav = [('requests', '/plus/requests', 'Requests', 'requests'), ('receipts', '/plus/receipts', 'Receipts', 'receipts'), ('activity', '/plus/activity', 'History', 'history')] %}
+  {% macro nav_item(entry) -%}
+  <a class="side-item" href="{{ entry[1] }}" title="{{ entry[2] }}"{% if active_page == entry[0] %} aria-current="page"{% endif %}>{{ icon(entry[3]) }}<span>{{ entry[2] }}</span></a>
   {%- endmacro %}
 
-  <div class="app-shell">
-    <aside class="app-sidebar">
-      <a class="app-sidebar-brand" href="/plus/home" aria-label="Omakase Plus home">
-        <img src="/plus/static/omakase-seal.svg?v={{ asset_version }}" alt="" width="30" height="30">
-        <span>Omakase <strong>Plus</strong></span>
-      </a>
-      <nav class="app-sidebar-nav" aria-label="Primary navigation">
-        {% for key, href, label, glyph in viewer_nav %}
-        <a href="{{ href }}" class="app-nav-item" aria-label="{{ label }}"{% if active_page == key %} aria-current="page"{% endif %}><span class="app-nav-glyph" aria-hidden="true">{{ icon(glyph) }}</span><span>{{ label }}</span></a>
-        {% endfor %}
+  <div class="shell">
+    <aside class="side" data-side>
+      <a class="side-brand" href="/plus/home" aria-label="Omakase Plus home"><img src="/plus/static/omakase-seal.svg?v={{ asset_version }}" alt="" width="28" height="28"><span>Omakase <em>Plus</em></span></a>
+      <nav class="side-nav" aria-label="Primary navigation">
+        {% for group in [watch_nav, shelf_nav, keep_nav] %}<ul>{% for entry in group %}<li>{{ nav_item(entry) }}</li>{% endfor %}</ul>{% endfor %}
       </nav>
-      {{ project_links("app-sidebar-project") }}
+      <div class="side-foot">
+        {{ nav_item(('settings', '/plus/settings', 'Settings', 'settings')) }}
+        <button class="side-item side-toggle" type="button" data-side-toggle aria-pressed="false">{{ icon('side') }}<span>Collapse menu</span></button>
+        {% if app_version | default('') %}<a class="side-version" href="/plus/settings/updates" title="What is new and updates" aria-label="Version {{ app_version }}, open Updates"><span aria-hidden="true">v</span>{{ app_version }}</a>{% endif %}
+      </div>
     </aside>
 
-    <div class="app-main">
-      <header class="stream-header app-topbar">
-        <a class="app-topbar-brand" href="/plus/home" aria-label="Omakase Plus home">
-          <img src="/plus/static/omakase-seal.svg?v={{ asset_version }}" alt="" width="28" height="28">
-          <span>Omakase <strong>Plus</strong></span>
-        </a>
-
-        <form class="header-search" method="get" action="/plus/search" role="search" aria-label="Search anime, movies and TV shows" data-catalog-search>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-          <input type="hidden" name="kind" value="all" data-search-kind>
-          <input type="search" name="q" aria-label="Search anime, movies and TV shows" placeholder="Search anime, movies, TV shows" maxlength="120" autocomplete="off" value="{{ search_query | default('') }}" data-search-input>
+    <div class="page">
+      <header class="top">
+        <a class="top-brand" href="/plus/home" aria-label="Omakase Plus home"><img src="/plus/static/omakase-seal.svg?v={{ asset_version }}" alt="" width="26" height="26"><span>Omakase <em>Plus</em></span></a>
+        <form class="find" method="get" action="/plus/search" role="search" aria-label="Search anime, movies and TV shows" data-catalog-search>
+          <div class="find-field">
+            {{ icon('search') }}
+            <input type="hidden" name="kind" value="all" data-search-kind>
+            <input type="search" name="q" aria-label="Search anime, movies and TV shows" placeholder="Search anime, movies and TV shows" maxlength="120" autocomplete="off" value="{{ search_query | default('') }}" data-search-input>
+            <span class="find-key" aria-hidden="true">/</span>
+          </div>
           <ul class="search-suggestions" data-search-suggestions role="listbox" aria-label="Matching titles" hidden></ul><p class="search-status" data-search-status hidden></p><span class="sr-only" data-search-announcement role="status" aria-live="polite" aria-atomic="true"></span>
         </form>
-        <a class="header-search-mobile" href="/plus/search" aria-label="Search anime, movies and TV shows"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></a>
-
-        <div class="header-utilities">
-          {% block topbar_actions %}{% endblock %}
+        <div class="top-tools">
+          {% block top_actions %}{% endblock %}
+          <a class="icon-btn find-mobile" href="/plus/search" aria-label="Search">{{ icon('search') }}</a>
           <div class="notification-center" data-notifications>
-            <button class="notification-bell" type="button" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notification-panel" data-notification-toggle>
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg>
-              <span class="notification-badge" data-notification-badge aria-hidden="true" hidden></span>
-            </button>
+            <button class="icon-btn" type="button" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notification-panel" data-notification-toggle>{{ icon('bell') }}<span class="notification-badge" data-notification-badge aria-hidden="true" hidden></span></button>
             <section class="notification-panel" id="notification-panel" role="dialog" aria-modal="false" aria-labelledby="notification-heading" data-notification-panel hidden>
-              <div class="notification-heading"><div><h2 id="notification-heading">Notifications</h2><p data-notification-summary>Checking your reminders</p></div><button class="notification-close" type="button" aria-label="Close notifications" data-notification-close><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+              <div class="notification-heading"><div><h2 id="notification-heading">Notifications</h2><p data-notification-summary>Checking your reminders</p></div><button class="icon-btn" type="button" aria-label="Close notifications" data-notification-close>{{ icon('close') }}</button></div>
               <p class="notification-feedback" role="alert" data-notification-feedback hidden></p>
-              <div class="notification-content" data-notification-content aria-live="polite"><p class="notification-state" role="status">Loading notifications...</p></div>
-              <p class="notification-footer">Your saved progress and media reminders. You choose what happens next.</p>
+              <div class="notification-content" data-notification-content aria-live="polite"><p class="notification-state" role="status">Loading notifications…</p></div>
             </section>
           </div>
-          <details class="account-menu" data-account-menu>
-            {% set account_name = display_name | default("", true) | trim %}
-            <summary aria-label="Open account and utilities menu{% if account_name %} for {{ account_name }}{% endif %}">
-              <span class="account-avatar" aria-hidden="true">{% if avatar_available %}<img src="/plus/account/avatar?v={{ avatar_revision }}" alt="" width="32" height="32">{% else %}{{ email[:1] | upper }}{% endif %}</span>
-              <span class="account-label" title="{{ account_name or 'Account' }}">{{ account_name or 'Account' }}</span>
-            </summary>
-            <div class="account-popover">
-              {% if display_name %}<strong class="account-email">{{ display_name }}</strong>{% endif %}
-              <span class="account-email" title="{{ email }}">{{ email }}</span>
-              {% if households_enabled %}<a class="account-library" href="/plus/settings/household">{% if current_library %}{{ 'Shared library: ' if current_library.kind == 'household' else '' }}{{ current_library.name }}{% else %}Library settings{% endif %}</a>{% endif %}
-              <a href="/plus/settings" {% if active_page == 'settings' %}aria-current="page"{% endif %}>Settings</a>
-              <label class="account-artwork-preference" data-dim-artwork-option hidden>
-                <span>Dim artwork</span>
-                <input type="checkbox" role="switch" data-dim-artwork>
-                <span class="account-artwork-track" aria-hidden="true"></span>
-              </label>
-              {{ project_links("mobile-project-links", link_version=false) }}
-              <form method="post" action="/plus/logout">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit">Sign out</button>
-              </form>
+          <details class="account" data-account-menu>
+            <summary aria-label="Open account menu{% if account_name %} for {{ account_name }}{% endif %}"><span class="avatar" aria-hidden="true">{% if avatar_available %}<img src="/plus/account/avatar?v={{ avatar_revision }}" alt="" width="34" height="34">{% else %}{{ email[:1] | upper }}{% endif %}</span><span class="account-name">{{ account_name or 'Account' }}</span></summary>
+            <div class="account-panel">
+              <p class="account-who"><strong>{{ account_name or 'Your account' }}</strong><small title="{{ email }}">{{ email }}</small></p>
+              {% if households_enabled %}<a class="menu-item" href="/plus/settings/household">{{ icon('people') }}<span>{% if current_library %}{{ 'Shared library: ' if current_library.kind == 'household' else '' }}{{ current_library.name }}{% else %}Library settings{% endif %}</span></a>{% endif %}
+              <a class="menu-item" href="/plus/settings">{{ icon('settings') }}<span>Settings</span></a>
+              <label class="switch" data-dim-artwork-option hidden><span>Dim artwork</span><input type="checkbox" role="switch" data-dim-artwork></label>
+              <div class="menu-rule"></div>
+              <form method="post" action="/plus/logout">{{ csrf(csrf_token) }}<button class="menu-item" type="submit">{{ icon('back') }}<span>Sign out</span></button></form>
+              <p class="account-about">{% if app_version | default('') %}<a href="/plus/settings/updates">Version {{ app_version }}</a>{% endif %}<a href="https://omakase-plus.jhinx.dev/docs" target="_blank" rel="noopener noreferrer">Docs</a><a href="https://github.com/JhinxDev/omakase-plus" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://jhinx.dev" target="_blank" rel="noopener noreferrer">Made by Jhinx Dev</a></p>
             </div>
           </details>
         </div>
       </header>
 
-      {% if synthetic_review %}
-      <aside class="review-mode-banner" aria-label="Review environment">
-        <strong>Synthetic design review</strong>
-        <span>Sample titles and history. Production data is disconnected; external actions are blocked.</span>
-      </aside>
-      {% elif review_mode %}
-      <aside class="review-mode-banner" aria-label="Review environment">
-        <strong>Staging · Real production snapshot</strong>
-        <span>Your real library data is connected; external actions are disconnected.</span>
-      </aside>
-      {% endif %}
-      {% if update_available and active_page != 'settings' %}
-      <aside class="review-mode-banner update-available-banner" role="status" aria-label="Update available">
-        <strong>Update available · {{ update_available.version }}</strong>
-        <span><a href="/plus/settings/updates">View update details</a></span>
-      </aside>
-      {% endif %}
-      {% block saved_settings_notice %}
-      {% if unreadable_settings %}
-      <aside class="review-mode-banner saved-settings-banner" role="status" aria-label="Saved settings">
-        <strong>Saved settings can't be read</strong>
-        <span>{% if unreadable_settings.key_configured %}This server's master key doesn't match the one that encrypted them.{% else %}This server was started without its master key.{% endif %} Nothing was deleted. <a href="/plus/settings/connections#master-key">See what to do</a></span>
-      </aside>
-      {% endif %}
-      {% endblock %}
-
-      <div class="product-workspace">
-        {% if households_enabled %}
-          {% include "_library_context.html" %}
-        {% endif %}
-
-        {% block masthead %}
-        <div class="product-masthead{% if active_page in ['library', 'movies', 'tv', 'watchlist', 'discover', 'requests', 'activity', 'search'] %} overview-masthead{% endif %}" role="region" aria-label="Page overview">
-          <div>
-            <span class="page-kicker">{% block eyebrow %}Your private library{% endblock %}</span>
-            <h1>{% block page_title %}Omakase Plus{% endblock %}</h1>
-            {% block page_intro %}{% endblock %}
-          </div>
-          <div class="masthead-actions">{% block page_actions %}{% endblock %}</div>
-        </div>
-        {% endblock %}
-        <div class="notice-region" aria-live="polite">
-          {% if message %}<div class="product-notice" role="status">{{ message }}</div>{% endif %}
-        </div>
-        <main id="main-content" class="product-main" tabindex="-1">
-          {% block content %}{% endblock %}
-        </main>
-      </div>
+      <main id="main-content" class="main" tabindex="-1">
+        {% block lead %}{% endblock %}
+        {% if households_enabled and library_choices | length > 1 %}{% include "_library_context.html" %}{% endif %}
+        {% block notices %}{% include "_notices.html" %}{% endblock %}
+        {% block content %}{% endblock %}
+      </main>
     </div>
   </div>
 
-  <nav class="mobile-primary-nav" aria-label="Mobile primary navigation">
-    <a href="/plus/home" {% if active_page == 'home' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('home') }}</span><span>Home</span></a>
-    <details class="mobile-more" data-mobile-browse>
-      <summary {% if active_page in ['library','movies','tv','watchlist'] %}class="is-active"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('library') }}</span><span>Browse</span></summary>
-      <div class="mobile-more-panel"><strong>Your library</strong><a href="/plus/library" {% if active_page == 'library' %}aria-current="page"{% endif %}>{{ icon('library') }}<span>Anime</span></a>{% if movies_enabled %}<a href="/plus/movies" {% if active_page == 'movies' %}aria-current="page"{% endif %}>{{ icon('movies') }}<span>Movies</span></a><a href="/plus/tv" {% if active_page == 'tv' %}aria-current="page"{% endif %}>{{ icon('tv') }}<span>TV Shows</span></a>{% endif %}<a href="/plus/watchlist" {% if active_page == 'watchlist' %}aria-current="page"{% endif %}>{{ icon('watchlist') }}<span>Watchlist</span></a></div>
+  <nav class="dock mobile-primary-nav" aria-label="Main menu">
+    <a class="dock-item" href="/plus/home"{% if active_page == 'home' %} aria-current="page"{% endif %}>{{ icon('home') }}<span>Home</span></a>
+    <details data-mobile-browse>
+      <summary class="dock-item{% if active_page in ['library', 'movies', 'tv', 'watchlist'] %} is-active{% endif %}">{{ icon('library') }}<span>Library</span></summary>
+      <div class="dock-sheet">{% for entry in shelf_nav + [watch_nav[2]] %}{{ nav_item(entry) }}{% endfor %}</div>
     </details>
-    <a href="/plus/discover" {% if active_page == 'discover' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('discover') }}</span><span>For You</span></a>
-    <a href="/plus/requests" {% if active_page == 'requests' %}aria-current="page"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('requests') }}</span><span>Requests</span></a>
-    <details class="mobile-more" data-mobile-more>
-      <summary {% if active_page in ['search','activity'] %}class="is-active"{% endif %}><span class="nav-glyph" aria-hidden="true">{{ icon('more') }}</span><span>More</span></summary>
-      <div class="mobile-more-panel"><strong>More</strong><a href="/plus/search" {% if active_page == 'search' %}aria-current="page"{% endif %}>{{ icon('search') }}<span>Search</span></a><a href="/plus/activity" {% if active_page == 'activity' %}aria-current="page"{% endif %}>{{ icon('history') }}<span>History</span></a></div>
+    <a class="dock-item" href="/plus/discover"{% if active_page == 'discover' %} aria-current="page"{% endif %}>{{ icon('discover') }}<span>For You</span></a>
+    <a class="dock-item" href="/plus/requests"{% if active_page == 'requests' %} aria-current="page"{% endif %}>{{ icon('requests') }}<span>Requests</span></a>
+    <details data-mobile-more>
+      <summary class="dock-item{% if active_page in ['receipts', 'activity', 'settings'] %} is-active{% endif %}">{{ icon('more') }}<span>More</span></summary>
+      <div class="dock-sheet">{% for entry in [keep_nav[2], keep_nav[1], ('settings', '/plus/settings', 'Settings', 'settings'), ('search', '/plus/search', 'Search', 'search')] %}{{ nav_item(entry) }}{% endfor %}</div>
     </details>
   </nav>
-  <dialog class="trailer-modal" id="trailer-modal" aria-labelledby="trailer-modal-heading" data-trailer-modal>
-    <div class="trailer-modal-shell">
-      <header class="trailer-modal-head">
-        <div>
-          <span class="page-kicker">Preview</span>
-          <h2 id="trailer-modal-heading" data-trailer-heading>Trailer</h2>
-        </div>
-        <div class="trailer-modal-actions">
-          <a class="button button-secondary" href="#" target="_blank" rel="noopener noreferrer" data-trailer-external>Open on YouTube ↗</a>
-          <button type="button" class="edit-home-close" aria-label="Close trailer" data-trailer-close><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-        </div>
-      </header>
-      <div class="trailer-frame" data-trailer-frame></div>
-    </div>
+
+  <dialog class="modal modal--video" id="trailer-modal" aria-labelledby="trailer-modal-heading" data-trailer-modal>
+    <header class="modal-head"><h2 id="trailer-modal-heading" data-trailer-heading>Trailer</h2><div class="head-actions"><a class="btn btn--quiet" href="#" target="_blank" rel="noopener noreferrer" data-trailer-external>{{ icon('out') }}Open on YouTube</a><button type="button" class="icon-btn" aria-label="Close trailer" data-trailer-close>{{ icon('close') }}</button></div></header>
+    <div class="trailer-frame" data-trailer-frame></div>
   </dialog>
-  <dialog class="track-modal" id="track-modal" aria-labelledby="track-modal-heading" data-track-modal>
-    <form class="track-modal-shell product-form" method="dialog" data-track-modal-form>
-      <header class="trailer-modal-head">
-        <div>
-          <span class="page-kicker" data-track-kind-label>Tracking</span>
-          <h2 id="track-modal-heading" data-track-heading>Track &amp; rate</h2>
-        </div>
-        <button type="button" class="edit-home-close" aria-label="Close tracking dialog" data-track-close><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-      </header>
-      <p class="track-modal-hint" data-track-hint>Updates your list and recommendations without downloading media.</p>
-      <label>
-        <span>Status</span>
-        <select name="status" data-track-status></select>
-      </label>
-      <label data-track-progress-field>
-        <span>Episodes watched <small data-track-episode-cap></small></span>
-        {{ episode_stepper('progress', 0, 'track-modal-progress', is_track_progress=true) }}
-      </label>
-      <div class="rating-field-group">
-        <span class="rating-field-label" id="track-modal-rating-label">Your rating / 10</span>
-        {{ rating_picker('score', '', 'track-modal-score', allow_half=true, is_track_score=true, placeholder='Optional · 1 to 10') }}
+  <dialog class="modal" id="track-modal" aria-labelledby="track-modal-heading" data-track-modal>
+    <form class="product-form" method="dialog" data-track-modal-form>
+      <header class="modal-head"><div><h2 id="track-modal-heading" data-track-heading>Track and rate</h2><p data-track-hint>Updates your list and your suggestions. Nothing is downloaded.</p><span hidden data-track-kind-label></span></div><button type="button" class="icon-btn" aria-label="Close" data-track-close>{{ icon('close') }}</button></header>
+      <div class="modal-body">
+        <label class="field"><span>Status</span><select name="status" data-track-status></select></label>
+        <label class="field" data-track-progress-field><span>Episodes watched <small data-track-episode-cap></small></span>{{ episode_stepper('progress', 0, 'track-modal-progress', is_track_progress=true) }}</label>
+        <div class="field rating-field-group"><span class="rating-field-label" id="track-modal-rating-label">Your rating out of 10</span>{{ rating_picker('score', '', 'track-modal-score', allow_half=true, is_track_score=true, placeholder='Optional') }}</div>
+        <p class="field-hint" role="status" data-track-status-message hidden></p>
       </div>
-      <p class="track-modal-status" role="status" data-track-status-message hidden></p>
-      <footer class="track-modal-actions">
-        <button type="submit" class="button button-primary" data-track-save>Save</button>
-        <button type="button" class="button button-secondary" data-track-dismiss>Not interested</button>
-        <button type="button" class="button button-secondary" data-track-cancel>Cancel</button>
-      </footer>
+      <footer class="modal-foot"><button type="submit" class="btn btn--play" data-track-save>Save</button><button type="button" class="btn" data-track-dismiss>Not interested</button><button type="button" class="btn btn--quiet" data-track-cancel>Cancel</button></footer>
     </form>
   </dialog>
-  <dialog class="download-confirm-modal" id="download-confirm-modal" aria-labelledby="download-confirm-heading" data-download-confirm-modal>
-    <div class="download-confirm-shell">
-      <header class="download-confirm-head">
-        <img class="download-confirm-poster" src="" alt="" width="72" height="108" data-confirm-poster hidden>
-        <div class="download-confirm-copy">
-          <span class="page-kicker" data-confirm-kind>Download</span>
-          <h2 id="download-confirm-heading" data-confirm-heading>Confirm download</h2>
-          <p class="download-confirm-meta" data-confirm-meta></p>
-        </div>
-      </header>
-      <p class="download-confirm-note" data-confirm-note>Omakase will add this title and start looking for media using your connected services.</p>
-      <footer class="download-confirm-actions">
-        <button type="button" class="button button-primary" data-confirm-submit>Download</button>
-        <button type="button" class="button button-secondary" data-confirm-cancel>Cancel</button>
-      </footer>
-    </div>
+  <dialog class="modal" id="download-confirm-modal" aria-labelledby="download-confirm-heading" data-download-confirm-modal>
+    <div class="confirm"><img src="" alt="" width="84" height="126" data-confirm-poster hidden><div><p class="confirm-kind" data-confirm-kind>Download</p><h2 id="download-confirm-heading" data-confirm-heading>Confirm download</h2><p class="confirm-meta" data-confirm-meta></p></div></div>
+    <p class="confirm-note" data-confirm-note>Omakase adds this title and starts looking for it with your connected services.</p>
+    <footer class="modal-foot"><button type="button" class="btn btn--play" data-confirm-submit>Download</button><button type="button" class="btn btn--quiet" data-confirm-cancel>Cancel</button></footer>
   </dialog>
   {% block end_scripts %}{% endblock %}
 </body>

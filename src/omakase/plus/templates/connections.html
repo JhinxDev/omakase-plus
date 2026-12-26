@@ -1,110 +1,143 @@
-{% extends "base.html" %}
-{% from "_settings_nav.html" import settings_nav, settings_subtabs %}
+{% extends "_settings_frame.html" %}
+{% from "_ui.html" import icon, csrf, page_head, note with context %}
 {% from "_credential_fields.html" import credential_input %}
-{% block extra_head %}
-  <link rel="stylesheet" href="/plus/static/connections.css?v={{ asset_version }}">
-  <link rel="stylesheet" href="/plus/static/credentials.css?v={{ asset_version }}">
-  <script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>
-{% endblock %}
+{% from "_settings_parts.html" import group, state, when %}
+{% set set_section = 'connections' %}
+{# The panel below says it in full, so the shared notice stays away here. #}
+{% set saved_settings_shown_here = true %}
+
 {% block title %}Connections · Omakase{% endblock %}
-{% block eyebrow %}Settings{% endblock %}
-{% block page_title %}Your connections{% endblock %}
-{% block page_intro %}<p class="page-intro">Connect your own services, confirm access, and see what needs attention.</p>{% endblock %}
-{% block saved_settings_notice %}{# The panel below says it in full. #}{% endblock %}
-{% block content %}
-<div class="settings-workspace">{{ settings_nav('connections', households_enabled | default(false)) }}<div class="settings-content">
-{{ settings_subtabs('connections', households_enabled | default(false)) }}
-{% if connections_notice %}<div class="product-notice" role="status">{{ connections_notice }}</div>{% endif %}
-{% if connections_error %}<div class="product-notice connection-error" role="alert">{{ connections_error }}</div>{% endif %}
-{% if unreadable_settings %}{% include "_master_key_panel.html" %}{% endif %}
-<section id="connection-playback-source" class="editorial-panel connection-panel" aria-labelledby="playback-source-heading">
-  <h2 id="playback-source-heading">Playback source</h2>
-  <form class="connection-form" method="post" action="/plus/settings/connections/playback">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="connection-field">
-      <label for="playback-provider">Personal library</label>
-      <select id="playback-provider" name="provider">
-        {% set ask = playback_choice_unreadable | default(false) %}
-        {% if ask %}<option value="" selected>Choose a source</option>{% endif %}
-        {% for key, label in playback_provider_options | default([]) %}
-        <option value="{{ key }}" {% if playback_provider == key and not ask %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
-      {% set selection = playback_selection | default(none) %}
-      {% if selection and selection.unreadable %}
-      <p class="connection-note">{{ selection.reason }} Omakase does not switch to another source by itself.</p>
-      {% elif selection and selection.reason %}
-      <p class="connection-note">{{ selection.reason }} Automatic selection is in use.</p>
-      {% elif selection and selection.provider %}
-      <p class="connection-note">Selected source: {{ selection.label }}. Availability is checked separately for each title.</p>
-      {% endif %}
-    </div>
-    <button class="button button-primary" type="submit">Save playback source</button>
-  </form>
-</section>
-<aside class="editorial-panel connection-guidance" aria-label="Connection privacy and setup">
-  <div><strong>Private to your account</strong><p>Keys are encrypted. Saved keys and addresses are never returned to this page. Choose Change key when you want to replace a key. A different server requires a replacement key.</p></div>
-  <div><strong>Connect the services you use</strong><p>{% if playback_selection and playback_selection.local_route %}Your library is playing from Local storage. Connect qBittorrent, Radarr, Sonarr, Prowlarr, and Seerr for discovery and downloads; Real-Debrid and Plex remain optional.{% else %}Seerr supplies movie and TV discovery, and local NAS automation runs through qBittorrent, Radarr, and Sonarr. Playback uses your selected source above; Plex and Real-Debrid remain optional when using Local storage.{% endif %} Save and test each service you need.</p></div>
-</aside>
-{% for group in [('Local storage & download automation', 'qBittorrent, Radarr, and Sonarr download directly into your local NAS library.', ['qbittorrent','radarr','sonarr']), ('Discovery & release search', 'TMDB enables movie and TV search with no media server. Seerr is optional and requires Plex, Jellyfin, or Emby; Prowlarr indexes torrent releases.', ['tmdb','seerr','prowlarr']), ('Optional cloud & legacy services', 'Only needed if you still use cloud caching, Riven, or a Plex media server.', ['realdebrid','plex','riven'])] %}
-<header class="connection-group-heading"><div><h2>{{ group[0] }}</h2><p>{{ group[1] }}</p></div></header>
-<div class="connection-grid">
-  {% for connection in connections %}
-  {% if connection.id in group[2] %}
-  {% set health = connection.health %}
-  {% set unreadable = health.state == 'unreadable' %}
-  <section id="connection-{{ connection.id }}" class="editorial-panel connection-panel" aria-labelledby="connection-heading-{{ connection.id }}">
-    <header class="connection-heading">
-      <div class="connection-heading-top">
-        <div class="connection-identity">
-          <img class="service-logo" src="/plus/static/services/{{ connection.logo | default(connection.id ~ '.png') }}" alt="" width="40" height="40" data-hide-on-error>
-          <h2 id="connection-heading-{{ connection.id }}">{{ connection.name }}</h2>
-        </div>
-        <span class="connection-state connection-state-{{ health.state }}"><span aria-hidden="true"></span>{{ connection.label }}</span>
+{% block extra_head %}<script src="/plus/static/credentials.js?v={{ asset_version }}" defer></script>{% endblock %}
+
+{% macro service(connection, affected_libraries) %}
+{% set health = connection.health %}
+{% set unreadable = health.state == 'unreadable' %}
+{% set problem = health.state in ['degraded', 'error', 'rate_limited', 'incomplete'] %}
+{% set tone = 'bad' if unreadable or health.state == 'error' else 'warn' if problem else '' %}
+<div class="svc">
+  <details>
+    <summary>
+      <img class="svc-logo" src="/plus/static/services/{{ connection.logo | default(connection.id ~ '.png') }}" alt="" width="32" height="32" data-hide-on-error>
+      <span class="svc-name">
+        <h3 id="connection-heading-{{ connection.id }}">{{ connection.name }}</h3>
+        <span>{{ (health.detail if problem or unreadable else connection.purpose) | replace('_', '_<wbr>' | safe) }}</span>
+      </span>
+      {{ state(connection.label, tone) }}
+      {{ icon('down') }}
+    </summary>
+    <div class="svc-body" id="connection-{{ connection.id }}">
+      {% if health.code == 'indexer_cooldowns' %}
+      <div>
+        {% for indexer in health.indexers | default([]) if indexer.state == 'cooldown' %}<p><strong>{{ indexer.name }}</strong> is paused by Prowlarr until {{ when(indexer.disabled_till) }}.</p>{% endfor %}
+        <p class="set-note">Other available indexers can still be used. Prowlarr controls this pause after source failures.</p>
       </div>
-      <p class="connection-purpose">{{ connection.purpose }}</p>
-    </header>
-    {% if connection.id == 'realdebrid' and connection.key_saved %}
-    <p><a class="button button-secondary" href="/plus/cloud">Browse cloud files</a></p>
-    {% endif %}
-    {% if health.state in ['degraded','error','rate_limited','incomplete'] %}<div class="connection-attention" role="status"><p>{{ health.detail }}</p>{% for indexer in health.indexers | default([]) %}{% if indexer.state == 'cooldown' %}<p><strong>{{ indexer.name }}</strong> is paused by Prowlarr until <time datetime="{{ indexer.disabled_till }}" data-local-datetime="{{ indexer.disabled_till }}">{{ indexer.disabled_till }} UTC</time>.</p>{% endif %}{% endfor %}{% if health.code == 'indexer_cooldowns' %}<small>Other available indexers can still be used. Prowlarr controls this pause after source failures.</small>{% endif %}</div>{% endif %}
-    <details class="connection-observation"><summary>Connection details</summary>
-      <p>{{ health.detail }}</p>
-      {% if health.checked_at %}<p class="connection-time">Last checked <time datetime="{{ health.checked_at }}">{{ health.checked_at | replace('T', ' ') | replace('Z', ' UTC') }}</time></p>{% endif %}
-      {% if health.retry_at %}<p class="connection-retry">Pause until <time datetime="{{ health.retry_at }}">{{ health.retry_at | replace('T', ' ') | replace('Z', ' UTC') }}</time>. The service's waiting period is preserved.</p>{% endif %}
+      {% endif %}
+      <div class="svc-facts">
+        {% if problem or unreadable %}<p>{{ connection.purpose }}</p>{% else %}<p>{{ health.detail | replace('_', '_<wbr>' | safe) }}</p>{% endif %}
+        {% if health.checked_at %}<p class="set-note">Last checked {{ when(health.checked_at) }}</p>{% endif %}
+        {% if health.retry_at %}<p>Paused until {{ when(health.retry_at) }}. The service's waiting period is kept.</p>{% endif %}
+      </div>
       {% if health.indexers %}
-      <ul class="connection-indexers" aria-label="Prowlarr indexer availability">
+      <ul class="svc-indexers" aria-label="Prowlarr indexer availability">
         {% for indexer in health.indexers %}
-        <li><strong>{{ indexer.name }}</strong><span>{% if indexer.state == 'cooldown' %}Cooldown until <time datetime="{{ indexer.disabled_till }}">{{ indexer.disabled_till | replace('T', ' ') | replace('Z', ' UTC') }}</time>{% elif indexer.state == 'disabled' %}Disabled in Prowlarr{% else %}Available{% endif %}</span></li>
+        <li><strong>{{ indexer.name }}</strong><span>{% if indexer.state == 'cooldown' %}Paused until {{ when(indexer.disabled_till) }}{% elif indexer.state == 'disabled' %}Turned off in Prowlarr{% else %}Available{% endif %}</span></li>
         {% endfor %}
       </ul>
       {% endif %}
-    </details>
-    {% set affected_libraries = connection_scopes.get(connection.id, []) if connection_scopes is defined else [] %}{% if affected_libraries | selectattr('kind','equalto','household') | list %}<div class="connection-attention" role="note"><strong>Shared connection</strong><p>Saving a replacement or disconnecting affects {% for library in affected_libraries %}{{ library.name }}{% if not loop.last %}, {% endif %}{% endfor %}. Queued requests are cancelled and new checks are required. Other accounts’ history and ratings stay unchanged.</p></div>{% endif %}
-    <details class="connection-editor" {% if not connection.key_saved and not unreadable %}open{% endif %}><summary>{{ 'Enter this connection again' if unreadable else 'Edit connection' if connection.key_saved else 'Set up ' ~ connection.name }}</summary>
-    <form method="post" action="/plus/settings/connections/{{ connection.id }}/save" class="connection-form" autocomplete="off" data-form-type="other">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      {% if connection.has_url %}
-      <div class="connection-field"><label for="connection-url-{{ connection.id }}">Server address <span>{{ 'Address saved' if connection.url_saved else 'Required' }}</span></label><input type="url" id="connection-url-{{ connection.id }}" name="url" maxlength="1000" placeholder="{{ 'Leave blank to keep saved address' if connection.url_saved else 'https://your-service.example' }}" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" {% if not connection.url_saved %}required{% endif %}></div>
+      {% if affected_libraries | selectattr('kind', 'equalto', 'household') | list %}
+      <div class="note note--warn" role="note">{{ icon('warn') }}<div><strong>Shared connection.</strong> Saving a new key or disconnecting affects {% for library in affected_libraries %}{{ library.name }}{% if not loop.last %}, {% endif %}{% endfor %}. Queued requests are cancelled and new checks are needed. Other accounts' history and ratings stay unchanged.</div></div>
       {% endif %}
-      <div class="connection-field connection-key-field"><label for="connection-key-{{ connection.id }}">{{ 'Plex token' if connection.id == 'plex' else ('Username:password' if connection.id == 'qbittorrent' else 'API key') }}</label>{{ credential_input('connection-key-' ~ connection.id, 'api_key', connection.key_saved, not connection.key_saved) }}</div>
-      {% if connection.id == 'realdebrid' %}<p class="connection-help">Use your personal <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a>. Checks use the official API.</p>{% elif connection.id == 'tmdb' %}<p class="connection-help">Accepts a free <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">TMDB v3 API key or v4 Read Access Token</a>. Enables movie and TV catalog search without Seerr or a media server.</p>{% elif connection.id == 'seerr' %}<p class="connection-help">Optional if TMDB is configured. Note that Seerr&apos;s own setup wizard requires a Plex, Jellyfin, or Emby server. LAN URLs require <code>OMAKASE_ALLOW_PRIVATE_CATALOG_URLS=true</code>.</p>{% elif connection.id == 'qbittorrent' %}<p class="connection-help">Enter <code>username:password</code> (or just the password for <code>admin</code>).</p>{% endif %}
-      <button type="submit" class="button {{ 'button-secondary' if connection.key_saved else 'button-primary' }}" data-credential-submit data-credential-default="{{ 'Save connection details' if connection.key_saved else 'Connect ' ~ connection.name }}">{{ 'Save connection details' if connection.key_saved else 'Connect ' ~ connection.name }}</button>
-    </form>
-    </details>
-    {% if connection.key_saved or unreadable %}
-    <div class="connection-actions">
-      {% if not unreadable %}<form method="post" action="/plus/settings/connections/{{ connection.id }}/test"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="button button-secondary">Test {{ connection.name }}</button></form>{% endif %}
-      <form method="post" action="/plus/settings/connections/{{ connection.id }}/disconnect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="text-action text-danger">Disconnect {{ connection.name }}</button></form>
+      {% if connection.id == 'realdebrid' and connection.key_saved %}<div><a class="btn btn--small" href="/plus/cloud">Browse cloud files</a></div>{% endif %}
+
+      <form method="post" action="/plus/settings/connections/{{ connection.id }}/save" class="svc-form" autocomplete="off" data-form-type="other">
+        {{ csrf(csrf_token) }}
+        {% if connection.has_url %}
+        <div class="field">
+          <label for="connection-url-{{ connection.id }}">Server address · {{ 'saved' if connection.url_saved else 'required' }}</label>
+          <input type="url" id="connection-url-{{ connection.id }}" name="url" maxlength="1000" placeholder="{{ 'Leave blank to keep the saved one' if connection.url_saved else 'https://your-service.example' }}" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" {% if not connection.url_saved %}required{% endif %}>
+        </div>
+        {% endif %}
+        <div class="field">
+          <label for="connection-key-{{ connection.id }}">{{ 'Plex token' if connection.id == 'plex' else 'Username:password' if connection.id == 'qbittorrent' else 'API key' }}</label>
+          {{ credential_input('connection-key-' ~ connection.id, 'api_key', connection.key_saved, not connection.key_saved) }}
+        </div>
+        {% if connection.id == 'realdebrid' %}<p class="svc-help wide">Use your personal <a class="link" href="https://real-debrid.com/apitoken" target="_blank" rel="noopener noreferrer">Real-Debrid API token</a>. Checks use the official API.</p>
+        {% elif connection.id == 'tmdb' %}<p class="svc-help wide">A free <a class="link" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">TMDB v3 API key or v4 Read Access Token</a>. It turns on movie and TV search without Seerr or a media server.</p>
+        {% elif connection.id == 'seerr' %}<p class="svc-help wide">Optional if TMDB is set up. Seerr's own setup needs a Plex, Jellyfin or Emby server. Addresses on your own network also need <code class="env">OMAKASE_<wbr>ALLOW_<wbr>PRIVATE_<wbr>CATALOG_<wbr>URLS=true</code>.</p>
+        {% elif connection.id == 'qbittorrent' %}<p class="svc-help wide">Enter <code>username:password</code>, or only the password for <code>admin</code>.</p>
+        {% endif %}
+        <div class="group-actions">
+          {% set save_label = 'Save connection details' if connection.key_saved else 'Connect ' ~ connection.name %}
+          <button type="submit" class="btn{% if not connection.key_saved %} btn--play{% endif %}" data-credential-submit data-credential-default="{{ save_label }}">{{ save_label }}</button>
+        </div>
+      </form>
+
+      {% if connection.key_saved or unreadable %}
+      <div class="svc-foot">
+        {% if not unreadable %}<form method="post" action="/plus/settings/connections/{{ connection.id }}/test">{{ csrf(csrf_token) }}<button type="submit" class="btn">Test {{ connection.name }}</button></form>{% endif %}
+        <form method="post" action="/plus/settings/connections/{{ connection.id }}/disconnect">{{ csrf(csrf_token) }}<button type="submit" class="btn btn--risk">Disconnect {{ connection.name }}</button></form>
+      </div>
+      {% endif %}
     </div>
-    {% endif %}
-  </section>
-  {% endif %}
-  {% endfor %}
+  </details>
 </div>
-{% endfor %}
-<section class="connection-guidance connection-tracking"><div><h2>Your own storage</h2><p>Local disks and NAS shares are another option. Review the server setup separately from cloud services.</p></div><a href="/plus/settings/storage" class="button button-secondary">Storage &amp; downloads</a></section>
-<section class="connection-guidance connection-tracking"><div><h2>Anime tracking</h2><p>AniList and playback tracking use their existing account connections.</p></div><a href="/plus/settings/tracking" class="button button-secondary">Manage tracking</a></section>
-<p class="connection-note">This product uses the TMDB API when configured, but is not endorsed or certified by TMDB.</p>
-</div></div>
+{% endmacro %}
+
+{% block settings %}
+{{ page_head('Connections', intro='Your own services. Keys are encrypted, and saved keys and addresses are never sent back to this page.') }}
+{% if connections_notice %}{% call note('good', 'check') %}{{ connections_notice }}{% endcall %}{% endif %}
+{% if connections_error %}<div class="note note--bad" role="alert">{{ icon('warn') }}<div>{{ connections_error }}</div></div>{% endif %}
+{% if unreadable_settings %}{% include "_master_key_panel.html" %}{% endif %}
+
+{% set groups = [
+  ('Downloads to your own storage', 'local', 'qBittorrent, Radarr and Sonarr download straight into your library.', ['qbittorrent', 'radarr', 'sonarr']),
+  ('Search and discovery', 'search', 'TMDB finds movies and shows without a media server. Seerr is optional; Prowlarr searches release sources.', ['tmdb', 'seerr', 'prowlarr']),
+  ('Cloud and media servers', 'cloud', 'Only if you still use cloud caching, Riven or a Plex server.', ['realdebrid', 'plex', 'riven'])
+] %}
+
+<div class="set-cols">
+  <div class="set-col">
+    {% call group('Playback source', 'playback', '', 'connection-playback-source') %}
+    {% set selection = playback_selection | default(none) %}
+    <form method="post" action="/plus/settings/connections/playback">
+      {{ csrf(csrf_token) }}
+      {% set ask = playback_choice_unreadable | default(false) %}
+      <label class="row">
+        <span class="row-name">Personal library plays from</span>
+        <span class="row-help">{% if selection and selection.unreadable %}{{ selection.reason }} Omakase does not switch to another source by itself.{% elif selection and selection.reason %}{{ selection.reason }} Automatic selection is in use.{% elif selection and selection.provider %}{{ selection.label }} is selected. Each title is still checked on its own.{% else %}Plex and Real-Debrid are optional with local storage.{% endif %}</span>
+        <select id="playback-provider" name="provider">
+          {% if ask %}<option value="" selected>Choose a source</option>{% endif %}
+          {% for key, label in playback_provider_options | default([]) %}
+          <option value="{{ key }}" {% if playback_provider == key and not ask %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <div class="group-actions"><button class="btn" type="submit">Save playback source</button></div>
+    </form>
+    <p class="group-text">{% if playback_selection and playback_selection.local_route %}Your library plays from local storage. Connect the download and search services for discovery and downloads. Save and test each one you use.{% else %}Connect the services you use, then save and test each one.{% endif %}</p>
+    {% endcall %}
+
+    {% for title, key, lead, ids in groups[:1] %}
+    {% call group(title, key, lead) %}
+    <div class="svcs">{% for connection in connections if connection.id in ids %}{{ service(connection, connection_scopes.get(connection.id, []) if connection_scopes is defined else []) }}{% endfor %}</div>
+    {% endcall %}
+    {% endfor %}
+
+    {% call group('Elsewhere', 'elsewhere') %}
+    <ul class="lines">
+      <li><a class="line" href="/plus/settings/storage"><span class="line-text"><b>Your own storage</b><span>Local disks and NAS shares.</span></span><span></span>{{ icon('right') }}</a></li>
+      <li><a class="line" href="/plus/settings/tracking"><span class="line-text"><b>Anime tracking</b><span>AniList and playback tracking.</span></span><span></span>{{ icon('right') }}</a></li>
+    </ul>
+    {% endcall %}
+  </div>
+
+  <div class="set-col">
+    {% for title, key, lead, ids in groups[1:] %}
+    {% call group(title, key, lead) %}
+    <div class="svcs">{% for connection in connections if connection.id in ids %}{{ service(connection, connection_scopes.get(connection.id, []) if connection_scopes is defined else []) }}{% endfor %}</div>
+    {% endcall %}
+    {% endfor %}
+    <p class="set-note">A new server address needs a new key. This product uses the TMDB API when set up, but is not endorsed or certified by TMDB.</p>
+  </div>
+</div>
 {% endblock %}

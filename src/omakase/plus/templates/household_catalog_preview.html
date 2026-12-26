@@ -1,37 +1,35 @@
-{% extends 'base.html' %}
-{% block extra_head %}
-  <script src="/plus/static/household.js?v={{ asset_version }}" defer></script>
-{% endblock %}
+{% extends "base.html" %}
+{% from "_ui.html" import icon, csrf, page_head with context %}
 {% block title %}{{ metadata.title }} · Omakase{% endblock %}
-{% block eyebrow %}{{ 'Movie' if domain == 'movie' else 'TV' }} catalog · {{ library_name }}{% endblock %}
-{% block page_title %}{{ metadata.title }}{% endblock %}
-{% block page_intro %}<p class="page-intro">A public catalog title. Add it to this shared library without importing anyone’s watching or rating.</p>{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/settings.css?v={{ asset_version }}">{% endblock %}
+{% block extra_head %}<script src="/plus/static/household.js?v={{ asset_version }}" defer></script>{% endblock %}
+
 {% block content %}
-<section class="editorial-panel household-panel household-media-detail">
-  <span class="household-poster-frame">
-    <span class="household-art-fallback" aria-hidden="true">Image unavailable</span>
-    <img class="household-poster" src="{{ poster_url }}" data-household-poster loading="lazy" decoding="async" alt="">
-  </span>
-  <div>
-    <h2>{{ metadata.title }}</h2>
-    {% if metadata.year %}<p>{{ metadata.year }}</p>{% endif %}
-    {% if metadata.overview %}<p>{{ metadata.overview }}</p>{% endif %}
-    <p>This title is outside the shared library.</p>
+<div class="media">
+  <div class="media-art">
+    <span class="art poster-art"><span class="art-name">{{ metadata.title }}</span><img src="{{ poster_url }}" data-household-poster loading="lazy" decoding="async" alt=""></span>
+  </div>
+  <div class="media-main">
+    {{ page_head(metadata.title, intro=('Movie' if domain == 'movie' else 'TV') ~ (' · ' ~ metadata.year if metadata.year else '') ~ ' · not in ' ~ library_name ~ ' yet') }}
+    <div class="media-facts">
+      {% if metadata.overview %}<p>{{ metadata.overview }}</p>{% endif %}
+      <p>This comes from the public catalog. Adding it never imports anyone's watching or rating.</p>
+    </div>
     {% set can_add = scope.role == 'owner' or scope.members_can_add %}
     {% if can_add or scope.can_request_titles %}
     <form method="post" action="/plus/libraries/{{ scope.library_id }}/catalog/{{ 'add' if can_add else 'request' }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ csrf(csrf_token) }}
       <input type="hidden" name="domain" value="{{ domain }}">
       <input type="hidden" name="canonical_id" value="{{ canonical_id }}">
-      <div class="household-actions">
-        {% if can_add %}<button class="button button-primary" type="submit">Add shared title</button>{% endif %}
-        {% if scope.can_request_titles %}<button class="button {{ 'button-secondary' if can_add else 'button-primary' }}" type="submit" formaction="/plus/libraries/{{ scope.library_id }}/catalog/request">Request title</button>{% endif %}
+      <div class="group-actions">
+        {% if can_add %}<button class="btn btn--play" type="submit">{{ icon('plus') }}Add shared title</button>{% endif %}
+        {% if scope.can_request_titles %}<button class="btn{% if not can_add %} btn--play{% endif %}" type="submit" formaction="/plus/libraries/{{ scope.library_id }}/catalog/request">Request title</button>{% endif %}
       </div>
     </form>
-    {% if scope.can_request_titles %}<p>Your household owner reviews title requests. You can check the decision in Household settings.</p>{% endif %}
+    {% if scope.can_request_titles %}<p class="group-text">Your household owner looks at title requests. The answer shows in Household settings.</p>{% endif %}
     {% else %}
-    <p>Your household access is set to viewing.</p>
+    <div class="note">{{ icon('lock') }}<div>Your household access is set to viewing.</div></div>
     {% endif %}
   </div>
-</section>
+</div>
 {% endblock %}

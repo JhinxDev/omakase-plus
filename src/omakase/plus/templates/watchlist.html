@@ -1,97 +1,94 @@
 {% extends "base.html" %}
-{% from "_media_components.html" import empty_state %}
+{% from "_ui.html" import icon, csrf, page_head, poster_art, view_switch, filter_toggle with context %}
 {% block title %}Watchlist · Omakase{% endblock %}
-{% block masthead %}
-<div class="product-masthead collection-masthead" role="region" aria-label="Page overview">
-  <div>
-    <h1>Watchlist</h1>
-    <p class="page-intro">Saved Anime, Movies, and TV Shows ready to request or watch.</p>
-  </div>
-  <div class="masthead-actions">
-    <a class="button button-secondary" href="/plus/search">Search catalog</a>
-    <a class="button button-primary" href="/plus/discover">Browse For You</a>
-  </div>
-</div>
-{% endblock %}
+{% block page_css %}<link rel="stylesheet" href="/plus/static/lists.css?v={{ asset_version }}">{% endblock %}
 {% block content %}
-<div class="watchlist-page">
-  <nav class="movie-tabs collection-view-tabs" aria-label="Watchlist categories">
-    {% for value, label in [('all', 'All'), ('anime', 'Anime'), ('movie', 'Movies'), ('tv', 'TV Shows')] %}
-    <a href="/plus/watchlist?kind={{ value }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}"{% if active_kind == value %} aria-current="page"{% endif %}>{{ label }} <span class="watchlist-tab-count">{{ counts[value] }}</span></a>
+{% set query = query | default('', true) %}
+{% set kinds = [('all', 'All'), ('anime', 'Anime'), ('movie', 'Movies'), ('tv', 'TV Shows')] %}
+
+{% call page_head('Watchlist', counts['all']) %}
+  <a class="btn wide-only" href="/plus/search">{{ icon('search') }}Search the catalog</a>
+  <a class="btn wide-only" href="/plus/discover">{{ icon('discover') }}Find something new</a>
+  {% if items %}{{ view_switch() }}{% endif %}
+{% endcall %}
+
+<div class="bar">
+  <nav class="tabs list-tabs" aria-label="Watchlist categories">
+    {% for value, label in kinds %}
+    <a class="tab" href="/plus/watchlist?kind={{ value }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}"{% if active_kind == value %} aria-current="page"{% endif %}>{{ label }} <small>{{ counts[value] }}</small></a>
     {% endfor %}
   </nav>
-
-  <form class="collection-search watchlist-filter-form" method="get" action="/plus/watchlist" role="search" aria-label="Filter watchlist">
+  {% if items or query %}
+  <form class="bar-end" method="get" action="/plus/watchlist" role="search" aria-label="Filter watchlist" data-collection-live-form data-collection-kind="watchlist">
     <input type="hidden" name="kind" value="{{ active_kind }}">
-    <div class="collection-search-heading">
-      <div>
-        <span>Filter your watchlist</span>
-        <span class="collection-search-count" role="status">{{ items | length }} {{ 'title' if items | length == 1 else 'titles' }}</span>
-      </div>
-    </div>
-    <div class="collection-search-controls">
-      <label class="collection-search-query">
-        <span class="sr-only">Filter watchlist by title</span>
-        <input type="search" name="q" value="{{ query }}" maxlength="100" placeholder="Filter saved titles…" autocomplete="off" autocapitalize="none" spellcheck="false">
-      </label>
-      <button class="button button-secondary" type="submit">Filter</button>
-    </div>
+    <label class="filter">{{ icon('filter') }}<span class="sr-only">Filter watchlist by title</span><input type="search" name="q" value="{{ query }}" maxlength="100" placeholder="Filter by title" autocomplete="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" data-collection-live-input></label>
+    {% if items %}{{ filter_toggle() }}<label class="pick-one"><span class="sr-only">Sort</span><select data-sort-target=".catalog-poster-grid"><option value="default">Latest saved</option><option value="title">Name, A to Z</option><option value="year">Newest release</option></select></label>{% endif %}
+    <span class="watchlist-extra-filters"><button class="btn" type="submit">Filter</button></span>
   </form>
-
-  {% if items %}
-  <div class="movie-grid catalog-poster-grid watchlist-grid">
-    {% for item in items %}
-    <article class="movie-card catalog-poster-card watchlist-card">
-      <a class="watchlist-card-link" href="{{ item.detail_url }}">
-        <div class="movie-poster poster-frame">
-          {% if item.poster_url %}
-          <img src="{{ item.poster_url }}" width="342" height="513" alt="" loading="{{ 'eager' if loop.index <= 6 else 'lazy' }}" decoding="async" data-poster>
-          {% endif %}
-          <span class="movie-poster-fallback" aria-hidden="true">{{ item.title }}</span>
-        </div>
-        <h2 class="watchlist-card-title">{{ item.title }}</h2>
-      </a>
-      <div class="movie-meta">
-        <span>{{ item.kind_label }}</span>
-        {% if item.year %}<span>{{ item.year }}</span>{% endif %}
-        {% if item.request %}<span>{{ item.request.label }}</span>{% endif %}
-      </div>
-      <div class="watchlist-card-actions">
-        {% if personal_requests and item.can_request %}
-        <form
-          method="post"
-          action="/plus/discover/requests/submit"
-          data-busy-form
-          data-single-flight
-          data-download-confirm
-          data-confirm-title="{{ item.title }}"
-          data-confirm-kind="{{ item.kind_label }}"
-          data-confirm-meta="{{ (item.year ~ ' · ' if item.year else '') ~ item.kind_label }}"
-          data-confirm-poster="{{ item.poster_url or '' }}"
-          data-confirm-action="Download"
-        >
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="kind" value="{{ item.kind }}">
-          <input type="hidden" name="title_id" value="{{ item.canonical_id }}">
-          <input type="hidden" name="next" value="/plus/watchlist">
-          <button class="button button-primary button-sm" type="submit" data-busy-label="Starting download…">Download</button>
-        </form>
-        {% else %}
-        <a class="button button-secondary button-sm" href="{{ item.detail_url }}">{{ 'View status' if item.request else 'Open' }}</a>
-        {% endif %}
-        <form method="post" action="{{ item.remove_url }}" data-busy-form data-single-flight>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="next" value="/plus/watchlist">
-          <button class="text-action watchlist-remove-btn" type="submit" aria-label="Remove {{ item.title }} from watchlist" data-busy-label="Removing…">Remove</button>
-        </form>
-      </div>
-    </article>
-    {% endfor %}
-  </div>
-  {% elif query %}
-  {{ empty_state('No matching watchlist titles', 'Try another search term or clear the filter.', 'Show all', '/plus/watchlist?kind=' ~ active_kind) }}
-  {% else %}
-  {{ empty_state('Your watchlist is empty', 'Save Anime, Movies, or TV Shows from Discover or Search to see them here across Web, iPhone, and Apple TV.', 'Browse For You', '/plus/discover') }}
   {% endif %}
 </div>
+
+{% if items %}
+<section class="posters catalog-poster-grid" aria-label="Saved titles">
+  {% for item in items %}
+  {% set request = item.request %}
+  {% set here = request and request.state in ['ready', 'in_library'] %}
+  {% set mark = 'In your library' if here else request.label if request else none %}
+  {% set tone = 'good' if here else {'preparing': 'busy', 'needs_attention': 'warn'}.get(request.state, '') if request else '' %}
+  <article class="poster catalog-card saved" data-collection-search="{{ (item.title ~ ' ' ~ (item.year or '')) | lower }}" data-card-id="{{ item.kind }}-{{ item.canonical_id }}" data-sort-title="{{ item.title }}" data-sort-year="{{ item.year or 0 }}">
+    <div class="poster-cover">
+      <a class="poster-link poster-card-link" href="{{ item.detail_url }}" tabindex="-1" aria-hidden="true">
+        {% call poster_art(item.title, item.poster_url) %}{% if mark %}<span class="mark" data-tone="{{ tone }}">{{ mark }}</span>{% endif %}{% endcall %}
+      </a>
+    </div>
+    <details class="menu om-card-menu">
+      <summary class="icon-btn" aria-label="More for {{ item.title }}">{{ icon('dots') }}</summary>
+      <div class="om-card-menu-panel">
+        <a class="menu-item" href="{{ item.detail_url }}">{{ icon('info') }}Details</a>
+        <div class="menu-rule"></div>
+        <form method="post" action="{{ item.remove_url }}" data-busy-form data-single-flight>
+          {{ csrf(csrf_token) }}
+          <input type="hidden" name="next" value="/plus/watchlist">
+          <button class="menu-item" type="submit" aria-label="Remove from watchlist: {{ item.title }}" data-busy-label="Removing…">{{ icon('close') }}Remove from watchlist</button>
+        </form>
+      </div>
+    </details>
+    <div class="poster-text">
+      <h3 class="poster-title"><a href="{{ item.detail_url }}">{{ item.title }}</a></h3>
+      <p class="poster-meta">{% if active_kind == 'all' %}{{ {'anime': 'Anime', 'movie': 'Movie', 'tv': 'TV show'}.get(item.kind, item.kind_label) }}{% if item.year %} · {% endif %}{% endif %}{{ item.year or '' }}</p>
+      {% if mark %}<span class="mark" data-tone="{{ tone }}" aria-hidden="true">{{ mark }}</span>{% endif %}
+    </div>
+    <div class="saved-act">
+      {% if personal_requests and item.can_request %}
+      <form method="post" action="/plus/discover/requests/submit" data-busy-form data-single-flight data-download-confirm data-confirm-title="{{ item.title }}" data-confirm-kind="{{ item.kind_label }}" data-confirm-meta="{{ (item.year ~ ' · ' if item.year else '') ~ item.kind_label }}" data-confirm-poster="{{ item.poster_url or '' }}" data-confirm-action="Download">
+        {{ csrf(csrf_token) }}
+        <input type="hidden" name="kind" value="{{ item.kind }}">
+        <input type="hidden" name="title_id" value="{{ item.canonical_id }}">
+        <input type="hidden" name="next" value="/plus/watchlist">
+        <button class="btn" type="submit" data-busy-label="Starting download…">{{ icon('download') }}Download</button>
+      </form>
+      {% else %}
+      <a class="btn btn--quiet" href="{{ item.detail_url }}">{{ 'View status' if request and not here else 'Open' }}</a>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% else %}
+<div class="empty">
+  {% if query %}
+  <h2>No matching titles</h2>
+  <p>Try another word, or clear the filter.</p>
+  <div class="head-actions"><a class="btn" href="/plus/watchlist?kind={{ active_kind }}">Show all</a><a class="btn btn--quiet" href="/plus/search?q={{ query | urlencode }}">Search the catalog</a></div>
+  {% elif active_kind != 'all' and counts['all'] %}
+  <h2>No {{ {'anime': 'anime', 'movie': 'movies', 'tv': 'TV shows'}.get(active_kind, 'titles') }} saved</h2>
+  <p>Titles you save from For You or Search wait for you here.</p>
+  <div class="head-actions"><a class="btn" href="/plus/watchlist">Show everything</a><a class="btn btn--quiet" href="/plus/discover">Browse For You</a></div>
+  {% else %}
+  <h2>Your watchlist is empty</h2>
+  <p>Save anime, movies and TV shows from For You or Search and they wait for you here.</p>
+  <div class="head-actions"><a class="btn btn--play" href="/plus/discover">Browse For You</a><a class="btn" href="/plus/search">Search the catalog</a></div>
+  {% endif %}
+</div>
+{% endif %}
 {% endblock %}
