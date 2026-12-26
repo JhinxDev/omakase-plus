@@ -42,7 +42,7 @@
     <ul class="lines">
       {% for item, word in ns.rows %}
       <li><a class="line" href="{{ item.href }}">
-        <span class="line-text"><b>{{ 'AI menu' if item.id == 'ai' else item.title }}</b><span>{{ 'Optional. ' if item.id == 'ai' and item.state != 'connected' }}{% if item.id == 'ai' %}{{ 'Your key is saved.' if item.state == 'connected' else 'For You works without it.' if item.state == 'not_connected' else item.detail }}{% else %}{{ item.detail | replace('_', '_<wbr>' | safe) }}{% endif %}</span></span>
+        <span class="line-text"><b>{{ 'AI picks' if item.id == 'ai' else item.title }}</b><span>{{ 'Optional. ' if item.id == 'ai' and item.state != 'connected' }}{% if item.id == 'ai' %}{{ 'Your key is saved.' if item.state == 'connected' else 'For You works without it.' if item.state == 'not_connected' else item.detail }}{% else %}{{ item.detail | replace('_', '_<wbr>' | safe) }}{% endif %}</span></span>
         {{ state(word[0], word[1]) }}{{ icon('right') }}
       </a></li>
       {% endfor %}

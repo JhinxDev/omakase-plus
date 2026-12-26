@@ -24,7 +24,7 @@
     <div>
       <label class="row">
         <span class="row-name">AI provider</span>
-        <span class="row-help">Only for an AI menu you ask for. For You works without one.</span>
+        <span class="row-help">Only for AI picks you ask for. For You works without them.</span>
         <select id="llm_backend" name="llm_backend">{% if not stored_backend %}<option value="" selected>Choose a provider</option>{% endif %}{% for backend in backends %}<option value="{{ backend }}" {% if backend == stored_backend %}selected{% endif %}>{{ backend_labels.get(backend, backend | title) }}</option>{% endfor %}</select>
       </label>
       {% if ai_status is defined and ai_status %}
