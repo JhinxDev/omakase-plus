@@ -6,6 +6,7 @@ import errno
 import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -32,8 +33,20 @@ def _link_or_copy(src: Path, dest: Path, lib_root: Path) -> str:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
-        shutil.copy2(src, resolved_dest)
+        _copy_whole(src, resolved_dest)
         return "copy"
+
+
+def _copy_whole(src: Path, dest: Path) -> None:
+    """Copy under a name the library ignores, then rename: a cut-off copy never counts."""
+    handle, name = tempfile.mkstemp(dir=dest.parent, prefix=".", suffix=".part")
+    os.close(handle)
+    part = Path(name)
+    try:
+        shutil.copy2(src, part)
+        os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def publish_local_download(
