@@ -1768,9 +1768,10 @@ def test_a_deletion_another_tab_called_off_is_not_reported_as_done(house, monkey
 
     use(monkeypatch, arr=_Arr(the_other_tab))
 
-    result = delete(db, OWNER, "movie", title_id)
+    with pytest.raises(for_you.DeletionRefused, match="asked for it again"):
+        delete(db, OWNER, "movie", title_id)
 
-    assert path.exists() and (result["deleted_files"], result["failed_files"]) == (0, 1)
+    assert path.exists() and movies_store.get_request(db, OWNER, title_id)
 
 
 # -- someone starts watching while the services answer -----------------------------

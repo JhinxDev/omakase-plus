@@ -452,13 +452,13 @@ async def _delete_copies(db, user_id: int, kind: Kind, item: dict, *, now: str, 
             title=item["title"],
             year=item["year"],
         )
-    # Without a file in the library there can still be a download in qBittorrent.
-    if any(f["place"] == SERVER for f in item["files"]) or (
-        server_files.may_delete(db, user_id) and not unclear
-    ):
+    # Without a file in the library there can still be a download in qBittorrent. Radarr and
+    # Sonarr are left out then: they may hold a file that the review could not list.
+    listed = any(f["place"] == SERVER for f in item["files"])
+    if listed or (server_files.may_delete(db, user_id) and not local and not unclear):
         try:
             done = await for_you.delete_from_server(
-                db, user_id, kind, key, title=item["title"], year=item["year"]
+                db, user_id, kind, key, title=item["title"], year=item["year"], ask_arr=listed
             )
         except for_you.DeletionRefused as exc:
             raise MediaCleanupBulkError(

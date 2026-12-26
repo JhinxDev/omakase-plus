@@ -259,6 +259,38 @@ def test_a_download_without_a_file_in_the_library_goes_too(server, page, item, c
 
 
 @BOTH
+@pytest.mark.parametrize("why", ["library not there", "folder not recognised", "Radarr is down"])
+def test_only_what_the_page_listed_is_deleted(
+    server, monkeypatch, tmp_path, page, item, cloud_id, why
+):
+    """Radarr and Sonarr may hold files that Omakase cannot see."""
+    kept = path_of(server, page)
+    if why == "library not there":
+        monkeypatch.setenv("OMAKASE_LIBRARY_ROOT", str(tmp_path / "gone"))
+    elif why == "folder not recognised":
+        folder = kept.parents[len(kept.relative_to(server.lib).parts) - 2] / "Le Titre"
+        folder.mkdir()
+        kept = kept.rename(folder / "Le Titre S01E01.mkv")
+    else:
+        kept.unlink()
+    local_library.invalidate_cache()
+    before = kept.exists()
+
+    def remove():
+        assert why != "Radarr is down"
+        kept.unlink()
+
+    use(monkeypatch, arr=(arr := _Arr(remove)), qb=server.qb)
+    review = server.web.get(f"/plus/{page}/{item}/remove").text
+    assert "On this server" not in review and AT_REAL_DEBRID[cloud_id]["filename"] in review
+
+    done = server.post(f"{page}/{item}/remove", decision="delete")
+
+    assert done.status_code == 303 and server.cloud.deleted == [cloud_id]
+    assert kept.exists() == before and arr.deleted == 0
+
+
+@BOTH
 def test_when_real_debrid_refuses_everything_the_request_stays(server, page, item, cloud_id):
     path_of(server, page).unlink()
     local_library.invalidate_cache()

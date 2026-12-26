@@ -468,6 +468,26 @@ def has_active_playback_hold(db, *, user_id, monitor_id, now=None):
     return False
 
 
+def _start_again_while_wanted(db: sqlite3.Connection, clock: float) -> None:
+    """The day of an anime begins once no other account wants to watch it any more."""
+    for row in db.execute(
+        """SELECT d.*, m.anilist_id FROM deferred_completion_cleanup d
+           JOIN media_monitors m ON m.id = d.monitor_id
+           WHERE d.user_id NOT IN (SELECT value FROM json_each(?))""",
+        (json.dumps(paused_accounts(db)),),
+    ).fetchall():
+        user_id, monitor_id = row["user_id"], row["monitor_id"]
+        if (
+            removes_from_server(db, user_id=user_id, finished_at=row["requested_at"])
+            and server_files.wanted_by_another(db, user_id, "anime", row["anilist_id"])
+            and _on_this_server(db, user_id, monitor_id)
+        ):
+            db.execute(
+                "UPDATE deferred_completion_cleanup SET requested_at = ? WHERE monitor_id = ?",
+                (stamp(clock), monitor_id),
+            )
+
+
 def process_deferred_completion_cleanup(db, *, now=None, limit=20):
     """Retry bounded deferred completions after the final writer closes/expires.
 
@@ -477,6 +497,7 @@ def process_deferred_completion_cleanup(db, *, now=None, limit=20):
         raise ValueError("Choose a cleanup limit from 1 to 20")
     handled = []
     clock = time.time() if now is None else now
+    _start_again_while_wanted(db, clock)
     # Titles that wait their day are left out, so they never fill up the list.
     rows = db.execute(
         """SELECT * FROM deferred_completion_cleanup AS waiting

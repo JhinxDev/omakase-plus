@@ -1686,14 +1686,16 @@ async def delete_arr_and_qb_torrents(
         await qb.close()
 
 
-def _refuse_if_kept(db, user_id, kind, key, files, still_due, removed: int) -> None:
+def _refuse_if_kept(
+    db, user_id, kind, key, files, still_due, removed: int, message: str = server_files.KEPT
+) -> None:
     """Stop when the title was kept or asked for again since this deletion started."""
     if (files and server_files.was_kept(db, user_id, kind, key)) or not still_due():
-        raise DeletionRefused(server_files.KEPT + already_removed(removed), "kept", removed=removed)
+        raise DeletionRefused(message + already_removed(removed), "kept", removed=removed)
 
 
 async def remove_through_services(
-    db, user_id, kind, key, *, title, files, arr, still_due: Callable[[], bool] = lambda: True
+    db, user_id, kind, key, *, title, files, arr, still_due: Callable[[], bool] | None = None
 ) -> tuple[int, bool]:
     """Have qBittorrent and Radarr or Sonarr delete their copies of a movie or show.
 
@@ -1701,9 +1703,10 @@ async def remove_through_services(
     refusal says what was already removed. Returns the number of downloads removed and
     whether Radarr or Sonarr removed the title.
     """
+    due = still_due or (lambda: True)
 
     def still_free(removed: int) -> None:
-        _refuse_if_kept(db, user_id, kind, key, files, still_due, removed)
+        _refuse_if_kept(db, user_id, kind, key, files, due, removed)
         _refuse_unless_deletable(db, user_id, kind, key, files, (), removed)
 
     ids = {"imdb_id": key, "radarr": arr} if kind == "movie" else {"tmdb_id": key, "sonarr": arr}
@@ -1716,11 +1719,15 @@ async def remove_through_services(
         still_free(downloads)
         remove = arr.delete_movie_by_imdb if kind == "movie" else arr.delete_series_by_tmdb
         try:
-            return downloads, bool(await remove(key, delete_files=True))
+            gone = bool(await remove(key, delete_files=True))
         except (ArrError, httpx.HTTPError, OSError, TimeoutError):
             raise _silent(downloads) from None
+        # A request made in the meantime is a new one, and ends nowhere below.
+        late = server_files.KEPT_LATE if gone else server_files.KEPT
+        _refuse_if_kept(db, user_id, kind, key, files, due, downloads, late)
+        return downloads, gone
     except Exception:
-        server_files.call_off(db, user_id, kind, key)
+        server_files.call_off(db, user_id, kind, key, automatic=still_due is not None)
         db.commit()
         raise
 
@@ -1807,13 +1814,21 @@ class ServerDeletion:
 
 
 async def delete_from_server(
-    db, user_id, kind, key, *, title, year, still_due: Callable[[], bool] | None = None
+    db,
+    user_id,
+    kind,
+    key,
+    *,
+    title,
+    year,
+    still_due: Callable[[], bool] | None = None,
+    ask_arr: bool = True,
 ) -> ServerDeletion:
     """Delete a movie or show from this server: qBittorrent, Radarr or Sonarr, and the library.
 
     Raises ``DeletionRefused`` before anything is touched when these files may not go now.
     ``still_due`` is given when nobody asked for it by hand, and is asked again right before
-    each step.
+    each step. Without ``ask_arr`` Radarr and Sonarr keep what they have.
     """
     from omakase.plus import finished_titles
 
@@ -1844,8 +1859,8 @@ async def delete_from_server(
         key,
         title=title,
         files=files,
-        arr=connect(db, user_id),
-        still_due=still_due or (lambda: True),
+        arr=connect(db, user_id) if ask_arr else None,
+        still_due=still_due,
     )
     errors: list[str] = []
     left = 0
@@ -1854,7 +1869,7 @@ async def delete_from_server(
             _, errors = server_files.finish(db, titles=[(kind, key)])
         left = server_files.still_there(files, errors)
         if left and still_due is not None:  # its next run starts over
-            server_files.call_off(db, user_id, kind, key)
+            server_files.call_off(db, user_id, kind, key, automatic=True)
             db.commit()
     local_library.invalidate_cache()
     if not left:  # an automatic removal that still waited has nothing left to do

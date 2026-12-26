@@ -51,6 +51,7 @@ from tests.plus.test_server_file_deletion import (
 DAY = completion_cleanup.SERVER_WAIT_SECONDS
 FINISHED = "2026-12-03T12:00:00Z"
 CLOCK = 1796299200.0  # the same moment
+BEFORE, SINCE = "2026-12-01T12:00:00Z", "2026-12-03T18:00:00Z"
 HASH = "A" * 40
 
 
@@ -484,24 +485,41 @@ def test_only_the_service_that_is_silent_holds_up_its_titles(home, monkeypatch, 
 # -- other accounts --------------------------------------------------------------------
 
 
-def _other_requested(db, kind):
+def _other_requested(db, kind, when=BEFORE):
     if kind == "movie":
         add_movie(db, OTHER)
+        db.execute("UPDATE movie_requests SET created_at = ? WHERE user_id = ?", (when, OTHER))
     else:
         db.execute(
-            "INSERT INTO for_you_requests (user_id, kind, title_id, title) VALUES (?, 'tv', 111, 'x')",
-            (OTHER,),
+            """INSERT INTO for_you_requests (user_id, kind, title_id, title, created_at)
+               VALUES (?, 'tv', 111, 'x', ?)""",
+            (OTHER, when),
         )
 
 
-def _other_saved(db, kind):
+def _other_saved(db, kind, when=BEFORE):
     if kind == "movie":  # in the catalog, without a request
         add_movie(db, OTHER)
         db.execute("DELETE FROM movie_requests WHERE user_id = ?", (OTHER,))
     db.execute(
-        "INSERT INTO media_watchlist (user_id, kind, canonical_id, title) VALUES (?, ?, ?, 'x')",
-        (OTHER, kind, str(key_of(kind))),
+        """INSERT INTO media_watchlist (user_id, kind, canonical_id, title, added_at)
+           VALUES (?, ?, ?, 'x', datetime(?))""",
+        (OTHER, kind, str(key_of(kind)), when),
     )
+
+
+def _other_plays(db, kind, *, part, at=SINCE):
+    """The other account's player saved this part of the title as its place."""
+    from omakase.plus.web_playback_catalog import personal_scope
+
+    number = 0 if kind == "movie" else 1
+    db.execute(
+        """INSERT INTO web_playback_resumes (target_key, user_id, library_id, domain, canonical_id,
+               season_number, episode_number, media_version, duration_seconds, position_seconds,
+               updated_at) VALUES ('k', ?, ?, ?, ?, ?, ?, ?, 6000, ?, strftime('%s', ?) + 0.5)""",
+        (OTHER, personal_scope(db, OTHER).library_id, kind, str(key_of(kind)), number, number,
+         "a" * 64, part * 6000, at),
+    )  # fmt: skip
 
 
 def _other_history(db, kind, status):
@@ -554,6 +572,162 @@ def test_a_title_another_account_wants_waits_until_it_is_done(home, kind, why, s
     assert files(home.lib) == 2  # its page shows a date first
     check(db, 2 * DAY)
     assert files(home.lib) == 1
+
+
+@KINDS
+def test_the_day_begins_when_the_other_account_is_done(home, kind):
+    db = home.db
+    _other_history(db, kind, "watching")
+    db.commit()
+    switch_on(db)
+    finish(db, kind)
+    check(db, DAY - 300)
+
+    db.execute(
+        f"UPDATE {'movie' if kind == 'movie' else 'tv'}_history SET status = 'completed' "
+        "WHERE user_id = ?",
+        (OTHER,),
+    )
+    db.commit()
+
+    assert finished_titles.shown_date(db, OWNER, kind, key_of(kind)) == "2026-12-05T11:55:00Z"
+    assert check(db, DAY) == 0 and files(home.lib) == 2
+
+
+@KINDS
+@pytest.mark.parametrize("how", ["requested", "saved", "started", "played to the end"])
+def test_another_account_can_want_a_title_it_had_finished(home, kind, how):
+    db = home.db
+    if how == "requested":
+        _other_requested(db, kind, SINCE)
+    elif how == "saved":
+        _other_saved(db, kind, SINCE)
+    _other_history(db, kind, "completed")
+    if how == "started":
+        _other_plays(db, kind, part=0.5)
+    elif how == "played to the end":  # it counts as finished a little before the end
+        _other_plays(db, kind, part=0.97)
+    db.commit()
+    switch_on(db)
+    finish(db, kind)
+
+    gone = how == "played to the end"
+    assert check(db, DAY) == int(gone) and files(home.lib) == 2 - gone
+
+
+def test_a_deleted_movie_that_is_asked_for_again_is_a_new_request(home):
+    db = home.db
+    _other_requested(db, "movie")
+    _other_history(db, "movie", "completed")
+    for_you.end_request(db, OTHER, "movie", HEAT, now=FINISHED)
+    assert not server_files.wanted_by_another(db, OWNER, "movie", HEAT)
+
+    movies_store.ensure_request(db, OTHER, HEAT, now=SINCE, edition=None)
+    movies_store.update_request(db, OTHER, HEAT, now=SINCE, code="requested")
+
+    assert server_files.wanted_by_another(db, OWNER, "movie", HEAT)
+
+
+@KINDS
+def test_a_title_that_always_fails_does_not_hold_up_the_others(home, monkeypatch, kind):
+    db = home.db
+    if kind == "movie":
+        add_movie(db, OWNER, imdb_id="tt0000002", title="Made Up Film", year=2002, tmdb_id=2)
+        second = put(home.lib, "movies/Made Up Film (2002) {imdb-tt0000002}/Film.mkv")
+        db.execute(
+            """INSERT INTO movie_history (user_id, imdb_id, tmdb_id, status, status_source,
+                   created_at, updated_at) VALUES (?, 'tt0000002', 2, 'completed', 'manual', ?, ?)""",
+            (OWNER, FINISHED, FINISHED),
+        )
+    else:
+        second = put(home.lib, "tv/Second Series {tmdb-222}/Season 01/Second Series S01E01.mkv")
+        show = {**SHOW, "tmdb_id": 222, "title": "Second Series"}
+        db.execute(
+            "INSERT INTO tv_catalog VALUES (?, 222, ?, ?)", (OWNER, json.dumps(show), BEFORE)
+        )
+        db.execute(
+            """INSERT INTO tv_history (user_id, tmdb_id, status, status_source, updated_at)
+               VALUES (?, 222, 'completed', 'manual', ?)""",
+            (OWNER, FINISHED),
+        )
+    switch_on(db)
+    finish(db, kind)
+    other = "tt0000002" if kind == "movie" else 222
+    finished_titles.note(db, user_id=OWNER, kind=kind, canonical_id=other, finished_at=SINCE)
+    db.commit()
+
+    class Failing(_Arr):
+        async def delete_movie_by_imdb(self, key, **_):
+            if key == key_of(kind):
+                raise ArrError("500 for this one")
+            return True
+
+        delete_series_by_tmdb = delete_movie_by_imdb
+
+    use(monkeypatch, arr=Failing(), qb=_Downloads({}))
+    check(db, 2 * DAY)
+    check(db, 2 * DAY + 300)
+
+    assert not second.exists() and waiting(db) == 1
+
+
+@KINDS
+def test_a_run_that_stops_leaves_a_deletion_by_hand_alone(home, monkeypatch, kind):
+    db = home.db
+    switch_on(db)
+    finish(db, kind)
+    with monkeypatch.context() as locked:
+        locked.setattr(local_library, "delete_local_title_files", lambda _: (0, ["in use"]))
+        asyncio.run(for_you.delete_from_server(db, OWNER, kind, key_of(kind), title="x", year=None))
+
+    def down():
+        raise ArrError("down")
+
+    use(monkeypatch, arr=_Arr(down), qb=_Downloads({}))
+    check(db, DAY)
+
+    rows = db.execute("SELECT outcome, automatic FROM server_file_removals").fetchall()
+    assert [tuple(row) for row in rows] == [("failed", 0)]
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_show_asked_for_while_sonarr_deletes_it_is_fetched_again(home, monkeypatch, by_hand):
+    db = home.db
+    switch_on(db)
+    finish(db, "tv")
+
+    def meanwhile():
+        server_files.keep_files(db, 111, "tv")
+        db.commit()
+        next((home.lib / "tv").rglob("*.mkv")).unlink()
+
+    use(monkeypatch, arr=_Arr(meanwhile), qb=_Downloads({}))
+    if by_hand:
+        with pytest.raises(for_you.DeletionRefused, match="while it was being deleted"):
+            asyncio.run(for_you.delete_request(db, OWNER, "tv", 111))
+    else:
+        check(db, DAY)
+
+    assert count(db, "for_you_requests") == 1 and count(db, "show_request_stops") == 0
+
+
+def test_a_show_that_sonarr_deleted_without_saying_so_stays_away(home, monkeypatch):
+    db = home.db
+    switch_on(db)
+    finish(db, "tv")
+
+    def late():
+        next((home.lib / "tv").rglob("*.mkv")).unlink()
+        local_library.invalidate_cache()
+        raise ArrError("timeout")
+
+    use(monkeypatch, arr=_Arr(late), qb=_Downloads({}))
+    check(db, DAY)
+    assert count(db, "show_request_stops") == 0  # nobody knows yet
+    check(db, DAY + 300)
+
+    assert count(db, "show_request_stops") == 1 and waiting(db) == 0
+    assert db.execute("SELECT status FROM package_receipts").fetchone()[0] == "deleted"
 
 
 def test_a_title_of_another_account_is_left_alone(home):
@@ -885,6 +1059,7 @@ def test_trying_an_old_cleanup_again_respects_the_day_it_was_switched_on(anime, 
 def test_an_anime_another_account_wants_waits_until_it_is_done(anime, cloud):
     db = anime.db
     monitor = add_anime(db, OTHER, anilist_id=5)
+    db.execute("UPDATE for_you_requests SET created_at = ?", (BEFORE,))
     db.commit()
     switch_on(db, cloud=cloud)
     finish_anime(anime)
@@ -908,6 +1083,44 @@ def test_an_anime_another_account_wants_waits_until_it_is_done(anime, cloud):
     assert left(anime) == (True, True, True)
     check_anime(anime, 2 * DAY)
     assert left(anime) == (False, False, not cloud)
+
+
+def _other_finished(db, monitor):
+    db.execute(
+        """INSERT INTO watch_entries
+               (user_id, monitor_id, anilist_id, season_number, status, completed_at)
+           VALUES (?, ?, 5, 1, 'completed', ?)""",
+        (OTHER, monitor, FINISHED),
+    )
+    db.commit()
+
+
+def test_the_day_of_an_anime_begins_when_the_other_account_is_done(anime):
+    db = anime.db
+    monitor = add_anime(db, OTHER, anilist_id=5)
+    db.execute("UPDATE for_you_requests SET created_at = ?", (BEFORE,))
+    switch_on(db)
+    finish_anime(anime)
+    check_anime(anime, DAY - 300)
+    _other_finished(db, monitor)
+
+    title = title_detail(db, user_id=OWNER, monitor_id=anime.monitor)
+    assert title["files_leave_at"] == "2026-12-05T11:55:00Z"
+    check_anime(anime, DAY)
+    assert left(anime) == (True, True, True)
+
+
+def test_another_account_can_ask_for_an_anime_it_had_finished(anime):
+    db = anime.db
+    monitor = add_anime(db, OTHER, anilist_id=5)
+    _other_finished(db, monitor)
+    db.execute("UPDATE for_you_requests SET created_at = ? WHERE user_id = ?", (SINCE, OTHER))
+    switch_on(db)
+    finish_anime(anime)
+
+    check_anime(anime, DAY)
+
+    assert left(anime) == (True, True, True)
 
 
 def test_a_download_with_other_contents_is_not_deleted_by_itself(anime):

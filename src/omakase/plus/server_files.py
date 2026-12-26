@@ -16,6 +16,10 @@ IN_USE = "Someone else is watching this right now. Try again in a few minutes."
 SILENT_REMOVAL = "The download service did not answer, so this title was not removed. Try again."
 CLOUD_REFUSED = "Real-Debrid did not delete every copy. Try again."
 KEPT = "Someone kept this title or asked for it again, so it was not deleted."
+KEPT_LATE = (
+    "Someone kept this title or asked for it again while it was being deleted. "
+    "Some of its files may be gone."
+)
 UNCLEAR = (
     "Omakase can't tell which files belong to this title, so nothing was deleted. "
     "Add the year to the folder name, then try again."
@@ -106,40 +110,54 @@ def wanted_by_another(
 ) -> bool:
     """Does another account still want to watch this title?
 
-    It asked for the title, saved it or started it, and has not finished or dropped it.
+    It asked for the title, saved it or started it, and has not finished or dropped it since.
     """
+    # Each wish and each end has its moment, in seconds. The end only settles older wishes.
     if domain == "anime":
-        wants = "SELECT user_id FROM media_monitors WHERE anilist_id = CAST(:key AS INTEGER)"
-        done = """SELECT m.user_id FROM media_monitors m
+        wants = """SELECT user_id, 0 AS at FROM media_monitors
+                   WHERE anilist_id = CAST(:key AS INTEGER)
+                   UNION ALL SELECT user_id, strftime('%s', created_at) FROM for_you_requests
+                   WHERE kind = 'anime' AND title_id = CAST(:key AS INTEGER)"""
+        done = """SELECT m.user_id, strftime('%s', s.stopped_at) AS at FROM media_monitors m
+                  JOIN anime_request_stops s ON s.monitor_id = m.id
                   WHERE m.anilist_id = CAST(:key AS INTEGER)
-                    AND (EXISTS (SELECT 1 FROM anime_request_stops s WHERE s.monitor_id = m.id)
-                         OR EXISTS (SELECT 1 FROM media_title_removals r WHERE r.monitor_id = m.id))
-                  UNION SELECT user_id FROM watch_entries
+                  UNION ALL SELECT m.user_id, strftime('%s', r.requested_at) FROM media_monitors m
+                  JOIN media_title_removals r ON r.monitor_id = m.id
+                  WHERE m.anilist_id = CAST(:key AS INTEGER)
+                  UNION ALL SELECT user_id, strftime('%s', completed_at) FROM watch_entries
                   WHERE anilist_id = CAST(:key AS INTEGER) AND status = 'completed'"""
     elif domain == "movie":
-        wants = """SELECT user_id FROM movie_requests
+        wants = """SELECT user_id, strftime('%s', created_at) AS at FROM movie_requests
                    WHERE imdb_id = :key AND code <> 'copy_removed'
-                   UNION SELECT user_id FROM movie_history
+                   UNION ALL SELECT user_id, 0 FROM movie_history
                    WHERE imdb_id = :key AND status = 'watching'"""
-        done = """SELECT user_id FROM movie_history
+        done = """SELECT user_id, strftime('%s', COALESCE(status_updated_at, updated_at)) AS at
+                  FROM movie_history
                   WHERE imdb_id = :key AND status IN ('completed', 'dropped')"""
     else:
-        wants = """SELECT user_id FROM for_you_requests
+        wants = """SELECT user_id, strftime('%s', created_at) AS at FROM for_you_requests
                    WHERE kind = 'tv' AND title_id = CAST(:key AS INTEGER)
-                   UNION SELECT user_id FROM tv_history
+                   UNION ALL SELECT user_id, 0 FROM tv_history
                    WHERE tmdb_id = CAST(:key AS INTEGER) AND status = 'watching'"""
-        done = """SELECT user_id FROM tv_history
+        done = """SELECT user_id, strftime('%s', updated_at) AS at FROM tv_history
                   WHERE tmdb_id = CAST(:key AS INTEGER) AND status IN ('completed', 'dropped')"""
+    # Playing on to the end after the title counted as finished is no new start.
     return bool(
         db.execute(
-            f"""SELECT 1 FROM (
+            f"""WITH wants AS (
                     {wants}
-                    UNION SELECT user_id FROM media_watchlist
+                    UNION ALL SELECT user_id, strftime('%s', added_at) FROM media_watchlist
                     WHERE kind = :domain AND canonical_id = :key
-                    UNION SELECT user_id FROM web_playback_resumes
+                    UNION ALL SELECT user_id,
+                           CASE WHEN position_seconds < 0.85 * duration_seconds
+                                THEN updated_at ELSE 0 END
+                    FROM web_playback_resumes
                     WHERE domain IN (:domain, :film) AND canonical_id = :key
                       AND position_seconds > 0
-                ) WHERE user_id <> :me AND user_id NOT IN ({done}) LIMIT 1""",
+                ), done AS ({done})
+                SELECT 1 FROM wants WHERE user_id <> :me AND NOT EXISTS (
+                    SELECT 1 FROM done WHERE done.user_id = wants.user_id
+                      AND CAST(done.at AS INTEGER) >= CAST(wants.at AS INTEGER)) LIMIT 1""",
             {
                 "me": user_id,
                 "key": str(canonical_id),
@@ -271,18 +289,23 @@ def was_kept(db: sqlite3.Connection, user_id: int, domain: str, canonical_id: ob
     return row is not None and row["outcome"] == "retained"
 
 
-def call_off(db: sqlite3.Connection, user_id: int, domain: str, canonical_id: object) -> None:
+def call_off(
+    db: sqlite3.Connection, user_id: int, domain: str, canonical_id: object, *, automatic: bool
+) -> None:
     """A deletion of a movie or show stopped partway: what it wrote down stays for now.
 
-    Unlike ``keep_files`` this decides nothing about the title. The caller commits.
+    Unlike ``keep_files`` this decides nothing about the title. An automatic run leaves alone
+    what somebody asked to delete by hand. The caller commits.
     """
+    if not automatic:
+        keep_recorded(db, canonical_id, domain)
+        return
     db.execute(
         """DELETE FROM server_file_removals
            WHERE user_id = ? AND receipt_domain = ? AND canonical_id = ? AND automatic = 1
              AND outcome IN ('pending', 'failed')""",
         (user_id, domain, str(canonical_id)),
     )
-    keep_recorded(db, canonical_id, domain)
 
 
 def keep_anime(db: sqlite3.Connection, monitor_id: int) -> None:

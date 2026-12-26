@@ -11,7 +11,7 @@ import sqlite3
 import time
 from typing import Literal
 
-from omakase.plus import local_library, server_files
+from omakase.plus import local_library, package_receipts, server_files
 from omakase.plus.completion_cleanup import (
     SERVER_WAIT_SECONDS,
     after_wait,
@@ -22,6 +22,10 @@ from omakase.plus.master_key import paused_accounts
 from omakase.plus.providers import playback
 
 Kind = Literal["movie", "tv"]
+
+# When Radarr or Sonarr last failed on a title. Those come last, so that one title it can
+# not delete does not hold up the others.
+_failed_at: dict[tuple[int, str, str], float] = {}
 
 
 def note(
@@ -129,13 +133,20 @@ def _facts(db, user_id, kind, canonical_id) -> tuple[str, int | None]:
 
 
 def _wait_again(db, row, clock: float) -> None:
-    """Look at a title again in a day, with that date on its page until then. Commits."""
+    """Start the day of a title again, with the new date on its page. The caller commits."""
     db.execute(
         """UPDATE finished_title_removals SET finished_at = ?
            WHERE user_id = ? AND kind = ? AND canonical_id = ? AND finished_at = ?""",
         (stamp(clock), row["user_id"], row["kind"], row["canonical_id"], row["finished_at"]),
     )
-    db.commit()
+
+
+def _end_request(db, user_id, kind, key, clock: float) -> None:
+    """With playback from Real-Debrid the request is about the copy there, and goes on."""
+    from omakase.plus import for_you
+
+    if not playback.select(db, user_id).cloud_route:
+        for_you.end_request(db, user_id, kind, key, now=stamp(clock))
 
 
 async def process(db: sqlite3.Connection, *, now: float | None = None, limit: int = 20) -> int:
@@ -143,7 +154,8 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
 
     Everything is asked again first, and once more right before each deletion: the setting,
     who owns the server, whether the title is still finished and not kept, and whether
-    anybody is watching it. A title that another account still wants to watch waits.
+    anybody is watching it. While another account still wants to watch a title, its day
+    starts again at every check, so its page always shows the date a day ahead.
     """
     from omakase.plus import for_you
     from omakase.plus.household_media import personal_legacy_visible
@@ -151,12 +163,22 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
     from omakase.plus.web_playback_catalog import personal_scope
 
     clock = time.time() if now is None else now
-    rows = db.execute(
+    rows = []
+    for row in db.execute(
         """SELECT * FROM finished_title_removals
-           WHERE finished_at <= ? AND user_id NOT IN (SELECT value FROM json_each(?))
+           WHERE user_id NOT IN (SELECT value FROM json_each(?))
            ORDER BY finished_at, kind, canonical_id""",
-        (stamp(clock - SERVER_WAIT_SECONDS), json.dumps(paused_accounts(db))),
-    ).fetchall()
+        (json.dumps(paused_accounts(db)),),
+    ).fetchall():
+        who = row["user_id"], row["kind"], row["canonical_id"]
+        if leaves_at(db, *who) is None:
+            forget(db, *who)
+        elif server_files.wanted_by_another(db, *who):
+            _wait_again(db, row, clock)
+        elif row["finished_at"] <= stamp(clock - SERVER_WAIT_SECONDS):
+            rows.append(row)
+    db.commit()
+    rows.sort(key=lambda row: _failed_at.get(tuple(row)[:3], 0.0))
     deleted = tried = 0
     silent: set[str] = set()  # Radarr or Sonarr did not answer: the other kind goes on
     for row in rows:
@@ -170,14 +192,15 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
             db.commit()
         if leaves != after_wait(row["finished_at"]):
             continue  # kept, or finished again, since the list was read
-        if server_files.wanted_by_another(db, user_id, kind, key):
-            _wait_again(db, row, clock)
-            continue
         files = _files(db, user_id, kind, key)
         shared = not personal_legacy_visible(
             db, personal_scope(db, user_id), domain=kind, canonical_id=str(key)
         )
         if shared or not files:
+            if not shared and tuple(row)[:3] in _failed_at:  # it did delete them, but said so late
+                _failed_at.pop(tuple(row)[:3])
+                package_receipts.mark_deleted(db, user_id, kind, [str(key)])
+                _end_request(db, user_id, kind, key, clock)
             forget(db, user_id, kind, key)
             db.commit()
             continue
@@ -206,17 +229,18 @@ async def process(db: sqlite3.Connection, *, now: float | None = None, limit: in
         except for_you.DeletionRefused as refusal:
             if refusal.code == "silent":  # tried again at the next check
                 silent.add(kind)
+                _failed_at[tuple(row)[:3]] = clock
             elif refusal.code == "unclear":
                 forget(db, user_id, kind, key)
                 db.commit()
             continue
+        _failed_at.pop(tuple(row)[:3], None)
         deleted += done.deleted
         if done.left:
             _wait_again(db, row, clock)
+            db.commit()
             continue
-        # With playback from Real-Debrid the request is about the copy there.
-        if not playback.select(db, user_id).cloud_route:
-            for_you.end_request(db, user_id, kind, key, now=stamp(clock))
+        _end_request(db, user_id, kind, key, clock)
         dismiss_title_notifications(db, user_id=user_id, media_type=kind, item_id=str(key))
         db.commit()
     return deleted
