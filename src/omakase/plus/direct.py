@@ -24,6 +24,15 @@ _MEDIA_CACHE_TTL = 300.0
 _MEDIA_CACHE_LIMIT = 128
 
 
+MEDIA_FIELDS = (
+    "id title { romaji english native } synonyms format status episodes season seasonYear "
+    "startDate { year month day } "
+    "genres nextAiringEpisode { episode airingAt } "
+    "airingSchedule(notYetAired: false, perPage: 50) { nodes { episode } } "
+    "relations { edges { relationType node { "
+    "id format title { romaji english native } synonyms } } }"
+)
+
 DirectDownloadTarget = MediaTarget
 
 
@@ -243,19 +252,21 @@ def _exact_options(
     return tuple(exact)
 
 
+def remember_media(media: dict) -> None:
+    """Keep a title that AniList just described, so that asking for it needs no new question."""
+    media_id = int(media["id"])
+    _MEDIA_CACHE[media_id] = (time.monotonic() + _MEDIA_CACHE_TTL, media)
+    _MEDIA_CACHE.move_to_end(media_id)
+    while len(_MEDIA_CACHE) > _MEDIA_CACHE_LIMIT:
+        _MEDIA_CACHE.popitem(last=False)
+
+
 def search_direct_requests(query_text: str, season: str = "") -> tuple[MediaTarget, ...]:
     text = (query_text or "").strip()
     season_hint = (season or "").strip()
     if not text:
         raise ValueError("Enter an anime title or AniList URL.")
 
-    fields = (
-        "id title { romaji english native } synonyms format status episodes season seasonYear "
-        "genres nextAiringEpisode { episode airingAt } "
-        "airingSchedule(notYetAired: false, perPage: 50) { nodes { episode } } "
-        "relations { edges { relationType node { "
-        "id format title { romaji english native } synonyms } } }"
-    )
     media_id = parse_anilist_id(text)
     if media_id is not None:
         now = time.monotonic()
@@ -265,15 +276,12 @@ def search_direct_requests(query_text: str, season: str = "") -> tuple[MediaTarg
             media = cached[1]
         else:
             data = _post(
-                f"query ($id: Int) {{ Media(id: $id, type: ANIME) {{ {fields} }} }}",
+                f"query ($id: Int) {{ Media(id: $id, type: ANIME) {{ {MEDIA_FIELDS} }} }}",
                 {"id": media_id},
             )
             media = (data.get("data") or {}).get("Media")
             if isinstance(media, dict):
-                _MEDIA_CACHE[media_id] = (now + _MEDIA_CACHE_TTL, media)
-                _MEDIA_CACHE.move_to_end(media_id)
-                while len(_MEDIA_CACHE) > _MEDIA_CACHE_LIMIT:
-                    _MEDIA_CACHE.popitem(last=False)
+                remember_media(media)
         media_rows = [media] if media else []
     else:
         search = f"{text} {_season_hint_alias(season_hint)}".strip() if season_hint else text
@@ -281,7 +289,7 @@ def search_direct_requests(query_text: str, season: str = "") -> tuple[MediaTarg
             query ($search: String!) {{
               Page(page: 1, perPage: 5) {{
                 media(search: $search, type: ANIME, isAdult: false) {{
-                  {fields}
+                  {MEDIA_FIELDS}
                 }}
               }}
             }}

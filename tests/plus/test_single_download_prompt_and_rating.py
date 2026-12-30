@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from jinja2 import Environment, FileSystemLoader
 
@@ -90,10 +91,12 @@ def test_catalog_anime_uses_direct_acquire_single_dialog():
     assert "download-confirm-modal" in html
 
 
-def test_tv_detail_renders_download_show_and_web_player_disabled_notice():
+@pytest.mark.parametrize("anime", [False, True])
+def test_tv_detail_renders_download_show_and_web_player_disabled_notice(anime):
     env = _jinja_env()
     html = env.get_template("tv_detail.html").render(
         card={
+            "anime": anime,
             "tmdb_id": 555,
             "title": "Sample Show",
             "year": 2025,
@@ -138,6 +141,8 @@ def test_tv_detail_renders_download_show_and_web_player_disabled_notice():
     assert 'name="next" value="/plus/tv/555"' in html
     assert "data-download-confirm" in html
     assert "Download show" in html
+    assert f'data-confirm-kind="{"Anime" if anime else "TV Show"}"' in html
+    assert ("Downloading it adds it to Anime" in html) is anime
     assert "OMAKASE_PLUS_WEB_PLAYER_ENABLED=true" in html
     assert "data-rating-picker" in html
 

@@ -6,6 +6,17 @@ GitHub Release.
 
 ## Unreleased
 
+## 1.3.1 - 2026-12-30
+
+Anime goes to **Anime**, also when you find it among the TV shows.
+
+### Changed
+
+- **An anime you request from a TV card is added to Anime.** The catalog of TV shows lists anime as well, and those requests ended up under **TV Shows**. Omakase now recognizes them, on the website and in the apps, and adds every season that has aired as its own title, with your anime language settings. When AniList does not answer, it asks you to try again and downloads nothing.
+- **Discover** and **More like this** show no anime among the TV shows. A search over everything shows an anime once.
+
+An anime that AniList does not have stays a TV show. Anime that is already under **TV Shows** on your server stays there, with its files and your progress.
+
 ## 1.3.0 - 2026-12-30
 
 Search finds far more, and requests and titles say what is really there.
