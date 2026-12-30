@@ -8,6 +8,7 @@ from omakase.plus.coverage import (
     select_episode_cover,
 )
 from omakase.plus.media_types import MediaCandidate
+from omakase.plus.publication_episodes import parse_file_episode
 
 
 def _candidate(
@@ -157,6 +158,39 @@ def test_fractional_recap_does_not_claim_the_regular_episode():
 )
 def test_the_picture_size_after_a_dot_is_not_half_an_episode(name, episodes):
     assert parse_episode_coverage(name, 2, expected=24).episodes == frozenset(episodes)
+
+
+@pytest.mark.parametrize(
+    ("name", "season", "episodes"),
+    [
+        ("[Group] Some Show - 05v2 (1080p) [CF3F42DA].mkv", 1, {5}),
+        ("[Group] Some Show - 05V2 [1080p].mkv", 1, {5}),
+        ("[Group] Some Show S2 - 05v2 (1080p).mkv", 2, {5}),
+        ("Some Show Episode 05v2 [1080p].mkv", 1, {5}),
+        ("[Group] Some Show - 05v2 - The Return [1080p].mkv", 1, {5}),
+        ("[Group] Some Show S1 - 05v2 (1080p).mkv", 2, set()),
+        ("[Group] Some Show - 05v2-08v2 (1080p)", 1, set()),
+        ("[Group] Some Show - 05v2 ~ 08 (1080p)", 1, set()),
+        ("[Group] Some Show - 05video (1080p).mkv", 1, set()),
+        ("[Group] Some Show - 05.5v2 (1080p).mkv", 1, set()),
+    ],
+)
+def test_a_corrected_release_is_still_that_episode(name, season, episodes):
+    assert parse_episode_coverage(name, season, expected=12).episodes == frozenset(episodes)
+
+
+@pytest.mark.parametrize(
+    "name", ["Some Show - 05v2 (1080p) [CF3F42DA].mkv", "Some Show - 05v2.mkv"]
+)
+def test_a_corrected_release_can_be_filed_in_the_library(name):
+    assert parse_file_episode(name, season=1, expected=12).episodes == frozenset({5})
+
+
+def test_the_exact_contracts_read_corrected_releases_as_well():
+    name = "[Group] Bleach - Thousand-Year Blood War - 44v2 (1080p).mkv"
+    assert parse_episode_coverage(name, 2, expected=10, anilist_id=185874).episodes == {4}
+    name = "[Group] Boku no Hero Academia - 64v2 (1080p).mkv"
+    assert parse_episode_coverage(name, 4, expected=25, anilist_id=104276).episodes == {1}
 
 
 def test_the_exact_contracts_read_names_with_dots_as_well():

@@ -15,6 +15,10 @@ Anime goes to **Anime**, also when you find it among the TV shows.
 - **An anime you request from a TV card is added to Anime.** The catalog of TV shows lists anime as well, and those requests ended up under **TV Shows**. Omakase now recognizes them, on the website and in the apps, and adds every season that has aired as its own title, with your anime language settings. When AniList does not answer, it asks you to try again and downloads nothing.
 - **Discover** and **More like this** show no anime among the TV shows. A search over everything shows an anime once.
 
+### Fixed
+
+- **Corrected releases count.** Groups name a second, corrected version of an episode "Show - 05v2". Omakase did not see an episode in that. Such releases were left out of the search, and a finished pack of them was thrown away and downloaded again from someone else.
+
 Two cases stay as they were. An anime that AniList does not have is requested as a TV show. So is every anime when Sonarr or Riven is connected, but neither qBittorrent nor Real-Debrid, because nothing else could download it. Anime that is already under **TV Shows** on your server stays there, with its files and your progress.
 
 ## 1.3.0 - 2026-12-30

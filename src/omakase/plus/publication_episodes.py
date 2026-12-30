@@ -15,19 +15,23 @@ _LOCAL_SEASON_RE = re.compile(
     r"(?P<start>\d{1,4})(?:\s*[-~]\s*(?P<end>\d{1,4}))?",
     re.IGNORECASE,
 )
-_SPECIAL_RE = re.compile(r"\b(?:SP|SPECIAL)[\s._-]?(?P<episode>\d{1,4})\b", re.I)
 # ".5" after its number makes an episode a recap between two others. In "Show.S02E13.1080p"
 # the dot only parts the words, and so it does before "4K", "10bit" and "2nd".
 _HALF = r"\.\d{1,2}(?!\d|(?:k|fps|st|nd|rd|th|[\s._-]?bits?)\b)"
+# A corrected release of episode 5 is called "05v2". In "05v2-08" the number begins a range.
+_END = r"(?=(?:v\d{1,2}(?!\s*[-~]\s*\d))?\b)"
+_SPECIAL_RE = re.compile(rf"\b(?:SP|SPECIAL)[\s._-]?(?P<episode>\d{{1,4}}){_END}", re.I)
 _FRACTIONAL_EPISODE_RE = re.compile(
     r"(?:\bS\d{1,2}E|\bEP(?:ISODE)?[\s._-]*|(?:^|\s)-\s*)"
     rf"\d{{1,4}}{_HALF}",
     re.IGNORECASE,
 )
-_ABSOLUTE_RANGE_RE = re.compile(r"(?:^|\s)-\s*(?P<start>\d{2,3})(?:\s*[-~]\s*(?P<end>\d{2,3}))?\b")
+_ABSOLUTE_RANGE_RE = re.compile(
+    rf"(?:^|\s)-\s*(?P<start>\d{{2,3}})(?:\s*[-~]\s*(?P<end>\d{{2,3}}))?{_END}", re.I
+)
 _SIMPLE_RANGE_RE = re.compile(
     r"(?:^|\s)-\s*(?P<start>\d{1,3})(?:\s*[-~]\s*(?P<end>\d{1,3}))?"
-    r"(?=\s*(?:END\b\s*)?(?:[\[(.]|$))",
+    r"(?=(?:v\d{1,2})?\s*(?:END\b\s*)?(?:[\[(.]|$))",
     re.I,
 )
 
@@ -72,10 +76,8 @@ SLIME_S4_ANILIST_ID = 182205
 SLIME_S4_NUMBERING_OVERRIDE = "slime-s4-absolute-v1"
 _SEASON_MARKER_RE = re.compile(r"\b(?:SEASON[\s._-]*|S)(?P<season>\d{1,2})\b", re.I)
 _LOCAL_SEASON_EPISODE_RE = re.compile(
-    r"\bS(?:EASON)?[\s._-]*(?P<season>\d{1,2})\s*[-:]\s*(?P<episode>\d{1,4})\b", re.I
+    rf"\bS(?:EASON)?[\s._-]*(?P<season>\d{{1,2}})\s*[-:]\s*(?P<episode>\d{{1,4}}){_END}", re.I
 )
-_DASH_EPISODE_RE = re.compile(r"(?:^|\s)-\s*(?P<episode>\d{1,4})(?!\s*[-~])\b")
-_NAMED_EPISODE_RE = re.compile(r"\bEP(?:ISODE)?[\s._-]*(?P<episode>\d{1,4})\b", re.I)
 _EXTRA_RE = re.compile(
     r"\b(?:n[\s._-]?c[\s._-]?(?:op|ed)|pv|trailer|preview|sample|creditless)\b", re.I
 )
@@ -83,9 +85,9 @@ _EXTRA_RE = re.compile(
 _COUR_MARKER_RE = re.compile(r"\b(?:cour|part)[\s._-]*(\d{1,2})\b", re.I)
 _ORDINAL_SEASON_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)[\s._-]+season\b", re.I)
 _BRACKET_EPISODE_RE = re.compile(r"\[\s*(\d{1,2})(?:v\d+)?\s*\]", re.I)
-_TYBW_EPISODE_RE = re.compile(r"\bTYBW[\s._-]*(\d{1,3})(?:\s*[-~]\s*(\d{1,3}))?\b", re.I)
+_TYBW_EPISODE_RE = re.compile(rf"\bTYBW[\s._-]*(\d{{1,3}})(?:\s*[-~]\s*(\d{{1,3}}))?{_END}", re.I)
 _CANONICAL_DASH_RANGE_RE = re.compile(
-    r"(?:^|\s)-\s*(?P<start>\d{1,3})(?:\s*[-~]\s*(?P<end>\d{1,3}))?\b"
+    rf"(?:^|\s)-\s*(?P<start>\d{{1,3}})(?:\s*[-~]\s*(?P<end>\d{{1,3}}))?{_END}", re.I
 )
 _CANONICAL_NAMED_RE = re.compile(
     r"\b(?:EP(?:ISODE)?|E)[\s._-]*(?P<start>\d{1,3})"
