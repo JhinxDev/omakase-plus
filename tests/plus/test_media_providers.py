@@ -375,7 +375,7 @@ def test_candidate_lifecycle_uses_generic_provider_contract(db, user_id):
         source_title="Contract Show S01E01 [1080p][Multi-Subs]",
         magnet=f"magnet:?xt=urn:btih:{content_hash}",
         seeders=10,
-        size_bytes=2048,
+        size_bytes=1_400_000_000,
         quality="1080p",
         score=100,
         coverage=frozenset({1}),

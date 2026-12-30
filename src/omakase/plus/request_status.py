@@ -43,6 +43,7 @@ from __future__ import annotations
 import re
 from collections import OrderedDict
 
+from omakase.plus.media_store import DISK_UNAVAILABLE
 from omakase.plus.request_display import (
     decorate_display as decorate_display,
 )
@@ -751,10 +752,14 @@ def build_anime(
     last_run=None,
     playable=False,
     ready_episodes=None,
-    withdrawn=False,
+    withdrawal=None,
     provider_connected=True,
 ):
-    """Project one anime request and its monitor into the shared model."""
+    """Project one anime request and its monitor into the shared model.
+
+    ``withdrawal`` says that somebody took the title away: ``{"state", "detail", "at"}``
+    with the state ``removed``, ``removing`` or ``failed``. Only the last one needs anybody.
+    """
     created = normalize_time(created_at)
     last_checked = normalize_time(monitor["last_checked_at"]) if monitor is not None else None
     confirmed = created
@@ -779,6 +784,8 @@ def build_anime(
     detail = "Waiting for a playable release or the next media check."
     category = "active"
     resolved = False
+    removed = False
+    status_label = None
     accepted = accepted_count(last_run)
     if monitor is not None:
         if last_checked:
@@ -790,11 +797,20 @@ def build_anime(
         status = "ready"
         detail = "Ready to watch."
         category, resolved = "history", True
-    elif withdrawn:
+    elif withdrawal and withdrawal["state"] == "failed":
         status = "needs_attention"
-        detail = "Acquisition stopped for this title."
-        category, stopped, stop_time = "attention", "searched", last_checked or created
+        detail = withdrawal["detail"]
+        category, stopped = "attention", "searched"
+        stop_time = normalize_time(withdrawal["at"]) or created
         reason = detail
+    elif withdrawal:
+        # The person's own choice, or a clean-up they switched on: nothing went wrong.
+        status = "removed"
+        detail = withdrawal["detail"]
+        category, resolved, removed = "history", True, True  # as for a removed movie
+        if withdrawal["state"] == "removing":
+            status_label = "Removing"
+        confirmed = normalize_time(withdrawal["at"]) or confirmed
     elif monitor is not None and not monitor["active"]:
         status = "needs_attention"
         detail = "No currently playable opening was verified."
@@ -815,6 +831,11 @@ def build_anime(
         detail = "The last anime media check failed."
         category, stopped, stop_time = "attention", "searched", last_checked or created
         reason = detail
+    elif last_run is not None and last_run["outcome"] == DISK_UNAVAILABLE:
+        status = "needs_attention"
+        detail = "The files on this server can't be reached right now."
+        category, stopped, stop_time = "attention", "searched", last_checked or created
+        reason = detail
     elif last_run is not None and last_run["outcome"] == "degraded":
         status = "needs_attention"
         detail = "The most recent anime media check found no confirmed playable opening."
@@ -832,15 +853,16 @@ def build_anime(
         elif "searched" in done:
             current = "acquired"
     next_action = None
-    if not resolved:
+    can_check = not resolved and not withdrawal  # nothing is searched for a title taken away
+    if can_check:
         next_action = _next_action("check", "Check status")
     model = build(
         kind="anime",
         title_id=anilist_id,
         title=title,
         state=status,
-        label=LABELS[status],
-        status_label=LABELS[status],
+        label=status_label or LABELS[status],
+        status_label=status_label or LABELS[status],
         detail=detail,
         category=category,
         done={key: value for key, value in done.items() if value},
@@ -853,9 +875,10 @@ def build_anime(
         last_checked_at=last_checked,
         last_confirmed_at=confirmed,
         next_action=next_action,
-        can_check=not resolved,
+        can_check=can_check,
         can_retry=False,
         resolved=resolved,
+        removed=removed,
         season=monitor["season_number"] if monitor is not None else None,
         href=f"/plus/library/{monitor['id']}"
         if monitor is not None
@@ -891,7 +914,8 @@ def build_anime(
                 ready_set.add(1)
             total_target = max(expected_count, aired_count, max(ready_set, default=0))
             ready_count = len(ready_set)
-        if total_target > 0:
+        taken_away = bool(withdrawal) and not playable
+        if total_target > 0 and not taken_away:
             percent = min(100, round(ready_count * 100 / total_target))
             model["progress"] = {
                 "ready": ready_count,
@@ -926,7 +950,7 @@ def build_anime(
             "expected_episodes": expected_count,
             "next_airing_at": next_airing_iso,
         }
-        if fmt != "MOVIE" and total_target > 0:
+        if fmt != "MOVIE" and total_target > 0 and not taken_away:
             episodes_rows = []
             for ep_num in range(1, min(total_target, 200) + 1):
                 avail = ep_num in ready_set

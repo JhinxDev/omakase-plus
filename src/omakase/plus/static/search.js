@@ -133,7 +133,7 @@
         const progressLabel = typeof card.progress === 'number' && card.progress > 0
           ? `Watched ${card.progress}${card.episode_total ? '/' + card.episode_total : ''}`
           : (card.watch_status === 'completed' ? 'Watched' : '');
-        facts.textContent = [{anime: 'Anime', movie: 'Movie', tv: 'TV show'}[card.media_type] || '', card.year, card.media_type === 'anime' ? card.format : '', card.library_id ? 'In your library' : '', progressLabel, card.rating ? `Your rating ${card.rating}/10` : ''].filter(Boolean).join(' · ');
+        facts.textContent = [{anime: 'Anime', movie: 'Movie', tv: 'TV show'}[card.media_type] || '', card.year, card.media_type === 'anime' ? card.format : '', card.library_id && !['removed', 'removing'].includes(card.library_status) ? 'In your library' : '', progressLabel, card.rating ? `Your rating ${card.rating}/10` : ''].filter(Boolean).join(' · ');
         copy.append(title, facts);
         link.append(copy);
         row.append(link);
@@ -208,7 +208,7 @@
           }
         };
         await attempt(false);
-      }, 250);
+      }, 350);
     };
     input.addEventListener('input', search);
     input.addEventListener('focus', () => {

@@ -425,6 +425,24 @@ def _item(row: sqlite3.Row) -> dict:
     }
 
 
+def _without_playable(db: sqlite3.Connection, user_id: int, rows: list) -> list:
+    """Leave out shows that play from files Omakase did not download itself.
+
+    The request page calls them ready, so nothing may say that no copy was found.
+    """
+    from omakase.plus.web_playback_navigation import library_playable
+
+    playable = library_playable(db, user_id=user_id) if rows else None
+    if playable is None:
+        return rows
+    kept = []
+    for row in rows:
+        episodes = playable.episodes(int(row["id"].split(":")[2])) or ()
+        if not {0, 1}.intersection(episodes):
+            kept.append(row)
+    return kept
+
+
 def notification_feed(db: sqlite3.Connection, *, user_id: int) -> dict:
     """Read indexed per-domain windows (at most 101 each); return the newest 20."""
     params = {
@@ -442,15 +460,14 @@ def notification_feed(db: sqlite3.Connection, *, user_id: int) -> dict:
             continue
         if not prompt_enabled and source.endswith("_media"):
             continue
-        rows.extend(
-            db.execute(_window_sql(source, prompt_enabled=prompt_enabled), params).fetchall()
-        )
-        unread_total += len(
-            db.execute(
-                _window_sql(source, prompt_enabled=prompt_enabled),
-                {**params, "unread_only": True},
-            ).fetchall()
-        )
+        sql = _window_sql(source, prompt_enabled=prompt_enabled)
+        shown = db.execute(sql, params).fetchall()
+        unread = db.execute(sql, {**params, "unread_only": True}).fetchall()
+        if source == "anime_request_issue":
+            shown = _without_playable(db, user_id, shown)
+            unread = _without_playable(db, user_id, unread)
+        rows.extend(shown)
+        unread_total += len(unread)
     rows.sort(key=lambda row: (row["created_at"].replace(" ", "T"), row["id"]), reverse=True)
 
     return {

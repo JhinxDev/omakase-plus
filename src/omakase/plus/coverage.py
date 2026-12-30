@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 
 from omakase.plus.media_types import EpisodeCoverage, MediaCandidate
@@ -11,6 +12,7 @@ BLEACH_COUR4_ANILIST_ID = 185874
 BLEACH_COUR4_NUMBERING_OVERRIDE = "bleach-tybw-cour4-absolute-v1"
 SLIME_S4_ANILIST_ID = 182205
 SLIME_S4_NUMBERING_OVERRIDE = "slime-s4-absolute-v1"
+_CONTRACT_IDS = frozenset({BLEACH_COUR4_ANILIST_ID, SLIME_S4_ANILIST_ID})
 
 MHA_S4_ANILIST_ID = 104276
 MHA_S4_NUMBERING_OVERRIDE = "mha-s4-absolute-v1"
@@ -19,9 +21,12 @@ _EXTRA_RE = re.compile(
     r"\b(?:n[\s._-]?c[\s._-]?(?:op|ed)|pv|trailer|preview|sample|creditless)\b",
     re.IGNORECASE,
 )
+# ".5" after its number makes an episode a recap between two others. In "Show.S02E13.1080p"
+# the dot only parts the words, and so it does before "4K", "10bit" and "2nd".
+_HALF = r"\.\d{1,2}(?!\d|(?:k|fps|st|nd|rd|th|[\s._-]?bits?)\b)"
 _FRACTIONAL_EPISODE_RE = re.compile(
     r"(?:\bS\d{1,2}E|\bEP(?:ISODE)?[\s._-]*|(?:^|\s)-\s*)"
-    r"\d{1,4}\.\d+(?!\d)",
+    rf"\d{{1,4}}{_HALF}",
     re.IGNORECASE,
 )
 _SEASON_EPISODE_RE = re.compile(
@@ -85,7 +90,7 @@ _CANONICAL_DASH_RANGE_RE = re.compile(
 )
 _CANONICAL_NAMED_RE = re.compile(
     r"\b(?:EP(?:ISODE)?|E)[\s._-]*(?P<start>\d{1,3})"
-    r"(?:\s*[-~]\s*(?P<end>\d{1,3}))?(?:v\d+)?(?!\d)(?!\.\d)\b",
+    rf"(?:\s*[-~]\s*(?P<end>\d{{1,3}}))?(?:v\d+)?(?!\d)(?!{_HALF})\b",
     re.I,
 )
 _CANONICAL_PAREN_RANGE_RE = re.compile(r"\(\s*(?P<start>\d{1,3})\s*[-~]\s*(?P<end>\d{1,3})\s*\)")
@@ -99,7 +104,8 @@ def _unconsumed_episode_suffix(text: str, match: re.Match[str]) -> bool:
     revision = re.match(r"v\d+", suffix, re.I)
     if revision:
         suffix = suffix[revision.end() :]
-    return bool(re.match(r"(?:[a-z0-9]|\.\d|[\s._]*E\d|\s*[-~]\s*(?:S\d{1,2})?E?\d)", suffix, re.I))
+    more = rf"(?:[a-z0-9]|{_HALF}|[\s._]*E\d|\s*[-~]\s*(?:S\d{{1,2}})?E?\d)"
+    return bool(re.match(more, suffix, re.I))
 
 
 def _canonical_numbering(
@@ -111,14 +117,14 @@ def _canonical_numbering(
     never clipped into the target cour. A future episode can be parsed, but the
     acquisition layer still intersects it with aired required coverage.
     """
-    if anilist_id not in {BLEACH_COUR4_ANILIST_ID, SLIME_S4_ANILIST_ID}:
+    if anilist_id not in _CONTRACT_IDS:
         return None
     empty = EpisodeCoverage()
-    if re.search(r"\bE[\s._-]*\d+(?:v\d+)?\.\d+", text, re.I):
+    if re.search(rf"\bE[\s._-]*\d+(?:v\d+)?{_HALF}", text, re.I):
         return empty
     if re.search(r"\b(?:OVA|OAD|SPECIAL|DIARIES|SPIN[\s._-]*OFF)\b", text, re.I):
         return empty
-    if re.search(r"\bTYBW[\s._-]*\d+\.\d+", text, re.I):
+    if re.search(rf"\bTYBW[\s._-]*\d+{_HALF}", text, re.I):
         return empty
     normalized = " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
     ordinal_seasons = list(_ORDINAL_SEASON_RE.finditer(text))
@@ -325,6 +331,137 @@ def parse_episode_coverage(
     return EpisodeCoverage()
 
 
+# Numbers in a release name that describe the video, not its episodes.
+_NOT_AN_EPISODE_RE = re.compile(
+    r"\b(?:\d{3,4}\s*[xX×]\s*\d{3,4}|\d{3,4}[pi]|[248]k|[hx][\s._]?26[456]|av1|vp9|hi10p?"
+    r"|\d{1,2}[\s._-]?bits?|(?:aac|ac-?3|e-?ac-?3|ddp?a?|dd\+|dts(?:-?hd)?|flac|opus|truehd|ma|lpcm)"
+    r"[\s._-]?\d?(?:[\s._]\d)?|\d\.\d(?:ch)?|(?:19|20)\d{2}|v\d|\d{2}(?:\.\d+)?\s?fps"
+    r"|mp4|cp932|utf-?8|[a-f0-9]{8})\b",
+    re.IGNORECASE,
+)
+_SEASON_NAME_RE = re.compile(
+    r"\b(?:SEASON[\s._-]*|S)0*(?P<number>\d{1,2})\b"
+    r"|\b0*(?P<ordinal>\d{1,2})(?:st|nd|rd|th)[\s._-]+season\b",
+    re.IGNORECASE,
+)
+_PACK_RANGE_RE = re.compile(
+    r"(?<![\w.~+–～-])(?:EP?\.?\s?)?(?P<start>\d{1,3})\s*[-~–～]\s*(?:EP?\.?\s?)?(?P<end>\d{1,3})"
+    r"(?=(?:v\d|\s?(?:FIN|END))?(?:[\s\])+,|]|$))",
+    re.IGNORECASE,
+)
+# A number after one of these words counts something else than episodes.
+_OTHER_COUNT_RE = re.compile(
+    r"\b(?:seasons?|s|vol(?:ume)?s?|parts?|cours?|arcs?|movies?|films?|dis[ck]s?|cd|bd|dvd|ova|oad"
+    r"|sp|specials?|extras?|ch(?:apter)?s?|phase|stage|ver(?:sion)?|no)[\s._-]*$",
+    re.IGNORECASE,
+)
+# "Show 2 [01-12]" is another season, whatever the name of the wanted one says.
+_NUMBERED_TITLE_RE = re.compile(r"\b(?:[2-9]|II|III|IV|V|VI|VII)[\s\[(_.-]*$")
+_PART_OF_A_SHOW_RE = re.compile(
+    r"\b(?:ova|oad|ona|sp|specials?|extras?|movies?|films?|part|cour|vol(?:ume)?|arc|dis[ck]"
+    r"|ost|soundtrack|manga|novel|recap|compilation|digest|op|ed|opening|ending|creditless"
+    r"|nc(?:op|ed)?|menu|pv|cm|trailer|preview|promo|bonus|sampler|half)s?\b",
+    re.IGNORECASE,
+)
+_HALF_A_SEASON_RE = re.compile(r"\b(?:part|cour|half)s?\b", re.IGNORECASE)
+_FIRST_BRACKET_RE = re.compile(r"^\s*(?:\[[^\]]*\]|\([^)]*\)|【[^】]*】)")
+# Words in front of the episodes that do not say which show it is.
+_PLAIN_WORDS = frozenset(
+    "the and tv anime series show season seasons s complete full whole all episode episodes "
+    "eps ep batch pack bd bdrip bdremux bdmv blu ray bluray dvd dvdrip web webrip webdl dl rip "
+    "remux hdtv hd fhd uhd hdr sdr hevc avc x264 x265 h264 h265 dual multi audio audios sub subs "
+    "subbed subtitle subtitles dub dubbed eng english jp jpn jap japanese ita raw raws uncensored "
+    "uncut remastered remaster cr nf amzn dsnp hidive aac flac opus ac3 eac3 bit".split()
+)
+
+
+def _title_words(text: str) -> list[str]:
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return re.findall(r"[^\W_]+", re.sub(r"(?<=\w)['’`](?=\w)", "", text))
+
+
+def _names_this_show(before: str, titles: Sequence[str]) -> bool:
+    """Is there nothing but the wanted title in front of the season or the episodes?
+
+    A sequel is often named "<this show> <one more word> 01-12", and the numbers in its
+    files fit this show as well.
+    """
+    known = {word for title in titles for word in _title_words(title)}
+    before = _SEASON_NAME_RE.sub(" ", _NOT_AN_EPISODE_RE.sub(" ", before))
+    names = [
+        set(_title_words(name)) - (_PLAIN_WORDS - known)
+        for name in re.split(r"[/|]", _FIRST_BRACKET_RE.sub(" ", before))
+    ]
+    # "Its Chinese name / its Japanese name / Title": one that is known is enough there.
+    return any(name and name <= known for name in names) and not any(
+        word.isascii() for name in names for word in name - known
+    )
+
+
+def parse_release_coverage(
+    title: str,
+    season: int,
+    *,
+    titles: Sequence[str],
+    expected: int | None,
+    anilist_id: int | None = None,
+    season_name_is_enough: bool = True,
+) -> EpisodeCoverage:
+    """Read a release name as ``parse_episode_coverage`` does, and know complete packs as well.
+
+    Many packs are named "Show 1-13 1080p" or "Show S01 [1080p]", without "batch". They count
+    only when nothing in the name speaks against a complete season: the range starts at the
+    first episode, the season is the wanted one, and no other number is left over. The files
+    are read again once the release is opened, so this only decides what is worth opening.
+    ``titles`` are all the names of the wanted show: with any other word it may be a sequel.
+    ``season_name_is_enough`` is False where the list of files can be asked for instead.
+    """
+    parsed = parse_episode_coverage(title, season, expected=expected, anilist_id=anilist_id)
+    text = title or ""
+    if (
+        expected is None
+        or expected < 2
+        or parsed.specials
+        or parsed.numbering_override
+        or anilist_id in _CONTRACT_IDS
+        or _EXTRA_RE.search(text)
+        or _FRACTIONAL_EPISODE_RE.search(text)
+        or _SEASON_EPISODE_RE.search(text)
+        or _LOCAL_SEASON_EPISODE_RE.search(text)
+    ):
+        return parsed
+    seasons = {
+        int(match.group("number") or match.group("ordinal"))
+        for match in _SEASON_NAME_RE.finditer(text)
+    }
+    if seasons - {season} or (season != 1 and not seasons):
+        return parsed
+
+    ranges = {
+        (int(match.group("start")), int(match.group("end"))): match
+        for match in reversed(list(_PACK_RANGE_RE.finditer(text)))
+        if not _OTHER_COUNT_RE.search(text[: match.start()])
+        and not (not seasons and _NUMBERED_TITLE_RE.search(text[: match.start()]))
+    }
+    if len(ranges) == 1:
+        (((start, end), found),) = ranges.items()
+        if (
+            start in {0, 1}
+            and 2 <= end <= expected
+            and not _HALF_A_SEASON_RE.search(text[found.end() :])
+            and _names_this_show(text[: found.start()], titles)
+        ):
+            return EpisodeCoverage(episodes=_bounded_episodes(start, end, expected))
+    if parsed.episodes or ranges or not seasons or not season_name_is_enough:
+        return parsed
+    if not _names_this_show(text[: _SEASON_NAME_RE.search(text).start()], titles):
+        return parsed
+    rest = _SEASON_NAME_RE.sub(" ", _NOT_AN_EPISODE_RE.sub(" ", text))
+    if re.search(r"\d", rest) or _PART_OF_A_SHOW_RE.search(rest):
+        return parsed
+    return EpisodeCoverage(episodes=_bounded_episodes(1, expected, expected))
+
+
 def parse_single_file_coverage(
     title: str,
     season: int,
@@ -354,7 +491,7 @@ def parse_single_file_coverage(
     if expected is not None and max(parsed.episodes) > expected:
         return empty
     # Exact canonical contracts already reconcile every local/global annotation.
-    if anilist_id in {BLEACH_COUR4_ANILIST_ID, SLIME_S4_ANILIST_ID}:
+    if anilist_id in _CONTRACT_IDS:
         return parsed
     claims = [int(match.group("start")) for match in _SEASON_EPISODE_RE.finditer(title)]
     for pattern in (_LOCAL_SEASON_EPISODE_RE, _NAMED_EPISODE_RE, _DASH_EPISODE_RE):

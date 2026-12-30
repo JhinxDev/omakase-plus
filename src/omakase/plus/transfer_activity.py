@@ -246,6 +246,36 @@ def _arr_problem_reason(row: dict[str, Any]) -> str:
     return ""
 
 
+# What Radarr and Sonarr answer when the library already holds the file of a finished download.
+_ARR_ALREADY_THERE = re.compile(
+    r"(?:episode|movie) file already imported at\b"
+    r"|not an? .*?upgrade for existing (?:episode|movie) file",
+    re.IGNORECASE,
+)
+
+
+def _arr_finished(row: dict[str, Any]) -> bool:
+    """True when a queue row is only waiting to be cleared: its file is in the library.
+
+    Radarr and Sonarr keep listing a download while it seeds, some as "import blocked"
+    because they imported it before. Nothing is on its way there, and nothing is stuck.
+    """
+    state = str(row.get("trackedDownloadState") or "").strip().lower()
+    if state == "imported":
+        return True
+    if state not in {"importpending", "importblocked"} or row.get("errorMessage"):
+        return False
+    entries = row.get("statusMessages")
+    messages = [
+        str(message).strip()
+        for entry in (entries if isinstance(entries, list) else ())
+        if isinstance(entry, dict)
+        for message in (entry.get("messages") or ())
+        if str(message).strip()
+    ]
+    return bool(messages) and all(_ARR_ALREADY_THERE.match(message) for message in messages)
+
+
 def _qb_state_label(state: str) -> tuple[str, str, str]:
     clean = (state or "").lower()
     if clean in {"downloading", "forceddl"}:
@@ -445,13 +475,15 @@ async def _fetch_arr(
     )
     try:
         records = await asyncio.wait_for(
-            client.queue(page_size=50, include_details=(kind == "sonarr")), timeout=2.5
+            client.queue(page_size=100, include_details=(kind == "sonarr")), timeout=2.5
         )
     except (ArrError, httpx.HTTPError, OSError, TimeoutError, ValueError):
         return {"ok": False, "items": []}
 
     items: list[dict[str, Any]] = []
     for row in records:
+        if _arr_finished(row):
+            continue
         size = max(0, int(float(row.get("size") or 0)))
         sizeleft = max(0, int(float(row.get("sizeleft") or 0)))
         done = max(0, size - sizeleft)

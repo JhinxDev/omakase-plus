@@ -11,6 +11,7 @@ import pytest
 
 from omakase.plus import package_receipts
 from omakase.plus.db import run_migrations
+from omakase.plus.media_store import upsert_monitor
 from omakase.plus.providers.qbittorrent import QBittorrentProvider
 
 
@@ -195,3 +196,33 @@ def test_import_migration_receipts(receipt_db, tmp_path):
     deleted = package_receipts.list_receipts(db, 1, status="deleted")
     assert len(deleted) == 1
     assert deleted[0]["title"] == "Severance"
+
+
+def test_a_receipt_points_at_a_poster_that_exists(receipt_db):
+    db, _root = receipt_db
+    db.execute(
+        """INSERT INTO tv_catalog (user_id, tmdb_id, metadata_json, updated_at)
+           VALUES (1, 1399, '{"imdb_id": "tt0944947"}', '2026-12-01T00:00:00Z')"""
+    )
+    monitor = upsert_monitor(db, user_id=1, anilist_id=154587, title="Frieren", format="TV")
+    db.commit()
+
+    def poster(domain, key, monitor_id=None):
+        return package_receipts.record_package_receipt(
+            db,
+            user_id=1,
+            domain=domain,
+            canonical_id=key,
+            monitor_id=monitor_id,
+            title=f"{domain} {key}",
+            library_path=f"/library/{domain}/{key}",
+            sources=[],
+            files=[],
+        )["poster_href"]
+
+    assert poster("movie", "tt0113277") == "/plus/movies/tt0113277/artwork?variant=poster"
+    assert poster("tv", "1399") == "/plus/tv/1399/artwork?variant=poster"
+    assert poster("tv", "tt0944947") == "/plus/tv/1399/artwork?variant=poster"
+    assert poster("tv", "tt0000001") is None  # not in the catalog: no picture instead of an error
+    assert poster("anime", str(monitor), monitor) == "/plus/media/154587/poster"
+    assert poster("anime", "9999", None) is None

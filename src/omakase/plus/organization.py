@@ -65,14 +65,11 @@ def build_plex_organization(db) -> dict:
                 }
             if not fresh or item["watch_status"] == "completed" or item["lifecycle"] == "completed":
                 continue
-            required, usable, visible = item["required"], item["usable"], item["plex_visible"]
-            if item["progress_episodes"] > 0 and usable > 0 and visible > 0:
+            required, visible = item["required"], item["plex_visible"]
+            covered = covered_episodes(db, item["id"])
+            if item["progress_episodes"] > 0 and covered and visible > 0:
                 grouped[identity]["shelves"].add("Watching")
-            elif (
-                required > 0
-                and visible >= required
-                and set(range(1, required + 1)) <= covered_episodes(db, item["id"])
-            ):
+            elif required > 0 and visible >= required and set(range(1, required + 1)) <= covered:
                 grouped[identity]["shelves"].add("Ready")
     titles = []
     for identity in sorted(grouped):

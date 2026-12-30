@@ -56,6 +56,15 @@
 .req-list--history .req-dot { opacity: 0; }
 .req-list--history .requests-subline { display: none; }
 
+/* Removed titles: folded away under what arrived. */
+.req-gone { margin-top: 24px; }
+.req-gone > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--text-2); font-size: var(--t-sm); font-weight: 600; cursor: pointer; list-style: none; }
+.req-gone > summary::-webkit-details-marker { display: none; }
+.req-gone > summary .icon { width: 18px; height: 18px; transition: transform var(--fast); }
+.req-gone[open] > summary .icon { transform: rotate(180deg); }
+@media (hover: hover) { .req-gone > summary:hover { color: var(--text); } }
+.req-gone .req-list { margin-top: 6px; }
+
 .req-more { margin-top: 32px; font-size: var(--t-sm); }
 
 /* The menu */
@@ -147,7 +156,7 @@
   .req-list--history .req { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; }
   .req-list--history .req-art { grid-row: auto; }
   .req-list--history .req-actions { grid-column: 3; margin-left: 0; align-self: center; }
-  .req-list--history .req-main { min-width: 44px; padding: 0; }
+  .req-list--history .req-open { min-width: 44px; padding: 0; }
   .req-list--history .req-open > .icon { display: block; }
   .req-list--history .req-open-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .req-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }

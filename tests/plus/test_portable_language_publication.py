@@ -268,6 +268,20 @@ def test_range_never_clips_or_overwrites_actual_owned_scope(name):
         )
 
 
+@pytest.mark.parametrize("words", ["1080p.WEB-DL.H.264-GROUP", "4K.HDR", "10bit.1080p"])
+def test_the_picture_size_after_a_dot_is_not_a_second_episode(words):
+    episodes = approved_file_episodes(
+        f"Local.Anime.S01E02.{words}.mkv",
+        media_format="TV",
+        season=1,
+        expected=2,
+        anilist_id=22,
+        numbering_override=None,
+        approved_coverage=(1, 2),
+    )
+    assert episodes == frozenset({2})
+
+
 def test_unnumbered_file_cannot_turn_a_tv_monitor_into_a_movie():
     with pytest.raises(EpisodeParseError):
         approved_file_episodes(

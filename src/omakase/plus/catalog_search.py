@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import re
 import time
+import unicodedata
 from collections import OrderedDict
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -18,7 +20,13 @@ import httpx
 from cryptography.exceptions import InvalidTag
 
 from omakase.plus import posters
-from omakase.plus.library_search import collapse_repeated_letters, score_title_match
+from omakase.plus.library_search import (
+    EXACT_MATCH,
+    STARTS_WITH_MATCH,
+    STRONG_MATCH,
+    collapse_repeated_letters,
+    score_card_match,
+)
 from omakase.plus.movies_store import require_user
 from omakase.plus.outbound import OutboundError, pin_destination
 from omakase.plus.secrets import read_secret
@@ -32,7 +40,17 @@ _ANIME_POSTER = re.compile(
 )
 _MAX_BYTES = 524288
 _TIMEOUT = 12.0
-_PUBLIC_CACHE: OrderedDict = OrderedDict()
+_PAGE_SIZE = 25
+_RESULTS = 2 * _PAGE_SIZE
+_SUGGESTIONS = 8
+_SEARCH_PAGES = {"best": "SEARCH_MATCH", "popular": "POPULARITY_DESC"}
+_SEARCH_FRESH = 600.0
+_SEARCH_STALE = 3600.0  # Only shown when AniList cannot be asked.
+_DETAIL_FRESH = 60.0
+_CACHE_ENTRIES = 128
+_LONGEST_PAUSE = 900
+_OUTAGES = frozenset({"rate_limited", "timeout", "transport_error", "unavailable"})
+_LOG = logging.getLogger(__name__)
 _MESSAGES = {
     "invalid_query": "Search with 2 to 120 characters.",
     "invalid_identity": "Choose a valid AniList anime identity.",
@@ -48,6 +66,57 @@ _FIELDS = """id type title { english romaji native } seasonYear startDate { year
 format episodes status(version:2) description(asHtml:false) genres coverImage { large }
 trailer { id site } studios(isMain:true) { nodes { name } }"""
 _PRIVATE = "mediaListEntry { mediaId userId status progress score(format:POINT_10_DECIMAL) }"
+
+
+class PublicResults:
+    """Public AniList answers that every viewer may share. Private fields never enter it."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self._entries: OrderedDict = OrderedDict()
+        self._clock = clock
+        self._paused_until = 0.0
+
+    def get(self, key, max_age: float) -> list[dict] | None:
+        entry = self._entries.get(key)
+        if entry is None or self._clock() - entry[0] >= max_age:
+            return None
+        self._entries.move_to_end(key)
+        return entry[1]
+
+    def put(self, key, rows: list[dict]) -> None:
+        self._entries[key] = (self._clock(), deepcopy(rows))
+        self._entries.move_to_end(key)
+        while len(self._entries) > _CACHE_ENTRIES:
+            self._entries.popitem(last=False)
+
+    def pause(self, seconds: int | None) -> None:
+        # Every account waits for this, so one odd answer must not stop search for hours.
+        wait = min(seconds or 0, _LONGEST_PAUSE)
+        self._paused_until = max(self._paused_until, self._clock() + wait)
+
+    def paused_for(self) -> int:
+        return max(0, math.ceil(self._paused_until - self._clock()))
+
+
+_PUBLIC_CACHE = PublicResults()
+
+
+def _cache_key(query: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", query).split()).casefold()
+
+
+def _search_document(private: bool) -> str:
+    """One request for both orders: the closest matches and the most popular ones."""
+    pages = " ".join(
+        f"{alias}: Page(page:1,perPage:{_PAGE_SIZE}){{"
+        f"media(search:$search,type:ANIME,isAdult:false,sort:{sort}){{...result}}}}"
+        for alias, sort in _SEARCH_PAGES.items()
+    )
+    viewer = "Viewer { id } " if private else ""
+    return (
+        f"query($search:String!){{ {viewer}{pages} }} "
+        f"fragment result on Media {{ {_FIELDS} popularity synonyms {_PRIVATE if private else ''} }}"
+    )
 
 
 class CatalogSearchError(ValueError):
@@ -155,13 +224,45 @@ def _query_fallbacks(query: str) -> list[str]:
     return candidates[:2]
 
 
+def _ranked(query: str, cards: list[dict]) -> list[dict]:
+    """How well the title, an alias or a synonym matches, then how popular the show is."""
+
+    def key(item):
+        position, card = item
+        score = score_card_match(query, card)
+        tier = 3 if score >= EXACT_MATCH else 2 if score >= STRONG_MATCH else 1 if score else 0
+        # Starting with the query counts for more, but not against a far better known show.
+        weight = 3 if tier == 2 and score >= STARTS_WITH_MATCH else 1
+        return -tier, -card.get("popularity", 0) * weight, position
+
+    return [card for _, card in sorted(enumerate(cards), key=key)]
+
+
+def _ranking_fields(raw: dict) -> dict:
+    """Optional search-only fields. A bad value here never costs the row."""
+    popularity, synonyms = raw.get("popularity"), raw.get("synonyms")
+    cleaned = [
+        _plain(value, 200)
+        for value in (synonyms[:30] if isinstance(synonyms, list) else ())
+        if isinstance(value, str) and len(value) <= 200
+    ]
+    return {
+        "popularity": popularity if type(popularity) is int and popularity > 0 else 0,
+        "synonyms": [value for value in cleaned if value],
+    }
+
+
 class AnimeCatalogSearch:
-    def __init__(self, db, user_id: int, transport=None) -> None:
+    def __init__(
+        self, db, user_id: int, transport=None, cache: PublicResults | None = None
+    ) -> None:
         require_user(db, user_id)
         self.db, self.user_id, self._transport = db, user_id, transport
-        # Injected fixtures have an isolated public cache; production shares at
-        # most64 short-lived public records. Private entries are never cached.
-        self._public = _PUBLIC_CACHE if transport is None else OrderedDict()
+        # Production shares one set of public results between all viewers. Injected
+        # fixtures get their own, unless a cache is handed in.
+        if cache is None:
+            cache = _PUBLIC_CACHE if transport is None else PublicResults()
+        self._public = cache
 
     def _token(self) -> str | None:
         try:
@@ -430,64 +531,94 @@ class AnimeCatalogSearch:
                     card["history_source"] = "local"
         return card
 
-    async def _lookup(self, *, query: str | None = None, media_id: int | None = None):
-        token = self._token()
-        key = ("search", query.casefold()) if query is not None else ("detail", media_id)
-        cached = self._public.get(key)
-        if token is None and cached is not None and time.monotonic() < cached[0]:
-            return [self._enrich(row) for row in cached[1]]
-        private = _PRIVATE if token else ""
-        viewer = "Viewer { id }" if token else ""
-        if query is not None:
-            document = (
-                "query($search:String!){ "
-                + viewer
-                + " Page(page:1,perPage:8){media(search:$search,type:ANIME,isAdult:false){"
-                + _FIELDS
-                + private
-                + "}}}"
+    def _from_cache(self, rows: list[dict]) -> list[dict]:
+        """Cached public rows with this viewer's own library and watch state."""
+        for row in rows:
+            posters.remember_artwork_url(row["id"], "poster", row.get("catalog_poster_url"))
+        return [self._enrich(row) for row in rows]
+
+    async def _ask(self, query: str, token: str | None) -> dict:
+        wait = self._public.paused_for()
+        if wait:
+            raise CatalogSearchError("rate_limited", retry_after=wait)
+        try:
+            return await self._request(
+                _search_document(token is not None), {"search": query}, token
             )
-            data = await self._request(document, {"search": query}, token)
-            page = data.get("Page")
-            rows = page.get("media") if isinstance(page, dict) else None
-            if not isinstance(rows, list) or len(rows) > 8:
+        except CatalogSearchError as error:
+            if error.code == "rate_limited":
+                self._public.pause(error.retry_after)
+            raise
+
+    async def _page(self, query: str, *, suggestions: bool, cached_only: bool) -> list[dict]:
+        """One query's matches, from AniList or from the shared public results."""
+        key = ("search", _cache_key(query))
+        # Suggestions never use the token, so typing is answered from the cache.
+        token = None if suggestions or cached_only else self._token()
+        if cached_only or token is None:
+            rows = self._public.get(key, _SEARCH_STALE if cached_only else _SEARCH_FRESH)
+            if rows is not None:
+                return self._from_cache(rows)
+            if cached_only:
+                raise CatalogSearchError("not_found")
+        try:
+            data = await self._ask(query, token)
+        except CatalogSearchError as error:
+            rows = self._public.get(key, _SEARCH_STALE) if error.code in _OUTAGES else None
+            if rows is None:
+                raise
+            return self._from_cache(rows)
+        found, answered = [], 0
+        for alias in _SEARCH_PAGES:
+            page = data.get(alias)
+            if page is None:
+                continue
+            media = page.get("media") if isinstance(page, dict) else None
+            if not isinstance(media, list) or len(media) > _PAGE_SIZE:
                 raise CatalogSearchError("invalid_response")
-        else:
-            document = (
-                "query($id:Int!){ "
-                + viewer
-                + " Media(id:$id,type:ANIME){"
-                + _FIELDS
-                + private
-                + "}}"
-            )
-            data = await self._request(document, {"id": media_id}, token)
-            rows = [data.get("Media")]
-        public, cards, seen = [], [], set()
-        for raw in rows:
-            metadata = self._metadata(raw, media_id)
+            answered += 1
+            found.extend(media)
+        if not answered:
+            raise CatalogSearchError("invalid_response")
+        public, cards, seen, malformed = [], [], set(), False
+        for raw in found:
+            try:
+                metadata = self._metadata(raw)
+                metadata.update(_ranking_fields(raw))
+            except (CatalogSearchError, TypeError, ValueError):
+                malformed = True
+                _LOG.debug("Anime search left out one malformed AniList row")
+                continue
             if metadata["id"] in seen:
                 continue
             seen.add(metadata["id"])
-            from omakase.plus.anime_synopsis import store_synopsis
-
-            store_synopsis(self.db, metadata["id"], metadata["description"])
             public.append(metadata)
-            cards.append(
-                self._enrich(
-                    metadata,
-                    raw.get("mediaListEntry") if token else None,
-                    data.get("Viewer") if token else None,
-                )
-            )
-        if token is None:
-            self._public[key] = (time.monotonic() + 60, deepcopy(public))
-            self._public.move_to_end(key)
-            while len(self._public) > 64:
-                self._public.popitem(last=False)
+            cards.append(self._keep(metadata, raw, data, token))
+        if malformed and not public:
+            raise CatalogSearchError("invalid_response")
+        if answered == len(_SEARCH_PAGES):
+            self._public.put(key, public)
         return cards
 
-    async def search(self, q: str) -> list[dict]:
+    def _keep(self, metadata: dict, raw: dict, data: dict, token: str | None) -> dict:
+        from omakase.plus.anime_synopsis import store_synopsis
+
+        store_synopsis(self.db, metadata["id"], metadata["description"])
+        return self._enrich(
+            metadata,
+            raw.get("mediaListEntry") if token else None,
+            data.get("Viewer") if token else None,
+        )
+
+    async def search(self, q: str, *, suggestions: bool = False) -> list[dict]:
+        """Up to 50 matches, best first. ``suggestions`` is the short, tokenless form."""
+        return await self._search(q, suggestions=suggestions, cached_only=False)
+
+    async def cached(self, q: str, *, suggestions: bool = False) -> list[dict]:
+        """The same from public results only, for while AniList asks for a pause."""
+        return await self._search(q, suggestions=suggestions, cached_only=True)
+
+    async def _search(self, q: str, *, suggestions: bool, cached_only: bool) -> list[dict]:
         if (
             not isinstance(q, str)
             or not 2 <= len(q.strip()) <= 120
@@ -495,13 +626,14 @@ class AnimeCatalogSearch:
         ):
             raise CatalogSearchError("invalid_query")
         query_text = q.strip()
-        cards = await self._lookup(query=query_text)
+        options = {"suggestions": suggestions, "cached_only": cached_only}
+        cards = await self._page(query_text, **options)
+        limit = _SUGGESTIONS if suggestions else _RESULTS
 
-        def _card_score(card: dict) -> float:
-            titles = [card["title"], *card.get("aliases", ())]
-            return score_title_match(query_text, titles)
+        def _best(rows: list[dict]) -> float:
+            return max((score_card_match(query_text, card) for card in rows), default=0.0)
 
-        max_score = max((_card_score(card) for card in cards), default=0.0)
+        max_score = _best(cards)
         collapsed = collapse_repeated_letters(query_text)
         needs_fallback = (
             not cards
@@ -510,31 +642,41 @@ class AnimeCatalogSearch:
                 collapsed.casefold() != query_text.casefold() and max_score < 1.0 and len(cards) < 8
             )
         )
-        if not needs_fallback:
-            return cards
-
-        merged: dict[int, tuple[int, dict]] = {
-            card["id"]: (index, card) for index, card in enumerate(cards)
-        }
-        next_index = len(merged)
-        for variant in _query_fallbacks(query_text):
-            try:
-                variant_cards = await self._lookup(query=variant)
-            except CatalogSearchError:
-                break
-            for card in variant_cards:
-                if card["id"] not in merged:
-                    merged[card["id"]] = (next_index, card)
-                    next_index += 1
-            if variant_cards and max((_card_score(c) for c in variant_cards), default=0.0) >= 0.72:
-                if collapsed.casefold() == variant.casefold() or len(merged) >= 8:
+        merged: dict[int, dict] = {card["id"]: card for card in cards}
+        if needs_fallback:
+            # Suggestions try one other spelling, so that typing stays cheap.
+            for variant in _query_fallbacks(query_text)[: 1 if suggestions else 2]:
+                try:
+                    variant_cards = await self._page(variant, **options)
+                except CatalogSearchError:
                     break
-
-        ordered = sorted(
-            merged.values(),
-            key=lambda item: (-round(_card_score(item[1]), 3), item[0]),
-        )
-        return [item[1] for item in ordered[:8]]
+                for card in variant_cards:
+                    merged.setdefault(card["id"], card)
+                if variant_cards and _best(variant_cards) >= 0.72:
+                    if collapsed.casefold() == variant.casefold() or len(merged) >= 8:
+                        break
+        return _ranked(query_text, list(merged.values()))[:limit]
 
     async def detail(self, media_id: int) -> dict:
-        return (await self._lookup(media_id=_id(media_id)))[0]
+        media_id = _id(media_id)
+        token = self._token()
+        key = ("detail", media_id)
+        if token is None:
+            rows = self._public.get(key, _DETAIL_FRESH)
+            if rows is not None:
+                return self._enrich(rows[0])
+        document = (
+            "query($id:Int!){ "
+            + ("Viewer { id }" if token else "")
+            + " Media(id:$id,type:ANIME){"
+            + _FIELDS
+            + (_PRIVATE if token else "")
+            + "}}"
+        )
+        data = await self._request(document, {"id": media_id}, token)
+        raw = data.get("Media")
+        metadata = self._metadata(raw, media_id)
+        card = self._keep(metadata, raw, data, token)
+        if token is None:
+            self._public.put(key, [metadata])
+        return card

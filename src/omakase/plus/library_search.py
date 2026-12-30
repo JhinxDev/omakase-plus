@@ -12,6 +12,12 @@ from typing import Any
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 _REPEAT_ASCII_RE = re.compile(r"([a-zA-Z])\1+")
 
+# Scores of score_title_match that callers rank by.
+EXACT_MATCH = 1.0
+STARTS_WITH_MATCH = 0.95
+CONTAINS_MATCH = 0.92
+STRONG_MATCH = 0.87  # The query starts or is in the title, or every word of it is there.
+
 
 def collapse_repeated_letters(value: str) -> str:
     """Collapse consecutive duplicate ASCII letters to recover common spelling variants."""
@@ -29,6 +35,14 @@ def normalize_text(value: object) -> str:
     return _NON_ALNUM.sub(" ", folded.casefold()).strip()
 
 
+def _drops_words(value: str) -> bool:
+    """True when folding a title dropped another script or a symbol, not just punctuation."""
+    return any(
+        unicodedata.category(ch)[0] in "LNS" and not (ch.isascii() and ch.isalnum())
+        for ch in unicodedata.normalize("NFKD", html.unescape(value))
+    )
+
+
 def score_title_match(query: str, candidates: list[str] | tuple[str, ...]) -> float:
     """Return a deterministic relevance score in [0.0, 1.0] for one title's aliases."""
     q_norm = normalize_text(query)
@@ -44,12 +58,16 @@ def score_title_match(query: str, candidates: list[str] | tuple[str, ...]) -> fl
         if not c_norm:
             continue
         if c_norm == q_norm:
-            return 1.0
+            # "∀ Gundam" is not the exact title somebody asked for with "gundam".
+            if not _drops_words(raw):
+                return EXACT_MATCH
+            best = max(best, CONTAINS_MATCH)
+            continue
         if c_norm.startswith(q_norm):
-            best = max(best, 0.95)
+            best = max(best, STARTS_WITH_MATCH)
             continue
         if q_norm in c_norm:
-            best = max(best, 0.92)
+            best = max(best, CONTAINS_MATCH)
             continue
 
         c_tokens = c_norm.split()
@@ -89,6 +107,30 @@ def score_title_match(query: str, candidates: list[str] | tuple[str, ...]) -> fl
                 best = max(best, round(compact_ratio * 0.9, 4))
 
     return best
+
+
+def score_card_match(query: str, card: dict[str, Any]) -> float:
+    """Score a result card by its title, aliases and synonyms.
+
+    Catalogs tag spin-offs with the main show's short name, so a synonym never counts as
+    the exact title: popularity then puts the main show first.
+    """
+    titles = score_title_match(query, [card["title"], *card.get("aliases", ())])
+    synonyms = score_title_match(query, card.get("synonyms", ()))
+    return max(titles, min(synonyms, STARTS_WITH_MATCH))
+
+
+def match_rank(score: float) -> float:
+    """Sort key for merged results: exact first, then every strong match alike.
+
+    A title that merely starts with the query must not outrank a well-known one that holds
+    it further in ("titan"), so strong matches keep the order their catalog gave them.
+    """
+    if score >= EXACT_MATCH:
+        return EXACT_MATCH
+    if score >= STRONG_MATCH:
+        return STARTS_WITH_MATCH
+    return round(score, 3)
 
 
 def _parse_json_list(raw: object) -> list[str]:
@@ -134,7 +176,11 @@ def search_local_library(
 
         rows = db.execute(
             """SELECT m.id, m.anilist_id, m.title, m.search_titles_json, m.genres_json,
-                      m.format, m.expected_episodes, m.active
+                      m.format, m.expected_episodes, m.active,
+                      (SELECT CASE r.status WHEN 'complete' THEN 'removed' ELSE 'removing' END
+                       FROM media_title_removals r
+                       WHERE r.monitor_id = m.id AND r.user_id = m.user_id
+                       ORDER BY r.id DESC LIMIT 1) AS removal
                FROM media_monitors m
                WHERE m.user_id = ?""",
             (user_id,),
@@ -165,7 +211,8 @@ def search_local_library(
                         "episode_total": watch.get("episode_total") or row["expected_episodes"],
                         "rating": rating,
                         "library_id": monitor_id,
-                        "library_status": "tracking" if row["active"] else "paused",
+                        "library_status": row["removal"]
+                        or ("tracking" if row["active"] else "paused"),
                         "genres": _parse_json_list(row["genres_json"]),
                         "description": "",
                     },

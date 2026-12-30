@@ -51,6 +51,10 @@ _REQUEST_MESSAGES = {
         "Your request was kept, but qBittorrent had already deleted its downloads for this "
         "title, files included. Try again."
     ),
+    "again": (
+        "This title could not be requested just now. Its files may still be being deleted, "
+        "or the catalog did not answer. Try again in a few minutes."
+    ),
     "partial": (
         "Request removed. Some files stay on the server because Omakase can't tell that "
         "they belong to this title."
@@ -742,7 +746,7 @@ def create_movies_router(
                 "notice": "kept"
                 if notice == "owner"
                 else notice
-                if notice in {"deleted", "kept", "failed", "checked", "retried"}
+                if notice in {"deleted", "kept", "failed", "checked", "retried", "requested"}
                 else "",
                 "message": _REQUEST_MESSAGES.get(notice, ""),
                 "message_tone": "warn",

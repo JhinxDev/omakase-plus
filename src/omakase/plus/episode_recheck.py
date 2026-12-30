@@ -26,7 +26,7 @@ class RecheckTargets:
         )
 
 
-def targets(db, monitor, required, policy, intent):
+def targets(db, monitor, required, policy, intent, *, covered=None):
     if (
         not isinstance(intent, MediaRecheckIntent)
         or intent.monitor_id != monitor["id"]
@@ -37,7 +37,9 @@ def targets(db, monitor, required, policy, intent):
         "SELECT * FROM media_assets WHERE monitor_id=? ORDER BY id", (monitor["id"],)
     ).fetchall()
     quality = episode_qualities(db, assets)
-    missing = frozenset(required - covered_episodes(db, monitor["id"]))
+    if covered is None:
+        covered = covered_episodes(db, monitor["id"])
+    missing = frozenset(required - covered)
     upgrades = (
         frozenset(
             episode

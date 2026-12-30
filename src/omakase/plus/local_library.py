@@ -90,6 +90,11 @@ def library_root() -> Path | None:
     return resolved if resolved.is_dir() else None
 
 
+def library_missing() -> bool:
+    """A library folder is set, but it is not there: its disk is most likely not mounted."""
+    return bool(os.getenv("OMAKASE_LIBRARY_ROOT", "").strip()) and library_root() is None
+
+
 def import_root() -> Path | None:
     """Return the configured local download/import root if present on disk."""
     raw = os.getenv("OMAKASE_IMPORT_ROOT", "").strip()

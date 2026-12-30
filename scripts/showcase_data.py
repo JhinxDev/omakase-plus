@@ -225,7 +225,13 @@ def configure(app, routes, catalog, uid: int) -> None:
     from fastapi.responses import HTMLResponse, Response
     from fastapi.routing import APIRoute
 
-    from omakase.plus import home_shell, local_library, product_views, web_playback_navigation
+    from omakase.plus import (
+        home_shell,
+        library_disk,
+        local_library,
+        product_views,
+        web_playback_navigation,
+    )
     from omakase.plus.providers import playback
 
     routes.templates.env.auto_reload = True
@@ -234,6 +240,7 @@ def configure(app, routes, catalog, uid: int) -> None:
         playback.PROVIDERS["local"], "local", "saved"
     )
     web_playback_navigation.enabled = lambda: True
+    library_disk.state = lambda _db: library_disk.HERE  # the sample files are not on a disk
     local_library.local_movie_ids = lambda _db, _user_id: {
         imdb for imdb in catalog["movies"] if imdb not in NOT_ADDED
     }
@@ -260,6 +267,18 @@ def configure(app, routes, catalog, uid: int) -> None:
         return dict.fromkeys(ready(int(row[0]), int(row[1] or 1))) if row else {}
 
     local_library.local_anime_episodes = anime_episodes
+
+    def library_playable(db, *, user_id, library_scope=None, **_other):
+        scope = library_scope or web_playback_navigation._own_library(db, user_id)
+        if scope is None or scope.kind != "personal" or scope.viewer_id != user_id:
+            return None
+        return web_playback_navigation.Playable(
+            scope,
+            playback.select(db, user_id),
+            lambda monitors: {key: set(anime_episodes(db, user_id, key)) for key in monitors},
+        )
+
+    web_playback_navigation.library_playable = library_playable
     demo_titles = product_views.library_titles
 
     def titles(db, *, user_id, lifecycle="active", state="all", **filters):

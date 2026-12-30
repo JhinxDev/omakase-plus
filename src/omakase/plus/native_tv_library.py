@@ -13,9 +13,8 @@ from urllib.parse import urlsplit
 
 from omakase.plus import connections, household_views, households, local_library
 from omakase.plus.anime_synopsis import cached_synopsis
-from omakase.plus.debrid_anime import DebridTitleSource, anime_episodes, load_anime_assets
+from omakase.plus.debrid_anime import DebridTitleSource, anime_episodes
 from omakase.plus.debrid_catalog import catalog_title as debrid_catalog_title
-from omakase.plus.debrid_library import account_token
 from omakase.plus.history_artwork import (
     EpisodeArtworkUnavailable,
     anime_series_identity,
@@ -27,7 +26,11 @@ from omakase.plus.product_views import library_titles
 from omakase.plus.providers import playback as playback_providers
 from omakase.plus.tv_service import episode_runtime, plain
 from omakase.plus.web_playback_catalog import catalog_target
-from omakase.plus.web_playback_navigation import attach_navigation, exact_next_url
+from omakase.plus.web_playback_navigation import (
+    attach_navigation,
+    exact_next_url,
+    library_playable,
+)
 from omakase.plus.web_playback_source import PlaybackSourceError
 
 PAGE_SIZE = 30
@@ -73,36 +76,33 @@ def _clean_genres(value) -> list[str] | None:
 
 
 def _anime(db, scope, *, debrid_torrents=None, monitor_id=None):
+    # Read once: the same episodes decide what a card says and what it can play.
+    playable = (
+        library_playable(db, user_id=scope.viewer_id, library_scope=scope, torrents=debrid_torrents)
+        if scope.kind == "personal"
+        else None
+    )
     cards = library_titles(
         db,
         user_id=scope.viewer_id,
         lifecycle="all",
         library_scope=scope,
         monitor_id=monitor_id,
+        playable=playable,
     )
-    selection = (
-        playback_providers.select(db, scope.viewer_id)
-        if scope.kind == "personal"
-        else playback_providers.shared_publication()
-    )
+    if playable is not None:
+        selection = playable.selection
+    elif scope.kind == "personal":
+        selection = playback_providers.select(db, scope.viewer_id)
+    else:
+        selection = playback_providers.shared_publication()
     if selection.direct_playback_route:
-        has_debrid = selection.cloud_route and bool(account_token(db, scope.viewer_id))
-        loaded = (
-            load_anime_assets(db, scope, [card["id"] for card in cards]) if has_debrid else None
-        )
         for card in cards:
             card.update(play_url=None, play_episode=None, episode_play_urls={})
             if card.get("state") == "archived":
                 continue
             monitor_id = card["id"]
-            if selection.local_route:
-                episodes = set(local_library.local_anime_episodes(db, scope.viewer_id, monitor_id))
-            else:
-                episodes = (
-                    anime_episodes(db, scope, monitor_id, torrents=debrid_torrents, loaded=loaded)
-                    if has_debrid
-                    else set()
-                )
+            episodes = (playable.episodes(monitor_id) if playable else None) or set()
             if episodes:
                 paths = card.setdefault("episode_play_urls", {})
                 for episode in episodes:

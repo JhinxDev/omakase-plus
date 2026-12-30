@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from omakase.plus import (
     connections,
     households,
+    library_disk,
     local_library,
     movie_fallback,
     movies_store,
@@ -48,6 +49,7 @@ from omakase.plus.library_search import (
     score_title_match,
     search_local_library,
 )
+from omakase.plus.local_list import monitoring_excluded
 from omakase.plus.master_key import (
     PAUSED_REASON,
     background_paused,
@@ -61,12 +63,14 @@ from omakase.plus.providers.qbittorrent import QBittorrentError
 from omakase.plus.radarr_sonarr import ArrError
 from omakase.plus.realdebrid import RealDebridClient
 from omakase.plus.search_routes import _input, _SearchLimit, shared_catalog_search
+from omakase.plus.title_removal import removal_outcome
 from omakase.plus.tv_service import TVError, TVService
 from omakase.plus.web_playback_catalog import personal_scope
 from omakase.plus.web_playback_navigation import _candidates
 from omakase.plus.web_playback_source import PlaybackSourceError, qualified_publication
 
 _CATEGORIES = {"anime": "anime", "tv": "tv", "movies": "movie"}
+_GONE_FROM_LIBRARY = frozenset({"removed", "removing"})
 _SEARCH_HEADINGS = {"anime": "Anime", "tv": "TV Shows", "movies": "Movies"}
 _LABELS = status_model.LABELS
 _MOVIE_PROGRESS_LABELS = status_model.MOVIE_PROGRESS_LABELS
@@ -195,6 +199,7 @@ def _movie_status(
         provider_record_confirmed=bool(row["provider_record_confirmed"]),
     )
     model["release_year"] = row["year"]
+    model["can_request_again"] = model["removed"]
     if (
         row["code"] == "requested"
         and row["detail"] == RADARR_SENT
@@ -250,16 +255,24 @@ def _anime_ready_episodes(db, scope, monitor, publication) -> set[int]:
 
     selection = playback_providers.select(db, scope.viewer_id)
     ready: set[int] = set()
+    looked = False  # at everything the person's own route can play, as the library page does
     if selection.cloud_route and account_token(db, scope.viewer_id):
         ready |= set(anime_episodes(db, scope, monitor["id"]))
+        looked = True
     if selection.local_route:
         ready |= set(local_library.local_anime_episodes(db, scope.viewer_id, monitor["id"]).keys())
+        looked = bool(ready) or library_disk.state(db) == library_disk.HERE
     if selection.publication_route:
         ready |= set(_candidates(db, scope, monitor, publication))
-    for asset in db.execute(
-        "SELECT usable_coverage_json FROM media_assets WHERE monitor_id=? AND status='downloaded'",
-        (monitor["id"],),
-    ).fetchall():
+    stored = (
+        ()
+        if looked
+        else db.execute(
+            "SELECT usable_coverage_json FROM media_assets WHERE monitor_id=? AND status='downloaded'",
+            (monitor["id"],),
+        ).fetchall()
+    )
+    for asset in stored:
         try:
             cov = json.loads(asset[0] or "[]")
             if isinstance(cov, list):
@@ -280,6 +293,57 @@ def _anime_playable(db, scope, monitor, publication):
     if selection.publication_route:
         return first in _candidates(db, scope, monitor, publication)
     return False
+
+
+def _anime_withdrawal(db, monitor_id):
+    """Say why an anime is no longer fetched, when somebody took it away. None otherwise.
+
+    ``again`` is True when asking for the title once more is enough to bring it back.
+    """
+    if not _monitor_withdrawn(db, monitor_id):
+        return None
+    off_the_list = monitoring_excluded(db, monitor_id)
+    removal = db.execute(
+        """SELECT id, status, requested_at, completed_at FROM media_title_removals
+           WHERE monitor_id=? ORDER BY id DESC LIMIT 1""",
+        (monitor_id,),
+    ).fetchone()
+    if removal is not None and removal["status"] == "provider_failed":
+        return {
+            "state": "failed",
+            "detail": "Some of its files could not be deleted yet. Omakase tries again by itself.",
+            "at": removal["requested_at"],
+            "again": False,
+        }
+    if removal is not None and removal["status"] != "complete":
+        return {
+            "state": "removing",
+            "detail": "Its files are being deleted.",
+            "at": removal["requested_at"],
+            "again": False,
+        }
+    finished = db.execute(
+        "SELECT requested_at FROM completion_plex_cleanup_blocks WHERE monitor_id=?", (monitor_id,)
+    ).fetchone()
+    stop = db.execute(
+        "SELECT stopped_at FROM anime_request_stops WHERE monitor_id=?", (monitor_id,)
+    ).fetchone()
+    if removal is not None:
+        kept = removal_outcome(db, removal["id"])["label"] in {"Copy kept", "Removed from Plex"}
+        detail = "Removed. A copy of the files was kept." if kept else "The files were deleted."
+        at = removal["completed_at"] or removal["requested_at"]
+    elif finished is not None:
+        detail, at = "You finished this title, so nothing more is downloaded.", finished[0]
+    elif off_the_list:
+        detail, at = "You took this title off your list.", None
+    else:
+        detail, at = "Stopped. Nothing is downloaded for this title.", stop[0] if stop else None
+    return {
+        "state": "removed",
+        "detail": detail,
+        "at": at,
+        "again": not off_the_list and finished is None,
+    }
 
 
 def _anime_model(db, scope, row, monitor, *, publication=None):
@@ -308,6 +372,7 @@ def _anime_model(db, scope, row, monitor, *, publication=None):
         if monitor is not None
         else False
     )
+    withdrawal = _anime_withdrawal(db, monitor["id"]) if monitor is not None else None
     model = status_model.build_anime(
         anilist_id=row["title_id"],
         title=row["title"],
@@ -316,13 +381,14 @@ def _anime_model(db, scope, row, monitor, *, publication=None):
         last_run=last_run,
         playable=playable,
         ready_episodes=ready_eps,
-        withdrawn=bool(monitor is not None and _monitor_withdrawn(db, monitor["id"])),
+        withdrawal=withdrawal,
         provider_connected=bool(
             connections._saved(db, scope.viewer_id, "realdebrid_api_key")
             or connections._saved(db, scope.viewer_id, "qbittorrent_url")
             or getattr(playback_providers.select(db, scope.viewer_id), "local_route", False)
         ),
     )
+    model["can_request_again"] = bool(model["removed"] and withdrawal and withdrawal["again"])
     if monitor is not None:
         model["poster_href"] = f"/plus/media/{monitor['anilist_id']}/poster"
     return model
@@ -481,7 +547,10 @@ def _request_status(
         "SELECT * FROM media_monitors WHERE user_id=? AND anilist_id=?",
         (scope.viewer_id, title_id),
     ).fetchone()
-    return _anime_model(db, scope, row, monitor, publication=publication)
+    model = _anime_model(db, scope, row, monitor, publication=publication)
+    if model is not None and model["can_request_again"] and not include_removed:
+        return None  # gone, and free to be asked for again: as for a removed movie
+    return model
 
 
 def _decorate(db, user_id, models):
@@ -561,7 +630,9 @@ async def dashboard(db, user_id):
             (scope.viewer_id, kind),
         )
         for row in rows:
-            model = _request_status(db, scope, kind, str(row[0]), publication=publication)
+            model = _request_status(
+                db, scope, kind, str(row[0]), publication=publication, include_removed=True
+            )
             if model is not None:
                 models.append(model)
     request_candidates.attach_search_summaries(db, user_id, models)
@@ -580,7 +651,14 @@ async def request_detail(db, user_id, kind, title_id):
             db, scope, "movie", title_id, movie_library=library, include_removed=True
         )
     else:
-        model = _request_status(db, scope, kind, title_id, publication=_publication_reader(db))
+        model = _request_status(
+            db,
+            scope,
+            kind,
+            title_id,
+            publication=_publication_reader(db),
+            include_removed=True,
+        )
     if model is None:
         raise ForYouError("Request not found.", 404)
     request_candidates.attach_search_summaries(db, user_id, [model])
@@ -749,19 +827,26 @@ async def recommendations(db, user_id, category):
     }
 
 
-async def _search_cards(db, scope, query, category):
+def _in_library(card) -> bool:
+    return bool(card.get("library_id")) and card.get("library_status") not in _GONE_FROM_LIBRARY
+
+
+async def _search_cards(db, scope, query, category, *, cached_only=False):
+    """One category's matches. ``search`` ranks them and keeps the best for each shelf."""
     user_id = scope.viewer_id
     if category == "anime":
-        records = await AnimeCatalogSearch(db, user_id).search(query)
+        catalog = AnimeCatalogSearch(db, user_id)
+        records = await (catalog.cached(query) if cached_only else catalog.search(query))
         format_labels = {"MOVIE": "Anime film", "TV": "Anime series", "TV_SHORT": "Short series"}
         return [
             {
                 "id": record["id"],
                 "title": record["title"],
                 "aliases": record.get("aliases") or [],
+                "synonyms": record.get("synonyms") or [],
                 "poster_url": record.get("catalog_poster_url"),
                 "summary": record.get("description"),
-                "owned": bool(record.get("library_id")),
+                "owned": bool(record.get("library_present")),
                 "year": record.get("year"),
                 "format": format_labels.get(record.get("format"), record.get("format") or "Anime"),
                 "episodes": record.get("episode_total"),
@@ -770,12 +855,15 @@ async def _search_cards(db, scope, query, category):
                 "trailer": record.get("trailer"),
                 "watch_status": record.get("watch_status"),
             }
-            for record in records[:8]
+            for record in records
         ]
 
+    if cached_only:  # Only AniList keeps results that can be shown during a pause.
+        return []
     connections = movie_connections(db, user_id)
     if category == "movies":
-        records = await MovieService(db, connections).search(user_id, query)
+        # Search cards carry a trailer, which saved rows do not keep.
+        records = await MovieService(db, connections).search(user_id, query, trailers=True)
         return [
             {
                 "id": record["imdb_id"],
@@ -789,13 +877,13 @@ async def _search_cards(db, scope, query, category):
                 "trailer": record.get("trailer"),
                 "owned": bool(record.get("plex_key") or record.get("state") == "ready"),
             }
-            for record in records[:8]
+            for record in records
         ]
 
     service = TVService(db, connections)
     records = await service.search(user_id, query)
     cards = []
-    for record in records[:8]:
+    for record in records:
         raw = service._raw(user_id, record["tmdb_id"]) or {}
         cards.append(
             {
@@ -833,7 +921,11 @@ async def search(db, user_id, query, category="all"):
             "warnings": [],
         }
 
-    local_matches = search_local_library(db, user_id, query, category, limit=8)
+    from omakase.plus.library_search import STARTS_WITH_MATCH, match_rank
+
+    # Installed apps accept at most 30 cards in one row (LiveLibraryClient.catalogPage).
+    per_category = 24
+    local_matches = search_local_library(db, user_id, query, category, limit=per_category)
     domain_to_category = {"anime": "anime", "movie": "movies", "tv": "tv"}
     local_by_category: dict[str, list[tuple[float, dict]]] = {}
     for score, card in local_matches:
@@ -844,8 +936,13 @@ async def search(db, user_id, query, category="all"):
     async def cards_for(kind):
         return await _search_cards(db, scope, query, kind)
 
+    async def cached_cards(kind):
+        return await _search_cards(db, scope, query, kind, cached_only=True)
+
     try:
-        categories, outcomes = await shared_catalog_search.run(user_id, category, cards_for)
+        categories, outcomes = await shared_catalog_search.run(
+            user_id, category, cards_for, cached_cards
+        )
     except _SearchLimit as error:
         raise ForYouError(error.detail, error.status_code, retry_after=error.retry_after) from None
 
@@ -912,7 +1009,7 @@ async def search(db, user_id, query, category="all"):
                     "title": local_card["title"],
                     "poster_url": None,
                     "summary": local_card.get("description") or "",
-                    "owned": bool(local_card.get("library_id")),
+                    "owned": _in_library(local_card),
                     "year": local_card.get("year"),
                     "format": (
                         format_labels.get(
@@ -929,25 +1026,30 @@ async def search(db, user_id, query, category="all"):
                         else None
                     ),
                 }
-            elif local_card.get("library_id"):
+            elif _in_library(local_card):
                 cards[title_id]["owned"] = True
         if cards:
             ranked = sorted(
                 cards.items(),
                 key=lambda item: (
-                    -round(
+                    -match_rank(
                         max(
                             local_scores.get(item[0], 0.0),
                             score_title_match(
                                 query, [item[1]["title"], *item[1].get("aliases", ())]
                             ),
-                        ),
-                        3,
+                            # A synonym never counts as the exact title, as on the web.
+                            min(
+                                score_title_match(query, item[1].get("synonyms", ())),
+                                STARTS_WITH_MATCH,
+                            ),
+                        )
                     ),
                     0 if item[1].get("owned") else 1,
                 ),
             )
-            rows.append(hub._shelf(key, _SEARCH_HEADINGS[key], [item[1] for item in ranked]))
+            found = [item[1] for item in ranked]
+            rows.append(hub._shelf(key, _SEARCH_HEADINGS[key], found, limit=per_category))
     movie_candidates = {
         str(card["id"]) for row in rows if row["key"] == "movies" for card in row["cards"]
     }
@@ -1107,6 +1209,12 @@ def _stop_anime(db, monitor_id: int, now: str) -> None:
     )
 
 
+_NOT_AGAIN = {
+    "removing": "The files of this title are still being deleted. Try again in a few minutes.",
+    "failed": "Some files of this title are still being deleted. Try again in a few minutes.",
+}
+
+
 async def _submit_local(db, scope, kind, title_id):
     user_id = scope.viewer_id
     if kind == "anime":
@@ -1116,6 +1224,7 @@ async def _submit_local(db, scope, kind, title_id):
         service = TVService(db, movie_connections(db, user_id))
         metadata = await service._metadata_tv(int(title_id))
         title, season = metadata["title"], 0
+    again = False  # asked for once more after it was taken away
     with households._transaction(db):
         _require_visible(db, scope, kind, title_id, season=season)
         if kind == "anime":
@@ -1124,9 +1233,10 @@ async def _submit_local(db, scope, kind, title_id):
                 (user_id, title_id),
             ).fetchone()
             if monitor:
+                again = _monitor_withdrawn(db, monitor["id"])
                 server_files.resume_anime(db, monitor["id"])
-                if _monitor_withdrawn(db, monitor["id"]):
-                    raise ForYouError("This anime was previously withdrawn from acquisition.")
+                if (left := _anime_withdrawal(db, monitor["id"])) is not None:
+                    raise ForYouError(_NOT_AGAIN.get(left["state"], left["detail"]))
         inserted = db.execute(
             """INSERT INTO for_you_requests (user_id,kind,title_id,title) VALUES (?,?,?,?)
                ON CONFLICT(user_id,kind,title_id) DO NOTHING""",
@@ -1135,7 +1245,7 @@ async def _submit_local(db, scope, kind, title_id):
         local_route = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
         if inserted.rowcount and kind == "tv" and (local_route or tv_provider_requests.enabled()):
             service._save(user_id, metadata, commit=False)
-        if inserted.rowcount and kind == "anime":
+        if (inserted.rowcount or again) and kind == "anime":
             try:
                 _enroll_anime(db, user_id, target)
             except ValueError:
@@ -1152,7 +1262,7 @@ async def submit_request(db, user_id, kind, title_id):
             require_readable_connections(db, user_id)
         server_files.keep_files(db, title_id, kind)  # asked for again: nothing left to delete
         db.commit()
-    if previous:
+    if previous and not previous["removed"]:
         return previous
     try:
         if kind == "movie":

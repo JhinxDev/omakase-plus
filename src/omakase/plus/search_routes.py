@@ -20,8 +20,9 @@ from omakase.plus.connections import movie_connections
 from omakase.plus.deps import get_db
 from omakase.plus.library_search import (
     collapse_repeated_letters,
+    match_rank,
     normalize_text,
-    score_title_match,
+    score_card_match,
     search_local_library,
 )
 from omakase.plus.middleware import require_user
@@ -35,6 +36,9 @@ _SEARCH_RATE_LIMIT = 45
 _SEARCH_WINDOW = 60
 _SEARCH_OWNER_INFLIGHT = 2
 _SEARCH_GLOBAL_INFLIGHT = 8
+_PAGE_RESULTS = 60
+_SUGGESTION_RESULTS = 8
+_PAGE_LIBRARY_MATCHES = 24
 _KINDS = {"anime": "Anime", "movies": "Movies", "tv": "TV"}
 
 
@@ -104,6 +108,10 @@ def _input(q, kind):
     return q.strip()
 
 
+def _anime_cards(records, limit):
+    return [{**card, "media_type": "anime"} for card in records[:limit]]
+
+
 def _failure(error):
     from omakase.plus.households import HouseholdError
 
@@ -130,7 +138,7 @@ class CatalogSearchBudget:
         self.active = {}
         self.inflight = 0
 
-    async def run(self, user_id, kind, cards_for):
+    async def run(self, user_id, kind, cards_for, cached_for=None):
         now = time.monotonic()
         if (
             self.inflight >= _SEARCH_GLOBAL_INFLIGHT
@@ -160,6 +168,14 @@ class CatalogSearchBudget:
         async def one(category):
             paused = self.pauses.get((user_id, category))
             if paused and paused[0] > time.monotonic_ns():
+                if cached_for is not None:
+                    # A pause stops new requests, not answers that are already here.
+                    try:
+                        records = await cached_for(category)
+                    except Exception:
+                        records = []
+                    if records:
+                        return records, None
                 return [], {
                     **paused[1],
                     "retry_after": max(
@@ -249,13 +265,14 @@ def create_search_router(
             else MovieService(db, movie_connections(db, user.id))
         )
 
-    async def cards_for(db, user, q, kind):
+    async def cards_for(db, user, q, kind, *, suggestions=False):
         if len(q) < 2:
             return []
+        limit = _SUGGESTION_RESULTS if suggestions else _PAGE_RESULTS
+        # Only the dropdown asks for the short form: one result page and 8 titles.
+        options = {"suggestions": True} if suggestions else {}
         if kind == "anime":
-            return [
-                {**card, "media_type": "anime"} for card in (await anime(db, user).search(q))[:8]
-            ]
+            return _anime_cards(await anime(db, user).search(q, **options), limit)
         if kind == "tv":
             config = None
             if (
@@ -273,7 +290,7 @@ def create_search_router(
                 if tv_factory
                 else TVService(db, config or movie_connections(db, user.id))
             )
-            records = await svc.search(user.id, q)
+            records = await svc.search(user.id, q, **options)
             return [
                 {
                     "id": r["tmdb_id"],
@@ -293,13 +310,13 @@ def create_search_router(
                     "library_id": r["tmdb_id"] if r.get("in_collection") else None,
                     "description": r.get("overview", ""),
                 }
-                for r in records[:8]
+                for r in records[:limit]
             ]
         svc = movies(db, user)
-        records = await svc.search(user.id, q)
+        records = await svc.search(user.id, q, **options)
         history = MovieHistoryService(svc)
         cards = []
-        for record in records[:8]:
+        for record in records[:limit]:
             imdb = record.get("imdb_id")
             if not isinstance(imdb, str) or not re.fullmatch(r"tt[0-9]{7,10}", imdb):
                 continue
@@ -333,13 +350,21 @@ def create_search_router(
             )
         return cards
 
+    async def cached_cards(db, user, q, kind, *, suggestions=False):
+        """What can still be shown while a catalog asks for a pause. Only AniList keeps it."""
+        lookup = getattr(anime(db, user), "cached", None) if kind == "anime" else None
+        if lookup is None:
+            return []
+        limit = _SUGGESTION_RESULTS if suggestions else _PAGE_RESULTS
+        return _anime_cards(await lookup(q, suggestions=suggestions), limit)
+
     search_budget = (
         CatalogSearchBudget()
         if any(factory is not None for factory in (anime_factory, movie_factory, tv_factory))
         else shared_catalog_search
     )
 
-    async def search_for(db, user, query, kind):
+    async def search_for(db, user, query, kind, *, suggestions=False):
         if len(query) < 2:
             return {"results": [], "warnings": []}, 200, {}
 
@@ -355,7 +380,13 @@ def create_search_router(
         local_matches = (
             []
             if household_selected is not None
-            else search_local_library(db, user.id, query, kind, limit=8)
+            else search_local_library(
+                db,
+                user.id,
+                query,
+                kind,
+                limit=_SUGGESTION_RESULTS if suggestions else _PAGE_LIBRARY_MATCHES,
+            )
         )
         local_by_id = {
             (card.get("media_type"), card.get("id")): (score, card) for score, card in local_matches
@@ -367,10 +398,13 @@ def create_search_router(
             if cat:
                 local_by_category.setdefault(cat, []).append((score, card))
 
-        async def provider_cards(category):
-            return await cards_for(db, user, query, category)
+        async def provider_cards(category, title=query):
+            return await cards_for(db, user, title, category, suggestions=suggestions)
 
-        categories, outcomes = await search_budget.run(user.id, kind, provider_cards)
+        async def paused_cards(category):
+            return await cached_cards(db, user, query, category, suggestions=suggestions)
+
+        categories, outcomes = await search_budget.run(user.id, kind, provider_cards, paused_cards)
         if household_selected is not None:
             outcomes = [
                 (
@@ -401,14 +435,14 @@ def create_search_router(
                         if normalize_text(best_title) != q_norm:
                             try:
                                 records = await asyncio.wait_for(
-                                    cards_for(db, user, best_title, category), 6.0
+                                    provider_cards(category, best_title), 6.0
                                 )
                             except Exception:
                                 records = []
                     elif category in {"movies", "tv"} and collapsed.casefold() != query.casefold():
                         try:
                             records = await asyncio.wait_for(
-                                cards_for(db, user, collapsed, category), 6.0
+                                provider_cards(category, collapsed), 6.0
                             )
                         except Exception:
                             records = []
@@ -437,18 +471,10 @@ def create_search_router(
                     combined["watch_status"] = local_card["watch_status"]
                 if not combined.get("poster_url") and local_card.get("poster_url"):
                     combined["poster_url"] = local_card["poster_url"]
-                score = max(
-                    local_score,
-                    score_title_match(query, [combined["title"], *combined.get("aliases", ())]),
-                )
-                return combined, score
+                return combined, max(local_score, score_card_match(query, combined))
             card = remote_card if remote_card is not None else local_card
             assert card is not None
-            score = max(
-                local_score,
-                score_title_match(query, [card["title"], *card.get("aliases", ())]),
-            )
-            return card, score
+            return card, max(local_score, score_card_match(query, card))
 
         for row in zip_longest(*(cards for cards, _ in outcomes)):
             for card in row:
@@ -474,7 +500,7 @@ def create_search_router(
         # Higher relevance and library matches lead; zero-score round-robin order stays preserved.
         merged.sort(
             key=lambda item: (
-                -round(item[0], 3),
+                -match_rank(item[0]),
                 0 if item[2].get("library_id") else 1,
                 item[1],
             )
@@ -487,7 +513,8 @@ def create_search_router(
             status = warnings[0]["status"]
         retry = max((w["retry_after"] or 0 for w in warnings), default=0)
         headers = {"Retry-After": str(retry)} if retry else {}
-        return {"results": cards[:8], "warnings": warnings}, status, headers
+        limit = _SUGGESTION_RESULTS if suggestions else _PAGE_RESULTS
+        return {"results": cards[:limit], "warnings": warnings}, status, headers
 
     @router.get("/search", response_class=HTMLResponse)
     async def page(
@@ -535,7 +562,7 @@ def create_search_router(
     ):
         try:
             q = _input(q, kind)
-            payload, status, headers = await search_for(db, user, q, kind)
+            payload, status, headers = await search_for(db, user, q, kind, suggestions=True)
             if kind != "all" and payload["warnings"]:
                 payload.update(
                     {key: payload["warnings"][0][key] for key in ("detail", "code", "retry_after")}

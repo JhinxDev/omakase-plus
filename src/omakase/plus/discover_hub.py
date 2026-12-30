@@ -18,6 +18,7 @@ from omakase.plus.http_pool import client_scope
 from omakase.plus.movie_discovery import MovieDiscoveryService
 from omakase.plus.movies import MovieError, MovieService, _art, _iso
 from omakase.plus.product_views import plex_visible_counts
+from omakase.plus.providers import playback as playback_providers
 from omakase.plus.secrets import SecretUnreadable, read_secret
 from omakase.plus.trailers import extract_anilist_trailer
 
@@ -263,6 +264,13 @@ def cached_anime_trailer(anilist_id: int) -> dict[str, str] | None:
     return None
 
 
+def _present_label(db, user_id) -> str:
+    """What to call a title that is there: "On Plex" means nothing to a library without Plex."""
+    if playback_providers.select(db, user_id).publication_route:
+        return "On Plex"
+    return "In your library"
+
+
 def viewer_monitors(db, user_id):
     return db.execute(
         """SELECT m.id, m.anilist_id, m.title, m.format, m.expected_episodes,
@@ -415,6 +423,7 @@ def anime_shelves(
         key=lambda card: (card["id"] in owned, -affinity(card), -(card.get("score") or 0)),
     )
     visible = plex_visible_counts(db) if owned.keys() & by_id.keys() else {}
+    on_plex = _present_label(db, user_id)
 
     def project(item):
         card = dict(item)
@@ -422,7 +431,7 @@ def anime_shelves(
         if row:
             card["href"] = f"/plus/library/{row['id']}"
             card["badge"] = (
-                "On Plex"
+                on_plex
                 if visible.get((card["id"], row["season_number"]), (0, 0))[1] > 0
                 else "In your library"
             )
@@ -996,6 +1005,7 @@ async def _screen_shelves(db, user_id, signature, kind):
                 (user_id,),
             )
         }
+        on_plex = _present_label(db, user_id)
         cached_trailers: dict[int, dict[str, str]] = {}
         for row in db.execute(
             "SELECT tmdb_id, metadata_json FROM tv_catalog WHERE user_id=?",
@@ -1074,7 +1084,7 @@ async def _screen_shelves(db, user_id, signature, kind):
                         "trailer": cached_trailers.get(media_id),
                         "available": media_id in present,
                         "format": "TV show",
-                        "badge": "On Plex"
+                        "badge": on_plex
                         if media_id in present
                         else "Watching"
                         if media_id in watching

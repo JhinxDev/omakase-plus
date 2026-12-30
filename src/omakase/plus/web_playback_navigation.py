@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from urllib.parse import urlencode
@@ -153,8 +155,92 @@ def _candidates(db, scope, monitor, publication=None):
     return candidates
 
 
-def attach_navigation(db, cards, *, user_id, library_scope=None):
-    """Attach actor-owned partial activity even when the player flag is off."""
+@dataclass
+class Playable:
+    """What a personal library can play on its own cloud or local route.
+
+    Readiness and the play links share one of these, so a list reads its source once.
+    """
+
+    scope: households.LibraryScope
+    selection: playback_providers.Selection
+    read: Callable[[list], dict] | None  # None when the files cannot be looked at
+    found: dict = field(default_factory=dict)
+
+    @property
+    def seen(self):
+        return self.read is not None
+
+    def load(self, monitor_ids):
+        """Read the shows not read yet, together."""
+        wanted = [key for key in monitor_ids if key not in self.found]
+        if wanted and self.read is not None:
+            self.found.update(self.read(wanted))
+
+    def episodes(self, monitor_id):
+        """Episodes that can play (0 is a film), or None when this show was not judged."""
+        self.load([monitor_id])
+        return self.found.get(monitor_id)
+
+
+def library_playable(db, *, user_id, library_scope=None, selection=None, torrents=None):
+    """The viewer's own cloud or local route, or None where the Plex rules apply.
+
+    Shared libraries, Plex, no source and a saved source that cannot be read all keep
+    the Plex rules. A route whose files cannot be looked at now is returned unseen:
+    nothing on it counts as ready, and nothing as missing.
+    """
+    from omakase.plus import library_disk, local_library
+    from omakase.plus.debrid_anime import anime_episodes, load_anime_assets
+    from omakase.plus.debrid_library import account_token
+
+    scope = library_scope or _own_library(db, user_id)
+    if scope is None or scope.kind != "personal" or scope.viewer_id != user_id:
+        return None
+    selection = selection or playback_providers.select(db, user_id)
+    if selection.cloud_route:
+
+        def read_cloud(monitor_ids):
+            loaded = load_anime_assets(db, scope, monitor_ids)
+            return {
+                key: anime_episodes(db, scope, key, torrents=torrents, loaded=loaded)
+                if loaded.get(key, (None, ()))[0] is not None
+                else None
+                for key in monitor_ids
+            }
+
+        return Playable(scope, selection, read_cloud if account_token(db, user_id) else None)
+    # Without a library folder there is nothing on this server to look at.
+    if selection.local_route and os.getenv("OMAKASE_LIBRARY_ROOT", "").strip():
+
+        def read_local(monitor_ids):
+            return {
+                key: set(local_library.local_anime_episodes(db, user_id, key))
+                for key in monitor_ids
+            }
+
+        here = library_disk.state(db) == library_disk.HERE
+        return Playable(scope, selection, read_local if here else None)
+    return None
+
+
+def _own_library(db, user_id):
+    row = db.execute(
+        "SELECT library_id FROM personal_libraries WHERE user_id=?", (user_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        return households.resolve_scope(db, viewer_id=user_id, library_id=row[0])
+    except households.HouseholdError:
+        return None
+
+
+def attach_navigation(db, cards, *, user_id, library_scope=None, playable=None):
+    """Attach actor-owned partial activity even when the player flag is off.
+
+    Pass the ``playable`` that readiness was worked out from, so it is not read twice.
+    """
     try:
         scope = library_scope or households.selected_scope(db, viewer_id=user_id)
         if scope.viewer_id != user_id:
@@ -168,18 +254,14 @@ def attach_navigation(db, cards, *, user_id, library_scope=None):
     if own_snapshot:
         db.execute("BEGIN")
     try:
-        return _attach_navigation(db, cards, user_id, scope)
+        return _attach_navigation(db, cards, user_id, scope, playable)
     finally:
         if own_snapshot:
             db.rollback()
 
 
-def _attach_navigation(db, cards, user_id, scope):
+def _attach_navigation(db, cards, user_id, scope, playable):
     from functools import lru_cache
-
-    from omakase.plus import local_library
-    from omakase.plus.debrid_anime import anime_episodes, load_anime_assets
-    from omakase.plus.debrid_library import account_token
 
     @lru_cache(maxsize=1)
     def publication():
@@ -189,14 +271,16 @@ def _attach_navigation(db, cards, user_id, scope):
             return None
 
     player_enabled = enabled()
-    selection = (
-        playback_providers.select(db, user_id)
-        if scope.kind == "personal"
-        else playback_providers.shared_publication()
-    )
-    debrid_only = scope.kind == "personal" and selection.cloud_route
-    local_only = scope.kind == "personal" and selection.local_route
-    debrid_connected = debrid_only and bool(account_token(db, user_id))
+    if scope.kind != "personal":
+        selection, playable = playback_providers.shared_publication(), None
+    elif playable is not None and playable.scope == scope:
+        selection = playable.selection
+    else:
+        selection = playback_providers.select(db, user_id)
+        playable = library_playable(db, user_id=user_id, library_scope=scope, selection=selection)
+    # Cloud and local routes play their own files, never the Plex publication.
+    own_route = scope.kind == "personal" and selection.direct_playback_route
+    unseen = playable is not None and not playable.seen
     catalog_only = selection.provider is not None and not selection.supports("play")
 
     # Each of these is read once for the whole list, and only when a card needs it.
@@ -207,10 +291,6 @@ def _attach_navigation(db, cards, user_id, scope):
             "SELECT * FROM media_monitors WHERE user_id=?", (scope.operational_owner_id,)
         )
         return {row["id"]: row for row in rows}
-
-    @lru_cache(maxsize=1)
-    def cloud_copies():
-        return load_anime_assets(db, scope, [card["id"] for card in cards if card["id"] in owned()])
 
     @lru_cache(maxsize=1)
     def activity_by_show():
@@ -251,6 +331,8 @@ def _attach_navigation(db, cards, user_id, scope):
             shows.setdefault(tuple(row)[:3], []).append(tuple(row)[3:])
         return shows
 
+    if playable is not None and selection.cloud_route and player_enabled:
+        playable.load([card["id"] for card in cards])
     for card in cards:
         show = (card["anilist_id"], card["season_number"])
         activity = activity_by_show().get(show, ())
@@ -296,16 +378,9 @@ def _attach_navigation(db, cards, user_id, scope):
             monitor = _monitor(db, scope, card, owned)
             if monitor is None or card.get("state") == "archived":
                 continue
-            if debrid_only:
-                candidates = (
-                    dict.fromkeys(anime_episodes(db, scope, monitor["id"], loaded=cloud_copies()))
-                    if debrid_connected
-                    else {}
-                )
-            elif local_only:
-                candidates = dict.fromkeys(
-                    local_library.local_anime_episodes(db, user_id, monitor["id"])
-                )
+            if own_route:
+                episodes = playable.episodes(monitor["id"]) if playable is not None else None
+                candidates = dict.fromkeys(sorted(episodes or ()))
             else:
                 candidates = _candidates(db, scope, monitor, publication)
             if 0 in candidates:
@@ -400,6 +475,7 @@ def _attach_navigation(db, cards, user_id, scope):
                 and not has_resume
                 and card.get("watch_status") != "completed"
                 and not is_movie
+                and not unseen
             ):
                 card["caught_up"] = True
                 card["new_episode_available"] = False

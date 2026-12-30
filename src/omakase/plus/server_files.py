@@ -339,6 +339,16 @@ def resume_anime(db: sqlite3.Connection, monitor_id: int) -> None:
     A finished removal would keep it away for good, so its record goes. What was deleted
     stays on the Package Receipt. A removal that still waits for Plex is left alone.
     """
+    # A request that is still on the list is a new wish from now on, not the one that ended.
+    db.execute(
+        """UPDATE for_you_requests SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+           WHERE kind = 'anime' AND (user_id, title_id) = (
+                 SELECT user_id, anilist_id FROM media_monitors WHERE id = :id)
+             AND (EXISTS (SELECT 1 FROM anime_request_stops WHERE monitor_id = :id)
+                  OR EXISTS (SELECT 1 FROM media_title_removals
+                             WHERE monitor_id = :id AND status = 'complete'))""",
+        {"id": monitor_id},
+    )
     db.execute("DELETE FROM anime_request_stops WHERE monitor_id = ?", (monitor_id,))
     keep_anime(db, monitor_id)
     db.execute(
@@ -349,7 +359,7 @@ def resume_anime(db: sqlite3.Connection, monitor_id: int) -> None:
     db.execute(
         """UPDATE media_assets
            SET usable_coverage_json = '[]', inventory_fingerprint = '',
-               inventory_verified_at = NULL, progress = 0
+               inventory_verified_at = NULL, progress = 0, created_at = datetime('now')
            WHERE monitor_id = ? AND status = 'removed'""",
         (monitor_id,),
     )
