@@ -52,6 +52,12 @@ def test_simple_parser_does_not_treat_resolution_or_year_as_episode():
         parse_file_episode("Show (2014) [1080p].mkv", season=1, expected=12)
 
 
+@pytest.mark.parametrize("words", ["1080p.WEB-DL.H.264", "4K.HDR", "10bit.1080p", "2nd.Chance"])
+def test_the_picture_size_after_a_dot_is_not_half_an_episode(words):
+    name = f"Some.Show.S02E13.{words}.mkv"
+    assert parse_file_episode(name, season=2, expected=24) == EpisodeRef(2, 13, 13)
+
+
 def test_fractional_recap_does_not_collide_with_regular_episode():
     with pytest.raises(EpisodeParseError, match="fractional episode"):
         parse_file_episode(

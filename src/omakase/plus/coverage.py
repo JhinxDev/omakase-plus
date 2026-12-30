@@ -21,9 +21,12 @@ _EXTRA_RE = re.compile(
     r"\b(?:n[\s._-]?c[\s._-]?(?:op|ed)|pv|trailer|preview|sample|creditless)\b",
     re.IGNORECASE,
 )
+# ".5" after its number makes an episode a recap between two others. In "Show.S02E13.1080p"
+# the dot only parts the words, and so it does before "4K", "10bit" and "2nd".
+_HALF = r"\.\d{1,2}(?!\d|(?:k|fps|st|nd|rd|th|[\s._-]?bits?)\b)"
 _FRACTIONAL_EPISODE_RE = re.compile(
     r"(?:\bS\d{1,2}E|\bEP(?:ISODE)?[\s._-]*|(?:^|\s)-\s*)"
-    r"\d{1,4}\.\d+(?!\d)",
+    rf"\d{{1,4}}{_HALF}",
     re.IGNORECASE,
 )
 _SEASON_EPISODE_RE = re.compile(
@@ -87,7 +90,7 @@ _CANONICAL_DASH_RANGE_RE = re.compile(
 )
 _CANONICAL_NAMED_RE = re.compile(
     r"\b(?:EP(?:ISODE)?|E)[\s._-]*(?P<start>\d{1,3})"
-    r"(?:\s*[-~]\s*(?P<end>\d{1,3}))?(?:v\d+)?(?!\d)(?!\.\d)\b",
+    rf"(?:\s*[-~]\s*(?P<end>\d{{1,3}}))?(?:v\d+)?(?!\d)(?!{_HALF})\b",
     re.I,
 )
 _CANONICAL_PAREN_RANGE_RE = re.compile(r"\(\s*(?P<start>\d{1,3})\s*[-~]\s*(?P<end>\d{1,3})\s*\)")
@@ -101,7 +104,8 @@ def _unconsumed_episode_suffix(text: str, match: re.Match[str]) -> bool:
     revision = re.match(r"v\d+", suffix, re.I)
     if revision:
         suffix = suffix[revision.end() :]
-    return bool(re.match(r"(?:[a-z0-9]|\.\d|[\s._]*E\d|\s*[-~]\s*(?:S\d{1,2})?E?\d)", suffix, re.I))
+    more = rf"(?:[a-z0-9]|{_HALF}|[\s._]*E\d|\s*[-~]\s*(?:S\d{{1,2}})?E?\d)"
+    return bool(re.match(more, suffix, re.I))
 
 
 def _canonical_numbering(
@@ -116,11 +120,11 @@ def _canonical_numbering(
     if anilist_id not in _CONTRACT_IDS:
         return None
     empty = EpisodeCoverage()
-    if re.search(r"\bE[\s._-]*\d+(?:v\d+)?\.\d+", text, re.I):
+    if re.search(rf"\bE[\s._-]*\d+(?:v\d+)?{_HALF}", text, re.I):
         return empty
     if re.search(r"\b(?:OVA|OAD|SPECIAL|DIARIES|SPIN[\s._-]*OFF)\b", text, re.I):
         return empty
-    if re.search(r"\bTYBW[\s._-]*\d+\.\d+", text, re.I):
+    if re.search(rf"\bTYBW[\s._-]*\d+{_HALF}", text, re.I):
         return empty
     normalized = " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
     ordinal_seasons = list(_ORDINAL_SEASON_RE.finditer(text))

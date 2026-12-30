@@ -254,6 +254,19 @@ def test_a_download_waiting_for_its_turn_gets_more_time(db, show):
     assert len(qbittorrent.added) == 4
 
 
+def test_a_finished_file_with_dots_in_its_name_counts_as_its_episode(db, show):
+    """It was read as episode 1.1080, thrown out, and another release was added."""
+    cloud = Provider(local=False)
+    for episode in (1, 2):
+        for ready in (item for item in RELEASES if item.coverage == {episode}):
+            cloud.files[ready.torrent_hash] = (f"Show.S01E{episode:02d}.1080p.WEB-DL.H.264.mkv",)
+
+    _sync(db, show, cloud)
+
+    assert covered_episodes(db, show) == {1, 2}
+    assert len(cloud.added) == 2
+
+
 def test_real_debrid_still_tries_the_next_release(db, show):
     cloud = Provider(local=False)
     ready = next(item for item in RELEASES if item.torrent_hash.startswith("B01"))

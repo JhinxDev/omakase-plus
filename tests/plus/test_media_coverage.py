@@ -138,6 +138,33 @@ def test_fractional_recap_does_not_claim_the_regular_episode():
     )
 
 
+@pytest.mark.parametrize(
+    ("name", "episodes"),
+    [
+        ("Some.Show.S02E13.1080p.WEB-DL.AAC2.0.H.264-GROUP.mkv", {13}),
+        ("Some.Show.2017.S02E13.720p.WEB-DL.mkv", {13}),
+        ("Some.Show.S02E13.2160p.WEB-DL.mkv", {13}),
+        ("Some.Show.S02E13.4K.HDR.mkv", {13}),
+        ("Some.Show.S02E13.10bit.1080p.mkv", {13}),
+        ("Some.Show.S02E13.10-bit.1080p.mkv", {13}),
+        ("Some.Show.S02E13.2nd.Chance.1080p.mkv", {13}),
+        ("Some Show Season 2 - 13.1080p.mkv", {13}),
+        ("Some.Show.S02E13.5.1080p.WEB-DL.mkv", set()),
+        ("Some.Show.S02E13.5.mkv", set()),
+        ("Some.Show.S02E13.5v2.1080p.mkv", set()),
+        ("Some Show Season 2 - 13.5 [1080p].mkv", set()),
+    ],
+)
+def test_the_picture_size_after_a_dot_is_not_half_an_episode(name, episodes):
+    assert parse_episode_coverage(name, 2, expected=24).episodes == frozenset(episodes)
+
+
+def test_the_exact_contracts_read_names_with_dots_as_well():
+    name = "Bleach.Thousand-Year.Blood.War.S01E44.1080p.WEB-DL.mkv"
+    parsed = parse_episode_coverage(name, 2, expected=10, anilist_id=185874)
+    assert parsed.episodes == frozenset({4})
+
+
 def test_select_minimal_non_overlapping_cover():
     chosen = select_episode_cover(
         required={1, 2, 3},
