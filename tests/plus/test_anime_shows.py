@@ -6,7 +6,15 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from omakase.plus import anime_shows, direct, discover_hub, for_you, search_routes, tmdb
+from omakase.plus import (
+    anime_shows,
+    connections,
+    direct,
+    discover_hub,
+    for_you,
+    search_routes,
+    tmdb,
+)
 from omakase.plus.movies import MovieConnections
 from tests.plus.test_dashboard import (
     _connect_client_db,
@@ -22,7 +30,7 @@ from tests.plus.test_native_tv_test import system as system
 SHOW = {
     "tmdb_id": 700,
     "title": "Example Mage",
-    "original_title": "見本の魔術師",
+    "original_name": "見本の魔術師",
     "anime": True,
     "first_air_date": "2023-01-06",
     "last_air_date": "2026-12-25",
@@ -146,7 +154,34 @@ def test_another_title_is_never_taken_for_the_show(anilist, other):
 )
 def test_names_are_the_same_whatever_their_signs(anilist, ours, theirs):
     anilist(media(9001, theirs, "2023-02-20"))
-    assert run(anime_shows.seasons({**SHOW, "title": ours, "original_title": None})) == (9001,)
+    assert run(anime_shows.seasons({**SHOW, "title": ours, "original_name": None})) == (9001,)
+
+
+@pytest.mark.parametrize(
+    ("first", "start", "expected"),
+    [
+        ("2027-07-03", "2027", (9001,)),  # only the year is known so far
+        ("2027-07-03", None, (9001,)),
+        (None, "2027-07-03", (9001,)),
+        (None, None, (9001,)),
+        ("2026-07-03", "2027", ()),
+    ],
+)
+def test_an_anime_that_has_not_begun_is_found(anilist, first, start, expected):
+    title = media(9001, "Example Mage", None, status="NOT_YET_RELEASED")
+    if start:
+        parts = [int(part) for part in start.split("-")] + [None, None]
+        title["startDate"] = dict(zip(("year", "month", "day"), parts, strict=False))
+    anilist(title)
+    show = {**SHOW, "first_air_date": first, "last_air_date": None}
+    assert run(anime_shows.seasons(show)) == expected
+
+
+def test_a_season_that_is_only_announced_is_not_added(anilist):
+    third = media(9003, "Example Mage III", "2026-01-01", status="NOT_YET_RELEASED")
+    third["startDate"] = {"year": 2026, "month": None, "day": None}
+    anilist(FIRST, SECOND, third)
+    assert run(anime_shows.seasons(SHOW)) == (9001, 9002)
 
 
 def test_seasons_that_point_at_each_other_end(anilist):
@@ -154,7 +189,15 @@ def test_seasons_that_point_at_each_other_end(anilist):
     assert run(anime_shows.seasons(SHOW)) == (9001, 9002)
 
 
-@pytest.mark.parametrize("answer", [ValueError("paused"), {"data": None}, {"errors": []}])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        ValueError("paused"),
+        {"data": None},
+        {"errors": []},
+        {"data": {"Page": {"media": None}}},
+    ],
+)
 def test_no_answer_is_never_no_anime(monkeypatch, answer):
     monkeypatch.setattr(
         direct,
@@ -173,7 +216,7 @@ def requesting(client, monkeypatch, anilist):
     monkeypatch.setattr(for_you.connections, "sonarr_client_for_user", lambda *_: sonarr)
     monkeypatch.setattr(for_you.playback_providers, "select", lambda *_: Mock(local_route=True))
     monkeypatch.setattr(for_you.tv_provider_requests, "refresh", AsyncMock())
-    monkeypatch.setattr(for_you.connections, "_saved", lambda *_: True)
+    monkeypatch.setattr(for_you.connections, "only_shows_are_fetched", lambda *_: False)
     monkeypatch.setattr(for_you.TVService, "_metadata_tv", AsyncMock(return_value=dict(SHOW)))
     return sonarr
 
@@ -228,6 +271,41 @@ def test_a_show_that_anilist_does_not_have_stays_a_tv_show(client, requesting, a
     assert status["kind"] == "tv"
     assert _rows(client, _REQUESTS) == [("tv", 700)]
     requesting.request_series.assert_awaited_once_with(700, search=True)
+
+
+def test_without_a_download_service_for_anime_it_stays_a_tv_show(
+    client, requesting, anilist, monkeypatch
+):
+    asked = anilist(FIRST, SECOND)
+    monkeypatch.setattr(for_you.connections, "only_shows_are_fetched", lambda *_: True)
+    with _connect_client_db(client) as db:
+        assert run(for_you.submit_request(db, _user_id(client), "tv", "700"))["kind"] == "tv"
+    assert asked == []
+    requesting.request_series.assert_awaited_once_with(700, search=True)
+
+
+@pytest.mark.parametrize(
+    ("connected", "expected"),
+    [
+        ((), False),
+        (("sonarr",), True),
+        (("riven",), True),
+        (("sonarr", "qbittorrent"), False),
+        (("sonarr", "realdebrid"), False),
+        (("riven", "realdebrid"), False),
+        (("qbittorrent",), False),
+    ],
+)
+def test_who_downloads_only_shows(monkeypatch, connected, expected):
+    targets = {name: {} for name in connected if name in {"sonarr", "qbittorrent"}}
+    monkeypatch.setattr(connections, "local_transfer_targets", lambda *_: targets)
+    monkeypatch.setattr(
+        connections,
+        "_saved",
+        lambda _db, _user, key: key == "realdebrid_api_key" and "realdebrid" in connected,
+    )
+    monkeypatch.setenv("OMAKASE_TV_REQUEST_RIVEN", "1" if "riven" in connected else "")
+    assert connections.only_shows_are_fetched(None, 1) is expected
 
 
 def test_an_anime_that_is_a_tv_request_already_is_left_there(client, requesting, anilist):
@@ -303,6 +381,19 @@ def test_an_anime_is_found_once_when_searching_everything(client, monkeypatch):
         only_tv = run(for_you.search(db, _user_id(client), "Example Mage", "tv"))
     formats = {card["id"]: card["format"] for card in only_tv["rows"][0]["cards"]}
     assert formats == {"700": "Anime series", "701": "TV show", "702": "Anime series"}
+
+
+def test_the_search_page_shows_it_once_also_after_a_typo(client, monkeypatch):
+    _signup_and_login(client)
+    anime = [{"id": 9001, "title": "Example Shippuden", "url": "/plus/catalog/anime/9001"}]
+    shows = [_tv_card(700, "Example Shippuden", anime=True)]
+    monkeypatch.setattr(search_routes.AnimeCatalogSearch, "search", AsyncMock(return_value=anime))
+    monkeypatch.setattr(search_routes.TVService, "search", AsyncMock(return_value=shows))
+    monkeypatch.setattr(search_routes.MovieService, "search", AsyncMock(return_value=[]))
+    monkeypatch.setenv("OMAKASE_PLUS_PRIVATE", "true")
+    # The double letter makes an empty list search once more without it.
+    page = client.get("/plus/search?q=Example+Shippuden").text
+    assert "/plus/catalog/anime/9001" in page and "/plus/tv/700" not in page
 
 
 def test_a_show_in_the_tv_library_stays_findable():

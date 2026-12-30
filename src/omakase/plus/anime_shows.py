@@ -77,6 +77,10 @@ def without_twins(shows: list[dict], anime: list[dict], keep: Collection[object]
     ]
 
 
+def _day(value: str | None) -> date | None:
+    return date.fromisoformat(value) if value else None
+
+
 def _started(media: dict) -> date | None:
     start = media.get("startDate") or {}
     try:
@@ -88,40 +92,50 @@ def _started(media: dict) -> date | None:
 def _rows(query: str, variables: dict) -> list[dict]:
     try:
         data = direct._post(query, variables)
-        rows = data["data"]["Page"]["media"]
+        return [
+            row
+            for row in data["data"]["Page"]["media"]
+            if isinstance(row, dict) and type(row.get("id")) is int
+        ]
     except (ValueError, KeyError, TypeError, httpx.HTTPError) as error:
         raise AniListUnavailable("AniList did not answer.") from error
-    return [row for row in rows if isinstance(row, dict) and type(row.get("id")) is int]
 
 
-def _first_season(show: dict, known: dict[int, dict], first: date | None) -> dict | None:
+def _apart(show: dict, media: dict) -> timedelta | None:
+    """How far apart both catalogs put the start. None when that makes them two shows."""
+    first, started = _day(show.get("first_air_date")), _started(media)
+    if first is None or started is None:
+        # Nothing has aired yet, and often only one catalog knows the day already.
+        upcoming = not show.get("last_air_date") and media.get("status") == "NOT_YET_RELEASED"
+        return _PREMIERE if upcoming else None
+    if not media["startDate"].get("month"):
+        return _PREMIERE if started.year == first.year else None
+    return gap if (gap := abs(started - first)) <= _PREMIERE else None
+
+
+def _first_season(show: dict, known: dict[int, dict]) -> dict | None:
     """The AniList title with this show's name that began when the show began."""
-    names = _keys((show.get("original_title"), show.get("title")))
-    for title in dict.fromkeys(filter(None, (show.get("original_title"), show.get("title")))):
+    titles = list(dict.fromkeys(filter(None, (show.get("original_name"), show.get("title")))))
+    names = _keys(titles)
+    for title in titles:
         for media in _rows(_SEARCH, {"search": title}):
             known.setdefault(media["id"], media)
-        found = []
-        for media in known.values():
-            if media.get("format") not in _SERIES or not names & _keys(
-                direct._canonical_titles(media)
-            ):
-                continue
-            started = _started(media)
-            if first is None or started is None:
-                if first is None and started is None:
-                    found.append((timedelta(0), media["id"]))
-            elif abs(started - first) <= _PREMIERE:
-                found.append((abs(started - first), media["id"]))
+        found = [
+            (apart, media["id"])
+            for media in known.values()
+            if media.get("format") in _SERIES
+            and names & _keys(direct._canonical_titles(media))
+            and (apart := _apart(show, media)) is not None
+        ]
         if found:
             return known[min(found)[1]]
     return None
 
 
 def _seasons(show: dict) -> tuple[int, ...]:
-    first = date.fromisoformat(show["first_air_date"]) if show.get("first_air_date") else None
-    last = date.fromisoformat(show["last_air_date"]) if show.get("last_air_date") else first
+    last = _day(show.get("last_air_date")) or _day(show.get("first_air_date"))
     known: dict[int, dict] = {}
-    root = _first_season(show, known, first)
+    root = _first_season(show, known)
     if root is None:
         return ()
     found, waiting, seen = [], [root], {root["id"]}
@@ -147,6 +161,7 @@ def _seasons(show: dict) -> tuple[int, ...]:
             known[media_id]
             for media_id in after
             if media_id in known
+            and known[media_id].get("status") != "NOT_YET_RELEASED"
             and last is not None
             and (started := _started(known[media_id])) is not None
             and started <= last + _TIME_ZONES

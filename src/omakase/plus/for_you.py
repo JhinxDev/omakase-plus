@@ -891,7 +891,7 @@ async def _search_cards(db, scope, query, category, *, cached_only=False):
                 "id": record["tmdb_id"],
                 "tmdb_id": record["tmdb_id"],
                 "title": record["title"],
-                "aliases": [record["original_title"]] if record.get("original_title") else [],
+                "aliases": [record["original_name"]] if record.get("original_name") else [],
                 "anime": bool(record.get("anime")),
                 "poster_url": raw.get("poster_url"),
                 "summary": record.get("overview"),
@@ -1305,8 +1305,9 @@ async def submit_request(db, user_id, kind, title_id):
                 metadata = await service._metadata_tv(int(title_id))
             except (MovieError, TVError) as error:
                 raise ForYouError(error.detail) from None
-            if metadata.get("anime") and (anime := await _submit_as_anime(db, scope, metadata)):
-                return anime
+            if metadata.get("anime") and not connections.only_shows_are_fetched(db, user_id):
+                if anime := await _submit_as_anime(db, scope, metadata):
+                    return anime
         server_files.keep_files(db, title_id, kind)  # asked for again: nothing left to delete
         db.commit()
     if previous and not previous["removed"]:

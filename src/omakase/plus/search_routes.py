@@ -298,7 +298,7 @@ def create_search_router(
                     "tmdb_id": r["tmdb_id"],
                     "media_type": "tv",
                     "title": r["title"],
-                    "aliases": [r["original_title"]] if r.get("original_title") else [],
+                    "aliases": [r["original_name"]] if r.get("original_name") else [],
                     "anime": bool(r.get("anime")),
                     "year": r.get("year"),
                     "format": "Anime series" if r.get("anime") else "TV series",
@@ -408,12 +408,6 @@ def create_search_router(
             return await cached_cards(db, user, query, category, suggestions=suggestions)
 
         categories, outcomes = await search_budget.run(user.id, kind, provider_cards, paused_cards)
-        found = dict(zip(categories, outcomes, strict=True))
-        if "tv" in found and "anime" in found:
-            shows, warning = found["tv"]
-            in_library = {title_id for media_type, title_id in local_by_id if media_type == "tv"}
-            found["tv"] = without_twins(shows, found["anime"][0], in_library), warning
-            outcomes = list(found.values())
         if household_selected is not None:
             outcomes = [
                 (
@@ -457,6 +451,13 @@ def create_search_router(
                             records = []
                 recovered.append((records, warning))
             outcomes = recovered
+
+        found = dict(zip(categories, outcomes, strict=True))
+        if "tv" in found and "anime" in found:
+            shows, warning = found["tv"]
+            in_library = {title_id for media_type, title_id in local_by_id if media_type == "tv"}
+            found["tv"] = without_twins(shows, found["anime"][0], in_library), warning
+            outcomes = list(found.values())
 
         warnings = [warning for _, warning in outcomes if warning]
         merged: list[tuple[float, int, dict]] = []

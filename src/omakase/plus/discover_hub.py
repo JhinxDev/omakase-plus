@@ -14,7 +14,7 @@ import httpx
 from omakase.plus import for_you_layout, movies_store, posters
 from omakase.plus.anilist import API_URL, USER_AGENT
 from omakase.plus.anime_shows import looks_like_anime
-from omakase.plus.connections import movie_connections
+from omakase.plus.connections import movie_connections, only_shows_are_fetched
 from omakase.plus.http_pool import client_scope
 from omakase.plus.movie_discovery import MovieDiscoveryService
 from omakase.plus.movies import MovieError, MovieService, _art, _iso
@@ -1029,6 +1029,8 @@ async def _screen_shelves(db, user_id, signature, kind):
                 if isinstance(genre, dict) and type(genre.get("id")) is int:
                     favorites[genre["id"]] += (row["rating"] or 7) - 5
 
+        anime_apart = not only_shows_are_fetched(db, user_id)
+
         def project_tv_list(results: list, *, rank_by_taste: bool) -> list[dict]:
             cards = []
             for item in results[:30]:
@@ -1043,7 +1045,10 @@ async def _screen_shelves(db, user_id, signature, kind):
                     or media_id in excluded_ids
                     or title.strip().casefold() in excluded_titles
                     or item.get("adult")
-                    or looks_like_anime(item.get("genreIds"), item.get("originalLanguage"))
+                    or (
+                        anime_apart
+                        and looks_like_anime(item.get("genreIds"), item.get("originalLanguage"))
+                    )
                 ):
                     continue
                 try:
@@ -1331,11 +1336,13 @@ async def similar_titles(
             return []
         if seed_tmdb <= 0:
             return []
-        raw_results = [
-            item
-            for item in await _similar_rows(discovery, "tv", seed_tmdb, limit * 2)
-            if not looks_like_anime(item.get("genreIds"), item.get("originalLanguage"))
-        ]
+        raw_results = await _similar_rows(discovery, "tv", seed_tmdb, limit * 2)
+        if not only_shows_are_fetched(db, user_id):
+            raw_results = [
+                item
+                for item in raw_results
+                if not looks_like_anime(item.get("genreIds"), item.get("originalLanguage"))
+            ]
 
         excluded_ids, excluded_titles = _feedback_exclusions(db, user_id, "tv")
         excluded_ids.add(seed_tmdb)
