@@ -2611,6 +2611,11 @@ def create_native_tv_test_router(
             result = await submit_request(db, scope.viewer_id, body.kind, body.title_id)
         except ForYouError as error:
             raise HTTPException(error.status, error.detail, headers=NO_STORE) from None
+        if result["kind"] != body.kind:
+            # An anime found among the TV shows was added to Anime. The apps only accept an
+            # answer about the title they asked for, and there is no TV request to check.
+            asked = {"kind": body.kind, "title_id": body.title_id, "can_check": False}
+            result = {**result, **asked, "identity": f"{body.kind}:{body.title_id}"}
         return JSONResponse(native_request_status(result), headers=NO_STORE)
 
     @router.post(LIBRARY_API + "/for-you/request/check")

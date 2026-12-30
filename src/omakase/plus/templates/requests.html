@@ -162,6 +162,8 @@
     {% call note('good', 'check') %}Request removed. Downloaded files were kept.{% endcall %}
   {% elif notice == 'requested' %}
     {% call note('good', 'check') %}Requested again. It shows up here while it is on its way.{% endcall %}
+  {% elif notice == 'anime' %}
+    {% call note('good', 'check') %}This show is an anime, so it was added to Anime. Each season is its own title there.{% endcall %}
   {% elif notice == 'failed' %}
     {% call note('warn', 'warn') %}Request removed, but some of its files may still be there. Check your storage, and Radarr or Sonarr if you use them.{% endcall %}
   {% endif %}

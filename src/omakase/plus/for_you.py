@@ -13,6 +13,7 @@ import httpx
 from starlette.concurrency import run_in_threadpool
 
 from omakase.plus import (
+    anime_shows,
     connections,
     households,
     library_disk,
@@ -890,11 +891,13 @@ async def _search_cards(db, scope, query, category, *, cached_only=False):
                 "id": record["tmdb_id"],
                 "tmdb_id": record["tmdb_id"],
                 "title": record["title"],
+                "aliases": [record["original_name"]] if record.get("original_name") else [],
+                "anime": bool(record.get("anime")),
                 "poster_url": raw.get("poster_url"),
                 "summary": record.get("overview"),
                 "available": bool(record.get("in_plex_episodes")),
                 "year": record.get("year") or raw.get("year"),
-                "format": "TV show",
+                "format": "Anime series" if record.get("anime") else "TV show",
                 "genres": record.get("genres") or raw.get("genres") or [],
                 "trailer": record.get("trailer") or raw.get("trailer"),
                 "watch_status": record.get("status")
@@ -967,9 +970,15 @@ async def search(db, user_id, query, category="all"):
                     records = []
         recovered_outcomes.append((records, warning))
 
+    found_anime = next(
+        (cards for key, (cards, _) in zip(categories, recovered_outcomes) if key == "anime"), []
+    )
+    in_library = {card["id"] for _, card in local_by_category.get("tv", ())}
     rows = []
     warnings = []
     for key, (records, warning) in zip(categories, recovered_outcomes, strict=True):
+        if key == "tv":
+            records = anime_shows.without_twins(records, found_anime, in_library)
         if warning:
             warnings.append(warning)
         kind = _CATEGORIES[key]
@@ -1215,14 +1224,38 @@ _NOT_AGAIN = {
 }
 
 
-async def _submit_local(db, scope, kind, title_id):
+async def _submit_as_anime(db, scope, metadata):
+    """Request a show of the TV catalog as anime, every season. None: AniList has no such show."""
+    try:
+        seasons = await anime_shows.seasons(metadata)
+    except anime_shows.AniListUnavailable:
+        raise ForYouError(
+            "This show is an anime, and AniList did not answer. Try again shortly.", 503
+        ) from None
+    added, refusal = [], None
+    for anilist_id in seasons:
+        try:
+            added.append(await submit_request(db, scope.viewer_id, "anime", anilist_id))
+        except ForYouError as error:
+            refusal = refusal or error
+    if refusal is not None:
+        if not added:
+            raise refusal
+        raise ForYouError(
+            f"This show is an anime. {len(added)} of its {len(seasons)} seasons were added to "
+            f"Anime. {refusal.detail}",
+            refusal.status,
+        )
+    return added[0] if added else None
+
+
+async def _submit_local(db, scope, kind, title_id, metadata=None):
     user_id = scope.viewer_id
     if kind == "anime":
         target = await _resolve_anime(title_id)
         title, season = target.title, target.season_number or 0
     else:
         service = TVService(db, movie_connections(db, user_id))
-        metadata = await service._metadata_tv(int(title_id))
         title, season = metadata["title"], 0
     again = False  # asked for once more after it was taken away
     with households._transaction(db):
@@ -1253,13 +1286,28 @@ async def _submit_local(db, scope, kind, title_id):
 
 
 async def submit_request(db, user_id, kind, title_id):
-    """Explicit intake. One open request per owner-scoped identity; a repeat returns it."""
+    """Explicit intake. One open request per owner-scoped identity; a repeat returns it.
+
+    An anime that was found among the TV shows is requested as anime, so the answer can be
+    about another kind than ``kind``.
+    """
     title_id = _identity(kind, title_id)
     scope = _scope(db, user_id)
+    metadata = None
     previous = _request_status(db, scope, kind, title_id)
     if kind != "anime":  # an added anime waits in Omakase's own queue
         if not previous:
             require_readable_connections(db, user_id)
+        if kind == "tv" and (not previous or previous["removed"]):
+            _require_visible(db, scope, kind, title_id)
+            service = TVService(db, movie_connections(db, user_id))
+            try:
+                metadata = await service._metadata_tv(int(title_id))
+            except (MovieError, TVError) as error:
+                raise ForYouError(error.detail) from None
+            if metadata.get("anime") and not connections.only_shows_are_fetched(db, user_id):
+                if anime := await _submit_as_anime(db, scope, metadata):
+                    return anime
         server_files.keep_files(db, title_id, kind)  # asked for again: nothing left to delete
         db.commit()
     if previous and not previous["removed"]:
@@ -1268,7 +1316,7 @@ async def submit_request(db, user_id, kind, title_id):
         if kind == "movie":
             await _submit_movie(db, scope, title_id)
         else:
-            await _submit_local(db, scope, kind, title_id)
+            await _submit_local(db, scope, kind, title_id, metadata)
         local_route = bool(getattr(playback_providers.select(db, user_id), "local_route", False))
         if kind == "tv" and (local_route or tv_provider_requests.enabled()):
             if local_route and (sonarr := connections.sonarr_client_for_user(db, user_id)):

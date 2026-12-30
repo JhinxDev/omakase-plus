@@ -65,10 +65,10 @@ REASON_TEXT = {
 
 _SEPARATORS = re.compile(r"[^a-z0-9]+")
 _YEAR = re.compile(r"\b(19\d{2}|20\d{2})\b")
-_SEASON_EPISODE = re.compile(r"\bs(\d{1,2})[ ._-]?e(\d{1,3})\b", re.IGNORECASE)
+_SEASON_EPISODE = re.compile(r"\bs(\d{1,2})[ ._-]?e(\d{1,3})(?:v\d{1,2})?\b", re.IGNORECASE)
 _SEASON_RANGE = re.compile(r"\bs(\d{1,2})\s*(?:-|to|thru)\s*s?(\d{1,2})\b", re.IGNORECASE)
 _SEASON_ONLY = re.compile(r"\b(?:s(\d{1,2})|season[ ._-]?(\d{1,2}))\b", re.IGNORECASE)
-_EPISODE_ONLY = re.compile(r"\b(?:e|ep)[ ._-]?(\d{1,3})\b", re.IGNORECASE)
+_EPISODE_ONLY = re.compile(r"\b(?:e|ep)[ ._-]?(\d{1,3})(?:v\d{1,2})?\b", re.IGNORECASE)
 _BAD_QUALITY = re.compile(
     r"\b(?:cam|hdcam|camrip|hdts|telesync|telecine|dvdscr|screener|sample|trailer)\b",
     re.IGNORECASE,

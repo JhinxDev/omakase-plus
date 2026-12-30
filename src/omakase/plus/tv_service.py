@@ -14,6 +14,8 @@ import re
 from datetime import date
 from html.parser import HTMLParser
 
+from omakase.plus.anime_shows import looks_like_anime
+from omakase.plus.connections import only_shows_are_fetched
 from omakase.plus.movies import (
     FULL_SEARCH,
     SUGGESTION_SEARCH,
@@ -190,6 +192,7 @@ class TVService(MovieService):
     def card(self, user_id, metadata):
         card = dict(metadata)
         tmdb_id = card["tmdb_id"]
+        card["anime"] = bool(card.get("anime")) and not only_shows_are_fetched(self.db, user_id)
         history = self.db.execute(
             "SELECT * FROM tv_history WHERE user_id=? AND tmdb_id=?", (user_id, tmdb_id)
         ).fetchone()
@@ -376,7 +379,11 @@ class TVService(MovieService):
             "tmdb_id": tmdb_id,
             "imdb_id": imdb,
             "title": plain(_text(data.get("name"), 300, required=True), 300),
+            "original_name": plain(data.get("originalName"), 300) or None,
+            "anime": looks_like_anime(data.get("genres"), data.get("originalLanguage")),
             "year": int(first[:4]) if first else None,
+            "first_air_date": first,
+            "last_air_date": air_date(data.get("lastAirDate")),
             "status": plain(data.get("status"), 60) or None,
             "in_production": bool(data.get("inProduction")),
             "next_episode_to_air": next_ep,
@@ -497,7 +504,8 @@ class TVService(MovieService):
             existing = self._raw(user_id, tmdb)
             if not existing:
                 self._save(user_id, metadata)
-            cards.append(self.card(user_id, existing or metadata))
+            now = {key: metadata[key] for key in ("original_name", "anime")}
+            cards.append(self.card(user_id, {**(existing or metadata), **now}))
             if len(cards) >= limit:
                 break
         if failure and not cards:
@@ -511,6 +519,8 @@ class TVService(MovieService):
             "tmdb_id": tmdb_id,
             "imdb_id": None,
             "title": plain(_text(row.get("name"), 300, required=True), 300),
+            "original_name": plain(row.get("originalName"), 300) or None,
+            "anime": looks_like_anime(row.get("genreIds"), row.get("originalLanguage")),
             "year": int(first[:4]) if first else None,
             "overview": plain(row.get("overview")),
             "poster_url": _art(row.get("posterPath"), "w342"),

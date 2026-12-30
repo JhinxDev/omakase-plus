@@ -746,7 +746,8 @@ def create_movies_router(
                 "notice": "kept"
                 if notice == "owner"
                 else notice
-                if notice in {"deleted", "kept", "failed", "checked", "retried", "requested"}
+                if notice
+                in {"deleted", "kept", "failed", "checked", "retried", "requested", "anime"}
                 else "",
                 "message": _REQUEST_MESSAGES.get(notice, ""),
                 "message_tone": "warn",

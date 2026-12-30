@@ -79,6 +79,12 @@ def test_release_tags_and_punctuation_do_not_hide_a_match():
     assert rc.judge(Candidate("[Group] Chouchou (2003) [1080p][HEVC][Dual Subs]"), movie()).accepted
 
 
+@pytest.mark.parametrize(("name", "fits"), [("S01E03v2", True), ("S01E04v2", False)])
+def test_a_corrected_release_is_still_that_episode(name, fits):
+    request = rc.JudgeRequest(title="MobLand", kind="tv", season=1, episode=3)
+    assert rc.judge(Candidate(f"MobLand {name} 1080p WEB"), request).accepted is fits
+
+
 def test_episode_identity_is_enforced_for_series():
     request = rc.JudgeRequest(title="MobLand", kind="tv", season=1, episode=3)
     assert rc.judge(Candidate("MobLand S01E03 1080p WEB-DL"), request).accepted

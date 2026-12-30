@@ -1008,6 +1008,20 @@ def local_transfer_targets(db, user_id: int) -> dict[str, dict[str, str]]:
     return targets
 
 
+def only_shows_are_fetched(db, user_id: int) -> bool:
+    """Whether Sonarr or Riven download shows here, and nothing is connected for anime.
+
+    An anime of the TV catalog then stays a TV show, or nothing would download it.
+    """
+    from omakase.plus import tv_provider_requests
+
+    targets = local_transfer_targets(db, user_id)
+    fetches_anime = "qbittorrent" in targets or any(
+        _saved(db, user_id, key) for key in ("realdebrid_api_key", "qbittorrent_url")
+    )
+    return not fetches_anime and ("sonarr" in targets or tv_provider_requests.enabled())
+
+
 def storage_pipeline_cards(db, user_id: int) -> list[dict]:
     """Return ordered local-pipeline connection cards with health states."""
     by_id = {card["id"]: card for card in connection_cards(db, user_id)}

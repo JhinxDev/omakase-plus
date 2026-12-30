@@ -2858,6 +2858,8 @@ async def discover_title_request(
         result = await action(db, user.id, kind, title_id)
         params["message"] = f"{result['label']} · {result['title']}"
         params["request"] = f"{kind}:{result['title_id']}"
+        if kind == "tv" and result.get("kind") == "anime":
+            next, notice = "/plus/requests", "anime"  # each season has its own title there
     except for_you.ForYouError as error:
         params["message"] = error.detail
         notice = "again"

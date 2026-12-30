@@ -15,6 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
 
+from omakase.plus.anime_shows import without_twins
 from omakase.plus.catalog_search import AnimeCatalogSearch, CatalogSearchError, _plain
 from omakase.plus.connections import movie_connections
 from omakase.plus.deps import get_db
@@ -297,8 +298,10 @@ def create_search_router(
                     "tmdb_id": r["tmdb_id"],
                     "media_type": "tv",
                     "title": r["title"],
+                    "aliases": [r["original_name"]] if r.get("original_name") else [],
+                    "anime": bool(r.get("anime")),
                     "year": r.get("year"),
-                    "format": "TV series",
+                    "format": "Anime series" if r.get("anime") else "TV series",
                     "poster_url": r.get("poster_url"),
                     "url": f"/plus/tv/{r['tmdb_id']}",
                     "watch_status": r.get("status")
@@ -448,6 +451,13 @@ def create_search_router(
                             records = []
                 recovered.append((records, warning))
             outcomes = recovered
+
+        found = dict(zip(categories, outcomes, strict=True))
+        if "tv" in found and "anime" in found:
+            shows, warning = found["tv"]
+            in_library = {title_id for media_type, title_id in local_by_id if media_type == "tv"}
+            found["tv"] = without_twins(shows, found["anime"][0], in_library), warning
+            outcomes = list(found.values())
 
         warnings = [warning for _, warning in outcomes if warning]
         merged: list[tuple[float, int, dict]] = []
