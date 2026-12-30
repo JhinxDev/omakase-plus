@@ -365,6 +365,16 @@ async function checkPage(browser, probe, showcase, [name, address, expected = 20
   return faults.map(fault => ({...fault, page: address, width}));
 }
 
+/* Windows now and then refuses a new connection under this many page loads. The page then
+   lacks a style sheet or a script, which says nothing about the app: load it again. */
+async function checkLoadedPage(...job) {
+  for (let turn = 1; ; turn++) {
+    const faults = await checkPage(...job);
+    if (turn === 3 || !faults.some(fault => fault.detail.includes('ERR_NO_BUFFER_SPACE'))) return faults;
+    await new Promise(resolve => setTimeout(resolve, 2000 * turn));
+  }
+}
+
 /* One entry per fault, however many pages, widths and cards show it. */
 function report(faults) {
   const grouped = new Map();
@@ -405,7 +415,7 @@ async function main() {
       while (next < jobs.length) {
         const [page, size] = jobs[next++];
         try {
-          faults.push(...await checkPage(browser, probe, showcase, page, size));
+          faults.push(...await checkLoadedPage(browser, probe, showcase, page, size));
         } catch (error) {
           faults.push({kind: 'check could not finish', element: page[0], text: '', detail: error.message.split('\n')[0], page: page[1], width: size[0]});
         }
