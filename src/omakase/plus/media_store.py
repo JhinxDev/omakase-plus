@@ -26,6 +26,7 @@ _SUBTITLE_SOURCE_KINDS = frozenset({"embedded", "external"})
 _SUBTITLE_SYNC_POLICIES = frozenset({"exact_release", "verified_external", "unverified_external"})
 _PUBLICATION_POLICIES = frozenset({"plan_only", "managed"})
 _DETAIL_LIMIT = 500
+DISK_UNAVAILABLE = "disk_unavailable"  # the outcome of a check that could not see the files
 _UTC_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _UTC_TIMESTAMP_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
@@ -1578,7 +1579,9 @@ def verified_asset_coverage(asset) -> set[int]:
     return set(_coverage_values("usable", values))
 
 
-def covered_episodes(db: sqlite3.Connection, monitor_id: int) -> set[int]:
+def covered_episodes(
+    db: sqlite3.Connection, monitor_id: int, *, storage_backend: str | None = None
+) -> set[int]:
     """Return usable coverage from downloaded, inventory-verified assets only."""
     monitor_id = _positive_int("monitor_id", monitor_id)
     covered: set[int] = set()
@@ -1587,8 +1590,9 @@ def covered_episodes(db: sqlite3.Connection, monitor_id: int) -> set[int]:
            FROM media_assets
            WHERE monitor_id = ?
              AND status = 'downloaded'
-             AND inventory_verified_at IS NOT NULL""",
-        (monitor_id,),
+             AND inventory_verified_at IS NOT NULL
+             AND (? IS NULL OR storage_backend = ?)""",
+        (monitor_id, storage_backend, storage_backend),
     )
     for row in rows:
         covered.update(

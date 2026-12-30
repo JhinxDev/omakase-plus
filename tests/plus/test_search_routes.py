@@ -37,6 +37,7 @@ def browser(tmp_path, monkeypatch):
         "peak": 0,
         "fail": {},
         "attempts": {"anime": 0, "movies": 0, "tv": 0},
+        "options": [],
     }
 
     async def provider(kind):
@@ -66,7 +67,8 @@ def browser(tmp_path, monkeypatch):
             )
 
     class Anime:
-        async def search(self, q):
+        async def search(self, q, **options):
+            controls["options"].append(("anime", options))
             await provider("anime")
             if q == "limited":
                 from omakase.plus.catalog_search import CatalogSearchError
@@ -104,7 +106,8 @@ def browser(tmp_path, monkeypatch):
         def __init__(self):
             self.db = db
 
-        async def search(self, user_id, q):
+        async def search(self, user_id, q, **options):
+            controls["options"].append(("movies", options))
             await provider("movies")
             calls.append(("movies", q))
             if "batches" in controls:
@@ -120,7 +123,8 @@ def browser(tmp_path, monkeypatch):
             ]
 
     class Television:
-        async def search(self, user_id, q):
+        async def search(self, user_id, q, **options):
+            controls["options"].append(("tv", options))
             await provider("tv")
             calls.append(("tv", q))
             if "batches" in controls:

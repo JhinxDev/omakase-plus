@@ -1499,7 +1499,10 @@ async def library_page(
                     and min(item["usable"], item["plex_visible"]) > 0
                 )
                 # Nobody can say what is available, and hiding titles would look like losing them.
-                or (selection.unreadable and lifecycle != "available")
+                or (
+                    (selection.unreadable or item.get("availability_unknown"))
+                    and lifecycle != "available"
+                )
             )
         ]
     title_suggestions = [
@@ -2850,13 +2853,17 @@ async def discover_title_request(
     action = for_you.submit_request if operation == "submit" else for_you.refresh_request
     category = "movies" if kind == "movie" else kind
     params = {"kind": category}
+    notice = "requested"
     try:
         result = await action(db, user.id, kind, title_id)
         params["message"] = f"{result['label']} · {result['title']}"
         params["request"] = f"{kind}:{result['title_id']}"
     except for_you.ForYouError as error:
         params["message"] = error.detail
-    if next == "/plus/watchlist":
+        notice = "again"
+    if next == "/plus/requests":
+        redirect_target = f"/plus/requests?notice={notice}"
+    elif next == "/plus/watchlist":
         redirect_target = "/plus/watchlist?" + urlencode({"message": params["message"]})
     elif re.fullmatch(r"/plus/tv/[1-9][0-9]{0,9}", next):
         redirect_target = f"{next}?" + urlencode({"message": params["message"]})

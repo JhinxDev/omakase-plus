@@ -36,6 +36,7 @@ from omakase.plus.coverage import (
 from omakase.plus.identity import identity_rejection_reason, names_another_year
 from omakase.plus.master_key import PAUSED, paused_accounts
 from omakase.plus.media_store import (
+    DISK_UNAVAILABLE,
     acquire_sync_lease,
     close_abandoned_sync_runs,
     complete_sync_run,
@@ -83,6 +84,23 @@ _STALLED_STATUSES = frozenset({"queued", "downloading"})
 # Copies that are finished or on the way, and so are not given up after one failed look.
 _HELD_STATUSES = _STALLED_STATUSES | {"downloaded"}
 _MEDIA_SUFFIXES = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mp4", ".ts"})
+# What a fake release brings instead of a video. An archive cannot be played either.
+_NOT_VIDEO_SUFFIXES = (".7z", ".exe", ".iso", ".lnk", ".msi", ".rar", ".scr", ".zip")
+_COUNTED_AN_ARCHIVE = (
+    "An archive had been counted as an episode. Its episodes are looked for again."
+)
+# How long a download to this server may stand still before another release is tried too.
+# One that waits for its turn in the download queue stands still for longer.
+_STUCK_AFTER = {"downloading": timedelta(hours=1)}
+_STUCK_WAITING_AFTER = timedelta(hours=6)
+# A finished show that has every episode still waits this long for a download that stands still.
+_LATE_DOWNLOAD_DAYS = 14
+_DISK_AWAY = "The files on this server can't be reached right now, so nothing was looked for."
+_FOLDER_EMPTY = (
+    "No anime is in the library folder, so its disk may not be connected. Nothing was looked for. "
+    "If the folder is right, look for missing episodes once more."
+)
+_FOLDER_MAY_BE_EMPTY = "No anime is in the library folder, so its disk may not be connected."
 _TRAILING_SEASON_PHRASE_RE = re.compile(
     r"(?:[\s:\u2013\u2014-]+)?(?:\bseason[\s._-]*\d{1,2}\b|\b\d{1,2}(?:st|nd|rd|th)\s+season\b)\s*$",
     re.IGNORECASE,
@@ -335,6 +353,8 @@ def _inventory_coverage(item: ProviderItem | object, monitor: sqlite3.Row) -> Ep
         if not provider_file.selected:
             continue
         filename = PurePosixPath(provider_file.path.replace("\\", "/")).name
+        if PurePosixPath(filename).suffix.casefold() not in _MEDIA_SUFFIXES:
+            continue  # Its name may promise an episode, but only a video holds one.
         parsed = parse_episode_coverage(
             filename,
             season,
@@ -1206,6 +1226,120 @@ def _candidate_rejection(
     return rejection
 
 
+def _own_files(db: sqlite3.Connection, monitor: sqlite3.Row, rd):
+    """The files of a server that downloads and plays its own ones, None on any other."""
+    from omakase.plus.web_playback_navigation import library_playable
+
+    if not capabilities(rd).local_storage:
+        return None
+    playable = library_playable(db, user_id=int(monitor["user_id"]))
+    return playable if playable is not None and playable.selection.local_route else None
+
+
+def _present_episodes(db: sqlite3.Connection, monitor: sqlite3.Row, rd, *, asked: bool) -> set[int]:
+    """Episodes that this show has: those on record, and files that nobody has recorded.
+
+    Somebody who ``asked`` for the missing episodes wants the ones that are not on this
+    server, so there a copy that is only at Real-Debrid is not one of them.
+    """
+    monitor_id = int(monitor["id"])
+    files = _own_files(db, monitor, rd)
+    if files is None or not files.seen:
+        return covered_episodes(db, monitor_id)
+    here = files.episodes(monitor_id) or set()
+    if str(_monitor_value(monitor, "format", "")) == "MOVIE":
+        here = {1} if here else set()
+    return here | covered_episodes(db, monitor_id, storage_backend="local" if asked else None)
+
+
+def _without_the_disk(
+    db: sqlite3.Connection, monitor: sqlite3.Row, rd, *, asked: bool, now: str
+) -> MediaSyncResult | None:
+    """End the check when the files on this server cannot be looked at. None when they can.
+
+    Nothing is put into the library either, so that a folder without its disk stays empty.
+    Asking twice in a row says that an empty folder is right.
+    """
+    from omakase.plus import library_disk, local_library
+    from omakase.plus.providers import playback
+
+    if not capabilities(rd).local_storage:
+        return None
+    state = library_disk.state(db)
+    if state == library_disk.HERE:
+        return None
+    if _own_files(db, monitor, rd) is None:
+        # Chosen automatically, local storage is no source at all while its folder is missing.
+        source = playback.select(db, int(monitor["user_id"]))
+        if not local_library.library_missing() or source.provider is not None or source.unreadable:
+            return None
+    monitor_id = int(monitor["id"])
+    if state == library_disk.MISSING:
+        detail = _DISK_AWAY
+    elif asked:
+        detail = _FOLDER_EMPTY
+        last = db.execute(
+            "SELECT detail FROM media_sync_runs WHERE monitor_id = ? ORDER BY id DESC LIMIT 1",
+            (monitor_id,),
+        ).fetchone()
+        if last is not None and last["detail"] == _FOLDER_EMPTY:
+            library_disk.remember(db)
+            return None
+    else:
+        detail = _FOLDER_MAY_BE_EMPTY
+    required = _required_episodes(monitor)
+    recorded = covered_episodes(db, monitor_id)
+    run_id = record_sync_run(
+        db,
+        monitor_id=monitor_id,
+        outcome=DISK_UNAVAILABLE,
+        required_count=len(required),
+        covered_count=len(required & recorded),
+        detail=detail,
+        completed_at=now,
+    )
+    return MediaSyncResult(monitor_id, run_id, DISK_UNAVAILABLE, required, recorded, (), detail)
+
+
+def _arriving_episodes(db: sqlite3.Connection, monitor_id: int, now: str) -> set[int]:
+    """Episodes that a download to this server is still bringing in.
+
+    One that has stood still for too long no longer counts, so that another release of
+    its episodes gets a chance.
+    """
+    arriving: set[int] = set()
+    for asset in db.execute(
+        """SELECT id, status, planned_coverage_json,
+                  strftime('%Y-%m-%dT%H:%M:%SZ', created_at) AS added_at FROM media_assets
+           WHERE monitor_id = ? AND storage_backend = 'local'
+             AND status IN ('requested', 'queued', 'waiting_files', 'downloading')""",
+        (monitor_id,),
+    ).fetchall():
+        latest = same_since = None
+        changed = False
+        # One look that failed says nothing about the download.
+        for look in db.execute(
+            """SELECT observed_at, rd_status, bytes_done FROM media_asset_observations
+               WHERE asset_id = ? AND rd_status <> 'error'
+               ORDER BY observed_at DESC, id DESC""",
+            (asset["id"],),
+        ):
+            state = (look["rd_status"], look["bytes_done"])
+            if latest is not None and state != latest:
+                changed = True
+                break
+            latest, same_since = state, look["observed_at"]
+        patience = _STUCK_AFTER.get(asset["status"], _STUCK_WAITING_AFTER)
+        if same_since and _parse_utc(now) - _parse_utc(same_since) >= patience:
+            continue
+        # Where checks are rare, it may have stood still since it was added.
+        if not changed and (latest is None or not latest[1]):
+            if _parse_utc(now) - _parse_utc(asset["added_at"]) >= _STUCK_WAITING_AFTER:
+                continue
+        arriving.update(json.loads(asset["planned_coverage_json"]))
+    return arriving
+
+
 async def reconcile_candidates(
     db: sqlite3.Connection,
     monitor: sqlite3.Row,
@@ -1273,7 +1407,8 @@ async def _reconcile_candidates_active(
     if recheck is not None:
         from omakase.plus.episode_recheck import targets
 
-        checks = targets(db, monitor, _required_episodes(monitor), policy, recheck)
+        covered = _present_episodes(db, monitor, rd, asked=True)
+        checks = targets(db, monitor, _required_episodes(monitor), policy, recheck, covered=covered)
     if policy.languages is not None:
         from omakase.plus.language_store import CONTRACT_VERSION
         from omakase.plus.media_store import language_request_reuse
@@ -1305,12 +1440,24 @@ async def _reconcile_candidates_active(
     aliases = _unique_aliases(searched_aliases)
     run_id = record_sync_run(db, monitor_id=monitor_id, outcome="running")
     required = _required_episodes(monitor)
-    covered = set(covered_episodes(db, monitor_id))
+    if checks is None:
+        covered = (
+            _present_episodes(db, monitor, rd, asked=False)
+            if language_dispatch is None
+            else covered_episodes(db, monitor_id)
+        )
     upgrade_search = (
         (checks.upgrades - checks.pending) if checks and checks.upgrade_allowed else frozenset()
     )
     acquired_preferred: set[int] = set()
-    in_flight = set(checks.downloading) if checks else set()
+    # Real-Debrid has most releases ready at once, so one that is not makes room for the
+    # next. A download to this server takes a while: adding the next release as well would
+    # only fetch the same episode twice.
+    waits_for_downloads = capabilities(rd).local_storage
+    if waits_for_downloads:
+        in_flight = _arriving_episodes(db, monitor_id, now) & required
+    else:
+        in_flight = set(checks.downloading) if checks else set()
     in_flight_preferred: set[int] = set()
 
     def needed(quality=None):
@@ -1409,6 +1556,7 @@ async def _reconcile_candidates_active(
             if not needed():
                 break
             if candidate.coverage.isdisjoint(needed(candidate.quality)):
+                arriving = candidate.coverage & required & in_flight - covered
                 _record_attempt(
                     db,
                     monitor_id=monitor_id,
@@ -1417,7 +1565,7 @@ async def _reconcile_candidates_active(
                     searched_aliases=aliases,
                     rank=rank_lookup[candidate.torrent_hash],
                     decision="INELIGIBLE",
-                    reason="ALREADY_COVERED",
+                    reason="ALREADY_DOWNLOADING" if arriving else "ALREADY_COVERED",
                     rd_outcome="not_attempted",
                     now=now,
                 )
@@ -1476,7 +1624,7 @@ async def _reconcile_candidates_active(
                 covered.update(asset.usable_coverage)
                 if asset.quality == "1080p":
                     acquired_preferred.update(asset.usable_coverage)
-            elif checks is not None:
+            elif checks is not None or waits_for_downloads:
                 pending_asset = db.execute(
                     "SELECT status,planned_coverage_json FROM media_assets WHERE monitor_id=? AND torrent_hash=?",
                     (monitor_id, candidate.torrent_hash),
@@ -1618,6 +1766,8 @@ async def _reconcile_candidates_active(
                 detail += f" Downloads are in progress for {len((required - covered) & in_flight)} missing episodes."
             else:
                 outcome = "degraded"
+    elif (required - covered) & in_flight:
+        detail += f"; downloading {len((required - covered) & in_flight)} episode(s)"
     if skipped_provider_blocks:
         detail += (
             f"; skipped {skipped_provider_blocks} recently rejected provider "
@@ -2475,6 +2625,10 @@ async def _reconcile_monitor_active(
                 detail="Create an explicit immutable language request before acquisition. Existing media retained.",
                 now=now,
             )
+    if language_dispatch is None:
+        stopped = _without_the_disk(db, monitor, rd, asked=recheck is not None, now=now)
+        if stopped is not None:
+            return stopped
     await _refresh_existing_assets(db, monitor, rd=rd, now=now, heartbeat=heartbeat)
 
     _guard_withdrawal(db, monitor_id)
@@ -2494,11 +2648,23 @@ async def _reconcile_monitor_active(
         )
         if row[0]
     )
-    search_episodes = _required_episodes(monitor) - covered_episodes(db, monitor_id)
-    if recheck is not None:
+    if recheck is None:
+        search_episodes = _required_episodes(monitor) - (
+            _present_episodes(db, monitor, rd, asked=False)
+            if language_dispatch is None
+            else covered_episodes(db, monitor_id)
+        )
+    else:
         from omakase.plus.episode_recheck import targets
 
-        search_episodes = targets(db, monitor, _required_episodes(monitor), policy, recheck).search
+        search_episodes = targets(
+            db,
+            monitor,
+            _required_episodes(monitor),
+            policy,
+            recheck,
+            covered=_present_episodes(db, monitor, rd, asked=True),
+        ).search
     windows = await search_alias_windows(
         aliases,
         season=int(_monitor_value(monitor, "season_number", 1) or 1),
@@ -2889,13 +3055,26 @@ def schedule_monitor(
         ).fetchone()
         is not None
     )
-    if finished and complete:
+    # What is still on its way has to be looked at once more, or it never gets to the library.
+    arriving = bool(_arriving_episodes(db, monitor_id, now))
+    late = (
+        db.execute(
+            """SELECT 1 FROM media_assets
+               WHERE monitor_id = ? AND storage_backend = 'local'
+                 AND status IN ('requested', 'queued', 'waiting_files', 'downloading')
+                 AND created_at > datetime(?, ?) LIMIT 1""",
+            (monitor_id, now, f"-{_LATE_DOWNLOAD_DAYS} days"),
+        ).fetchone()
+        is not None
+    )
+    if finished and complete and not arriving and not late:
         active = 0
         next_check_at = None
         failures = 0
     elif finished:
         active = 1
-        next_check_at = _plus_minutes(now, 15) if has_inflight else _plus_hours(now, 12)
+        soon = arriving or (has_inflight and not complete)
+        next_check_at = _plus_minutes(now, 15) if soon else _plus_hours(now, 12)
         failures = 0
     elif sync_result.outcome == "complete" or sync_result.covered:
         active = 1
@@ -2939,6 +3118,53 @@ def schedule_monitor(
             monitor_id,
         ),
     )
+
+
+def _reopen_without_video(db: sqlite3.Connection, now: str) -> None:
+    """Look again for episodes that an earlier version thought were in an archive.
+
+    A fake release ("Show S01E12 1080p.zip") counted as its episode, and a finished show
+    was never checked again after that. Once for each show: should its files turn out to
+    be videos in a folder of that name, the check that follows counts them again.
+    """
+    reopened: set[int] = set()
+    named = " OR ".join("lower(storage_locator) LIKE ?" for _ in _NOT_VIDEO_SUFFIXES)
+    for asset in db.execute(
+        f"""SELECT * FROM media_assets
+            WHERE status = 'downloaded' AND usable_coverage_json <> '[]' AND ({named})
+              AND NOT EXISTS (SELECT 1 FROM media_sync_runs r
+                              WHERE r.monitor_id = media_assets.monitor_id AND r.detail = ?)""",
+        (*(f"%{suffix}" for suffix in _NOT_VIDEO_SUFFIXES), _COUNTED_AN_ARCHIVE),
+    ).fetchall():
+        monitor_id = int(asset["monitor_id"])
+        reopened.add(monitor_id)
+        upsert_asset(
+            db,
+            monitor_id=monitor_id,
+            torrent_hash=asset["torrent_hash"],
+            source_title=asset["source_title"],
+            usable_coverage=(),
+            numbering_override=None,
+            inventory_fingerprint="",
+            inventory_verified_at=None,
+            status="downloaded",
+            last_error="inventory_mismatch",
+        )
+        if not _monitor_withdrawn(db, monitor_id):
+            db.execute(
+                """UPDATE media_monitors SET active = 1, next_check_at = ?,
+                       updated_at = datetime('now') WHERE id = ?""",
+                (now, monitor_id),
+            )
+    for monitor_id in sorted(reopened):
+        record_sync_run(
+            db,
+            monitor_id=monitor_id,
+            outcome="degraded",
+            detail=_COUNTED_AN_ARCHIVE,
+            completed_at=now,
+        )
+    db.commit()
 
 
 def _selected_monitors(
@@ -3048,6 +3274,8 @@ async def run_media_sync(
                 return SchedulerReceipt(
                     outcome="not_qualified", monitor_results=(), recovered_owner_hash=""
                 )
+    from omakase.plus import library_disk
+
     fixed_now = now
     started_at = fixed_now or _utc_now()
     owner = lease_owner or secrets.token_urlsafe(32)
@@ -3060,6 +3288,8 @@ async def run_media_sync(
     )
     if lease.acquired:
         close_abandoned_sync_runs(db, now=started_at)
+        if library_disk.state(db) == library_disk.HERE:
+            library_disk.remember(db)
     db.commit()
     if not lease.acquired:
         return SchedulerReceipt(
@@ -3149,6 +3379,8 @@ async def run_media_sync(
         # "Cannot read the connection" is not "disconnected": these accounts keep their
         # schedule, provider health and failure counts until the right key is back.
         waiting = paused_accounts(db)
+        if monitor_ids is None:
+            _reopen_without_video(db, started_at)
         selected_monitors = _selected_monitors(
             db,
             now=started_at,
@@ -3281,6 +3513,15 @@ async def run_media_sync(
                         monitor_id=monitor_id,
                         now=started_at,
                         sync_result=sync_result,
+                    )
+                elif not _keep_withdrawn_inactive(db, monitor_id) and _arriving_episodes(
+                    db, monitor_id, started_at
+                ):
+                    # A finished show is not checked by itself any more, but its download is.
+                    db.execute(
+                        """UPDATE media_monitors SET active = 1, next_check_at = ?,
+                               updated_at = datetime('now') WHERE id = ?""",
+                        (_plus_minutes(started_at, 15), monitor_id),
                     )
                 db.commit()
                 results.append(

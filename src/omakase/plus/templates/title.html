@@ -17,11 +17,14 @@
 {% set finished = title.watch_status == 'completed' %}
 {% set archived = title.state == 'archived' %}
 {% set plex_removal = not direct_playback and title.removal and title.removal.scope == 'plex_only' %}
-{% set ready = title.episode_play_urls | default({}, true) | length if direct_playback else [title.usable or 0, title.plex_visible | default(title.usable) or 0] | min %}
+{# On a cloud or local route: the episodes its own files can play. None under the Plex rules. #}
+{% set playable = title.playable_episodes | default(none) %}
+{% set ready = (title.usable if playable is not none else title.episode_play_urls | default({}, true) | length) if direct_playback else [title.usable or 0, title.plex_visible | default(title.usable) or 0] | min %}
 {% set ready = 1 if is_film and title.play_url and not ready else ready %}
 {% set where = 'Real-Debrid' if cloud_playback else 'local storage' if local_playback else 'Plex' %}
 {# Without its saved source, "missing" would be a guess. Copies verified in Plex still count. #}
-{% set availability_unknown = playback_unreadable and not title.plex_visible %}
+{% set settings_unreadable = playback_unreadable and not title.plex_visible %}
+{% set availability_unknown = settings_unreadable or title.availability_unknown %}
 {% set known_audio = title.audio_languages | default([], true) | reject('equalto', 'Unknown') | list %}
 {% set known_subtitles = title.subtitle_languages | default([], true) | reject('equalto', 'Unknown') | list %}
 {% set watched_words = (title.progress_episodes or 0) ~ (' of ' ~ total if total else '') ~ ' watched' %}
@@ -51,7 +54,7 @@
       {% if title.play_url and native_tv_test_enabled %}{{ apple_tv_link(title.play_url, native_tv_test_enabled, csrf_token) }}{% endif %}
       <div class="menu-rule"></div>
       {% if title.local_list_removed %}<form method="post" action="/plus/library/{{ title.id }}/local-list/restore" data-busy-form>{{ csrf(csrf_token) }}<button class="menu-item" type="submit" data-busy-label="Restoring…">{{ icon('plus') }}Put back in my list</button></form>
-      {% else %}<a class="menu-item menu-item--danger" href="/plus/library/{{ title.id }}/remove">{{ icon('trash') }}{{ 'Delete copy…' if (title.play_url or title.episode_play_urls or title.current_assets) else 'Remove from list…' }}</a>{% endif %}
+      {% else %}<a class="menu-item menu-item--danger" href="/plus/library/{{ title.id }}/remove">{{ icon('trash') }}{{ 'Delete copy…' if (title.play_url or title.episode_play_urls or title.current_assets or playable) else 'Remove from list…' }}</a>{% endif %}
     </div>
   </details>
 {% endif %}
@@ -83,7 +86,7 @@
 <section class="ask-list" aria-label="Confirm recent watching">
   {% for ask in title.pending_confirmations %}
   <article class="ask-item">
-    <div><h3>{{ ask.prompt }}</h3><p>{{ 'From imported progress.' if cloud_playback and ask.imported_progress else 'Seen by ' ~ ask.source_label ~ '.' }} Confirm to save it.</p></div>
+    <div><h3>{{ ask.prompt }}</h3><p>{{ 'From imported progress.' if (direct_playback or cloud_playback) and ask.imported_progress else 'Seen by ' ~ ask.source_label ~ '.' }} Confirm to save it.</p></div>
     <div class="head-actions">
       <form class="strip-inline" method="post" action="/plus/library/{{ title.id }}/watch/confirm/{{ ask.id }}/accept">{{ csrf(csrf_token) }}{% if not ask.proposed_episode %}<label class="field"><span>Episode</span><input type="number" name="episode" min="1" max="{{ title.episode_total or 9999 }}" required></label>{% endif %}<button class="btn btn--play" type="submit">Confirm{% if ask.proposed_episode %} episode {{ ask.proposed_episode }}{% endif %}</button></form>
       <form method="post" action="/plus/library/{{ title.id }}/watch/confirm/{{ ask.id }}/dismiss">{{ csrf(csrf_token) }}<button class="btn btn--quiet" type="submit">Not this time</button></form>
@@ -118,13 +121,13 @@
         <div class="rating-field-group"><span class="rating-field-label">Score out of 10</span>{{ rating_picker('score_ten', '', 'title-score-' ~ title.id, allow_half=true, placeholder=('Keep ' ~ title.score_ten ~ ' / 10' if title.score_ten else 'Optional')) }}</div>
         <label class="field"><span>Private note</span><textarea name="comment" maxlength="500" rows="2" placeholder="Only you can see this">{{ review_comment | default('') }}</textarea></label>
         <button class="btn btn--play" type="submit" data-busy-label="Saving…">{{ 'Save rating' if finished else 'Mark everything watched' }}</button>
-        <p class="field-hint">{% if availability_unknown %}Clean-up waits until your saved settings can be read.{% elif not direct_playback and remove_completed_from_plex and not finished %}It leaves Plex unless you keep it. Your history, rating and source files stay.{% else %}Nothing is deleted. If AniList is connected, your score goes there too.{% endif %}</p>
+        <p class="field-hint">{% if settings_unreadable %}Clean-up waits until your saved settings can be read.{% elif not direct_playback and remove_completed_from_plex and not finished %}It leaves Plex unless you keep it. Your history, rating and source files stay.{% else %}Nothing is deleted. If AniList is connected, your score goes there too.{% endif %}</p>
       </form>
     </div>
   {% endcall %}
 
   {% if not archived and not plex_removal %}
-  {% set stock %}{% if availability_unknown %}Unconfirmed until your saved settings can be read{% elif is_film %}{{ 'Ready' if ready else 'Not here yet' }}{% elif title.required %}{{ ready }} of {{ title.required }} episodes ready{% elif ready %}{{ ready }} episodes ready{% else %}Not known yet{% endif %}{% endset %}
+  {% set stock %}{% if settings_unreadable %}Unconfirmed until your saved settings can be read{% elif availability_unknown %}Unconfirmed while the files on this server can't be reached{% elif is_film %}{{ 'Ready' if ready else 'Not here yet' }}{% elif title.required %}{{ ready }} of {{ title.required }} episodes ready{% elif ready %}{{ ready }} episodes ready{% else %}Not known yet{% endif %}{% endset %}
   {% call strip('media-availability', 'Availability' if availability_unknown else 'On ' ~ where, stock ~ ('' if availability_unknown else ', being removed' if title.removal and not archived else ', still downloading' if title.state == 'acquiring' else ', needs attention' if title.state == 'attention' else ''), 'disk') %}
     {{ facts([
       ('Audio', known_audio | join(', ')),
@@ -138,9 +141,9 @@
     {% if title.next_release_at %}<p class="field-hint">Next episode expected <time datetime="{{ title.next_release_at }}" data-local-datetime="{{ title.next_release_at }}">{{ title.next_release_at[:10] }}</time>.</p>{% endif %}
     {% if not title.removal and not title.local_list_removed %}
     <div class="head-actions">
-      {% if title.can_recheck or not direct_playback %}<form method="post" action="/plus/library/{{ title.id }}/retry" data-busy-form>{{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Checking…">{{ icon('refresh') }}Look for missing episodes</button></form>{% endif %}
+      {% if (title.can_recheck or not direct_playback) and not title.nothing_missing %}<form method="post" action="/plus/library/{{ title.id }}/retry" data-busy-form>{{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Checking…">{{ icon('refresh') }}Look for missing episodes</button></form>{% endif %}
       {% if not direct_playback and not availability_unknown %}<form method="post" action="/plus/library/{{ title.id }}/rescan" data-busy-form>{{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Asking Plex…">Rescan in Plex</button></form>{% endif %}
-      <form method="post" action="/plus/library/{{ title.id }}/rematch-plan">{{ csrf(csrf_token) }}<button class="btn" type="submit">Check the match</button></form>
+      <form method="post" action="/plus/library/{{ title.id }}/rematch-plan">{{ csrf(csrf_token) }}<button class="btn{{ ' btn--quiet' if title.nothing_missing }}" type="submit">Check the match</button></form>
     </div>
     {% endif %}
     {% if not direct_playback and not availability_unknown %}
@@ -190,7 +193,7 @@
     {% set watched = number <= title.progress_episodes %}
     {% set resume = title.episode_resume if title.episode_resume and number == title.play_episode and not watched else none %}
     {% set url = title.episode_play_urls.get(number) if title.episode_play_urls and not title.local_list_removed else none %}
-    {% set have = url if direct_playback else number in title.usable_episodes %}
+    {% set have = (url or (playable is not none and number in playable and not title.local_list_removed)) if direct_playback else number in title.usable_episodes %}
     {% set upcoming = number in title.upcoming_episodes %}
     {% set is_next = not watched and not upcoming and (resume or number == title.next_episode) %}
     {% set state = 'watched' if watched else 'upcoming' if upcoming else 'next' if is_next else 'ready' if have else 'waiting' %}

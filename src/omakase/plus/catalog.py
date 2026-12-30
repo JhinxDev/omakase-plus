@@ -12,7 +12,7 @@ from omakase.plus.btih import torrent_hash_from_magnet as _torrent_hash_from_mag
 from omakase.plus.coverage import (
     BLEACH_COUR4_ANILIST_ID,
     SLIME_S4_ANILIST_ID,
-    parse_episode_coverage,
+    parse_release_coverage,
 )
 from omakase.plus.identity import identity_rejection_reason, release_season_markers
 from omakase.plus.language_policy import language_matches
@@ -32,6 +32,7 @@ _SUBTITLE_SIGNAL_RE = re.compile(
     re.IGNORECASE,
 )
 _HARDSUB_RE = re.compile(r"\bhard[\s._-]*subs?\b", re.IGNORECASE)
+_SMALLEST_EPISODE_BYTES = 5 * 1024 * 1024
 _NO_SUBS_RE = re.compile(r"\bno[\s._-]*subs?(?:titles?)?\b", re.IGNORECASE)
 _CAM_RE = re.compile(
     r"\b(?:hdcam|camrip|cam|hdts|telesync|telecine|dvdscr|screener)\b",
@@ -134,6 +135,7 @@ def candidate_from_torrent(
     search_alias: str,
     season: int,
     expected: int | None,
+    known_titles: Sequence[str] = (),
     anilist_id: int | None = None,
     catalog_kind: str = "nyaa",
     media_format: str = "TV",
@@ -146,11 +148,13 @@ def candidate_from_torrent(
     torrent_hash = torrent_hash_from_magnet(torrent.magnet)
     if torrent_hash is None:
         return None
-    parsed = parse_episode_coverage(
+    parsed = parse_release_coverage(
         torrent.title,
         season,
+        titles=(search_alias, *known_titles),
         expected=expected,
         anilist_id=anilist_id,
+        season_name_is_enough=catalog_kind != "nyaa",  # there the torrent's own file list is read
     )
     coverage = parsed.episodes
     if (
@@ -161,6 +165,8 @@ def candidate_from_torrent(
         and not release_season_markers(torrent.title)
     ):
         coverage = frozenset({1})
+    if len(coverage) > 1 and not torrent.is_batch:
+        torrent = replace(torrent, is_batch=True)  # "1-13" and "S01" say so without the word
     return MediaCandidate(
         torrent_hash=torrent_hash,
         source_title=torrent.title,
@@ -229,6 +235,9 @@ def candidate_rejection_reason(
         return "RELEASE_TOO_LARGE"
     if not candidate.coverage:
         return "NO_EPISODE_COVERAGE"
+    # Fakes are a few hundred kilobytes to a few megabytes. Even a one-minute short is bigger.
+    if 0 < candidate.size_bytes < _SMALLEST_EPISODE_BYTES * len(candidate.coverage):
+        return "IMPLAUSIBLE_SIZE"
     return ""
 
 
@@ -336,6 +345,7 @@ async def search_alias_windows(
     missing_episodes: Sequence[int] = (),
     media_format: str = "TV",
     metadata_excluded_hashes: frozenset[str] = frozenset(),
+    known_titles: Sequence[str] = (),
     _metadata_urls: dict[str, str] | None = None,
 ) -> tuple[AliasCatalogWindow, ...]:
     """Search every alias across configured catalogs and retain completeness evidence."""
@@ -407,6 +417,7 @@ async def search_alias_windows(
                 candidate = candidate_from_torrent(
                     torrent,
                     search_alias=alias,
+                    known_titles=known_titles or aliases,
                     season=season,
                     expected=expected,
                     anilist_id=anilist_id,
@@ -467,6 +478,7 @@ async def search_alias_windows(
                     additional_catalogs=additional_catalogs if index == 0 else (),
                     policy=policy,
                     media_format=media_format,
+                    known_titles=known_titles or aliases,
                     _metadata_urls=metadata_urls,
                 )
             )

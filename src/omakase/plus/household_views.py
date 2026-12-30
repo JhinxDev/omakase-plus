@@ -159,7 +159,7 @@ def anime_card(item):
 
 def search_cards(db, scope, *, query, domain):
     """Local selected catalog only. This never queries a provider or imports history."""
-    page = collection(db, scope, domain=domain, query=query, limit=8)
+    page = collection(db, scope, domain=domain, query=query, limit=24)
     result = []
     for card in page["cards"]:
         identity, kind = card["canonical_id"], card["domain"]

@@ -91,6 +91,11 @@ def _vermilion_media() -> dict:
     }
 
 
+def _anilist_pages(media) -> dict:
+    """AniList's answer to the two aliased result pages of one search."""
+    return {"data": {"best": {"media": media}, "popular": {"media": []}}}
+
+
 # ---------------------------------------------------------------------------
 # 1. Search spelling-variant recovery
 # ---------------------------------------------------------------------------
@@ -104,44 +109,40 @@ def test_catalog_search_recovers_double_letter_variants_and_preserves_exact_and_
         term = payload["variables"]["search"]
         queries.append(term)
         if term == "The vermillion mask":
-            return httpx.Response(200, json={"data": {"Page": {"media": []}}})
+            return httpx.Response(200, json=_anilist_pages([]))
         if term == "Vermillion":
             return httpx.Response(
                 200,
-                json={
-                    "data": {
-                        "Page": {
-                            "media": [
-                                {
-                                    "id": 104330,
-                                    "type": "ANIME",
-                                    "title": {
-                                        "english": "Aragne: Sign of Vermillion",
-                                        "romaji": "Aragne no Mushikago",
-                                    },
-                                    "format": "MOVIE",
-                                    "status": "FINISHED",
-                                    "episodes": 1,
-                                },
-                                {
-                                    "id": 101384,
-                                    "type": "ANIME",
-                                    "title": {
-                                        "english": "Lord of Vermilion: The Crimson King",
-                                        "romaji": "Lord of Vermillion",
-                                    },
-                                    "format": "TV",
-                                    "status": "FINISHED",
-                                    "episodes": 12,
-                                },
-                            ]
-                        }
-                    }
-                },
+                json=_anilist_pages(
+                    [
+                        {
+                            "id": 104330,
+                            "type": "ANIME",
+                            "title": {
+                                "english": "Aragne: Sign of Vermillion",
+                                "romaji": "Aragne no Mushikago",
+                            },
+                            "format": "MOVIE",
+                            "status": "FINISHED",
+                            "episodes": 1,
+                        },
+                        {
+                            "id": 101384,
+                            "type": "ANIME",
+                            "title": {
+                                "english": "Lord of Vermilion: The Crimson King",
+                                "romaji": "Lord of Vermillion",
+                            },
+                            "format": "TV",
+                            "status": "FINISHED",
+                            "episodes": 12,
+                        },
+                    ]
+                ),
             )
         if term in {"The vermilion mask", "Vermilion", "The Vermilion Mask"}:
-            return httpx.Response(200, json={"data": {"Page": {"media": [_vermilion_media()]}}})
-        return httpx.Response(200, json={"data": {"Page": {"media": []}}})
+            return httpx.Response(200, json=_anilist_pages([_vermilion_media()]))
+        return httpx.Response(200, json=_anilist_pages([]))
 
     transport = httpx.MockTransport(handler)
 
@@ -1020,7 +1021,9 @@ def test_personal_anime_enrollment_registers_legacy_language_monitor(db, monkeyp
     monkeypatch.setattr(sync, "load_user_acquisition_policy", lambda *_args: policy)
     monkeypatch.setattr(sync, "_refresh_existing_assets", AsyncMock())
     monkeypatch.setattr(sync, "configured_catalogs", lambda *_args: SimpleNamespace(sources=()))
-    monkeypatch.setattr(sync, "capabilities", lambda *_args: SimpleNamespace(kind="realdebrid"))
+    monkeypatch.setattr(
+        sync, "capabilities", lambda *_args: SimpleNamespace(kind="realdebrid", local_storage=False)
+    )
     monkeypatch.setattr(sync, "search_alias_windows", AsyncMock(return_value=()))
     monkeypatch.setattr(sync, "list_items", AsyncMock(return_value=()))
     worker = AsyncMock(

@@ -391,6 +391,7 @@ def _hydrate_receipt(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
         "display_title": _display_title(row["title"], row["year"]),
         "year": row["year"],
         "season_number": int(row["season_number"] or 0),
+        "poster_href": _poster_href(db, row),
         "library_path": row["library_path"],
         "status": row["status"],
         "total_bytes": int(row["total_bytes"] or 0),
@@ -408,6 +409,32 @@ def _hydrate_receipt(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
         "files": files,
         "has_magnets": any(bool(s["magnet_uri"]) for s in sources),
     }
+
+
+def _poster_href(db: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+    """Where the poster of a receipt is served, or None when its title is not known here.
+
+    Receipts keep the number the files were recorded with. A show may carry its IMDb number,
+    and an anime the number of its monitor; posters are asked for by TMDB and AniList number.
+    """
+    key = str(row["canonical_id"] or "")
+    if row["domain"] == "movie":
+        return f"/plus/movies/{key}/artwork?variant=poster" if key.startswith("tt") else None
+    if row["domain"] == "tv":
+        if key.startswith("tt"):
+            show = db.execute(
+                """SELECT tmdb_id FROM tv_catalog
+                   WHERE user_id=? AND json_valid(metadata_json)
+                     AND json_extract(metadata_json, '$.imdb_id')=? LIMIT 1""",
+                (row["user_id"], key),
+            ).fetchone()
+            key = str(show["tmdb_id"]) if show else ""
+        return f"/plus/tv/{key}/artwork?variant=poster" if key.isdecimal() else None
+    monitor = db.execute(
+        "SELECT anilist_id FROM media_monitors WHERE id=? AND user_id=?",
+        (row["monitor_id"], row["user_id"]),
+    ).fetchone()
+    return f"/plus/media/{monitor['anilist_id']}/poster" if monitor else None
 
 
 def list_receipts(

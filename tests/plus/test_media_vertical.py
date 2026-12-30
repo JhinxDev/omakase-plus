@@ -33,7 +33,7 @@ def _torrent(title: str, suffix: str, *, seeders: int = 20) -> NyaaTorrent:
         magnet=f"magnet:?xt=urn:btih:{torrent_hash}",
         seeders=seeders,
         leechers=0,
-        size_bytes=1024,
+        size_bytes=1_400_000_000,
         size_display="1 KiB",
         pub_date=datetime(2026, 7, 15, tzinfo=timezone.utc),
         is_trusted=True,

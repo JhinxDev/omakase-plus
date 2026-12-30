@@ -9,9 +9,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import sqlite3
-from collections.abc import Callable
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from secrets import token_hex
@@ -83,6 +86,83 @@ from omakase.plus.trailers import extract_seerr_trailer
 _OPERATION_TIMEOUT = 20.0
 _MAX_METADATA = 2 * 1024 * 1024
 _RANGE_BYTES = 65_536
+FULL_SEARCH = (3, 40)  # result pages read, titles kept
+SUGGESTION_SEARCH = (1, 8)
+_EXTRA_PAGE_SECONDS = 4.0
+_DETAIL_LOOKUPS = 6
+_DETAIL_SECONDS = 8.0
+_FIRST_RESULTS = 12  # Once these are complete, the ones further down get _REST_SECONDS.
+_REST_SECONDS = 2.5
+_STORED_FRESH = timedelta(days=7)
+_STORED_FRESH_NEW = timedelta(days=1)  # Not out yet, or out in the last 60 days.
+_STORED_KEYS = (
+    "imdb_id",
+    "tmdb_id",
+    "title",
+    "original_title",
+    "year",
+    "poster_url",
+    "backdrop_url",
+    "overview",
+)
+_SEARCH_SECONDS = 12.0  # Ends the lookups before the search route's 15 second limit.
+_PAGE_FRESH = 60.0
+_PAGE_ENTRIES = 64
+_PAGE_BYTES = 256 * 1024
+_LOG = logging.getLogger(__name__)
+
+
+class SearchPages:
+    """Raw catalog search pages, so that the movie and TV search read each one only once.
+
+    Keys carry the connection identity, so accounts with different connections never share.
+    """
+
+    def __init__(self) -> None:
+        self._saved: OrderedDict[tuple, tuple[float, bytes]] = OrderedDict()
+        self._loading: dict[tuple, asyncio.Future] = {}
+
+    async def read(self, key: tuple, load: Callable[[], Awaitable[bytes]]) -> bytes:
+        saved = self._saved.get(key)
+        if saved is not None and time.monotonic() < saved[0]:
+            return saved[1]
+        pending = (asyncio.get_running_loop(), key)
+        task = self._loading.get(pending)
+        if task is None:
+            task = self._loading[pending] = asyncio.ensure_future(load())
+            task.add_done_callback(lambda done: self._finish(pending, done))
+        # One caller giving up must not cancel the page another caller is waiting for.
+        return await asyncio.shield(task)
+
+    def _finish(self, pending: tuple, task: asyncio.Future) -> None:
+        self._loading.pop(pending, None)
+        if task.cancelled() or task.exception() is not None:
+            return
+        raw, key = task.result(), pending[1]
+        try:
+            usable = len(raw) <= _PAGE_BYTES and isinstance(json.loads(raw)["results"], list)
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return
+        if not usable:
+            return
+        self._saved[key] = (time.monotonic() + _PAGE_FRESH, raw)
+        self._saved.move_to_end(key)
+        while len(self._saved) > _PAGE_ENTRIES:
+            self._saved.popitem(last=False)
+
+
+_SEARCH_PAGES = SearchPages()
+
+
+def _movie_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = data.get("results")
+    if (
+        not isinstance(rows, list)
+        or len(rows) > 100
+        or not all(isinstance(row, dict) for row in rows)
+    ):
+        raise MovieError("invalid_metadata")
+    return rows
 
 
 class MovieService:
@@ -98,6 +178,7 @@ class MovieService:
         verification_ttl_seconds: int = 900,
         max_investigations: int = 5,
         resolver: Resolver | None = None,
+        search_pages: SearchPages | None = None,
     ) -> None:
         if type(verification_ttl_seconds) is not int or not 1 <= verification_ttl_seconds <= 86400:
             raise MovieError("invalid_input")
@@ -105,6 +186,10 @@ class MovieService:
             raise MovieError("invalid_input")
         self.db, self.connections, self._transport = db, connections, transport
         self._resolver = resolver
+        # Production shares one short-lived page cache. Injected fixtures get their own.
+        if search_pages is None:
+            search_pages = _SEARCH_PAGES if transport is None else SearchPages()
+        self._search_cache = search_pages
         self._machine = connections.plex_machine_id
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._ttl, self._max_investigations = verification_ttl_seconds, max_investigations
@@ -251,7 +336,10 @@ class MovieService:
             raise MovieError("transport_error") from None
 
     async def _json(self, service: str, path: str, *, params=None) -> dict[str, Any]:
-        raw = await self._bytes(service, "GET", path, params=params)
+        return self._object(await self._bytes(service, "GET", path, params=params))
+
+    @staticmethod
+    def _object(raw: bytes) -> dict[str, Any]:
         try:
             data = json.loads(raw)
         except (ValueError, UnicodeError, RecursionError):
@@ -372,7 +460,149 @@ class MovieService:
             retry_at=retry_at,
         )
 
-    async def search(self, user_id: int, query: str) -> list[dict[str, Any]]:
+    def _search_identity(self) -> str:
+        """Which catalog account answers a search, kept as a digest and never as the key."""
+        config = self.connections
+        if not config.has_seerr and config.tmdb_enabled:
+            parts = ("tmdb", config.tmdb_api_key)
+        else:
+            parts = ("seerr", config.seerr_url, config.seerr_api_key)
+        return hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+    async def _search_page(self, query: str, page: int) -> dict[str, Any]:
+        params = {"query": query, "page": page}
+        raw = await self._search_cache.read(
+            (self._search_identity(), query, page),
+            lambda: self._bytes("seerr", "GET", "/api/v1/search", params=params),
+        )
+        return self._object(raw)
+
+    async def _search_rows(self, query: str, pages: int, rows_of: Callable) -> list:
+        """Rows of the first result pages. Only a failing first page fails the search."""
+        first = await self._search_page(query, 1)
+        rows = list(rows_of(first))
+        total = first.get("totalPages")
+        last = min(total, pages) if type(total) is int else 1
+
+        async def later(page: int) -> list:
+            try:
+                async with asyncio.timeout(_EXTRA_PAGE_SECONDS):
+                    return rows_of(await self._search_page(query, page))
+            except Exception as error:  # Losing one later page must not lose the search.
+                _LOG.debug(
+                    "Catalog search left out page %d: %s",
+                    page,
+                    getattr(error, "code", type(error).__name__),
+                )
+                return []
+
+        for more in await asyncio.gather(*(later(page) for page in range(2, last + 1))):
+            rows.extend(more)
+        return rows
+
+    def _stored_metadata(self, user_id: int, tmdb_ids: list[int]) -> dict[int, dict[str, Any]]:
+        """This viewer's complete and recent rows for these movies, so they need no lookup.
+
+        The row keeps no trailer and no release date: the year stands in for the date.
+        """
+        if not tmdb_ids:
+            return {}
+        marks = ",".join("?" * len(tmdb_ids))
+        rows = self.db.execute(
+            f"SELECT {','.join(_STORED_KEYS)},metadata_checked_at FROM movie_catalog "
+            "WHERE user_id=? AND identity_verified=1 AND metadata_error_code IS NULL "
+            f"AND tmdb_id IN ({marks})",
+            (user_id, *tmdb_ids),
+        ).fetchall()
+        now, found = self._clock(), {}
+        newest_year = (now - timedelta(days=60)).year
+        for row in rows:
+            checked = _time(row["metadata_checked_at"])
+            if (
+                checked is None
+                or not _IMDB.fullmatch(row["imdb_id"])
+                or any(row[key] in (None, "") for key in _STORED_KEYS)
+            ):
+                continue
+            fresh = _STORED_FRESH_NEW if row["year"] >= newest_year else _STORED_FRESH
+            if now - checked < fresh:
+                found[row["tmdb_id"]] = {key: row[key] for key in _STORED_KEYS}
+        return found
+
+    async def _search_details(
+        self, tmdb_ids: list[int], known: dict[int, dict[str, Any]], deadline: float
+    ) -> list[dict[str, Any]]:
+        """Details in the given order, keeping whatever answers in time.
+
+        ``known`` ones are used as they are; the others are read a few at a time. One movie
+        that cannot be read is left out. If none can be read because the provider failed, its
+        error is raised, so that an outage is never shown as "no results".
+        """
+        gate = asyncio.Semaphore(_DETAIL_LOOKUPS)
+
+        async def lookup(tmdb_id: int) -> dict[str, Any]:
+            async with gate:
+                return await self._metadata(tmdb_id)
+
+        tasks = {
+            tmdb_id: asyncio.ensure_future(lookup(tmdb_id))
+            for tmdb_id in tmdb_ids
+            if tmdb_id not in known
+        }
+        first = [tasks[tmdb_id] for tmdb_id in tmdb_ids[:_FIRST_RESULTS] if tmdb_id in tasks]
+        loop = asyncio.get_running_loop()
+        end = min(loop.time() + _DETAIL_SECONDS, deadline)
+        pending, hurried = set(tasks.values()), False
+        try:
+            while pending:
+                if not hurried and all(task.done() for task in first):
+                    answered = len(known) + sum(
+                        task.done() and task.exception() is None for task in tasks.values()
+                    )
+                    if answered >= _FIRST_RESULTS:
+                        hurried, end = True, min(end, loop.time() + _REST_SECONDS)
+                left = end - loop.time()
+                if left <= 0:
+                    break
+                _, pending = await asyncio.wait(
+                    pending, timeout=left, return_when=asyncio.FIRST_COMPLETED
+                )
+        finally:
+            for task in tasks.values():
+                task.cancel()
+            await asyncio.gather(*tasks.values(), return_exceptions=True)
+        found, errors, late = [], [], 0
+        for tmdb_id in tmdb_ids:
+            if tmdb_id in known:
+                found.append(known[tmdb_id])
+                continue
+            task = tasks[tmdb_id]
+            if task.cancelled():
+                late += 1
+            elif (error := task.exception()) is not None:
+                code = getattr(error, "code", type(error).__name__)
+                _LOG.debug("Movie search left out TMDB %d: %s", tmdb_id, code)
+                if code != "identity_mismatch":
+                    errors.append(error)
+            else:
+                found.append(task.result())
+        if late:
+            _LOG.debug("Movie search left out %d slow lookups", late)
+        if not found:
+            if errors:
+                raise errors[0]
+            if late:
+                raise MovieError("transport_timeout")
+        return found
+
+    async def search(
+        self, user_id: int, query: str, *, suggestions: bool = False, trailers: bool = False
+    ) -> list[dict[str, Any]]:
+        """Up to 40 movies, or 8 from the first page for ``suggestions``.
+
+        Recently read movies come from the saved catalog, which keeps no trailer. Ask for
+        ``trailers`` to look every movie up.
+        """
         self._guard_seerr(user_id)
         if (
             not isinstance(query, str)
@@ -382,19 +612,42 @@ class MovieService:
         ):
             raise MovieError("invalid_input")
         query = query.strip()
-        exact_imdb = query if _IMDB.fullmatch(query) else None
+        if _IMDB.fullmatch(query):
+            return await self._search_exact(user_id, query)
+        deadline = asyncio.get_running_loop().time() + _SEARCH_SECONDS
+        pages, limit = SUGGESTION_SEARCH if suggestions else FULL_SEARCH
+        wanted: dict[int, None] = {}
+        for row in await self._search_rows(query, pages, _movie_rows):
+            if row.get("mediaType") != "movie":
+                continue
+            try:
+                wanted[_positive(row.get("id"))] = None
+            except MovieError:
+                _LOG.debug("Movie search left out a row without a usable id")
+        tmdb_ids = list(wanted)[:limit]
+        known = {} if trailers else self._stored_metadata(user_id, tmdb_ids)
+        cards, seen = [], set()
+        for metadata in await self._search_details(tmdb_ids, known, deadline):
+            if metadata["imdb_id"] in seen:
+                continue
+            # A saved row is not written back, so its age keeps counting from the real lookup.
+            if metadata["tmdb_id"] not in known:
+                try:
+                    store.upsert_movie(self.db, user_id, metadata, now=_iso(self._clock()))
+                except ValueError:
+                    _LOG.debug("Movie search left out TMDB %d: conflict", metadata["tmdb_id"])
+                    continue
+            seen.add(metadata["imdb_id"])
+            cards.append(self._card(user_id, metadata))
+        return cards
+
+    async def _search_exact(self, user_id: int, imdb_id: str) -> list[dict[str, Any]]:
+        """An exact lookup stays strict: every error raises and the identity must agree."""
         data = await self._json(
-            "seerr",
-            "/api/v1/search",
-            params={"query": "imdb:" + exact_imdb if exact_imdb else query, "page": 1},
+            "seerr", "/api/v1/search", params={"query": "imdb:" + imdb_id, "page": 1}
         )
-        results = data.get("results")
-        if not isinstance(results, list) or len(results) > 100:
-            raise MovieError("invalid_metadata")
         seen, cards = set(), []
-        for row in results:
-            if not isinstance(row, dict):
-                raise MovieError("invalid_metadata")
+        for row in _movie_rows(data):
             if row.get("mediaType") != "movie":
                 continue
             tmdb_id = _positive(row.get("id"))
@@ -403,15 +656,8 @@ class MovieService:
             if len(seen) >= 20:
                 break
             seen.add(tmdb_id)
-            try:
-                metadata = await self._metadata(tmdb_id)
-            except MovieError as error:
-                # Text search can omit unverified candidates. An exact lookup
-                # still requires the provider to confirm the requested identity.
-                if exact_imdb or error.code != "identity_mismatch":
-                    raise
-                continue
-            if exact_imdb and metadata["imdb_id"] != exact_imdb:
+            metadata = await self._metadata(tmdb_id)
+            if metadata["imdb_id"] != imdb_id:
                 raise MovieError("identity_mismatch")
             store.upsert_movie(self.db, user_id, metadata, now=_iso(self._clock()))
             cards.append(self._card(user_id, metadata))

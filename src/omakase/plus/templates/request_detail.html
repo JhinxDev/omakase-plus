@@ -36,8 +36,14 @@
       <p data-request-next{% if not item.next_action or item.next_action.kind == 'check' %} hidden{% endif %}><strong>Next step:</strong> <span data-request-next-text>{% if item.next_action %}{{ item.next_action.label }}{% if item.next_action.reason %} · {{ item.next_action.reason }}{% endif %}{% endif %}</span></p>
 
       <div class="show-actions-row">
+        {% if item.can_request_again %}
+        <form method="post" action="/plus/discover/requests/submit" data-busy-form data-single-flight data-download-confirm data-confirm-title="{{ item.title }}" data-confirm-kind="{{ {'movie': 'Movie', 'tv': 'TV show'}.get(item.kind, 'Anime') }}" data-confirm-meta="{{ item.release_year or '' }}" data-confirm-poster="{{ item.poster_href or '' }}" data-confirm-action="Request again">
+          {{ csrf(csrf_token) }}<input type="hidden" name="kind" value="{{ item.kind }}"><input type="hidden" name="title_id" value="{{ item.title_id }}"><input type="hidden" name="next" value="/plus/requests">
+          <button class="btn btn--play" type="submit" data-busy-label="Requesting…">{{ icon('refresh') }}Request again</button>
+        </form>
+        {% endif %}
         {% if item.resolved or (item.progress and item.progress.ready > 0) %}
-        <a class="btn btn--play" href="{{ item.href }}">{{ 'Open anime' if item.kind == 'anime' else ('Open series' if item.kind == 'tv' else ('Watch movie' if item.state == 'ready' else 'Open movie')) }}</a>
+        <a class="btn{{ '' if item.removed else ' btn--play' }}" href="{{ item.href }}">{{ 'Open anime' if item.kind == 'anime' else ('Open series' if item.kind == 'tv' else ('Watch movie' if item.state == 'ready' else 'Open movie')) }}</a>
         {% endif %}
         <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/check" data-request-check data-busy-form data-single-flight{% if not item.can_check %} hidden{% endif %}>
           {{ csrf(csrf_token) }}<button class="btn" type="submit" data-busy-label="Checking…">{{ icon('refresh') }}Check status</button>

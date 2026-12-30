@@ -24,10 +24,13 @@
 {%- endif -%}
 {%- endmacro %}
 
-{# One request. `group` is attention, active or history. #}
+{# One request. `group` is attention, active, history or removed (its files were deleted). #}
 {% macro request_row(item, group, tx_items, by_title) -%}
 {% set tnorm = title_norm(item.title) if title_norm is defined else '' %}
+{% set complete = item.removed or (item.resolved and (not item.progress or item.progress.ready >= item.progress.expected)) %}
 {% set live_hit = by_title.get(tnorm) if tnorm else none %}
+{# Nothing can be stuck for a title that is all here, or gone. A better copy on its way still shows. #}
+{% if complete and live_hit and not live_hit.speed_bps %}{% set live_hit = none %}{% endif %}
 {% set queued = tx_items | selectattr('title_key', 'equalto', tnorm) | list if tnorm else [] %}
 {% set film = item.kind == 'movie' or (item.progress and item.progress.is_movie) %}
 {% set loading = queued[0] if group == 'active' and film and queued | length == 1 and queued[0].state_code == 'downloading' else none %}
@@ -35,11 +38,11 @@
 {% set premiere = airing.next_airing_at if airing and group == 'active' and not airing.aired_episodes else none %}
 {% set weekly = airing.next_airing_at if airing and group == 'active' and item.progress and item.progress.ready > 0 else none %}
 {% set arrived = group == 'history' and (not item.progress or item.progress.is_movie) %}
-{% set has_open = item.resolved or (item.progress and item.progress.ready > 0) %}
+{% set has_open = not item.removed and (item.resolved or (item.progress and item.progress.ready > 0)) %}
 {% set open_label = 'Open anime' if item.kind == 'anime' else ('Open series' if item.kind == 'tv' else ('Watch movie' if item.state == 'ready' else 'Open movie')) %}
 {% set retry_label = 'Retry request' if (local_playback | default(false)) or item.kind != 'tv' else 'Send to Riven' %}
-{% if has_open and group != 'attention' %}{% set primary = 'open' %}{% elif item.can_retry %}{% set primary = 'retry' %}{% elif item.can_check %}{% set primary = 'check' %}{% elif has_open %}{% set primary = 'open' %}{% else %}{% set primary = 'details' %}{% endif %}
-<li class="req" data-request-row="{{ item.identity }}" data-live-title="{{ item.title }}"{% if loading %} data-showing="download"{% elif premiere %} data-showing="premiere"{% elif weekly %} data-showing="weekly"{% elif arrived %} data-showing="arrived"{% endif %}>
+{% if item.can_request_again %}{% set primary = 'again' %}{% elif has_open and group != 'attention' %}{% set primary = 'open' %}{% elif item.can_retry %}{% set primary = 'retry' %}{% elif item.can_check %}{% set primary = 'check' %}{% elif has_open %}{% set primary = 'open' %}{% else %}{% set primary = 'details' %}{% endif %}
+<li class="req" data-request-row="{{ item.identity }}" data-live-title="{{ item.title }}"{% if complete %} data-complete{% endif %}{% if loading %} data-showing="download"{% elif premiere %} data-showing="premiere"{% elif weekly %} data-showing="weekly"{% elif arrived %} data-showing="arrived"{% endif %}>
   <a class="req-art art poster-frame" href="{{ item.detail_href }}" tabindex="-1" aria-hidden="true">
     <span class="art-name">{{ item.title[:1] }}</span>
     {% if item.poster_href %}<img src="{{ item.poster_href }}" alt="" width="128" height="192" loading="lazy" decoding="async" data-poster>{% endif %}
@@ -47,7 +50,7 @@
   <div class="req-body">
     <h3><a href="{{ item.detail_href }}">{{ item.title }}</a></h3>
     <p class="req-facts">
-      <span>{{ 'TV show' if item.media_kind == 'tv' else item.media_kind | title }}{% if item.season is not none %} · Season {{ item.season }}{% elif item.release_year %} · {{ item.release_year }}{% endif %}{% if group == 'history' and item.last_confirmed_at %} · arrived <time datetime="{{ item.last_confirmed_at }}" data-local-datetime="{{ item.last_confirmed_at }}" data-local-datetime-day>{{ item.last_confirmed_at[:10] }}</time>{% endif %}</span>
+      <span>{{ 'TV show' if item.media_kind == 'tv' else item.media_kind | title }}{% if item.season is not none %} · Season {{ item.season }}{% elif item.release_year %} · {{ item.release_year }}{% endif %}{% if group in ['history', 'removed'] and item.last_confirmed_at %} · {{ 'arrived' if group == 'history' else ('since' if item.display_label == 'Removing' else 'removed') }} <time datetime="{{ item.last_confirmed_at }}" data-local-datetime="{{ item.last_confirmed_at }}" data-local-datetime-day>{{ item.last_confirmed_at[:10] }}</time>{% endif %}</span>
       {% set live_tone = ('downloading' if live_hit.speed_bps > 0 else ('danger' if live_hit.zero_seeder else ('attention' if live_hit.stalled else ('downloading' if live_hit.downloading else 'queued')))) if live_hit else 'queued' %}
       <span class="request-live-speed" data-request-live-speed data-live-tone="{{ live_tone }}"{% if not live_hit %} hidden{% endif %}>
         {%- if live_hit -%}
@@ -82,7 +85,12 @@
   </div>
 
   <div class="req-actions">
-    {% if primary == 'open' %}
+    {% if primary == 'again' %}
+      <form method="post" action="/plus/discover/requests/submit" data-busy-form data-single-flight data-download-confirm data-confirm-title="{{ item.title }}" data-confirm-kind="{{ {'movie': 'Movie', 'tv': 'TV show'}.get(item.kind, 'Anime') }}" data-confirm-meta="{{ item.release_year or '' }}" data-confirm-poster="{{ item.poster_href or '' }}" data-confirm-action="Request again">
+        {{ csrf(csrf_token) }}<input type="hidden" name="kind" value="{{ item.kind }}"><input type="hidden" name="title_id" value="{{ item.title_id }}"><input type="hidden" name="next" value="/plus/requests">
+        <button class="btn req-main req-open" type="submit" data-busy-label="Requesting…">{{ icon('refresh') }}<span class="req-open-text">Request again</span><span class="sr-only">: {{ item.title }}</span></button>
+      </form>
+    {% elif primary == 'open' %}
       <a class="btn req-main req-open" href="{{ item.href }}">{{ icon('play') }}<span class="req-open-text">{{ open_label }}</span><span class="sr-only">: {{ item.title }}</span></a>
     {% elif primary == 'retry' %}
       <form method="post" action="/plus/requests/{{ item.kind }}/{{ item.title_id }}/retry" data-busy-form data-single-flight>{{ csrf(csrf_token) }}<button class="btn req-main{{ ' btn--play' if group == 'attention' }}" type="submit" data-busy-label="{{ 'Retrying…' if (local_playback | default(false)) or item.kind != 'tv' else 'Sending…' }}"{% if item.next_action and item.next_action.kind == 'retry' %} data-request-next{% endif %}>{{ retry_label }}<span class="sr-only"> for {{ item.title }}</span></button></form>
@@ -152,6 +160,8 @@
     {% call note('good', 'check') %}Request and local files removed.{% endcall %}
   {% elif notice == 'kept' %}
     {% call note('good', 'check') %}Request removed. Downloaded files were kept.{% endcall %}
+  {% elif notice == 'requested' %}
+    {% call note('good', 'check') %}Requested again. It shows up here while it is on its way.{% endcall %}
   {% elif notice == 'failed' %}
     {% call note('warn', 'warn') %}Request removed, but some of its files may still be there. Check your storage, and Radarr or Sonarr if you use them.{% endcall %}
   {% endif %}
@@ -194,12 +204,21 @@
           {% set category = categories | selectattr('key', 'equalto', key) | first %}
           {% if category and (category.requests | length > 0) == filled %}
           <section class="req-group{{ ' is-empty' if not category.requests }}" data-request-category="{{ key }}" data-request-count="{{ category.requests | length }}" aria-labelledby="requests-{{ key }}"{% if nothing %} hidden{% endif %}>
-            {% if category.requests %}
-              <h2 id="requests-{{ key }}">{{ heading }} <span class="count">{{ category.requests | length }}</span></h2>
-              <ul class="req-list req-list--{{ key }}">{% for item in category.requests %}{{ request_row(item, key, tx_items, by_title) }}{% endfor %}</ul>
+            {% set shown = category.requests | rejectattr('removed') | list %}
+            {% set gone = category.requests | selectattr('removed') | list %}
+            {% if shown %}
+              <h2 id="requests-{{ key }}">{{ heading }} <span class="count">{{ shown | length }}</span></h2>
+              <ul class="req-list req-list--{{ key }}">{% for item in shown %}{{ request_row(item, key, tx_items, by_title) }}{% endfor %}</ul>
             {% else %}
               <h2 class="sr-only" id="requests-{{ key }}">{{ heading }}</h2>
-              <p class="req-none">{% if key == 'attention' %}{% if unreadable_settings and unreadable_settings.pauses_background_work %}Open requests wait until your saved settings can be read.{% else %}Nothing needs your attention.{% endif %}{% elif key == 'active' %}Nothing is on the way right now.{% else %}Nothing has arrived yet.{% endif %}</p>
+              <p class="req-none">{% if key == 'attention' %}{% if unreadable_settings and unreadable_settings.pauses_background_work %}Open requests wait until your saved settings can be read.{% else %}Nothing needs your attention.{% endif %}{% elif key == 'active' %}Nothing is on the way right now.{% elif gone %}Nothing here has arrived.{% else %}Nothing has arrived yet.{% endif %}</p>
+            {% endif %}
+            {% if gone %}
+              {# Deleted titles are finished business: out of the way, and one click from coming back. #}
+              <details class="req-gone">
+                <summary>{{ icon('down') }}Removed <span class="count">{{ gone | length }}</span></summary>
+                <ul class="req-list req-list--history">{% for item in gone %}{{ request_row(item, 'removed', tx_items, by_title) }}{% endfor %}</ul>
+              </details>
             {% endif %}
           </section>
           {% endif %}

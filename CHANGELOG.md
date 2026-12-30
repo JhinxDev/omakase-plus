@@ -6,6 +6,35 @@ GitHub Release.
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-30
+
+Search finds far more, and requests and titles say what is really there.
+
+### Added
+
+- **Request again.** A title whose files were deleted has its own place on the **Requests** page, **Removed**, with a button that brings it back.
+- **Complete seasons.** Packs named like "Show S01" or "Show 1-13" are recognized as a complete season, also without the word "batch". Shows that only exist as a full season are found now. A name that leaves a doubt, such as a part, a film or a sequel with a name of its own, still does not count.
+
+### Changed
+
+- **Search shows up to 60 titles** instead of 8, with the closest names first. The iPhone and Apple TV apps show up to 24 of each kind. The list below the search field stays at 8.
+- **Ready means that you can play it.** With local storage or Real-Debrid, a title counts the episodes you can play there, on the website and in the apps. Plex only counts when you watch from Plex. When the disk cannot be reached, titles say that their availability is unconfirmed.
+- **Look for missing episodes** goes by the files that are here. On a server with local files it no longer skips an episode because an old copy of it is noted at Real-Debrid.
+
+### Fixed
+
+- **Deleted titles asked for attention.** After you deleted the files of a title, its request said "Acquisition stopped for this title." for good.
+- **"Stalled in queue" on a complete title.** Downloads that are no longer needed do not show on a title that has every episode, and files that Radarr or Sonarr already imported do not count as stalled.
+- **Titles missing from search.** One title that could not be read hid all the others. After a few searches AniList asked for a pause, and all anime disappeared from the results. Omakase now needs one question for each search instead of several, and shows the last results during a pause.
+- **"Needs attention" on complete titles** that are played from local storage or Real-Debrid and are not in Plex.
+- **The same episode several times.** With qBittorrent, each check added more releases of an episode that was still on its way, up to ten. Omakase now takes one release for each episode. It tries another only when a download stands still for an hour, or waits in the queue for six.
+- **Fake releases.** An archive with the name of an episode counted as that episode, and the show was marked complete. Only a video counts now, and a release that is far too small for its episodes is not downloaded. Shows that were marked complete that way are checked again by themselves.
+- A finished show stays under watch until its last download has arrived in the library.
+- When the disk was not mounted, the Anime page looked empty. It keeps its titles now. Nothing is downloaded while the disk is away, because every episode would seem to be missing. An empty folder that a disconnected share leaves behind does not count as your library either.
+- Files that you put into the library yourself count as episodes in every check, so they are not downloaded again.
+
+Copies that were downloaded more than once before this version stay where they are.
+
 ## 1.2.1 - 2026-12-26
 
 Omakase no longer downloads a different show that has the same name, and extras go together with the anime they belong to.

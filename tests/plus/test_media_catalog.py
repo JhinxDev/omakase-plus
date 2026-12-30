@@ -17,7 +17,7 @@ def _torrent(
     torrent_hash: str,
     *,
     seeders: int = 10,
-    size_bytes: int = 1024,
+    size_bytes: int = 1_400_000_000,
     trusted: bool = False,
     batch: bool = False,
 ) -> NyaaTorrent:
@@ -48,7 +48,7 @@ def _candidate(
         source_title=title,
         magnet=f"magnet:?xt=urn:btih:{torrent_hash}",
         seeders=seeders,
-        size_bytes=1024,
+        size_bytes=1_400_000_000,
         quality=quality,
         score=score,
         coverage=coverage,

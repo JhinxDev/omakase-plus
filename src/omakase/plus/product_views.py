@@ -21,7 +21,11 @@ from omakase.plus.episode_quality import (
 )
 from omakase.plus.health import reason_label
 from omakase.plus.manifest import validate_curator_receipt
-from omakase.plus.media_store import covered_episodes, verified_asset_coverage
+from omakase.plus.media_store import (
+    DISK_UNAVAILABLE,
+    covered_episodes,
+    verified_asset_coverage,
+)
 from omakase.plus.secrets import read_secret_for_display
 from omakase.plus.title_removal import removal_outcome
 from omakase.plus.viewing_history import anime_viewing_recency
@@ -165,8 +169,13 @@ def library_titles(
     include_removed: bool = False,
     library_scope=None,
     monitor_id: int | None = None,
+    playable=None,
 ) -> list[dict[str, Any]]:
-    """Return stable per-title readiness cards with explicit filters."""
+    """Return stable per-title readiness cards with explicit filters.
+
+    On a personal cloud or local route a title has what can play there, whatever Plex
+    lists. ``playable`` lets a caller that also needs those episodes read them once.
+    """
     from omakase.plus.language_publication import LANGUAGE_PUBLICATION_QUALIFIED
     from omakase.plus.quality_publication import QUALITY_PUBLICATION_QUALIFIED
 
@@ -298,6 +307,15 @@ def library_titles(
     contracted = contracted_assets(
         db, [asset["id"] for rows in assets_by_monitor.values() for asset in rows]
     )
+    from omakase.plus import local_library
+    from omakase.plus.web_playback_navigation import library_playable
+
+    playable = playable or library_playable(db, user_id=user_id, library_scope=library_scope)
+    if playable is not None and playable.selection.cloud_route:
+        playable.load(monitor_ids)  # one set of questions for the whole list
+    own_route = playable is not None
+    unseen = own_route and not playable.seen
+    folder_missing = unseen and local_library.library_missing()
 
     titles: list[dict[str, Any]] = []
     for monitor in monitors:
@@ -332,6 +350,11 @@ def library_titles(
             quality = str(asset["quality"] or "").lower()
             if episodes and quality in {"1080p", "2160p", "720p"}:
                 quality_coverage.setdefault(quality, set()).update(episodes)
+        can_play = playable.episodes(monitor["id"]) if own_route else None
+        judged = can_play is not None
+        if judged:
+            # A film is episode 0 to the player and one episode to the count.
+            coverage = ({1} if 0 in can_play else set()) if is_movie else set(can_play)
         usable = sum(episode <= required for episode in coverage) if required else len(coverage)
         effective_quality = episode_qualities(
             db, assets, read_receipt=read_receipt, contracted=contracted
@@ -357,25 +380,38 @@ def library_titles(
         plex_visible = int(plex[1]) if plex else 0
         curator_usable = int(plex[0]) if plex else 0
         publication_pending = bool(
-            required > 0
+            not own_route
+            and required > 0
             and usable >= required
             and curator_usable >= required
             and plex_visible < required
         )
         asset_states = {str(asset["status"]) for asset in assets}
+        available = usable if judged else plex_visible
         readiness = _readiness_state(
             required=required,
             usable=usable,
-            plex_visible=plex_visible,
+            plex_visible=available,
             asset_states=asset_states,
             failures=int(monitor["consecutive_failures"]),
         )
+        # A film that plays is there, and so is a title whose episode count is unknown.
+        if judged and coverage and (is_movie or required <= 0):
+            readiness = "ready"
+        if unseen and readiness == "ready":
+            readiness = "attention"
+        # Off the list, nothing plays from it and nothing about it needs doing.
+        unlisted = own_route and excluded
+        if unlisted:
+            readiness = "planned"
         status_label = _readiness_label(
             state=readiness,
             required=required,
             usable=usable,
-            plex_visible=plex_visible,
+            plex_visible=available,
         )
+        if judged and readiness == "attention" and 0 < usable < required:
+            status_label = f"{usable} of {required} episodes ready"
         if publication_pending:
             readiness = "acquiring"
             status_label = f"Publishing to Plex · {plex_visible} of {required} visible"
@@ -393,18 +429,14 @@ def library_titles(
             outcome = removal_outcome(db, removal_row["id"])
             publication_pending = False
             readiness = "attention" if removal_status == "provider_failed" else "acquiring"
-            status_label = {
-                "awaiting_plex": "Removing from Plex",
-                "plex_removed": "Removing provider media",
-                "provider_failed": "Provider cleanup will retry",
-                "complete": "Removed from Plex",
-            }[removal_status]
+            status_label = _removal_status_label(removal_status, outcome["label"], own_route)
             if removal_status == "complete":
                 readiness = "archived"
-                status_label = outcome["label"]
                 plex_visible = usable = 0
                 qualities = []
                 fallback_episodes = []
+                if judged:
+                    coverage = set()
         if state != "all" and state != readiness:
             continue
         watch = watch_by_monitor.get(int(monitor["id"]))
@@ -423,7 +455,8 @@ def library_titles(
         episode_total = max(stored_total or 0, monitor_total, required) or None
         cleanup_blocked = int(monitor["id"]) in cleanup_blocked_ids
         resurfaced = bool(
-            watch_status == "completed"
+            not unseen
+            and watch_status == "completed"
             and stored_total
             and progress_episodes >= stored_total
             and progress_episodes + 1 in coverage
@@ -438,7 +471,8 @@ def library_titles(
         ):
             next_episode = progress_episodes + 1
         new_episode_available = bool(
-            next_episode in coverage
+            not unseen
+            and next_episode in coverage
             and next_episode <= required
             and not removal_status
             and not cleanup_blocked
@@ -449,7 +483,8 @@ def library_titles(
             str(monitor["release_status"]) == "RELEASING"
             and required > 0
             and progress_episodes > 0
-            and (progress_episodes >= required or progress_episodes >= usable)
+            # Files that cannot be looked at do not say there is nothing left to watch.
+            and (progress_episodes >= required or (not unseen and progress_episodes >= usable))
             and not new_episode_available
         )
         if (watch_status == "completed" and not resurfaced) or (
@@ -489,9 +524,11 @@ def library_titles(
             lifecycle_label = "Publishing to Plex"
         elif required <= 0:
             lifecycle_label = "Waiting to air"
+        elif unseen:
+            lifecycle_label = "Availability unconfirmed"
         elif readiness == "acquiring":
             lifecycle_label = "Finding episodes"
-        elif missing_media and not provider_kinds:
+        elif missing_media and not provider_kinds and not (judged and usable):
             lifecycle_label = "No source"
         elif missing_media:
             lifecycle_label = "Episodes missing"
@@ -500,27 +537,41 @@ def library_titles(
         else:
             lifecycle_label = "Needs setup"
         if not removal_status:
+            noun = "episode" if missing_media == 1 else "episodes"
             if resurfaced:
-                status_label = f"Episode {next_episode} found · Plex availability unconfirmed"
+                status_label = (
+                    f"Episode {next_episode} ready"
+                    if judged
+                    else f"Episode {next_episode} found · Plex availability unconfirmed"
+                )
             elif caught_up:
                 status_label = "Caught up · Waiting for the next episode"
             elif (
-                new_episode_available
+                not judged  # there the count of ready episodes already says it
+                and new_episode_available
                 and readiness != "ready"
                 and missing_media > 0
                 and not publication_pending
             ):
                 status_label = f"Episode {next_episode} found · Plex availability unconfirmed"
             elif required <= 0:
-                status_label = "No episodes have aired yet"
-            elif missing_media and not provider_kinds:
-                noun = "episode" if missing_media == 1 else "episodes"
+                if not (judged and usable):
+                    status_label = "No episodes have aired yet"
+            elif unseen:
+                status_label = "Availability unconfirmed"
+            elif missing_media and not provider_kinds and not (judged and usable):
                 status_label = f"No media source found · {missing_media} {noun} missing"
+        if unlisted and not removal_status:
+            status_label = lifecycle_label = "Removed from your list"
         providers = sorted({str(asset["provider_label"]) for asset in assets})
         if providers:
             provider_summary = ", ".join(providers)
-        elif plex_visible > 0:
+        elif judged and usable:
+            provider_summary = playable.selection.label
+        elif plex_visible > 0 and not own_route:
             provider_summary = "Plex library"
+        elif unseen:
+            provider_summary = "Availability unconfirmed"
         else:
             provider_summary = "No provider media found"
         if lifecycle == "active" and title_lifecycle == "completed":
@@ -589,6 +640,7 @@ def library_titles(
                 "can_recheck": not removal_status
                 and not cleanup_blocked
                 and readiness != "archived"
+                and not folder_missing
                 and (bool(monitor["active"]) or monitor["release_status"] == "FINISHED"),
                 "quality_recheck_enabled": LANGUAGE_PUBLICATION_QUALIFIED
                 and QUALITY_PUBLICATION_QUALIFIED,
@@ -620,11 +672,16 @@ def library_titles(
                 "resurfaced": resurfaced,
                 "caught_up": caught_up,
                 "episode_availability_label": "Plex availability unconfirmed"
-                if new_episode_available
+                if new_episode_available and not judged
                 else "",
                 "resume_action_label": "View new episode" if resurfaced else "Continue series",
                 "publication_pending": publication_pending,
                 "publication_detail": publication_detail,
+                "own_route": own_route,
+                "availability_unknown": unseen,
+                # None where the Plex rules apply. A film that plays counts as episode 1.
+                "playable_episodes": sorted(coverage) if judged else None,
+                "nothing_missing": judged and readiness == "ready",
             }
         )
     if library_scope is not None and library_scope.kind == "personal":
@@ -640,12 +697,22 @@ def library_titles(
         titles = [item for item in titles if str(item["id"]) not in elsewhere]
     from omakase.plus.web_playback_navigation import attach_navigation
 
-    titles = attach_navigation(db, titles, user_id=user_id, library_scope=library_scope)
+    titles = attach_navigation(
+        db, titles, user_id=user_id, library_scope=library_scope, playable=playable
+    )
     if lifecycle == "available":
         return [
             item
             for item in titles
-            if min(item["usable"], item["plex_visible"]) or item.get("play_url")
+            if item.get("play_url")
+            or (
+                not item["availability_unknown"]
+                and (
+                    item["usable"]
+                    if item["playable_episodes"] is not None
+                    else min(item["usable"], item["plex_visible"])
+                )
+            )
         ]
     return titles
 
@@ -723,6 +790,8 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
             for track in tracks
         )
         burned_in = bool(_HARDSUB_RE.search(source_title))
+        # What the Plex publisher refused says nothing about a route that does not use it.
+        publisher_block = summary["own_route"] and asset["last_error"] in _PLEX_BLOCK_LABELS
         if english_switchable:
             subtitle_state = "selectable"
             subtitle_label = "Selectable English subtitles"
@@ -738,7 +807,9 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
             subtitle_state = "automatic"
             subtitle_label = "Automatic verification"
             subtitle_detail = (
-                "No action is required. Omakase checks subtitles and playback "
+                "No action is required. Omakase checks subtitles and playback for this release."
+                if summary["own_route"]
+                else "No action is required. Omakase checks subtitles and playback "
                 "before this release appears in Plex."
             )
         else:
@@ -759,7 +830,9 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
                 "storage_backend": asset["storage_backend"] or "zurg",
                 "source": clean_detail(source_title),
                 "last_error": clean_detail(asset["last_error"]),
-                "last_error_label": _asset_error_label(asset["last_error"]),
+                "last_error_label": ""
+                if publisher_block
+                else _asset_error_label(asset["last_error"]),
                 "subtitle_state": subtitle_state,
                 "subtitle_label": subtitle_label,
                 "subtitle_detail": subtitle_detail,
@@ -811,12 +884,16 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
                 asset["subtitle_state"] = "automatic"
                 asset["subtitle_label"] = "Verified automatically"
                 asset["subtitle_detail"] = (
-                    "Omakase completed its subtitle and Plex publication checks. "
+                    "Omakase completed its subtitle and playback checks. No manual check is needed."
+                    if summary["own_route"]
+                    else "Omakase completed its subtitle and Plex publication checks. "
                     "No manual check is needed."
                 )
-    usable_episodes = sorted(
-        {episode for asset in current_assets for episode in asset["usable_coverage"]}
-    )
+    usable_episodes = summary["playable_episodes"]
+    if usable_episodes is None:
+        usable_episodes = sorted(
+            {episode for asset in current_assets for episode in asset["usable_coverage"]}
+        )
     removal_row = db.execute(
         """SELECT id, status, requested_at, plex_removed_at, completed_at, scope
            FROM media_title_removals
@@ -829,12 +906,9 @@ def title_detail(db, *, user_id: int, monitor_id: int) -> dict[str, Any] | None:
         removed = removal_outcome(db, removal_row["id"])
         removal = {
             "status": removal_row["status"],
-            "status_label": {
-                "awaiting_plex": "Removing from Plex",
-                "plex_removed": "Removing provider media",
-                "provider_failed": "Provider cleanup will retry",
-                "complete": removed["label"],
-            }.get(str(removal_row["status"]), "Removal in progress"),
+            "status_label": _removal_status_label(
+                str(removal_row["status"]), removed["label"], summary["own_route"]
+            ),
             "requested_at": removal_row["requested_at"],
             "plex_removed_at": removal_row["plex_removed_at"],
             "completed_at": removal_row["completed_at"],
@@ -1542,6 +1616,18 @@ def setup_view(db, *, user_id: int) -> dict[str, Any]:
     }
 
 
+def _removal_status_label(status: str, outcome: str, own_route: bool) -> str:
+    label = {
+        "awaiting_plex": "Removing from Plex",
+        "plex_removed": "Removing provider media",
+        "provider_failed": "Provider cleanup will retry",
+        "complete": outcome,
+    }.get(status, "Removal in progress")
+    if own_route and "Plex" in label:
+        return ("Removed" if status == "complete" else "Removing") + " from your library"
+    return label
+
+
 def _asset_status_label(value: object) -> str:
     return {
         "downloaded": "Downloaded",
@@ -1827,6 +1913,8 @@ def _activity_outcome_label(
         return "Checked existing files"
     if normalized == "degraded":
         return "Episodes still missing"
+    if normalized == DISK_UNAVAILABLE:
+        return "Files can't be reached"
     if normalized in {"error", "failed", "failure"}:
         return "Check failed"
     if normalized in {"complete", "completed", "success", "healthy", "no_change"}:

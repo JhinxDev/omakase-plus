@@ -74,7 +74,7 @@ def decorate_display(model, *, local_mode: bool = False, waiting: str = ""):
         display_tone = "searching"
 
     if removed:
-        display_label = "Removed"
+        display_label = "Removing" if status_label == "Removing" else "Removed"
     elif resolved:
         if kind == "tv":
             display_label = "Ready to Watch"
@@ -177,7 +177,9 @@ def decorate_display(model, *, local_mode: bool = False, waiting: str = ""):
         display_detail = detail
 
     display_subline = ""
-    if transfer_state in {"submitting", "submitted", "selecting", "selected", "downloaded"}:
+    if removed:
+        pass  # what was searched or downloading before the removal says nothing now
+    elif transfer_state in {"submitting", "submitted", "selecting", "selected", "downloaded"}:
         display_subline = "Cloud transfer active"
     elif transfer_state in {
         "file_mismatch",

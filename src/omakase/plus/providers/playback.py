@@ -103,6 +103,13 @@ def local_linked(db, user_id: int) -> bool:
     return row is not None
 
 
+def _disk_away() -> bool:
+    """Who chose the files on this server keeps that choice while their disk is not there."""
+    from omakase.plus import local_library
+
+    return local_library.library_missing()
+
+
 PROVIDERS: dict[str, Provider] = {
     "realdebrid": Provider(
         id="realdebrid",
@@ -254,7 +261,7 @@ def select(db, user_id: int) -> Selection:
     saved = saved_choice(db, user_id)
     if saved != AUTO:
         chosen = PROVIDERS[saved]
-        if chosen.linked(db, user_id):
+        if chosen.linked(db, user_id) or (chosen.route == LOCAL_ROUTE and _disk_away()):
             return Selection(chosen, saved, "saved")
         if chosen.unreadable(db, user_id):
             return _unreadable_selection(chosen, saved)

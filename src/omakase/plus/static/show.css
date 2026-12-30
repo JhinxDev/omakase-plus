@@ -190,6 +190,7 @@ html:not(.js) .season-picker-field { display: none; }
   .show-head { gap: 16px; }
   .show-cover { flex-basis: 72px; }
   .show-actions-row > .btn, .show-actions-row > form, .show-actions-row > form > .btn { flex: 1 0 100%; }
+  .show-actions-row > form { display: flex; }
   .request-timeline li { grid-template-columns: 11px minmax(0, 1fr); }
   .request-timeline time, .request-timeline [data-request-stage-time] { grid-column: 2; text-align: left; }
 }

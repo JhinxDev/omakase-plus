@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from omakase.plus.coverage import parse_episode_coverage, select_episode_cover
+from omakase.plus.coverage import (
+    parse_episode_coverage,
+    parse_release_coverage,
+    select_episode_cover,
+)
 from omakase.plus.media_types import MediaCandidate
 
 
@@ -339,3 +343,137 @@ def test_strict_single_file_coverage_preserves_consistent_legacy_and_canonical_c
         expected=24,
         anilist_id=182205,
     ).episodes == frozenset({4})
+
+
+_NAMES = ("Title", "Mobile Suit Gundam The Origin: Advent of the Red Comet", "Cowboy Bebop")
+
+
+def _pack(name, season, **options):
+    return parse_release_coverage(name, season, titles=_NAMES, **options)
+
+
+@pytest.mark.parametrize(
+    ("title", "season", "expected"),
+    [
+        ("[POPGO] Mobile Suit Gundam The Origin Advent of the Red Comet 1-13 1080p HEVC", 1, 13),
+        ("[Group] Title (01-13) [1080p]", 1, 13),
+        ("[Group] Title [01-13Fin] [WEB-DL 1080p AVC AAC]", 1, 13),
+        (
+            "[Group] Cowboy Bebop - 01 ~ 26 + Movie [BD 1080p 10bit][x265 HEVC][Dual Audio 5.1]",
+            1,
+            26,
+        ),
+        ("[Group] Title 01-13v2 [1080p]", 1, 13),
+        ("Title E01-E13 1080p", 1, 13),
+        ("[Group] Title S2 01-12 [1080p]", 2, 12),
+        ("[Group] Title S01 v2 [1080p BD AV1][Dual Audio]", 1, 12),
+        (
+            "[Group] Title S02 1080p CR WEBRip Dual-Audio DDP 2.0 x265 | Other Name 2nd Season",
+            2,
+            12,
+        ),
+        ("Title.S01.1080p.NF.WEBRip.DDP5.1.Atmos.x264-GROUP", 1, 26),
+        ("Title (1998) Season 1 (1080p BluRay x265 HEVC 10bit AAC 5.1)", 1, 26),
+    ],
+)
+def test_complete_packs_are_known_without_the_word_batch(title, season, expected):
+    parsed = _pack(title, season, expected=expected)
+
+    assert parsed.episodes == frozenset(range(1, expected + 1))
+
+
+def test_a_shorter_pack_covers_only_what_it_names():
+    parsed = _pack("[Group] Title 1-6 [1080p]", 1, expected=13)
+
+    assert parsed.episodes == frozenset(range(1, 7))
+
+
+@pytest.mark.parametrize(
+    ("title", "season"),
+    [
+        ("[Group] Title Vol 1-6 [1080p]", 1),
+        ("[Group] Title Movies 1-3 [1080p]", 1),
+        ("[Group] Title OVA 1-4 [1080p]", 1),
+        ("[Group] Title Part 1-2 [1080p]", 1),
+        ("[Group] Title 2019-2020 [1080p]", 1),
+        ("[Group] Title 13-26 [1080p]", 1),  # the second half, or absolute numbers
+        ("[Group] Title 1-99 [1080p]", 1),  # more than the season has
+        ("[Group] Title 1-12 + 13-24 [1080p]", 1),
+        ("[Group] Title 2 [01-12] [1080p]", 1),  # numbered sequel
+        ("[Group] Title II - 01-12 [1080p]", 1),
+        ("[Group] Title 01-12 [1080p]", 2),  # no season named
+        ("[Group] Title S1 01-12 [1080p]", 2),
+        ("[Group] Title S01 [1080p]", 2),
+        ("[Group] Title S01+S02 [1080p]", 1),
+        ("[Group] Title [Season 1+2] [BD 1080p x265 HEVC AAC]", 1),
+        ("[Group] Title S01 OVA [1080p]", 1),
+        ("[Group] Title S01 Part 2 [1080p]", 1),
+        ("[Group] Title S01 OST [FLAC]", 1),
+        ("[Group] Title S01 [05] [1080p]", 1),
+        ("[Group] Title S01 05 [1080p]", 1),
+        ("[Group] Title S01 NCOP [1080p]", 1),
+        ("[Group] Title S01 Recap [1080p]", 1),
+        ("[Group] Title S01 OP ED [1080p]", 1),
+        ("[Group] Title S01 Menu [1080p]", 1),
+        ("[Group] Title S01 First Half [1080p]", 1),
+        ("[Group] Title S04 Part 2 [01-12] [1080p]", 4),
+        ("[Group] Title [01-12] Part 1 [1080p]", 1),
+        ("[Group] Title Root A 01-12 [1080p]", 1),  # sequels with a name of their own
+        ("[Group] Title R2 01-12 [1080p]", 1),
+        ("[Group] Title After Story 01-12 [1080p]", 1),
+        ("[Group] Title Z 001-012 [1080p]", 1),
+        ("[Group] Title Z S01 [1080p]", 1),
+        ("[Group] Title S01 Root A 01-12 [1080p]", 1),
+        ("[Group] Other / Title Root 01-12 [1080p]", 1),
+        ("[Group] S01 Title Z [1080p]", 1),  # nothing in front that could be checked
+        ("[Group] Title The Movie (2001) [1080p]", 1),
+        ("[Group] Title [1080p][BD][x265][10-bit]", 1),
+    ],
+)
+def test_a_name_that_leaves_a_doubt_is_not_a_complete_pack(title, season):
+    assert not _pack(title, season, expected=12).episodes
+
+
+def test_a_pack_needs_a_known_number_of_episodes():
+    assert not _pack("[Group] Title S01 [1080p]", 1, expected=None).episodes
+    assert not _pack("[Group] Title S01 [1080p]", 1, expected=1).episodes
+
+
+@pytest.mark.parametrize("anilist_id", [185874, 182205])
+def test_shows_with_their_own_numbering_keep_it(anilist_id):
+    parsed = _pack("Title S04 [1080p]", 4, expected=24, anilist_id=anilist_id)
+
+    assert not parsed.episodes
+
+
+def test_a_season_that_is_also_counted_on_is_read_by_its_own_number():
+    def episodes(title):
+        return _pack(title, 4, expected=25, anilist_id=104276).episodes
+
+    assert episodes("Title S04 [1080p]") == frozenset(range(1, 26))
+    assert episodes("Title - 64-88 [1080p]") == frozenset(range(1, 26))
+    assert not episodes("Title 64-88 [1080p]")
+
+
+def test_a_season_name_alone_does_not_count_where_the_files_can_be_listed():
+    title = "[Group] Title S01 [1080p]"
+    assert not _pack(title, 1, expected=12, season_name_is_enough=False).episodes
+    assert _pack(
+        "[Group] Title 1-12 [1080p]", 1, expected=12, season_name_is_enough=False
+    ).episodes == frozenset(range(1, 13))
+
+
+def test_a_name_in_several_languages_needs_one_that_is_known():
+    def episodes(name):
+        return _pack(name, 1, expected=12).episodes
+
+    assert episodes("[Group] \u6771\u4eac / Title [01-12] [1080p]") == frozenset(range(1, 13))
+    assert not episodes("[Group] \u6771\u4eac [01-12] [1080p]")
+    assert not episodes("[Group] \u6771\u4eac / Title Root [01-12] [1080p]")
+
+
+def test_a_title_may_consist_of_plain_words():
+    parsed = parse_release_coverage(
+        "[G] The Series 01-12 [1080p]", 1, titles=("The Series",), expected=12
+    )
+    assert parsed.episodes == frozenset(range(1, 13))

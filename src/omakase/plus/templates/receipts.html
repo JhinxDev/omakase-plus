@@ -13,17 +13,12 @@
 {% set title = r.display_title | default(r.title) %}
 {% set anime = r.domain in ['anime', 'anime_movie'] %}
 {% set can_fetch = r.has_magnets or r.domain in ['movie', 'tv'] %}
-{% if r.domain == 'movie' %}{% set art = '/plus/movies/' ~ r.canonical_id ~ '/artwork?variant=poster' %}
-{% elif r.domain == 'tv' %}{% set art = '/plus/tv/' ~ r.canonical_id ~ '/artwork?variant=poster' %}
-{# Anime receipts are recorded by monitor number, which has no poster address: use a picture from the show. #}
-{% elif r.monitor_id %}{% set art = '/plus/series/artwork/anime/' ~ r.monitor_id ~ '/1' %}
-{% else %}{% set art = none %}{% endif %}
 <li class="receipt-card receipt" data-receipt-status="{{ r.status }}" data-receipt-domain="{{ r.domain }}" data-receipt-bytes="{{ r.total_bytes | default(0) }}" data-receipt-search="{{ (title ~ ' ' ~ (r.canonical_id | default('')) ~ ' ' ~ (r.year | default('', true)) ~ ' ' ~ (r.release_group_label | default(''))) | lower }}">
   <details>
     <summary class="receipt-line">
       <span class="receipt-art art poster-frame">
         <span class="art-name" aria-hidden="true">{{ title[:1] }}</span>
-        {% if art %}<img src="{{ art }}" alt="" width="88" height="132" loading="lazy" decoding="async" data-poster>{% endif %}
+        {% if r.poster_href %}<img src="{{ r.poster_href }}" alt="" width="88" height="132" loading="lazy" decoding="async" data-poster>{% endif %}
       </span>
       <span class="receipt-name">
         <strong>{{ title }}</strong>

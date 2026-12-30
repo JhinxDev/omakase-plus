@@ -126,7 +126,7 @@
       if (Number(section.dataset.requestCount) !== requests.length) changed = true;
       for (const item of requests) {
         const row = screen.querySelector('[data-request-row="' + item.identity + '"]');
-        if (!row || !section.contains(row)) {
+        if (!row || !section.contains(row) || Boolean(row.closest('.req-gone')) !== Boolean(item.removed)) {
           changed = true;
           continue;
         }
@@ -326,7 +326,8 @@
         const badge = row.querySelector('[data-request-live-speed]');
         if (!badge) continue;
         const hit = byTitle[normTitle(row.dataset.liveTitle)];
-        if (!hit) {
+        // Nothing can be stuck for a title that is all here, or gone.
+        if (!hit || ('complete' in row.dataset && !(hit.speed_bps > 0))) {
           badge.hidden = true;
           badge.textContent = '';
           delete badge.dataset.liveTone;

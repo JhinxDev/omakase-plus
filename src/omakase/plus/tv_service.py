@@ -8,16 +8,28 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 from datetime import date
 from html.parser import HTMLParser
 
-from omakase.plus.movies import MovieError, MovieService, _art, _imdb, _iso, _positive, _text
+from omakase.plus.movies import (
+    FULL_SEARCH,
+    SUGGESTION_SEARCH,
+    MovieError,
+    MovieService,
+    _art,
+    _imdb,
+    _iso,
+    _positive,
+    _text,
+)
 from omakase.plus.movies_store import require_user
 from omakase.plus.trailers import extract_seerr_trailer
 
 UNSET = object()
+_LOG = logging.getLogger(__name__)
 _EPISODE_STILL = re.compile(
     r"(?:https://image\.tmdb\.org/t/p/(?:w[0-9]{2,4}|original)/?)?"
     r"(?P<filename>/[A-Za-z0-9_-]{1,160}\.(?:jpe?g|png|webp))"
@@ -58,6 +70,13 @@ def plain(value, maximum=5000):
     parser = _Plain()
     parser.feed(value or "")
     return " ".join("".join(parser.parts).split())
+
+
+def _tv_rows(data):
+    rows = data.get("results")
+    if not isinstance(rows, list) or len(rows) > 100:
+        raise TVError("Invalid TV search response.", "invalid_metadata")
+    return rows
 
 
 def number(value, maximum, *, zero=False):
@@ -449,7 +468,8 @@ class TVService(MovieService):
     async def list(self, user_id, *, view="all", offset=0):
         return (await self.collection_page(user_id, view=view, offset=offset))["cards"]
 
-    async def search(self, user_id, query):
+    async def search(self, user_id, query, *, suggestions=False):
+        """Up to 40 shows, or 8 from the first page for ``suggestions``."""
         self._seerr_online(user_id)
         if (
             not isinstance(query, str)
@@ -459,39 +479,45 @@ class TVService(MovieService):
             raise TVError("Enter a TV search of 1–200 characters.")
         if re.fullmatch(r"[1-9][0-9]{0,9}", query.strip()):
             return [await self.detail(user_id, _positive(int(query.strip())))]
-        data = await self._json(
-            "seerr", "/api/v1/search", params={"query": query.strip(), "page": 1}
-        )
-        rows = data.get("results")
-        if not isinstance(rows, list) or len(rows) > 100:
-            raise TVError("Invalid TV search response.", "invalid_metadata")
-        cards, seen = [], set()
-        for row in rows:
+        pages, limit = SUGGESTION_SEARCH if suggestions else FULL_SEARCH
+        cards, seen, failure = [], set(), None
+        for row in await self._search_rows(query.strip(), pages, _tv_rows):
             if not isinstance(row, dict) or row.get("mediaType") != "tv":
                 continue
-            tmdb = _positive(row.get("id"))
-            if tmdb in seen:
+            try:
+                tmdb = _positive(row.get("id"))
+                if tmdb in seen:
+                    continue
+                metadata = self._summary(tmdb, row)
+            except (MovieError, TVError) as error:
+                failure = failure or error
+                _LOG.debug("TV search left out a malformed row: %s", error.code)
                 continue
             seen.add(tmdb)
-            first = air_date(row.get("firstAirDate"))
-            metadata = {
-                "tmdb_id": tmdb,
-                "imdb_id": None,
-                "title": plain(_text(row.get("name"), 300, required=True), 300),
-                "year": int(first[:4]) if first else None,
-                "overview": plain(row.get("overview")),
-                "poster_url": _art(row.get("posterPath"), "w342"),
-                "backdrop_url": _art(row.get("backdropPath"), "w1280"),
-                "seasons": [],
-                "summary_only": True,
-            }
             existing = self._raw(user_id, tmdb)
             if not existing:
                 self._save(user_id, metadata)
             cards.append(self.card(user_id, existing or metadata))
-            if len(cards) >= 20:
+            if len(cards) >= limit:
                 break
+        if failure and not cards:
+            raise failure
         return cards
+
+    @staticmethod
+    def _summary(tmdb_id, row):
+        first = air_date(row.get("firstAirDate"))
+        return {
+            "tmdb_id": tmdb_id,
+            "imdb_id": None,
+            "title": plain(_text(row.get("name"), 300, required=True), 300),
+            "year": int(first[:4]) if first else None,
+            "overview": plain(row.get("overview")),
+            "poster_url": _art(row.get("posterPath"), "w342"),
+            "backdrop_url": _art(row.get("backdropPath"), "w1280"),
+            "seasons": [],
+            "summary_only": True,
+        }
 
     async def detail(self, user_id, tmdb_id):
         existing = self._raw(user_id, tmdb_id)

@@ -114,7 +114,9 @@ def test_only_marked_legacy_monitor_keeps_pre_language_english_job(setup, monkey
     monkeypatch.setattr(sync, "load_user_acquisition_policy", lambda *args: policy)
     monkeypatch.setattr(sync, "_refresh_existing_assets", AsyncMock())
     monkeypatch.setattr(sync, "configured_catalogs", lambda *args: SimpleNamespace(sources=()))
-    monkeypatch.setattr(sync, "capabilities", lambda *args: SimpleNamespace(kind="realdebrid"))
+    monkeypatch.setattr(
+        sync, "capabilities", lambda *args: SimpleNamespace(kind="realdebrid", local_storage=False)
+    )
     monkeypatch.setattr(sync, "search_alias_windows", AsyncMock(return_value=()))
     monkeypatch.setattr(sync, "list_items", AsyncMock(return_value=()))
     result = MediaSyncResult(1, 0, "covered", frozenset({1}), frozenset({1}), (), "existing")
@@ -135,7 +137,9 @@ def test_revocation_during_search_stops_before_any_provider_action(setup, monkey
     snap = request(setup, "revoked-during-query", LanguageRule(audio_required=("fr",)))
     monkeypatch.setattr(sync, "_refresh_existing_assets", AsyncMock())
     monkeypatch.setattr(sync, "configured_catalogs", lambda *args: SimpleNamespace(sources=()))
-    monkeypatch.setattr(sync, "capabilities", lambda *args: SimpleNamespace(kind="realdebrid"))
+    monkeypatch.setattr(
+        sync, "capabilities", lambda *args: SimpleNamespace(kind="realdebrid", local_storage=False)
+    )
 
     async def search(*args, **kwargs):
         hh.leave_or_revoke(db, hh.resolve_scope(db, viewer_id=1, library_id=lib), member_id=2)
@@ -202,7 +206,7 @@ def test_supported_dispatch_acquires_then_awaits_exact_file_proof_with_stable_ow
         "Exact Anime S01E01 [1080p][Multi-Subs]",
         "magnet:?xt=urn:btih:" + "c" * 40,
         10,
-        100,
+        1_400_000_000,
         "1080p",
         100,
         frozenset({1}),
