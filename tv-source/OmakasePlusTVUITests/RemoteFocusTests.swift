@@ -253,7 +253,8 @@ final class RemoteFocusRenderingTests: XCTestCase {
                 }
                 return count * 4 >= columns.count * 3
             }
-            let artworkHeight = Int((bounds.width * 214 / 380 * sy).rounded())
+            // With the focus the picture of a card is 1.05 times 410 by 231.
+            let artworkHeight = Int((231 * 1.05 * sy).rounded())
             let tolerance = max(5, Int((8 * sy).rounded()))
             guard let top = strokeRows.first(where: { top in
                 strokeRows.contains { abs($0 - top - artworkHeight) <= tolerance }

@@ -206,14 +206,14 @@ struct TVForYouScreen: View {
                         }
                     }
                     .tvPicture(focused: focused)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 12)
                 Text(card.title).font(.caption.weight(.semibold)).lineLimit(1)
                 Text(tvFacts([card.year.map(String.init), card.format]))
                     .font(.caption2).foregroundStyle(Color.tvMuted).lineLimit(1, reservesSpace: true)
             }
             .frame(width: 208, alignment: .leading)
         }
-        .buttonStyle(TVLibraryTileStyle(focused: focused))
+        .buttonStyle(TVLibraryTileStyle())
         .focused($focus, equals: key)
         .zIndex(focused ? 1 : 0)
         .accessibilityLabel(card.title)

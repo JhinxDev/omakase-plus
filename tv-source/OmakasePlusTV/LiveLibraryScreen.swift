@@ -947,8 +947,8 @@ struct LiveLibraryScreen: View {
     }
 
     private var catalogContent: some View {
-        VStack(alignment: .leading, spacing: 32) {
-            VStack(alignment: .leading, spacing: 32) {
+        VStack(alignment: .leading, spacing: 40) {
+            VStack(alignment: .leading, spacing: TVLayout.rowsTop - TVLayout.stageBottom) {
                 if let entry = catalogStage { stage(entry) }
                 if !continueWatching.isEmpty { continueShelf }
             }
@@ -1093,7 +1093,7 @@ struct LiveLibraryScreen: View {
                         }
                     }
                     .tvPicture(focused: focused)
-                    .padding(.bottom, wide ? 10 : 8)
+                    .padding(.bottom, wide ? 14 : 12)
                 Text(entry.title)
                     .font((wide ? Font.body : .caption).weight(.semibold))
                     .lineLimit(wide ? 1 : 2)
@@ -1103,7 +1103,7 @@ struct LiveLibraryScreen: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(TVLibraryTileStyle(focused: focused, longPress: {
+        .buttonStyle(TVLibraryTileStyle(longPress: {
             guard !busy else { return }
             openDetails(entry, key: key, namespace: namespace)
         }))
@@ -1376,7 +1376,7 @@ struct LiveLibraryScreen: View {
                         }
                     }
                     .tvPicture(focused: focused)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 14)
                 Text(entry.episodeDisplayTitle).font(.body.weight(.semibold)).lineLimit(1)
                 Text(tvFacts([entry.note == entry.title ? nil : LiveServerWords.note(entry.note), entry.durationLabel, entry.unavailableLabel]))
                     .font(.caption).monospacedDigit().lineLimit(1, reservesSpace: true)
@@ -1388,7 +1388,7 @@ struct LiveLibraryScreen: View {
             .opacity(playable ? 1 : 0.6)
             .frame(width: TVLayout.cardWidth, alignment: .leading)
         }
-        .buttonStyle(TVLibraryTileStyle(focused: focused, longPress: {
+        .buttonStyle(TVLibraryTileStyle(longPress: {
             guard !busy, playable else { return }
             openDetails(entry, key: key, namespace: "episode")
         }))

@@ -22,8 +22,8 @@ enum TVLayout {
     /// Where a page starts its own content, under the top bar.
     static let top: CGFloat = 150
     /// Where the stage ends, and where the first row below it begins.
-    static let stageBottom: CGFloat = 560
-    static let rowsTop: CGFloat = 592
+    static let stageBottom: CGFloat = 548
+    static let rowsTop: CGFloat = 588
     static let readingWidth: CGFloat = 900
     static let cardWidth: CGFloat = 410
     static let cardHeight: CGFloat = 231
@@ -220,26 +220,23 @@ struct TVActionStyle: PrimitiveButtonStyle {
 
 /// A picture with its words: grows a little when it has the focus.
 struct TVLibraryTileStyle: PrimitiveButtonStyle {
-    var focused = false
     var longPress: (() -> Void)? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         TVButtonSurface(action: configuration.trigger, longPress: longPress) { pressed in
-            Chrome(focused: focused, pressed: pressed, label: configuration.label)
+            Chrome(pressed: pressed, label: configuration.label)
         }
     }
 
     private struct Chrome<Label: View>: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        let focused: Bool
         let pressed: Bool
         let label: Label
 
         var body: some View {
             label
                 .opacity(pressed ? 0.82 : 1)
-                .scaleEffect(reduceMotion ? 1 : (pressed ? 0.99 : (focused ? 1.05 : 1)))
-                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
+                .scaleEffect(reduceMotion || !pressed ? 1 : 0.97)
                 .animation(reduceMotion ? nil : TVMotion.focusSpring, value: pressed)
         }
     }
@@ -249,10 +246,13 @@ struct TVLibraryTileStyle: PrimitiveButtonStyle {
 struct TVRowStyle: PrimitiveButtonStyle {
     var focused = false
     var destructive = false
+    /// The last line of a list needs no line under it.
+    var last = false
 
     func makeBody(configuration: Configuration) -> some View {
         TVButtonSurface(action: configuration.trigger) { pressed in
-            Chrome(focused: focused, destructive: destructive, pressed: pressed, label: configuration.label)
+            Chrome(focused: focused, destructive: destructive, last: last, pressed: pressed,
+                   label: configuration.label)
         }
     }
 
@@ -261,6 +261,7 @@ struct TVRowStyle: PrimitiveButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let focused: Bool
         let destructive: Bool
+        let last: Bool
         let pressed: Bool
         let label: Label
 
@@ -276,7 +277,7 @@ struct TVRowStyle: PrimitiveButtonStyle {
                 .background(focused ? (destructive ? Color.tvBadSolid : .tvFocus) : .clear,
                             in: .rect(cornerRadius: 16))
                 .overlay(alignment: .bottom) {
-                    if !focused {
+                    if !focused && !last {
                         Rectangle().fill(Color.tvKeyline).frame(height: 1).padding(.horizontal, 28)
                     }
                 }
@@ -355,15 +356,28 @@ extension View {
             .background(focused ? Color.tvFocus : Color.tvFill, in: .rect(cornerRadius: 14))
     }
 
-    /// A picture at rest has no frame. With the focus it gets the lilac line and a deeper shadow.
+    /// A picture at rest has no frame. With the focus it grows a little and gets the lilac line.
+    /// Its words stay where they are, in line with the heading.
     func tvPicture(focused: Bool, radius: CGFloat = 14) -> some View {
-        self
+        modifier(TVPictureFocus(focused: focused, radius: radius))
+    }
+}
+
+private struct TVPictureFocus: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let focused: Bool
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        content
             .clipShape(.rect(cornerRadius: radius))
             .overlay {
                 RoundedRectangle(cornerRadius: radius)
                     .strokeBorder(focused ? Color.tvFocus : .clear, lineWidth: 4)
             }
             .shadow(color: focused ? .black.opacity(0.6) : .clear, radius: 24, y: 14)
+            .scaleEffect(focused && !reduceMotion ? 1.05 : 1)
+            .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
     }
 }
 
@@ -664,12 +678,19 @@ struct TVStage<Actions: View>: View {
     }
 }
 
-/// A heading above a row, with an optional control at its end.
+/// A heading above a row. The server names some rows "Continue Watching — Anime"; the kind then
+/// stands beside the name, a little quieter.
 struct TVSectionTitle: View {
     let text: String
 
+    private var words: Text {
+        let parts = text.components(separatedBy: " — ")
+        guard parts.count == 2 else { return Text(text) }
+        return Text(parts[0]) + Text("  " + parts[1]).foregroundStyle(Color.tvDim)
+    }
+
     var body: some View {
-        Text(text)
+        words
             .font(.headline.weight(.bold))
             .lineLimit(1)
             .accessibilityAddTraits(.isHeader)
@@ -683,7 +704,7 @@ struct TVShelf<Cards: View>: View {
     @ViewBuilder let cards: () -> Cards
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 22) {
             TVSectionTitle(text: title).padding(.horizontal, TVLayout.side)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: spacing, content: cards).scrollTargetLayout()

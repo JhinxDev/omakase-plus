@@ -203,7 +203,7 @@ struct EpisodeDetailsOverlay: View {
     private func row(_ label: String, symbol: String, key: Action, destructive: Bool = false,
                      run: @escaping () -> Void) -> some View {
         Button(action: run) { TVRowLabel(title: label, symbol: symbol) }
-            .buttonStyle(TVRowStyle(focused: focus == key, destructive: destructive))
+            .buttonStyle(TVRowStyle(focused: focus == key, destructive: destructive, last: key == .close))
             .focused($focus, equals: key)
             .accessibilityLabel(label)
     }

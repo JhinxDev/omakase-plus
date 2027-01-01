@@ -43,7 +43,7 @@ struct TVProfiles: View {
                     Button { choose(entry) } label: {
                         profileTile(entry, name: name, current: current)
                     }
-                    .buttonStyle(TVLibraryTileStyle(focused: focus == .profile(entry.id)))
+                    .buttonStyle(TVLibraryTileStyle())
                     .focused($focus, equals: .profile(entry.id))
                     .zIndex(focus == .profile(entry.id) ? 1 : 0)
                     .accessibilityLabel(name)
@@ -97,8 +97,7 @@ struct TVProfiles: View {
         let focused = focus == .profile(entry.id)
         return VStack(spacing: 8) {
             TVProfileAvatar(entry: entry)
-                .overlay { Circle().strokeBorder(focused ? Color.tvFocus : .clear, lineWidth: 5) }
-                .shadow(color: focused ? .black.opacity(0.6) : .clear, radius: 24, y: 14)
+                .tvPicture(focused: focused, radius: 100)
                 .padding(.bottom, 14)
             Text(name)
                 .font(.headline.weight(.semibold))

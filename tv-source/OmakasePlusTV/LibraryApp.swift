@@ -253,14 +253,14 @@ struct LibraryShelf: View {
                             TVArtworkPlaceholder()
                                 .frame(width: TVLayout.cardWidth, height: TVLayout.cardHeight)
                                 .tvPicture(focused: focus == card.id)
-                                .padding(.bottom, 10)
+                                .padding(.bottom, 14)
                             Text(card.title).font(.body.weight(.semibold)).lineLimit(1)
                             Text(tvFacts([card.kind.label, resumeLabel(for: card)]))
                                 .font(.caption).foregroundStyle(Color.tvMuted).lineLimit(1)
                         }
                         .frame(width: TVLayout.cardWidth, alignment: .leading)
                     }
-                    .buttonStyle(TVLibraryTileStyle(focused: focus == card.id))
+                    .buttonStyle(TVLibraryTileStyle())
                     .focused($focus, equals: card.id)
                     .accessibilityLabel("\(card.title), \(card.kind.label)")
                     .accessibilityValue(resumeLabel(for: card))

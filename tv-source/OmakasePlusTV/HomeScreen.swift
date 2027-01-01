@@ -221,7 +221,7 @@ struct HomeScreen: View {
                     }
                 }
                 .tvPicture(focused: focused)
-                .padding(.bottom, 10)
+                .padding(.bottom, 14)
                 Text(card.title).font(.body.weight(.semibold)).lineLimit(1)
                     .foregroundStyle(Color.tvText)
                 Text(tvFacts([LiveServerWords.note(card.subtitle), card.detailLabel])).font(.caption).lineLimit(1, reservesSpace: true)
@@ -229,7 +229,7 @@ struct HomeScreen: View {
             }
             .frame(width: TVLayout.cardWidth, alignment: .leading)
         }
-        .buttonStyle(TVLibraryTileStyle(focused: focused, longPress: {
+        .buttonStyle(TVLibraryTileStyle(longPress: {
             suppressCardTapKey = key
             openOptions(spot, from: key)
         }))
