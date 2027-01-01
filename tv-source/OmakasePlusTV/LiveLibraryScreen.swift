@@ -609,7 +609,7 @@ struct LiveLibraryScreen: View {
             }
             .accessibilityValue(spin ? "Refreshing library" : "")
             .accessibilityIdentifier("library.account-tools")
-            .disabled(busy && !spin)
+            .disabled(openingVideo)
         }
         .padding(.horizontal, TVLayout.side)
         .frame(width: TVLayout.screen.width, height: TVLayout.barHeight)

@@ -413,7 +413,12 @@ struct HomeScreen: View {
                     || focus.wrappedValue == "home-retry" else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            focus.wrappedValue = settled?.key ?? "home-browse"
+            // A title from further down opens on the stage, so the first row stays in sight.
+            if let settled, settled.row.id != rows.first?.id, settled.card.entry.watchPath != nil {
+                focus.wrappedValue = "home-hero-play"
+            } else {
+                focus.wrappedValue = settled?.key ?? "home-browse"
+            }
         } catch LiveLibraryError.copyUnavailable {
             if !Task.isCancelled { unavailable() }
         } catch FixtureConnectionError.unauthorized {
