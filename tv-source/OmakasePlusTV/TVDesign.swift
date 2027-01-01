@@ -367,6 +367,17 @@ extension View {
     }
 }
 
+/// A list that is about to change steps back a little, but only when that takes a moment.
+struct TVTurning: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(active ? 0.4 : 1)
+            .animation(.easeOut(duration: 0.2).delay(active ? 0.25 : 0), value: active)
+    }
+}
+
 // MARK: - Progress
 
 /// How far something is watched, with the time that is left beside it.

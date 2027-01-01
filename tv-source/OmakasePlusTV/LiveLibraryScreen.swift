@@ -160,7 +160,7 @@ struct LiveLibraryScreen: View {
                 if homeAvailable {
                     home
                         .shown(showingHome && catalogPresentation == nil)
-                        .disabled(busy || panelOpen)
+                        .disabled(openingVideo || panelOpen)
                 }
                 if !showingHome {
                     libraryPage
@@ -429,7 +429,7 @@ struct LiveLibraryScreen: View {
                     Color.black
                 }
             }
-            .id(title?.id ?? "catalog-\(kind.rawValue)-\(libraryView.rawValue)-\(catalogOffset)-\(query)")
+            .id(title?.id ?? "catalog-\(kind.rawValue)-\(query)")
             .onChange(of: focus) { previous, current in
                 guard let current else { return }
                 let section = shelfAnchor(for: current)
@@ -442,6 +442,17 @@ struct LiveLibraryScreen: View {
                 } else if section == nil, before != nil, isNavigationFocus(current) {
                     scrollToShelf(title == nil ? "catalog-start" : "detail-start", using: scroll)
                 }
+            }
+            .onChange(of: libraryView) { _, _ in scroll.scrollTo("catalog-shelf", anchor: .top) }
+            .onChange(of: busy) { _, loading in
+                // The list may have taken the row above it away.
+                if !loading, focus?.hasPrefix("filter-") == true { scroll.scrollTo("catalog-shelf", anchor: .top) }
+            }
+            .onChange(of: catalogOffset) { _, _ in
+                guard title == nil, focus == nil || focus == "next" || focus == "previous",
+                      let first = catalog?.items.first else { return }
+                scrollToShelf("catalog-shelf", using: scroll)
+                focus = "catalog-\(first.id)"
             }
             .onChange(of: episodeOffset) { _, _ in
                 guard title != nil, let episodes else { return }
@@ -475,10 +486,14 @@ struct LiveLibraryScreen: View {
                 selectedSeason: activeSeasonNumber,
                 select: { season in
                     closeSeasonPicker()
-                    guard selectedSeason != season, !busy else { return }
+                    let previous = selectedSeason
+                    guard previous != season else { return }
+                    abandonWork()
                     selectedSeason = season
-                    episodeOffset = 0
-                    Task { await load(0) }
+                    Task {
+                        await load(0)
+                        if error != nil, selectedSeason == season { selectedSeason = previous }
+                    }
                 },
                 close: closeSeasonPicker
             )
@@ -553,24 +568,24 @@ struct LiveLibraryScreen: View {
                 .padding(.trailing, 20)
             if homeAvailable {
                 navigationButton("Home", key: "home", selected: page == nil && showingHome, action: goHome)
-                    .disabled(expired || busy)
+                    .disabled(expired || openingVideo)
             }
             ForEach(LiveLibraryKind.allCases.filter { $0 != .cloud }) { tab in
                 navigationButton(tab.label, key: tab.id, selected: page == nil && !showingHome && tab == kind) {
                     changeCategory(tab)
                 }
-                // A passive refresh must not disable a Top Shelf return target.
-                .disabled(expired || (busy && returnFocus != tab.id))
+                // Opening a video must not disable a Top Shelf return target.
+                .disabled(expired || (openingVideo && returnFocus != tab.id))
             }
             navigationButton("For You", key: "for-you", selected: page == "for-you") {
                 openCatalog(.forYou, from: "for-you")
             }
-            .disabled(expired || busy)
+            .disabled(expired || openingVideo)
             navigationButton("Watchlist", key: "watchlist", selected: page == "watchlist") {
                 openCatalog(.watchlist, from: "watchlist")
             }
             .accessibilityIdentifier("library.watchlist")
-            .disabled(expired || busy)
+            .disabled(expired || openingVideo)
             Spacer(minLength: 20)
             if client.isDemo {
                 navigationButton("Connect a server", key: "demo-connect", symbol: "link", showsLabel: true) {
@@ -585,7 +600,7 @@ struct LiveLibraryScreen: View {
             }
             .accessibilityValue(query.isEmpty ? "" : "Filtering for \(query)")
             .accessibilityIdentifier("library.search")
-            .disabled(expired || busy)
+            .disabled(expired || openingVideo)
             navigationButton("Account & tools", key: "account-tools", symbol: "person.crop.circle") {
                 accountDefaultTool = client.isDemo ? .settings : .profiles
                 accountToolFocus = nil
@@ -959,10 +974,8 @@ struct LiveLibraryScreen: View {
                         launchOpen(entry, origin: "feature-play", featured: entry.featuredPath != nil,
                                    resumeImmediately: true)
                     }
-                    .disabled(busy)
                 }
                 control("More info", key: "feature-details") { show(entry, origin: "feature-details") }
-                    .disabled(busy)
             }
         }
         .padding(.horizontal, TVLayout.side)
@@ -994,11 +1007,14 @@ struct LiveLibraryScreen: View {
                     ForEach(LiveLibraryViewFilter.allCases) { filter in
                         control(filter.label, key: "filter-\(filter.rawValue)", compact: true,
                                 selected: libraryView == filter) {
-                            guard libraryView != filter, !busy else { return }
+                            let previous = libraryView
+                            guard previous != filter else { return }
+                            abandonWork()
                             libraryView = filter
-                            self.catalog = nil
-                            catalogOffset = 0
-                            Task { await load(0) }
+                            Task {
+                                await load(0)
+                                if error != nil, libraryView == filter { libraryView = previous }
+                            }
                         }
                         .accessibilityAddTraits(libraryView == filter ? .isSelected : [])
                         .accessibilityIdentifier("library.filter.\(filter.rawValue)")
@@ -1018,6 +1034,7 @@ struct LiveLibraryScreen: View {
                           alignment: .leading, spacing: 30) {
                     ForEach(catalog.items) { entry in poster(entry, namespace: "catalog", wide: false) }
                 }
+                .modifier(TVTurning(active: turning))
             }
             pagination(offset: catalogOffset, next: catalog.nextOffset)
         }
@@ -1027,6 +1044,9 @@ struct LiveLibraryScreen: View {
         .focusSection()
         .id("catalog-shelf")
     }
+
+    /// Another list is on its way; the one on screen steps back until it is here.
+    private var turning: Bool { busy && !openingVideo && !spin }
 
     private var emptyCatalog: String {
         if !query.isEmpty { return "No title in your library matches." }
@@ -1097,7 +1117,7 @@ struct LiveLibraryScreen: View {
             guard !busy else { return }
             openDetails(entry, key: key, namespace: namespace)
         }
-        .disabled(busy)
+        .disabled(openingVideo)
     }
 
     private func cloudRow(_ entry: LiveLibraryEntry, namespace: String) -> some View {
@@ -1115,7 +1135,7 @@ struct LiveLibraryScreen: View {
         .focused($focus, equals: key)
         .id(key)
         .accessibilityIdentifier(key)
-        .disabled(busy || (entry.isFolder != true && entry.watchPath == nil))
+        .disabled(openingVideo || (entry.isFolder != true && entry.watchPath == nil))
     }
 
     // MARK: Title page
@@ -1172,7 +1192,6 @@ struct LiveLibraryScreen: View {
                         launchOpen(target.entry, origin: "detail-play", featured: target.featured,
                                    resumeImmediately: true)
                     }
-                    .disabled(busy)
                 }
                 if client.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
                     control(detailSaving ? "Saving…" : "Mark Watched", key: "detail-watched") {
@@ -1285,7 +1304,6 @@ struct LiveLibraryScreen: View {
                         showSeasonPicker = true
                     }
                     .accessibilityIdentifier("library.season-picker")
-                    .disabled(busy)
                 }
                 if episodes?.hasUncheckedEpisodes == true {
                     Spacer()
@@ -1307,6 +1325,7 @@ struct LiveLibraryScreen: View {
                           alignment: .leading, spacing: 40) {
                     ForEach(episodes.items) { episode in episodeCard(episode) }
                 }
+                .modifier(TVTurning(active: turning))
                 pagination(offset: episodeOffset, next: episodes.nextOffset)
             } else if !busy {
                 Text(episodes?.hasUncheckedEpisodes == true ? "Episode availability is still being checked." : "No episodes are ready to play.")
@@ -1382,7 +1401,7 @@ struct LiveLibraryScreen: View {
             guard !busy, playable else { return }
             openDetails(entry, key: key, namespace: "episode")
         }
-        .disabled(busy || !playable)
+        .disabled(openingVideo || !playable)
     }
 
     private func recheckEpisodes() async {
@@ -1460,7 +1479,6 @@ struct LiveLibraryScreen: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .focusSection()
-            .disabled(busy)
         }
     }
 
@@ -1511,7 +1529,7 @@ struct LiveLibraryScreen: View {
     }
 
     private func applySearch(_ term: String) {
-        guard !busy else { return }
+        abandonWork()
         searchOpen = false
         navigationLocked = false
         catalogPresentation = nil
@@ -1535,6 +1553,7 @@ struct LiveLibraryScreen: View {
 
     private func goHome() {
         navigationLocked = false
+        abandonWork()
         if catalogPresentation != nil { catalogPresentation = nil }
         else if showingHome { return }
         openedFromHome = false
@@ -1622,7 +1641,7 @@ struct LiveLibraryScreen: View {
     }
 
     private func changeCategory(_ tab: LiveLibraryKind) {
-        guard !busy else { return }
+        abandonWork()
         navigationLocked = false
         catalogPresentation = nil
         stagedID = nil
@@ -1706,7 +1725,7 @@ struct LiveLibraryScreen: View {
             )
             closeEpisodeDetails()
             onShelfMutated?()
-            await refresh(preservingContents: false)
+            await refreshContinue(without: entry)
         } catch FixtureConnectionError.unauthorized {
             closeEpisodeDetails()
             linkExpired()
@@ -1714,6 +1733,13 @@ struct LiveLibraryScreen: View {
             closeEpisodeDetails()
             self.error = "Couldn’t mark this title as watched."
         }
+    }
+
+    /// Reads the page again and puts the focus on the card that took the place of one that left.
+    private func refreshContinue(without entry: LiveLibraryEntry) async {
+        await refresh(preservingContents: true)
+        guard !expired, title == nil, !continueWatching.contains(where: { $0.id == entry.id }) else { return }
+        moveFocus(to: continueWatching.first.map { "continue-\($0.id)" } ?? kind.id)
     }
 
     private func hideContinueFromLibrary(_ entry: LiveLibraryEntry) async {
@@ -1724,7 +1750,7 @@ struct LiveLibraryScreen: View {
             try await client.hideContinueWatching(domain: kind.rawValue, cardID: entry.id)
             closeEpisodeDetails()
             onShelfMutated?()
-            await refresh(preservingContents: false)
+            await refreshContinue(without: entry)
         } catch FixtureConnectionError.unauthorized {
             closeEpisodeDetails()
             linkExpired()
@@ -1736,6 +1762,7 @@ struct LiveLibraryScreen: View {
 
     private func show(_ entry: LiveLibraryEntry, origin: String, initialSeason: Int? = nil) {
         navigationLocked = false
+        abandonWork()
         returnFocus = nil
         catalogReturnFocus = origin
         title = entry
@@ -1997,7 +2024,8 @@ struct LiveLibraryScreen: View {
         defer {
             if current == work {
                 busy = false
-                if !expired, focus == nil { focus = previousFocus ?? kind.id }
+                if !expired, focus == nil, catalogPresentation == nil, !showingHome, !searchOpen,
+                   !accountToolsOpen { focus = previousFocus ?? kind.id }
             }
         }
         do {
@@ -2029,8 +2057,13 @@ struct LiveLibraryScreen: View {
                         guard current == work else { return }
                     }
                 }
+                let first = episodes == nil
                 episodes = resolvedPage
                 episodeOffset = offset
+                // Play appears once the episodes are known. Nobody has moved yet, so start there.
+                if first, focus == "details-secondary", let title, resolvedHeroPlayTarget(for: title) != nil {
+                    moveFocus(to: "detail-play")
+                }
                 // Turning to another page of the same list does not change the list.
                 if offset == 0 || playList?.titleID != title?.id || playList?.season != selectedSeason {
                     playListRevision += 1
@@ -2049,7 +2082,9 @@ struct LiveLibraryScreen: View {
         } catch {
             guard current == work else { return }
             self.error = "Check the connection to your server and try again."
-            if title == nil, catalog == nil { moveFocus(to: "catalog-retry") }
+            if showsCatalogFailure || (title == nil && catalog == nil && catalogPresentation == nil && !showingHome) {
+                moveFocus(to: "catalog-retry")
+            }
         }
     }
 
@@ -2077,9 +2112,14 @@ struct LiveLibraryScreen: View {
     @discardableResult
     private func launchOpen(_ entry: LiveLibraryEntry, origin: String, featured: Bool = false,
                             resumeImmediately: Bool = false) -> Task<Void, Never>? {
-        guard !busy else { return nil }
+        guard !openingVideo else { return nil }
         openTask?.cancel()
         let task = Task {
+            // Pressed while the page was still loading: play as soon as it is there.
+            while busy, !openingVideo, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            guard !Task.isCancelled else { return }
             await open(entry, origin: origin, featured: featured, resumeImmediately: resumeImmediately)
         }
         openTask = task
