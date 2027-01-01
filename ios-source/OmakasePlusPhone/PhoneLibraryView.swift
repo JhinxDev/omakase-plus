@@ -358,7 +358,7 @@ struct PhoneLibraryView: View {
                         Text(note)
                             .font(.footnote)
                             .foregroundStyle(Color.appDim)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     }
                 }
                 .frame(width: 208, alignment: .leading)

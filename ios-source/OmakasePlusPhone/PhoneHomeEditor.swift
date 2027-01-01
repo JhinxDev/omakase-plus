@@ -55,11 +55,11 @@ struct PhoneHomeEditor: View {
 
                 Section {
                     ForEach($rows) { $row in
-                        HStack(spacing: 12) {
+                        HStack(spacing: 4) {
                             Text(row.label)
                                 .foregroundStyle(row.hidden ? Color.appDim : Color.appText)
                                 .strikethrough(row.hidden, color: Color.appDim)
-                            Spacer()
+                            Spacer(minLength: 0)
                             Button {
                                 row.hidden.toggle()
                             } label: {

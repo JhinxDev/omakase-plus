@@ -330,7 +330,7 @@ private struct PhonePictureBarModifier: ViewModifier {
                 LinearGradient(
                     stops: [
                         .init(color: Color.appBackground, location: 0),
-                        .init(color: Color.appBackground.opacity(0.97), location: 0.86),
+                        .init(color: Color.appBackground, location: 0.86),
                         .init(color: Color.appBackground.opacity(0), location: 1),
                     ],
                     startPoint: .top,

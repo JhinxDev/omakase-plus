@@ -433,7 +433,7 @@ struct PhoneTitleDetailView: View {
     private var titleNote: String? {
         guard let note = phoneLibraryNote(entry.note) else { return nil }
         // Seasons, episodes, the year and the status already stand elsewhere on this page.
-        var known = #"Season \d+|\d+ Episodes?|Episode \d+|S\d+( ?E\d+)?|\d{4}|In progress|Completed"#
+        var known = #"Season \d+|\d+ Episodes?|Episode \d+|S\d+( ?E\d+)?|\d{4}|In progress|Completed|.+ left|Up next"#
         if (trackedProgress ?? entry.progressEpisodes) != nil, (entry.episodeTotal ?? 0) > 0 {
             known += #"|Watched \d+/\d+"#
         }

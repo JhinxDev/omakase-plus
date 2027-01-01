@@ -300,7 +300,7 @@ struct PhoneCatalogDetailView: View {
         guard let score = card.score else { return nil }
         let value = score == floor(score) ? String(Int(score)) : String(format: "%.1f", score)
         if let label = card.scoreLabel, !label.isEmpty {
-            return "\(value)% · \(label)"
+            return "\(value)%\u{00A0}·\u{00A0}\(label)"
         }
         return "\(value)%"
     }

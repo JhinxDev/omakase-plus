@@ -374,8 +374,14 @@ struct PhonePosterTile: View {
                         Image(systemName: "bookmark.fill")
                             .accessibilityLabel("In Watchlist")
                     }
-                    factsText
-                        .lineLimit(1)
+                    if rating != nil && !facts.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            factsText(facts).lineLimit(1)
+                            factsText("").lineLimit(1)
+                        }
+                    } else {
+                        factsText(facts).lineLimit(1)
+                    }
                 }
                 .font(.footnote)
                 .foregroundStyle(Color.appDim)
@@ -386,7 +392,7 @@ struct PhonePosterTile: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var factsText: Text {
+    private func factsText(_ facts: String) -> Text {
         guard let rating else { return Text(facts) }
         let rest = facts.isEmpty ? "" : " · \(facts)"
         return Text("\(Image(systemName: "star.fill")) \(String(format: "%.1f", rating))\(rest)")
