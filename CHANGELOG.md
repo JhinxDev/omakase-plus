@@ -4,7 +4,7 @@ All notable public changes to Omakase Plus. Public releases use the same
 version in `pyproject.toml`, the package `__version__`, the Git tag and the
 GitHub Release.
 
-## Unreleased
+## 1.4.0 - 2027-01-01
 
 The iPhone and Apple TV apps have a new design, the same one as the website.
 
