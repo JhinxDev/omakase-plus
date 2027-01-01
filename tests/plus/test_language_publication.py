@@ -369,12 +369,13 @@ def test_probe_process_stdout_is_bounded_before_buffering_and_deadline_is_enforc
 
     from language_publication import bounded_probe_runner
 
+    # On Windows a venv's python only starts the real one. Killed in between, it leaves that one
+    # frozen with the pipe open, and the test would wait for it forever.
+    python = getattr(sys, "_base_executable", None) or sys.executable
     with pytest.raises(ValueError, match="output exceeded"):
-        bounded_probe_runner(
-            [sys.executable, "-c", "import sys;sys.stdout.write('x'*300000)"], timeout=5
-        )
+        bounded_probe_runner([python, "-c", "import sys;sys.stdout.write('x'*300000)"], timeout=5)
     with pytest.raises(subprocess.TimeoutExpired):
-        bounded_probe_runner([sys.executable, "-c", "import time;time.sleep(5)"], timeout=0.1)
+        bounded_probe_runner([python, "-c", "import time;time.sleep(5)"], timeout=0.1)
 
 
 def test_current_file_projection_rejects_cross_file_pointer(data, monkeypatch):
