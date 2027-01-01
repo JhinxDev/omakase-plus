@@ -74,6 +74,7 @@ struct HomeScreen: View {
         .onChange(of: isEnabled) { _, enabled in
             // Another page took over, for example from the Top Shelf.
             guard !enabled else { return }
+            suppressCardTapKey = nil
             options = nil
             editing = false
         }

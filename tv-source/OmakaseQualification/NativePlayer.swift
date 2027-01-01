@@ -309,6 +309,8 @@ private struct DirectPlayerControls: View {
                         // VoiceOver and Switch Control read at their own pace.
                         guard session.isDirectPlaybackRequested, !UIAccessibility.isVoiceOverRunning,
                               !UIAccessibility.isSwitchControlRunning else { return }
+                        // A file that is still opening has no picture to make room for.
+                        while session.duration <= 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(250)) }
                         try? await Task.sleep(for: PlaybackSession.controlsStay)
                         guard !Task.isCancelled else { return }
                         showingControls = false
@@ -337,6 +339,10 @@ private struct DirectPlayerControls: View {
         .onPlayPauseCommand {
             session.togglePlayPause()
             showControls()
+        }
+        .onChange(of: session.isDirectPlaybackRequested) { _, playing in
+            // A film that stops by itself must not leave a still picture without a word.
+            if !playing { showControls() }
         }
         .onExitCommand(perform: goBack)
     }

@@ -1236,10 +1236,16 @@ struct LiveLibraryScreen: View {
                     control(detailSaving ? "Saving…" : "Mark Watched", key: "detail-watched") {
                         Task { await markTitleWatched(entry) }
                     }
-                    control("Rate", key: "detail-rate") { detailRatingPicker = true }
+                    control("Rate", key: "detail-rate") {
+                        forgetPlayRequest()
+                        detailRatingPicker = true
+                    }
                 }
                 if synopsis(for: entry) != nil {
-                    control("Read more", key: "details-secondary") { synopsisOpen = true }
+                    control("Read more", key: "details-secondary") {
+                        forgetPlayRequest()
+                        synopsisOpen = true
+                    }
                 } else {
                     control("Back to \(kind.label)", key: "details-secondary", action: leaveTitle)
                 }
@@ -1998,6 +2004,8 @@ struct LiveLibraryScreen: View {
 
     /// A way in from outside finds no open panel, and the top bar where it belongs.
     private func closePanels() {
+        forgetPlayRequest()
+        suppressEpisodePlay = nil
         detailsEntry = nil
         showSeasonPicker = false
         detailRatingPicker = false
