@@ -537,7 +537,7 @@ struct TVBackdrop: View {
             }
             .frame(width: TVLayout.screen.width, height: height)
             .overlay {
-                LinearGradient(gradient: .tvFade(from: 0.22, to: 1, strength: 0.94),
+                LinearGradient(gradient: .tvFade(from: 0.24, to: 0.86, strength: 0.93),
                                startPoint: .trailing, endPoint: .leading)
             }
             .overlay {
@@ -611,7 +611,8 @@ struct TVBackdrop: View {
 // MARK: - Stage
 
 /// What the page is about: title, facts, how far it is watched, the story, and what you can do.
-/// The words change with the focus; the buttons stay where they are.
+/// The words change with the focus; the buttons stay where they are. Give it a height: it fills it
+/// from the bottom, and leaves the story out when a long title needs the room.
 struct TVStage<Actions: View>: View {
     let id: String
     let title: String
@@ -628,9 +629,12 @@ struct TVStage<Actions: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
             ZStack(alignment: .bottomLeading) {
+                // Both versions fill the height they are offered. One that took only the height it
+                // needs would be offered exactly that in the second pass, and no longer "fit".
                 ViewThatFits(in: .vertical) {
-                    words(lines: summaryLines)
-                    words(lines: 0)
+                    words(lines: summaryLines).frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    words(lines: 1).frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    words(lines: 0).frame(maxHeight: .infinity, alignment: .bottomLeading)
                 }
                 .id(id)
                 .transition(.opacity)
@@ -678,15 +682,17 @@ struct TVStage<Actions: View>: View {
     }
 }
 
-/// A heading above a row. The server names some rows "Continue Watching — Anime"; the kind then
-/// stands beside the name, a little quieter.
+/// A heading above a row. Several rows are called "Continue Watching", followed by the kind; the
+/// kind is set a little quieter, so the rows are told apart without shouting.
 struct TVSectionTitle: View {
     let text: String
 
     private var words: Text {
-        let parts = text.components(separatedBy: " — ")
-        guard parts.count == 2 else { return Text(text) }
-        return Text(parts[0]) + Text("  " + parts[1]).foregroundStyle(Color.tvDim)
+        let name = "Continue Watching"
+        let kind = text.hasPrefix(name)
+            ? text.dropFirst(name.count).trimmingCharacters(in: CharacterSet(charactersIn: " —–-·:")) : ""
+        guard !kind.isEmpty else { return Text(text) }
+        return Text(name + " ") + Text(kind).foregroundStyle(Color.tvDim)
     }
 
     var body: some View {

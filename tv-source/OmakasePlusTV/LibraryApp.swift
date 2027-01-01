@@ -95,11 +95,7 @@ struct TVSynopsisScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 34) {
             Text(title).font(.title2.bold()).lineLimit(2).accessibilityAddTraits(.isHeader)
-            ViewThatFits(in: .vertical) {
-                story(.title3)
-                story(.body)
-                story(.caption)
-            }
+            story(synopsis.count < 420 ? .title3 : synopsis.count < 1300 ? .body : .caption)
             Button("Done", action: close)
                 .buttonStyle(TVActionStyle(focused: doneFocused))
                 .focused($doneFocused)

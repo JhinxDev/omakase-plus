@@ -521,7 +521,10 @@ final class ShowcaseCaptureTests: XCTestCase {
             attach(name, app)
         }
         // The first row of For You, with the stage telling about the focused title.
-        for _ in 0..<2 { XCUIRemote.shared.press(.down) }
+        XCUIRemote.shared.press(.down)
+        try await Task.sleep(for: .milliseconds(600))
+        if !focusedElement(in: app).identifier.hasPrefix("for-you.") { attachStructure("97-chips-before", app) }
+        XCUIRemote.shared.press(.down)
         try await Task.sleep(for: .seconds(2))
         attach("10-tvos-for-you-row", app)
         XCUIRemote.shared.press(.select)
@@ -666,6 +669,15 @@ final class ShowcaseCaptureTests: XCTestCase {
         attach("07-tvos-demo-home", app)
         await openTab("nav-movie", in: app)
         attach("08-tvos-demo-movies", app)
+        let film = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'catalog-'")).firstMatch
+        if await go(to: film, in: app) {
+            XCUIRemote.shared.press(.select)
+            XCTAssertTrue(app.buttons["details-secondary"].waitForExistence(timeout: 8), "A demo film must open")
+            try await Task.sleep(for: .seconds(3))
+            attach("28-tvos-demo-title", app)
+            XCUIRemote.shared.press(.menu)
+            try await Task.sleep(for: .seconds(1.5))
+        }
 
         let exitDemo = app.buttons["library.demo-connect"]
         if await go(to: exitDemo, in: app) {
@@ -744,20 +756,29 @@ final class ShowcaseCaptureTests: XCTestCase {
 
     @MainActor
     private func go(to target: XCUIElement, in app: XCUIApplication, line: UInt = #line) async -> Bool {
-        guard target.waitForExistence(timeout: 8) else {
+        // Rows further down are only built when the focus comes near them.
+        for _ in 0..<8 where !target.waitForExistence(timeout: 2) {
+            XCUIRemote.shared.press(.down)
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        guard target.exists else {
+            attachStructure("97-missing", app)
             XCTFail("Missing: \(target)", line: line)
             return false
         }
+        var direction = XCUIRemote.Button.down
+        var noted = false
         for _ in 0..<28 {
             if target.hasFocus { return true }
             let current = focusedElement(in: app)
             guard current.exists else {
-                XCUIRemote.shared.press(.down)
+                if !noted { attachStructure("97-no-focus", app) }
+                noted = true
+                XCUIRemote.shared.press(direction)
                 try? await Task.sleep(for: .milliseconds(250))
                 continue
             }
             let from = current.frame, to = target.frame
-            let direction: XCUIRemote.Button
             if to.minY >= from.maxY - 8 { direction = .down }
             else if to.maxY <= from.minY + 8 { direction = .up }
             else { direction = to.midX > from.midX ? .right : .left }
@@ -767,6 +788,16 @@ final class ShowcaseCaptureTests: XCTestCase {
         attach("98-unreachable-\(target.identifier)", app)
         XCTFail("The remote cannot reach \(target.identifier)", line: line)
         return false
+    }
+
+    /// What VoiceOver and the tests can see of the page, for finding out why a step failed.
+    @MainActor
+    private func attachStructure(_ name: String, _ app: XCUIApplication) {
+        let att = XCTAttachment(string: app.debugDescription)
+        att.name = name
+        att.lifetime = .keepAlways
+        add(att)
+        attach(name + "-picture", app)
     }
 
     @MainActor
