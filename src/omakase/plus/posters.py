@@ -186,6 +186,11 @@ def remember_artwork_url(anilist_id: int, kind: str, url: str | None) -> None:
         _ARTWORK_HINTS.popitem(last=False)
 
 
+def remembered_banner_url(anilist_id: int) -> str | None:
+    """The AniList banner already seen for this anime, if any. Asks nobody."""
+    return _pop_artwork_hint(anilist_id, "banner")
+
+
 def _graphql_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     sem = _GRAPHQL_SEMAPHORES.get(loop)

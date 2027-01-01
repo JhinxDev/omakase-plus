@@ -36,60 +36,52 @@ struct PhoneDiscoverView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if !isSearchMode {
-                    Picker("Discover category", selection: $category) {
-                        ForEach(LiveRecommendationCategory.allCases) { item in
-                            Text(item.label).tag(item)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                }
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if let feedbackMessage {
-                            Label(feedbackMessage, systemImage: "checkmark.circle.fill")
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(Color.appAccent)
-                                .padding(.horizontal, 16)
-                        }
-                        if let warnings = displayedPage?.warnings, !warnings.isEmpty {
-                            ForEach(warnings) { warning in
-                                Label(warning.detail, systemImage: "info.circle")
-                                    .font(.caption)
-                                    .foregroundStyle(Color.appWarning)
-                                    .padding(.horizontal, 16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if !isSearchMode {
+                        Picker("Discover category", selection: $category) {
+                            ForEach(LiveRecommendationCategory.allCases) { item in
+                                Text(item.label).tag(item)
                             }
                         }
-                        if isSearchMode {
-                            searchContent
-                        } else {
-                            recommendationsContent
-                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.vertical, 12)
+                    if let feedbackMessage {
+                        PhoneNoteLine(text: phoneFeedback(feedbackMessage), kind: .success)
+                            .padding(.horizontal, 16)
+                    }
+                    if let notice = LiveServerWords.incomplete(displayedPage?.warnings ?? []) {
+                        PhoneNoteLine(text: notice, kind: .warning)
+                            .padding(.horizontal, 16)
+                    }
+                    if isSearchMode {
+                        searchContent
+                    } else {
+                        recommendationsContent
+                    }
                 }
-                .refreshable {
-                    await retryLastLoad()
-                }
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
-            .phoneSoftTopScrollEdge()
+            .refreshable {
+                await retryLastLoad()
+            }
+            .phoneListBar()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Discover")
-            .toolbarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.large)
             .phoneDemoToolbar(store: store)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
                         PhoneWatchlistView(store: store, client: client)
                     } label: {
-                        Label("Watchlist", systemImage: "bookmark.fill")
+                        Label("Watchlist", systemImage: "bookmark")
                             .labelStyle(.iconOnly)
                     }
+                    .tint(Color.appText)
                     .accessibilityIdentifier("phone.discover.watchlist")
                     .accessibilityLabel("Open Watchlist")
                 }
@@ -145,31 +137,20 @@ struct PhoneDiscoverView: View {
     @ViewBuilder
     private var searchContent: some View {
         if trimmedSearch.count < 2 {
-            ContentUnavailableView(
-                "Keep Typing to Search",
-                systemImage: "magnifyingglass",
-                description: Text("Type at least 2 characters to search anime, movies, or TV shows.")
+            PhoneMessage(
+                icon: "magnifyingglass",
+                title: "Keep typing to search",
+                text: "Type at least 2 characters to search anime, movies, or TV shows."
             )
-            .frame(maxWidth: .infinity, minHeight: 220)
+            .padding(.top, 32)
         } else if searchLoading && searchPage == nil {
-            ProgressView("Searching for “\(trimmedSearch)”…")
-                .tint(Color.appAccent)
-                .frame(maxWidth: .infinity, minHeight: 240)
+            PhoneMessage(title: "Searching for “\(trimmedSearch)”…", loading: true)
+                .padding(.top, 48)
         } else if let searchError, searchPage == nil {
-            VStack(spacing: 14) {
-                Text(searchError)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.appWarning)
-                    .multilineTextAlignment(.center)
-                Button("Retry") {
-                    Task { await runSearch(trimmedSearch) }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.appAccent)
-                .foregroundStyle(Color.appBackground)
+            PhoneMessage(icon: "wifi.exclamationmark", title: searchError, actionTitle: "Retry") {
+                Task { await runSearch(trimmedSearch) }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, minHeight: 240)
+            .padding(.top, 32)
         } else {
             if searchLoading {
                 HStack(spacing: 8) {
@@ -183,9 +164,7 @@ struct PhoneDiscoverView: View {
                 .padding(.horizontal, 16)
             }
             if let searchError {
-                Text(searchError)
-                    .font(.footnote)
-                    .foregroundStyle(Color.appWarning)
+                PhoneNoteLine(text: searchError, kind: .warning)
                     .padding(.horizontal, 16)
             }
             if let searchPage {
@@ -196,8 +175,12 @@ struct PhoneDiscoverView: View {
                     rowSection(row)
                 }
                 if visibleRows.isEmpty && !searchLoading {
-                    ContentUnavailableView.search(text: activeSearchQuery.isEmpty ? trimmedSearch : activeSearchQuery)
-                        .frame(maxWidth: .infinity, minHeight: 220)
+                    PhoneMessage(
+                        icon: "magnifyingglass",
+                        title: "No results for “\(activeSearchQuery.isEmpty ? trimmedSearch : activeSearchQuery)”",
+                        text: "Check the spelling or try another name."
+                    )
+                    .padding(.top, 32)
                 }
             }
         }
@@ -206,29 +189,16 @@ struct PhoneDiscoverView: View {
     @ViewBuilder
     private var recommendationsContent: some View {
         if loading && recommendationsPage == nil {
-            ProgressView("Loading recommendations…")
-                .tint(Color.appAccent)
-                .frame(maxWidth: .infinity, minHeight: 240)
+            PhoneMessage(title: "Loading recommendations…", loading: true)
+                .padding(.top, 48)
         } else if let loadError, recommendationsPage == nil {
-            VStack(spacing: 14) {
-                Text(loadError)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.appWarning)
-                    .multilineTextAlignment(.center)
-                Button("Retry") {
-                    Task { await reload() }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.appAccent)
-                .foregroundStyle(Color.appBackground)
+            PhoneMessage(icon: "wifi.exclamationmark", title: loadError, actionTitle: "Retry") {
+                Task { await reload() }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, minHeight: 240)
+            .padding(.top, 32)
         } else if let recommendationsPage {
             if let loadError {
-                Text(loadError)
-                    .font(.footnote)
-                    .foregroundStyle(Color.appWarning)
+                PhoneNoteLine(text: loadError, kind: .warning)
                     .padding(.horizontal, 16)
             }
             let visibleRows = recommendationsPage.rows.filter { row in
@@ -238,12 +208,12 @@ struct PhoneDiscoverView: View {
                 rowSection(row)
             }
             if visibleRows.isEmpty {
-                ContentUnavailableView(
-                    "No Recommendations Yet",
-                    systemImage: "sparkles",
-                    description: Text("Pull to refresh or switch categories above.")
+                PhoneMessage(
+                    icon: "sparkles",
+                    title: "No recommendations yet",
+                    text: "Pull to refresh or switch categories above."
                 )
-                .frame(maxWidth: .infinity, minHeight: 220)
+                .padding(.top, 32)
             }
         }
     }
@@ -252,12 +222,11 @@ struct PhoneDiscoverView: View {
         let visibleCards = row.cards.filter { !dismissedKeys.contains($0.key) }
         return Group {
             if !visibleCards.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(row.title)
-                        .font(.title3.bold())
+                VStack(alignment: .leading, spacing: 10) {
+                    PhoneSectionHeader(title: row.title)
                         .padding(.horizontal, 16)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 14) {
+                        LazyHStack(alignment: .top, spacing: 12) {
                             ForEach(visibleCards) { card in
                                 discoverCard(card)
                             }
@@ -275,91 +244,42 @@ struct PhoneDiscoverView: View {
         let isSaved = savedKeys.contains(card.key) || card.saved == true || card.watchStatus == "planned"
         let isOwned = card.owned == true
         let canTrack = card.trackMediaID != nil || card.kind == "movie"
-        return VStack(alignment: .leading, spacing: 8) {
-            NavigationLink {
-                PhoneCatalogDetailView(
-                    store: store,
-                    client: client,
-                    card: card,
-                    initiallySaved: isSaved,
-                    onSavedUpdated: { saved in
-                        if saved {
-                            savedKeys.insert(card.key)
-                        } else {
-                            savedKeys.remove(card.key)
-                        }
-                    },
-                    onDismissed: { dismissedKeys.insert(card.key) }
-                )
-            } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    ZStack(alignment: .topTrailing) {
-                        PhoneArtworkView(
-                            cacheKey: "rec:\(card.key)",
-                            source: .recommendation(client, card),
-                            maxPixelSize: 420
-                        )
-                        .frame(width: 140, height: 210)
-                        .clipShape(.rect(cornerRadius: 12))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(Color.appKeyline, lineWidth: 1)
-                        )
-
-                        if isOwned {
-                            Text("In Library")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.appBackground.opacity(0.85), in: Capsule())
-                                .overlay(Capsule().strokeBorder(Color.appAccent.opacity(0.5), lineWidth: 0.75))
-                                .foregroundStyle(Color.appAccent)
-                                .padding(6)
-                        }
+        return NavigationLink {
+            PhoneCatalogDetailView(
+                store: store,
+                client: client,
+                card: card,
+                initiallySaved: isSaved,
+                onSavedUpdated: { saved in
+                    if saved {
+                        savedKeys.insert(card.key)
+                    } else {
+                        savedKeys.remove(card.key)
                     }
-
-                    Text(card.title)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(2)
-                        .foregroundStyle(Color.appText)
-                        .multilineTextAlignment(.leading)
-
-                    if let subtitle = cardSubtitle(card) {
-                        Text(subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(Color.appMuted)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(width: 140, alignment: .leading)
-                .accessibilityElement(children: .combine)
-            }
-            .buttonStyle(PhonePressButtonStyle())
-
-            if isSaved {
-                Label("In Watchlist", systemImage: "bookmark.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.appAccent)
-            } else if !isOwned && canTrack {
-                Button {
+                },
+                onDismissed: { dismissedKeys.insert(card.key) }
+            )
+        } label: {
+            PhonePosterTile(
+                cacheKey: "rec:\(card.key)",
+                source: .recommendation(client, card),
+                title: card.title,
+                facts: cardSubtitle(card) ?? "",
+                saved: isSaved
+            )
+            .frame(width: 130)
+            .opacity(savingKey == card.key ? 0.5 : 1)
+        }
+        .buttonStyle(PhonePressButtonStyle())
+        .accessibilityIdentifier("phone.discover.card.\(card.key)")
+        .contextMenu {
+            if !isSaved && !isOwned && canTrack {
+                Button(savingKey == card.key ? "Saving…" : "Add to Watchlist", systemImage: "bookmark") {
                     Task { await saveToWatchlist(card) }
-                } label: {
-                    Label(
-                        savingKey == card.key ? "Saving…" : "Watchlist",
-                        systemImage: "bookmark"
-                    )
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 32)
                 }
-                .buttonStyle(.bordered)
-                .tint(Color.appAccent)
                 .disabled(savingKey != nil)
             }
         }
-        .frame(width: 140, alignment: .leading)
     }
 
     private func cardSubtitle(_ card: LiveRecommendation) -> String? {

@@ -203,7 +203,7 @@ enum TVTopShelfLibrary {
             for card in row.cards {
                 let entry = card.entry
                 guard entry.watchPath != nil, card.domain != .cloud else { continue }
-                let subtitle = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                let subtitle = LiveServerWords.note(card.subtitle) ?? ""
                 let stillPath = card.episodeArtwork ?? card.animeEpisodeArtworkPath
                 collected.append(
                     Candidate(
@@ -227,7 +227,7 @@ enum TVTopShelfLibrary {
                 for card in row.cards {
                     let entry = card.entry
                     guard entry.watchPath != nil, card.domain != .cloud else { continue }
-                    let subtitle = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let subtitle = LiveServerWords.note(card.subtitle) ?? ""
                     let stillPath = card.episodeArtwork ?? card.animeEpisodeArtworkPath
                     collected.append(
                         Candidate(
@@ -315,7 +315,7 @@ enum TVTopShelfLibrary {
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.jpegData(withCompressionQuality: 0.82) { context in
             let rect = CGRect(origin: .zero, size: size)
-            UIColor(red: 0.071, green: 0.086, blue: 0.125, alpha: 1).setFill()
+            UIColor(red: 0x14 / 255, green: 0x13 / 255, blue: 0x1A / 255, alpha: 1).setFill()
             context.fill(rect)
             if let image, image.size.width > 0, image.size.height > 0 {
                 let widthScale = size.width / image.size.width
@@ -328,10 +328,7 @@ enum TVTopShelfLibrary {
                 return
             }
             let inset: CGFloat = 32
-            let accent = UIColor(red: 0.765, green: 0.694, blue: 1, alpha: 1)
-            let line = CGRect(x: inset, y: size.height * 0.59, width: 48, height: 5)
-            accent.setFill()
-            context.fill(line)
+            let top = size.height * 0.64
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byTruncatingTail
             let text = NSAttributedString(string: title, attributes: [
@@ -339,8 +336,7 @@ enum TVTopShelfLibrary {
                 .foregroundColor: UIColor.white,
                 .paragraphStyle: paragraph,
             ])
-            text.draw(with: CGRect(x: inset, y: line.maxY + 16,
-                                   width: size.width - inset * 2, height: size.height - line.maxY - inset),
+            text.draw(with: CGRect(x: inset, y: top, width: size.width - inset * 2, height: size.height - top - inset),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
     }

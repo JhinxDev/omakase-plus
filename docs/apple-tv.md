@@ -6,7 +6,9 @@ connected Real-Debrid account.
 
 ## What the app does
 
-- Browse Anime, Movies and TV shelves, with Continue Watching and title details.
+- Browse Anime, Movies and TV under one top bar, with Continue Watching, title
+  pages, For You, your watchlist and search. The top of each page tells about the
+  card in focus: what it is about, how far you are and what you can do with it.
 - On Home inside Omakase, Anime Continue Watching shows the episode still when
   it can be matched. The card uses the full series poster while the still loads
   or when episode artwork is unavailable.
@@ -38,8 +40,12 @@ connected Real-Debrid account.
   it shows resolution, video and audio codecs, container and file size.
 - Prepare the next episode on the AVPlayer path so **Up Next** can start cleanly.
   The artwork cache uses a bounded memory store decoded off the main thread.
-- Refresh the current shelf with the circular-arrow button. Back returns from an
-  episode to the series page before the shelf.
+- Hold the select button on a card for its options, such as **Mark as Watched** and
+  **Remove from Continue Watching**.
+- Press Back on the remote to go up one step: from a panel to the page, from a
+  title to its list, from a page to the top bar, and from Home out of the app.
+- Refresh the library, edit Home, switch profile and change settings under the
+  round button at the end of the top bar.
 - After about ten seconds of waiting, the loading screen switches to a subtle
   looping animation instead of a plain spinner.
 

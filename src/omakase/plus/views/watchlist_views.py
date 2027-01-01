@@ -33,6 +33,10 @@ def saved_media_watchlist(
                            json_extract(tc.metadata_json, '$.poster_url')
                        ) AS poster_url,
                        COALESCE(
+                           mc.backdrop_url,
+                           json_extract(tc.metadata_json, '$.backdrop_url')
+                       ) AS backdrop_url,
+                       COALESCE(
                            w.year,
                            mc.year,
                            json_extract(tc.metadata_json, '$.year')

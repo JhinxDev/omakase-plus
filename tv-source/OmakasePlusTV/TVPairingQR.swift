@@ -11,9 +11,9 @@ struct TVPairingQR: View {
         Group {
             if let image = renderedImage ?? makeImage() {
                 Image(uiImage: image).resizable().interpolation(.none)
-                    .frame(width: 310, height: 310)
-                    .padding(24)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 14))
+                    .frame(width: 400, height: 400)
+                    .padding(36)
+                    .background(.white, in: .rect(cornerRadius: 32))
                     .accessibilityLabel("QR code for Omakase Plus Apple TV setup")
             }
         }

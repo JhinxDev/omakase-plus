@@ -158,7 +158,7 @@ struct NetworkLibraryScreen: View {
                         .foregroundStyle(.secondary)
                     TextField("Test server address", text: $origin)
                     SecureField("One-time code", text: $code)
-                    if let error = model.error { Text(error).foregroundStyle(.yellow) }
+                    if let error = model.error { Text(error).foregroundStyle(Color.tvWarning) }
                     HStack {
                         Button("Connect") {
                             let entered = code
@@ -236,6 +236,7 @@ struct LiveTestScreen: View {
     @State private var profileError: String?
     @State private var enteringServer = false
     @State private var serverKeyboardRequest = false
+    @State private var linkKeyboardRequest = false
     @State private var challenge: LiveLibraryClient.DeviceChallenge?
     @State private var pairingError: String?
     @AppStorage("omakase.tv.server-origin") private var server =
@@ -373,91 +374,21 @@ struct LiveTestScreen: View {
                            add: { pairingError = nil; enteringServer = true },
                            done: { showingProfiles = false })
             } else if restoring {
-                ProgressView("Restoring your profile…")
+                TVPageLoading(label: "Restoring your profile")
             } else if restoreFailed {
-                VStack(alignment: .leading, spacing: 24) {
-                    Text("Couldn’t restore your profile").font(.largeTitle.bold())
-                    Text("Check your connection and try again. Your saved profile is still on this TV.")
-                        .foregroundStyle(Color.tvMuted)
+                TVMessage(title: "Couldn’t restore your profile.",
+                          text: "Check your connection and try again. Your saved profile is still on this TV.") {
                     Button("Try again") {
                         restoring = true
                         Task { await restoreProfiles() }
                     }
-                    .buttonStyle(TVActionStyle(focused: focus == .setup))
-                    .focusEffectDisabled()
+                    .buttonStyle(TVActionStyle(focused: focus == .setup, role: .primary))
                     .focused($focus, equals: .setup)
                 }
+                .padding(.horizontal, TVLayout.side)
                 .defaultFocus($focus, .setup)
             } else if library == nil {
-                HStack(alignment: .center, spacing: 94) {
-                    VStack(alignment: .leading, spacing: 22) {
-                        HStack(spacing: 16) {
-                            TVBrandMark(size: 34)
-                            Text("OMAKASE PLUS")
-                                .font(.headline.weight(.semibold)).tracking(6)
-                                .foregroundStyle(Color.tvFocus)
-                        }
-                        Text("Your library on Apple TV")
-                            .font(.largeTitle.bold())
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("live.heading")
-                        Text("Connect to your self-hosted Omakase Plus server, or explore Demo Mode with Creative Commons Blender Open Movies.")
-                            .font(.title3)
-                            .foregroundStyle(Color.tvMuted)
-                        if let profileError { Text(profileError).foregroundStyle(Color.tvWarning) }
-                        HStack(spacing: 18) {
-                            Button("Set up Apple TV") {
-                                pairingError = nil
-                                enteringServer = true
-                            }
-                                .buttonStyle(TVActionStyle(focused: focus == .setup, tint: .tvFocus))
-                                .focusEffectDisabled()
-                                .focused($focus, equals: .setup)
-                                .accessibilityIdentifier("live.enter")
-                            Button("Try Demo") {
-                                startDemo()
-                            }
-                                .buttonStyle(TVActionStyle(focused: focus == .demo, tint: .tvAccent))
-                                .focusEffectDisabled()
-                                .focused($focus, equals: .demo)
-                                .accessibilityIdentifier("live.demo")
-                        }
-                        .padding(.top, 10)
-                        Button("Use a one-time link") { showingEditor = true }
-                            .buttonStyle(TVActionStyle(focused: focus == .manual))
-                            .focusEffectDisabled()
-                            .focused($focus, equals: .manual)
-                            .accessibilityIdentifier("live.manual")
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 28) {
-                        Label("On your phone or computer", systemImage: "iphone.and.arrow.right")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(Color.tvText)
-                        VStack(alignment: .leading, spacing: 18) {
-                            instruction("01", "Set up with your Omakase server address.")
-                            instruction("02", "Scan the QR code shown on this TV.")
-                            instruction("03", "Sign in on your phone and approve the code.")
-                        }
-                        Divider().overlay(Color.tvKeyline)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Early Public Release · Solo-Developed")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.tvAccent)
-                            Text("No server yet? Select Try Demo to browse and stream Creative Commons films immediately.")
-                                .font(.caption)
-                                .foregroundStyle(Color.tvMuted)
-                        }
-                    }
-                    .padding(38)
-                    .frame(width: 570, alignment: .leading)
-                    .background(Color.tvSurface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16)
-                            .strokeBorder(Color.tvKeyline, lineWidth: 1)
-                    }
-                }
-                .padding(.horizontal, 108)
+                welcome
                 .defaultFocus($focus, .setup)
                 .fullScreenCover(isPresented: $showingEditor, onDismiss: {
                     invitation = ""
@@ -601,19 +532,77 @@ struct LiveTestScreen: View {
         topShelfUnavailable = destination == nil
     }
 
+    private var welcome: some View {
+        HStack(alignment: .center, spacing: 120) {
+            VStack(alignment: .leading, spacing: 26) {
+                TVBrandMark(size: 84).padding(.bottom, 14)
+                Text("Your library on Apple TV")
+                    .font(.system(size: 72, weight: .bold))
+                    .tracking(-0.8)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("live.heading")
+                Text("Connect to your own Omakase Plus server, or look around first with free films from the Blender studio.")
+                    .font(.body)
+                    .lineSpacing(6)
+                    .foregroundStyle(Color.tvMuted)
+                    .frame(maxWidth: 820, alignment: .leading)
+                if let profileError {
+                    Text(profileError).font(.body.weight(.medium)).foregroundStyle(Color.tvWarning)
+                }
+                HStack(spacing: 20) {
+                    Button("Set up Apple TV") {
+                        pairingError = nil
+                        enteringServer = true
+                    }
+                    .buttonStyle(TVActionStyle(focused: focus == .setup, role: .primary))
+                    .focused($focus, equals: .setup)
+                    .accessibilityIdentifier("live.enter")
+                    Button("Try Demo") { startDemo() }
+                        .buttonStyle(TVActionStyle(focused: focus == .demo))
+                        .focused($focus, equals: .demo)
+                        .accessibilityIdentifier("live.demo")
+                    Button("Use a one-time link") { showingEditor = true }
+                        .buttonStyle(TVActionStyle(focused: focus == .manual))
+                        .focused($focus, equals: .manual)
+                        .accessibilityIdentifier("live.manual")
+                }
+                .padding(.top, 18)
+                .focusSection()
+                Text("Early Public Release · Solo-Developed")
+                    .font(.caption)
+                    .foregroundStyle(Color.tvDim)
+                    .padding(.top, 20)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 40) {
+                instruction("1", "Enter the address of your server.")
+                instruction("2", "Scan the code on this TV with your phone.")
+                instruction("3", "Sign in there and approve this TV.")
+            }
+            .frame(width: 520, alignment: .leading)
+        }
+        .padding(.horizontal, TVLayout.side)
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
+        .ignoresSafeArea()
+    }
+
     private var serverScreen: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            Text(showingProfiles ? "Add a profile" : "Set up Apple TV")
-                .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 24) {
+            TVBrandMark(size: 64).padding(.bottom, 10)
+            Text(showingProfiles ? "Add a profile" : "Where is your server?")
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("Enter the HTTPS address you use to open Omakase Plus in your browser.")
-                .foregroundStyle(.secondary)
+                .font(.body)
+                .foregroundStyle(Color.tvMuted)
             Button { serverKeyboardRequest.toggle() } label: {
-                Label(server.isEmpty ? "Enter server address" : server, systemImage: "link")
+                Label(server.isEmpty ? "Server address" : server, systemImage: "link")
+                    .font(.body.weight(.medium))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .tvInputSurface(focused: focus == .server)
             }
-                .buttonStyle(TVActionStyle(focused: focus == .server))
-                .focusEffectDisabled()
+                .buttonStyle(TVBareButtonStyle())
                 .focused($focus, equals: .server)
                 .accessibilityLabel("Omakase server address")
                 .accessibilityValue(server)
@@ -629,11 +618,13 @@ struct LiveTestScreen: View {
                     .clipped()
                     .accessibilityHidden(true)
                 }
-            if let pairingError { Text(pairingError).foregroundStyle(.yellow) }
-            HStack(spacing: 18) {
+                .padding(.top, 14)
+            if let pairingError {
+                Text(pairingError).font(.body.weight(.medium)).foregroundStyle(Color.tvWarning)
+            }
+            HStack(spacing: 20) {
                 Button(connecting ? "Connecting…" : "Show sign-in code", action: startPairing)
-                    .buttonStyle(TVActionStyle(focused: focus == .begin, tint: .tvFocus))
-                    .focusEffectDisabled()
+                    .buttonStyle(TVActionStyle(focused: focus == .begin, role: .primary))
                     .focused($focus, equals: .begin)
                     .accessibilityIdentifier("live.showCode")
                     .disabled(connecting || server.isEmpty)
@@ -642,13 +633,13 @@ struct LiveTestScreen: View {
                     focus = .setup
                 }
                 .buttonStyle(TVActionStyle(focused: focus == .pairBack))
-                .focusEffectDisabled()
                 .focused($focus, equals: .pairBack)
                 .disabled(connecting)
             }
+            .padding(.top, 14)
+            .focusSection()
         }
-        .frame(maxWidth: 900)
-        .padding(70)
+        .frame(width: 1000, alignment: .leading)
         .defaultFocus($focus, server.isEmpty ? .server : .begin)
         .task {
             focus = server.isEmpty ? .server : .begin
@@ -662,40 +653,49 @@ struct LiveTestScreen: View {
     }
 
     private func pairingScreen(_ challenge: LiveLibraryClient.DeviceChallenge) -> some View {
-        HStack(alignment: .center, spacing: 76) {
+        HStack(alignment: .center, spacing: 140) {
             VStack(alignment: .leading, spacing: 24) {
-                Text("OMAKASE PLUS").font(.headline.weight(.semibold)).tracking(6)
-                    .foregroundStyle(Color.tvFocus)
-                Text(showingProfiles ? "Link this profile" : "Link your Apple TV")
-                    .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                TVBrandMark(size: 64).padding(.bottom, 10)
+                Text(showingProfiles ? "Link this profile" : "Scan to link this TV")
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text(showingProfiles
                      ? "On your phone, sign in as the person you’re adding and approve this code."
-                     : "Scan with your phone, sign in, and confirm the code below.")
-                    .foregroundStyle(.secondary)
+                     : "Scan with your phone, sign in, and check that it shows this code.")
+                    .font(.body)
+                    .foregroundStyle(Color.tvMuted)
                 Text(challenge.code)
-                    .font(.largeTitle.weight(.semibold).monospaced())
+                    .font(.system(size: 92, weight: .bold)).monospacedDigit()
+                    .tracking(6)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.vertical, 10)
                     .accessibilityIdentifier("live.deviceCode")
-                Text(challenge.verificationURL.host ?? "")
-                    .font(.callout)
-                Text("You can also enter the code in Settings → Devices.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text("Without a phone: open \(challenge.verificationURL.host ?? "your server") and enter the code under Settings → Devices.")
+                    .font(.caption)
+                    .foregroundStyle(Color.tvDim)
+                HStack(spacing: 24) {
+                    Button(pairingError == nil ? "Cancel" : "Get a new code") {
+                        self.challenge = nil
+                        pairingError = nil
+                        focus = .begin
+                    }
+                    .buttonStyle(TVActionStyle(focused: focus == .pairBack))
+                    .focused($focus, equals: .pairBack)
+                    if pairingError == nil {
+                        ProgressView().tint(Color.tvAccent).accessibilityHidden(true)
+                        Text("Waiting for your approval").font(.body).foregroundStyle(Color.tvMuted)
+                    }
+                }
+                .padding(.top, 18)
                 if let pairingError {
-                    Text(pairingError).foregroundStyle(.yellow)
-                } else {
-                    ProgressView("Waiting for approval")
+                    Text(pairingError).font(.body.weight(.medium)).foregroundStyle(Color.tvWarning)
                 }
-                Button(pairingError == nil ? "Cancel" : "Get a new code") {
-                    self.challenge = nil
-                    pairingError = nil
-                    focus = .begin
-                }
-                .buttonStyle(TVActionStyle(focused: focus == .pairBack))
-                .focusEffectDisabled()
-                .focused($focus, equals: .pairBack)
             }
+            .frame(width: 900, alignment: .leading)
             TVPairingQR(url: challenge.verificationURL)
         }
-        .padding(.horizontal, 110)
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
+        .ignoresSafeArea()
         .defaultFocus($focus, .pairBack)
         .onExitCommand {
             self.challenge = nil
@@ -878,10 +878,9 @@ struct LiveTestScreen: View {
         focus = .setup
     }
 
-    private var preplayArtwork: TVLibraryArtwork? {
+    private var preplayArtwork: TVBackdropPicture? {
         guard let library, let passSeries else { return nil }
-        let still = passEpisode.flatMap { $0.episodeArtwork == nil ? nil : $0 }
-        return TVLibraryArtwork(entry: still ?? passSeries, client: library, banner: true, showsPlaceholder: false)
+        return .entry(passSeries, client: library)
     }
 
     private func savedPosition(_ pass: LiveTestPass) -> Double? {
@@ -1262,49 +1261,71 @@ struct LiveTestScreen: View {
     }
 
     private func instruction(_ number: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 18) {
+        HStack(alignment: .firstTextBaseline, spacing: 28) {
             Text(number)
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .foregroundStyle(Color.tvFocus)
+                .font(.title3.weight(.bold)).monospacedDigit()
+                .foregroundStyle(Color.tvAccent)
+                .frame(width: 34, alignment: .leading)
                 .accessibilityHidden(true)
-            Text(text).font(.callout).foregroundStyle(Color.tvMuted)
+            Text(text).font(.body.weight(.medium)).foregroundStyle(Color.tvText)
         }
     }
 
     private var linkEditor: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            Text("Use a one-time link")
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text("Select the field to open the Apple TV keyboard, then paste the link you copied.")
-                .font(.body)
-                .foregroundStyle(Color.tvMuted)
-            SecureField("One-time link", text: $invitation)
-                .textFieldStyle(.plain)
-                .focusEffectDisabled()
-                .tvInputSurface(focused: focus == .invitation)
-                .focused($focus, equals: .invitation)
+        TVFocusPage(start: Field.invitation) { pageFocus in
+            VStack(alignment: .leading, spacing: 24) {
+                TVBrandMark(size: 64).padding(.bottom, 10)
+                Text("Use a one-time link")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text("Select the field to open the Apple TV keyboard, then paste the link you copied.")
+                    .font(.body)
+                    .foregroundStyle(Color.tvMuted)
+                Button { linkKeyboardRequest.toggle() } label: {
+                    Label(invitation.isEmpty ? "One-time link" : String(repeating: "•", count: min(invitation.count, 32)),
+                          systemImage: "link")
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .tvInputSurface(focused: pageFocus.wrappedValue == .invitation)
+                }
+                .buttonStyle(TVBareButtonStyle())
+                .focused(pageFocus, equals: .invitation)
+                .accessibilityLabel("One-time link")
+                .accessibilityValue(invitation.isEmpty ? "" : "Entered")
+                .accessibilityHint("Opens the Apple TV keyboard")
                 .accessibilityIdentifier("live.invitation")
-                .onSubmit { if !invitation.isEmpty { focus = .open } }
-            if let error { Text(error).foregroundStyle(.yellow) }
-            HStack(spacing: 24) {
-                Button(connecting ? "Connecting…" : "Connect", action: connect)
-                    .buttonStyle(TVActionStyle(focused: focus == .open, tint: .tvFocus))
-                    .focusEffectDisabled()
-                    .focused($focus, equals: .open)
-                    .disabled(connecting || invitation.isEmpty)
-                Button("Cancel") { showingEditor = false }
-                    .buttonStyle(TVActionStyle(focused: focus == .cancel))
-                    .focusEffectDisabled()
-                    .focused($focus, equals: .cancel)
-                    .disabled(connecting)
+                .disabled(connecting)
+                .background {
+                    TVSystemKeyboard(text: $invitation, requested: linkKeyboardRequest,
+                                     prompt: "One-time link", keyboard: .URL, secure: true) {
+                        if !invitation.isEmpty { pageFocus.wrappedValue = .open }
+                    }
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .accessibilityHidden(true)
+                }
+                .padding(.top, 14)
+                if let error { Text(error).font(.body.weight(.medium)).foregroundStyle(Color.tvWarning) }
+                HStack(spacing: 20) {
+                    Button(connecting ? "Connecting…" : "Connect", action: connect)
+                        .buttonStyle(TVActionStyle(focused: pageFocus.wrappedValue == .open, role: .primary))
+                        .focused(pageFocus, equals: .open)
+                        .disabled(connecting || invitation.isEmpty)
+                    Button("Cancel") { showingEditor = false }
+                        .buttonStyle(TVActionStyle(focused: pageFocus.wrappedValue == .cancel))
+                        .focused(pageFocus, equals: .cancel)
+                        .disabled(connecting)
+                }
+                .padding(.top, 14)
+                .focusSection()
             }
         }
-        .frame(maxWidth: 950)
-        .padding(.horizontal, 70)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.tvBackground.ignoresSafeArea())
-        .defaultFocus($focus, .invitation)
+        .frame(width: 1000, alignment: .leading)
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
+        .background(Color.tvBackground)
+        .foregroundStyle(Color.tvText)
+        .ignoresSafeArea()
         .onExitCommand { if !connecting { showingEditor = false } }
     }
 

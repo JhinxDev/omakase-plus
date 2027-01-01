@@ -10,6 +10,7 @@
 		110000000000000000000020 /* PrototypeShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000010; };
 		110000000000000000000101 /* OmakasePlusPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000201; };
 		110000000000000000000102 /* PhoneTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000202; };
+		110000000000000000000118 /* PhoneComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000218; };
 		110000000000000000000103 /* PhoneKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000203; };
 		110000000000000000000104 /* PhoneSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000204; };
 		110000000000000000000105 /* PhoneOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110000000000000000000205; };
@@ -37,6 +38,7 @@
 		110000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrototypeShell.swift; sourceTree = "<group>"; };
 		110000000000000000000201 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmakasePlusPhoneApp.swift; sourceTree = "<group>"; };
 		110000000000000000000202 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTheme.swift; sourceTree = "<group>"; };
+		110000000000000000000218 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneComponents.swift; sourceTree = "<group>"; };
 		110000000000000000000203 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneKeychain.swift; sourceTree = "<group>"; };
 		110000000000000000000204 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSessionStore.swift; sourceTree = "<group>"; };
 		110000000000000000000205 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneOnboardingView.swift; sourceTree = "<group>"; };
@@ -74,6 +76,7 @@
 			children = (
 				110000000000000000000201,
 				110000000000000000000202,
+				110000000000000000000218,
 				110000000000000000000203,
 				110000000000000000000204,
 				110000000000000000000205,
@@ -153,6 +156,7 @@
 		110000000000000000000060 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 			110000000000000000000101,
 			110000000000000000000102,
+			110000000000000000000118,
 			110000000000000000000103,
 			110000000000000000000104,
 			110000000000000000000105,

@@ -266,7 +266,7 @@ def test_standalone_compose_renders_without_media_paths(tmp_path):
     docker = shutil.which("docker")
     if not docker:
         pytest.skip("Docker Compose CLI is not installed")
-    version = subprocess.run([docker, "compose", "version"], capture_output=True, timeout=15)
+    version = subprocess.run([docker, "compose", "version"], capture_output=True, timeout=60)
     if version.returncode:
         pytest.skip("Docker Compose plugin is not installed")
     # Isolate from real dotenv/secret files and prove empty media settings suffice.

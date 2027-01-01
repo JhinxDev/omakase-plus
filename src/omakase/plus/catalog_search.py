@@ -38,6 +38,10 @@ _ANIME_POSTER = re.compile(
     r"https://s4\.anilist\.co/file/anilistcdn/media/anime/cover/(?:medium|large)/"
     r"[A-Za-z0-9_-]{1,128}\.(?:jpg|jpeg|png|webp)"
 )
+_ANIME_BANNER = re.compile(
+    r"https://s4\.anilist\.co/file/anilistcdn/media/anime/banner/"
+    r"[A-Za-z0-9_-]{1,128}\.(?:jpg|jpeg|png|webp)"
+)
 _MAX_BYTES = 524288
 _TIMEOUT = 12.0
 _PAGE_SIZE = 25
@@ -63,7 +67,7 @@ _MESSAGES = {
     "authentication_failed": "AniList could not verify this connection. Reconnect it in Settings.",
 }
 _FIELDS = """id type title { english romaji native } seasonYear startDate { year }
-format episodes status(version:2) description(asHtml:false) genres coverImage { large }
+format episodes status(version:2) description(asHtml:false) genres coverImage { large } bannerImage
 trailer { id site } studios(isMain:true) { nodes { name } }"""
 _PRIVATE = "mediaListEntry { mediaId userId status progress score(format:POINT_10_DECIMAL) }"
 
@@ -409,6 +413,8 @@ class AnimeCatalogSearch:
         cover = raw.get("coverImage")
         poster = cover.get("large") if isinstance(cover, dict) else None
         posters.remember_artwork_url(media_id, "poster", poster)
+        banner = raw.get("bannerImage")
+        posters.remember_artwork_url(media_id, "banner", banner)
         return {
             "id": media_id,
             "anilist_id": media_id,
@@ -425,6 +431,9 @@ class AnimeCatalogSearch:
             "poster_url": f"/plus/media/{media_id}/poster",
             "catalog_poster_url": poster
             if isinstance(poster, str) and _ANIME_POSTER.fullmatch(poster)
+            else None,
+            "catalog_backdrop_url": banner
+            if isinstance(banner, str) and _ANIME_BANNER.fullmatch(banner)
             else None,
             "url": f"/plus/catalog/anime/{media_id}",
         }
@@ -535,6 +544,7 @@ class AnimeCatalogSearch:
         """Cached public rows with this viewer's own library and watch state."""
         for row in rows:
             posters.remember_artwork_url(row["id"], "poster", row.get("catalog_poster_url"))
+            posters.remember_artwork_url(row["id"], "banner", row.get("catalog_backdrop_url"))
         return [self._enrich(row) for row in rows]
 
     async def _ask(self, query: str, token: str | None) -> dict:

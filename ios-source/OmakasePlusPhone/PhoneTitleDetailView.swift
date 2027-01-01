@@ -23,23 +23,38 @@ struct PhoneTitleDetailView: View {
     @State private var showFullSynopsis = false
     @State private var showSeasonPicker = false
     @State private var playHapticCount = 0
+    @State private var scrolledPast = false
+    @State private var synopsisShownHeight: CGFloat = 0
+    @State private var synopsisFullHeight: CGFloat = 0
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                headerBanner
-                summaryBlock
-                if kind != .movie {
-                    episodesBlock
+        GeometryReader { screen in
+            let fullHeight = screen.size.height + screen.safeAreaInsets.top + screen.safeAreaInsets.bottom
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    stage(height: fullHeight, barHeight: screen.safeAreaInsets.top)
+                    if kind != .movie {
+                        episodesBlock
+                    }
                 }
+                .padding(.bottom, 32)
             }
-            .padding(.bottom, 28)
+            .phonePictureBar(solid: scrolledPast, height: screen.safeAreaInsets.top)
+            .ignoresSafeArea(edges: .top)
         }
-        .phoneSoftTopScrollEdge()
         .background(Color.appBackground.ignoresSafeArea())
         .foregroundStyle(Color.appText)
         .navigationTitle(entry.title)
         .toolbarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(entry.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .opacity(scrolledPast ? 1 : 0)
+                    .accessibilityHidden(!scrolledPast)
+            }
+        }
         .sheet(isPresented: $showTrackSheet) {
             PhoneTrackSheet(
                 store: store,
@@ -62,48 +77,7 @@ struct PhoneTitleDetailView: View {
             }
         }
         .sheet(isPresented: $showSeasonPicker) {
-            NavigationStack {
-                List {
-                    ForEach(availableSeasons) { season in
-                        let isCurrent = season.seasonNumber == activeSeasonNumber
-                        Button {
-                            showSeasonPicker = false
-                            guard selectedSeason != season.seasonNumber else { return }
-                            selectedSeason = season.seasonNumber
-                            Task { await loadEpisodes(season: season.seasonNumber) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(season.displayName)
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(Color.appText)
-                                    Text(seasonSummaryText(season))
-                                        .font(.caption)
-                                        .foregroundStyle(Color.appMuted)
-                                }
-                                Spacer()
-                                if isCurrent {
-                                    Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
-                                        .foregroundStyle(Color.appAccent)
-                                }
-                            }
-                        }
-                        .listRowBackground(Color.appSurface)
-                    }
-                }
-                .scrollContentBackground(.hidden)
-                .background(Color.appBackground.ignoresSafeArea())
-                .navigationTitle("Seasons")
-                .toolbarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { showSeasonPicker = false }
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            seasonSheet
         }
         .task {
             if kind != .movie {
@@ -124,94 +98,199 @@ struct PhoneTitleDetailView: View {
         .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
     }
 
-    private var headerBanner: some View {
-        ZStack(alignment: .bottomLeading) {
-            PhoneArtworkView(
-                cacheKey: "detail-banner:\(kind.rawValue):\(entry.id)",
-                source: .entry(client, entry, true),
-                maxPixelSize: 1200
-            )
-            .frame(minHeight: 256)
-            .frame(maxWidth: .infinity)
-            .overlay(
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.appBackground.opacity(0.35), location: 0.0),
-                        .init(color: Color.clear, location: 0.3),
-                        .init(color: Color.appBackground.opacity(0.7), location: 0.72),
-                        .init(color: Color.appBackground, location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(entry.title)
-                    .font(.title2.bold())
-                if !entry.note.isEmpty {
-                    Text(entry.note)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.appMuted)
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        headerActionButtons
+    private var seasonSheet: some View {
+        NavigationStack {
+            List {
+                ForEach(availableSeasons) { season in
+                    let isCurrent = season.seasonNumber == activeSeasonNumber
+                    Button {
+                        showSeasonPicker = false
+                        guard selectedSeason != season.seasonNumber else { return }
+                        selectedSeason = season.seasonNumber
+                        Task { await loadEpisodes(season: season.seasonNumber) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(season.displayName)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Color.appText)
+                                if !seasonSummaryText(season).isEmpty {
+                                    Text(seasonSummaryText(season))
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.appDim)
+                                }
+                            }
+                            Spacer()
+                            if isCurrent {
+                                Image(systemName: "checkmark")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Color.appAccent)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        headerActionButtons
-                    }
+                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(Color.appKeyline)
                 }
             }
-            .padding(16)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color.appBackground.ignoresSafeArea())
+            .navigationTitle("Seasons")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showSeasonPicker = false }
+                        .phoneConfirmTint()
+                        .accessibilityIdentifier("phone.title.seasons.done")
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .bottomLeading)
-        .clipped()
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Color.appBackground)
+    }
+
+    /// The picture with the title, its facts and story, and what to do next.
+    private func stage(height: CGFloat, barHeight: CGFloat) -> some View {
+        let synopsis = episodePage?.titleSummary ?? entry.summary
+        let facts = factsLine
+
+        return ZStack(alignment: .top) {
+            PhoneStagePicture(
+                wide: PhoneStagePicture.Art(
+                    key: "detail-banner:\(kind.rawValue):\(entry.id):\(entry.episodeArtwork ?? "")",
+                    source: .entry(client, entry, true)
+                ),
+                poster: PhoneStagePicture.Art(
+                    key: "detail-poster:\(kind.rawValue):\(entry.id)",
+                    source: .entry(client, entry, false)
+                )
+            )
+            .frame(height: height * 0.5)
+
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(entry.title)
+                        .font(.largeTitle.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("phone.title.name")
+                        .onGeometryChange(for: Bool.self) { proxy in
+                            proxy.frame(in: .scrollView(axis: .vertical)).maxY < barHeight
+                        } action: { passed in
+                            scrolledPast = passed
+                        }
+                    if !facts.isEmpty {
+                        Text(facts)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.appMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                if let synopsis, !synopsis.isEmpty {
+                    synopsisBlock(synopsis)
+                }
+
+                if let progress = heroProgress {
+                    PhoneProgressLine(value: progress.value, label: progress.label)
+                }
+
+                if let trackFeedback {
+                    PhoneNoteLine(text: phoneFeedback(trackFeedback), kind: .success)
+                }
+
+                actions
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .phoneWordShade()
+            .padding(.top, height * 0.26)
+        }
+    }
+
+    private func synopsisBlock(_ synopsis: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(synopsis)
+                .font(.subheadline)
+                .foregroundStyle(Color.appMuted)
+                .lineLimit(showFullSynopsis ? nil : 3)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { synopsisShownHeight = $0 }
+                .background(alignment: .topLeading) {
+                    // The whole text, unseen, says whether three lines cut it.
+                    Text(synopsis)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { synopsisFullHeight = $0 }
+                }
+            if showFullSynopsis || synopsisFullHeight > synopsisShownHeight + 1 {
+                Button(showFullSynopsis ? "Less" : "More") {
+                    showFullSynopsis.toggle()
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.appAccent)
+                .frame(minHeight: 28)
+                .contentShape(Rectangle().inset(by: -8))
+            }
+        }
+    }
+
+    private var showsTrackButton: Bool {
+        kind != .cloud && store.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie)
     }
 
     @ViewBuilder
-    private var headerActionButtons: some View {
-        if let primaryTarget = playableHeroTarget {
-            Button {
-                playHapticCount += 1
-                Task { await store.play(primaryTarget.entry, featured: primaryTarget.featured) }
-            } label: {
-                Label(
-                    heroPlayLabel(for: primaryTarget),
-                    systemImage: "play.fill"
-                )
-                .font(.subheadline.weight(.semibold))
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+    private var actions: some View {
+        VStack(spacing: 10) {
+            if let primaryTarget = playableHeroTarget {
+                Button {
+                    playHapticCount += 1
+                    Task { await store.play(primaryTarget.entry, featured: primaryTarget.featured) }
+                } label: {
+                    Label(heroPlayLabel(for: primaryTarget), systemImage: "play.fill")
+                }
+                .buttonStyle(PhonePrimaryButtonStyle())
+                .disabled(store.openingPlayback)
+            } else if let unavailable = entry.unavailableLabel {
+                PhoneNoteLine(text: unavailable)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.appAccent)
-            .foregroundStyle(Color.appBackground)
-            .disabled(store.openingPlayback)
-        } else if let unavailable = entry.unavailableLabel {
-            Text(unavailable)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.appSurface, in: Capsule())
-                .foregroundStyle(Color.appMuted)
-        }
 
-        if kind != .cloud && store.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
-            Button {
-                showTrackSheet = true
-            } label: {
-                Label("Track & rate", systemImage: "checklist")
-                    .font(.subheadline.weight(.semibold))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+            if showsTrackButton {
+                let rating = trackedRating ?? entry.rating
+                Button {
+                    showTrackSheet = true
+                } label: {
+                    if let rating {
+                        Label("\(phoneRating(rating)) / 10", systemImage: "star.fill")
+                    } else {
+                        Label("Track & rate", systemImage: "star")
+                    }
+                }
+                .buttonStyle(PhoneSecondaryButtonStyle())
+                .accessibilityLabel("Track & rate")
+                .accessibilityValue(rating.map { "Rated \(phoneRating($0)) out of 10" } ?? "")
+                .accessibilityIdentifier("phone.title.track")
             }
-            .buttonStyle(.bordered)
-            .tint(Color.appAccent)
-            .accessibilityIdentifier("phone.title.track")
         }
+    }
+
+    /// The part of the next episode or film that has been watched already.
+    private var heroProgress: (value: Double, label: String?)? {
+        let target = playableHeroTarget?.entry
+        // A series' own number counts episodes, not the place inside one.
+        guard let source = kind == .movie ? (target ?? entry) : target,
+              kind == .movie || source.id != entry.id,
+              source.watched != true,
+              let progress = source.progress, progress > 0.01, progress < 0.99 else { return nil }
+        var label: String?
+        if let duration = source.durationSeconds, duration > 60 {
+            label = "\(Int((Double(duration) * (1 - progress) / 60).rounded(.up))) min left"
+        }
+        return (progress, label)
     }
 
     private var playableHeroTarget: (entry: LiveLibraryEntry, featured: Bool)? {
@@ -247,13 +326,25 @@ struct PhoneTitleDetailView: View {
     private func heroPlayLabel(for target: (entry: LiveLibraryEntry, featured: Bool)) -> String {
         if kind != .movie, target.entry.id != entry.id {
             let resume = (target.entry.progress ?? 0) > 0 && target.entry.watched != true
-            let note = target.entry.note.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !note.isEmpty {
-                return "\(resume ? "Resume" : "Play") \(note)"
+            let verb = resume ? "Resume" : "Play"
+            if let mark = episodeMark(target.entry) {
+                return "\(verb) \(mark)"
             }
-            return resume ? "Resume" : "Play"
+            return verb
         }
         return (entry.progress ?? 0) > 0 ? "Resume" : "Play"
+    }
+
+    /// "S1 E2" or "episode 3". A note can also carry the length, which is not a name.
+    private func episodeMark(_ episode: LiveLibraryEntry) -> String? {
+        let first = episode.note.components(separatedBy: " · ").first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if first.range(of: #"^(S\d+ ?)?E\d+$"#, options: .regularExpression) != nil { return first }
+        for text in [first, episode.episodeDisplayTitle]
+        where text.range(of: #"^Episode \d+$"#, options: .regularExpression) != nil {
+            return text.lowercased()
+        }
+        return nil
     }
 
     private var availableSeasons: [LiveSeasonSummary] {
@@ -304,193 +395,172 @@ struct PhoneTitleDetailView: View {
         } else if season.playableCount > 0 && season.playableCount < season.episodeCount {
             parts.append("\(season.playableCount) ready")
         }
-        return parts.isEmpty ? "No episodes" : parts.joined(separator: " · ")
+        // Empty when the server has not counted this season yet.
+        return parts.joined(separator: " · ")
     }
 
-    @ViewBuilder
-    private var summaryBlock: some View {
-        let synopsis = episodePage?.titleSummary ?? entry.summary
-        let meta = metadataLine
-        if let trackFeedback {
-            Text(trackFeedback)
-                .font(.footnote)
-                .foregroundStyle(Color.appAccent)
-                .padding(.horizontal, 16)
-        }
-        if !meta.isEmpty || (entry.genres?.isEmpty == false) || (synopsis?.isEmpty == false) {
-            VStack(alignment: .leading, spacing: 10) {
-                if !meta.isEmpty {
-                    Text(meta.joined(separator: " · "))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.appAccent)
-                }
-                if let genres = entry.genres, !genres.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(genres, id: \.self) { genre in
-                                Text(genre)
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.appSurface, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(Color.appKeyline, lineWidth: 1))
-                                    .foregroundStyle(Color.appMuted)
-                            }
-                        }
-                    }
-                }
-                if let synopsis, !synopsis.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(synopsis)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.appMuted)
-                            .lineLimit(showFullSynopsis ? nil : 4)
-                        if synopsis.count > 160 {
-                            Button(showFullSynopsis ? "Show less" : "Read more") {
-                                showFullSynopsis.toggle()
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.appAccent)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-    }
-
-    private var metadataLine: [String] {
-        var items: [String] = []
+    private var factsLine: String {
+        var parts: [String?] = []
         if let year = entry.year {
-            items.append(String(year))
+            parts.append(String(year))
         }
         if kind == .tv {
             let count = episodePage?.seasonCount ?? availableSeasons.filter { $0.seasonNumber > 0 }.count
             if count > 0 {
-                items.append("\(count) Season\(count == 1 ? "" : "s")")
+                parts.append("\(count) season\(count == 1 ? "" : "s")")
             }
         }
         let status = trackedStatus ?? entry.watchStatus
         if let status, !status.isEmpty, status != "unwatched", status != "unknown" {
-            items.append(status.capitalized)
+            parts.append(LiveTrackStatus(rawValue: status)?.label ?? status.capitalized)
         }
-        if let effectiveRating = trackedRating ?? entry.rating {
-            items.append(String(format: "%.1f / 10", effectiveRating))
+        // The rating stands on the Track & rate button, so it is only named here without one.
+        if !showsTrackButton, let rating = trackedRating ?? entry.rating {
+            parts.append("\(phoneRating(rating)) / 10")
         }
-        if let prog = trackedProgress ?? entry.progressEpisodes,
+        if let done = trackedProgress ?? entry.progressEpisodes,
            let total = entry.episodeTotal, total > 0 {
-            items.append("\(prog) / \(total) ep")
+            parts.append("\(done) of \(total) watched")
         }
-        return items
+        parts.append(titleNote)
+        if let genres = entry.genres, !genres.isEmpty {
+            parts.append(genres.prefix(3).joined(separator: ", "))
+        }
+        return phoneFacts(parts)
+    }
+
+    /// What the library says about this title and the other facts do not.
+    private var titleNote: String? {
+        guard let note = phoneLibraryNote(entry.note) else { return nil }
+        // Seasons, episodes, the year and the status already stand elsewhere on this page.
+        var known = #"Season \d+|\d+ Episodes?|Episode \d+|S\d+( ?E\d+)?|\d{4}|In progress|Completed|.+ left|Up next"#
+        if (trackedProgress ?? entry.progressEpisodes) != nil, (entry.episodeTotal ?? 0) > 0 {
+            known += #"|Watched \d+/\d+"#
+        }
+        let rest = note.components(separatedBy: " · ").filter {
+            $0.range(of: "^(\(known))$", options: [.regularExpression, .caseInsensitive]) == nil
+        }
+        return rest.isEmpty ? nil : rest.joined(separator: " · ")
     }
 
     private var episodesBlock: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Episodes")
-                    .font(.headline)
-                Spacer()
+        VStack(alignment: .leading, spacing: 4) {
+            PhoneSectionHeader(title: "Episodes", identifier: "phone.title.episodes") {
                 if kind == .tv && !availableSeasons.isEmpty {
-                    Button {
-                        showSeasonPicker = true
-                    } label: {
-                        Label(seasonButtonLabel, systemImage: "chevron.down")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.appAccent)
-                    }
-                    .accessibilityIdentifier("phone.title.seasonPicker")
+                    seasonButton
                 }
             }
             .padding(.horizontal, 16)
 
             if let errorMessage {
-                Text(errorMessage)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.appWarning)
+                PhoneNoteLine(text: errorMessage, kind: .warning)
                     .padding(.horizontal, 16)
             }
 
             if loading && episodes.isEmpty {
-                ProgressView("Loading episodes…")
-                    .tint(Color.appAccent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
+                PhoneMessage(title: "Loading episodes…", loading: true)
             } else if episodes.isEmpty {
-                ContentUnavailableView(
-                    "No Episodes Available",
-                    systemImage: "tv",
-                    description: Text("Episodes will appear here once added to your library.")
+                PhoneMessage(
+                    icon: "tv",
+                    title: "No episodes yet",
+                    text: "Episodes will appear here once added to your library."
                 )
-                .frame(maxWidth: .infinity, minHeight: 160)
             } else {
-                LazyVStack(spacing: 10) {
+                LazyVStack(spacing: 0) {
                     ForEach(episodes) { episode in
                         episodeRow(episode)
+                        if episode.id != episodes.last?.id {
+                            PhoneHairline()
+                                .padding(.horizontal, 16)
+                        }
                     }
                 }
-                .padding(.horizontal, 16)
             }
         }
     }
 
-    private func episodeRow(_ episode: LiveLibraryEntry) -> some View {
+    private var seasonButton: some View {
         Button {
+            showSeasonPicker = true
+        } label: {
+            HStack(spacing: 6) {
+                Text(seasonButtonLabel)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.appText)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PhonePressButtonStyle())
+        .accessibilityIdentifier("phone.title.seasonPicker")
+    }
+
+    private func episodeRow(_ episode: LiveLibraryEntry) -> some View {
+        let title = episode.episodeDisplayTitle
+        // A bare season ("S1") says nothing next to the season button.
+        let mark = (phoneLibraryNote(episode.note) ?? "")
+            .components(separatedBy: " · ")
+            .filter { $0.range(of: #"^S\d+$"#, options: .regularExpression) == nil }
+            .joined(separator: " · ")
+        let facts = phoneFacts([
+            mark.caseInsensitiveCompare(title) == .orderedSame ? nil : mark,
+            episode.durationLabel,
+            episode.watched == true ? "Watched" : nil,
+            episode.unavailableLabel,
+        ])
+        let playable = episode.watchPath != nil
+
+        return Button {
             guard episode.watchPath != nil else { return }
             playHapticCount += 1
             Task { await store.play(episode) }
         } label: {
-            HStack(spacing: 12) {
-                PhoneArtworkView(
+            HStack(alignment: .top, spacing: 12) {
+                PhoneThumbnail(
                     cacheKey: "ep:\(episode.id):\(episode.episodeArtwork ?? "")",
                     source: .entry(client, episode, true),
-                    fallbackIcon: "play.rectangle",
-                    maxPixelSize: 480
+                    progress: episode.watched == true ? nil : episode.progress,
+                    playGlyph: playable,
+                    maxPixelSize: 480,
+                    fallbackIcon: "play.rectangle"
                 )
-                .frame(width: 112, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(width: 132, height: 74)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(episode.episodeDisplayTitle)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(2)
                         .foregroundStyle(Color.appText)
-                    HStack(spacing: 8) {
-                        if !episode.note.isEmpty {
-                            Text(episode.note)
-                        }
-                        if let duration = episode.durationLabel {
-                            Text(duration)
-                        }
+                    if !facts.isEmpty {
+                        Text(facts)
+                            .font(.footnote)
+                            .foregroundStyle(Color.appMuted)
+                            .lineLimit(2)
                     }
-                    .font(.caption)
-                    .foregroundStyle(Color.appMuted)
-                    .lineLimit(1)
-                    if let pct = episode.progress, pct > 0 {
-                        ProgressView(value: min(1, max(0, pct)))
-                            .tint(Color.appAccent)
+                    if let summary = episode.summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.footnote)
+                            .foregroundStyle(Color.appDim)
+                            .lineLimit(2)
                     }
                 }
-                Spacer()
-                if episode.watched == true {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.appAccent)
-                } else if episode.watchPath != nil {
-                    Image(systemName: "play.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(Color.appAccent)
-                } else {
-                    Text(episode.unavailableLabel ?? "Unavailable")
-                        .font(.caption2)
-                        .foregroundStyle(Color.appMuted)
-                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(10)
-            .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .opacity(episode.watched == true ? 0.62 : 1)
         }
         .buttonStyle(PhonePressButtonStyle())
         .accessibilityElement(children: .combine)
-        .disabled(episode.watchPath == nil || store.openingPlayback)
+        .accessibilityIdentifier("phone.title.episode.\(episode.id)")
+        .disabled(!playable || store.openingPlayback)
     }
 
     private func loadEpisodes(season: Int?, checkRollover: Bool = false) async {

@@ -14,6 +14,15 @@ enum TVCatalogMode: Equatable {
         case .watchlist: "watchlist"
         }
     }
+
+    /// The button in the top bar this page belongs to.
+    var navigationKey: String {
+        switch self {
+        case .forYou: "for-you"
+        case .search: "search"
+        case .watchlist: "watchlist"
+        }
+    }
 }
 
 @MainActor
@@ -27,12 +36,19 @@ struct LiveLibraryScreen: View {
     @Binding var returnSeries: LiveLibraryEntry?
     @Binding var forceReturnDetail: Bool
     @Binding var topShelfDestination: TVTopShelfDestination?
+    /// For You, the watchlist or search results, in front of Home or the library.
     @State private var catalogPresentation: CatalogPresentation?
     @State private var homeOpen = true
     @State private var homeSupported = true
     @State private var homeRefresh = UUID()
+    @State private var homeEditRequest: UUID?
+    /// True while the focus is in a row that the top bar must not take it from.
+    @State private var navigationLocked = false
+    /// True while a page shows a panel in front of everything, the top bar included.
+    @State private var navigationCovered = false
 
-    private var showingHome: Bool { homeOpen && homeSupported && client.selectedLibrary == nil }
+    private var homeAvailable: Bool { homeSupported && client.selectedLibrary == nil }
+    private var showingHome: Bool { homeOpen && homeAvailable }
 
     @Binding var kind: LiveLibraryKind
     var playbackRefreshRevision: Int = 0
@@ -43,9 +59,12 @@ struct LiveLibraryScreen: View {
     @State private var libraryView: LiveLibraryViewFilter = .collection
     @State private var title: LiveLibraryEntry?
     @State private var detailTrackFeedback: String?
+    @State private var detailTrackFailed = false
     @State private var detailRatingPicker = false
     @State private var detailSaving = false
     @State private var catalog: LiveLibraryPage?
+    /// The title from Continue watching that the stage of a library page tells about.
+    @State private var stagedID: String?
     @State private var episodes: LiveLibraryPage?
     @State private var catalogOffset = 0
     @State private var episodeOffset = 0
@@ -74,14 +93,11 @@ struct LiveLibraryScreen: View {
 
     private struct CatalogPresentation: Identifiable {
         let mode: TVCatalogMode
-        let initialSelected: LiveRecommendation?
-
-        init(mode: TVCatalogMode, initialSelected: LiveRecommendation? = nil) {
-            self.mode = mode
-            self.initialSelected = initialSelected
-        }
-
-        var id: String { mode.id + ":" + (initialSelected?.key ?? "") }
+        var initialSelected: LiveRecommendation? = nil
+        /// False when the page was chosen in the top bar, where the focus then stays.
+        var takesFocus = false
+        /// Choosing the page again in the top bar starts it afresh.
+        let id = UUID()
     }
     @State private var search = ""
     @State private var searchKeyboardRequest = false
@@ -90,6 +106,13 @@ struct LiveLibraryScreen: View {
     @State private var spin = false
     @State private var openingVideo = false
     @State private var openTask: Task<Void, Never>?
+    /// Play was pressed while the page was still loading, and starts as soon as it is there.
+    @State private var waitingToPlay = false
+    /// The card or button that started the opening, for Back and for a video that does not start.
+    @State private var openingFrom: String?
+    @State private var disconnecting = false
+    @State private var reconnectFailed = false
+    @FocusState private var loadingFocus: Bool
     /// Numbers the load or open that owns `busy`. Back moves it on, so a slow answer to
     /// something already left behind is ignored.
     @State private var work = 0
@@ -106,86 +129,91 @@ struct LiveLibraryScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var returnFocus: String?
     @State private var catalogReturnFocus: String?
+    /// True from choosing a title until its page is there and has the focus.
+    @State private var openingTitle = false
     @State private var error: String?
     @State private var lastRefresh = Date.distantPast
     @AppStorage("omakase.tv.subtitles-always") private var subtitlesAlways = true
     @AppStorage("omakase.tv.audio-language") private var audioLanguage = "auto"
     @AppStorage("omakase.tv.subtitle-language") private var subtitleLanguage = "en"
     @FocusState private var focus: String?
-    @FocusState private var accountToolFocus: AccountTool?
-    @FocusState private var settingsFocus: SettingsAction?
-    @FocusState private var libraryFocus: String?
-    @FocusState private var searchFieldFocused: Bool
 
     private enum AccountPage: Equatable {
-        case tools, libraries, settings, profiles
+        case tools, libraries, settings, profiles, editHome
     }
 
     private enum AccountTool: String, Hashable {
-        case profiles, libraries, settings, refresh, done
+        case profiles, libraries, settings, editHome = "edit-home", refresh, done
     }
 
     private enum SettingsAction: Hashable {
         case done, disconnect, cancel, confirmDisconnect, audio, subtitle, subtitleLanguage
     }
 
+    private enum SearchAction: Hashable {
+        case field, catalog, library, clear, cancel
+    }
+
+    private var panelOpen: Bool { detailsEntry != nil || showSeasonPicker || detailRatingPicker }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            navigation.disabled(detailsEntry != nil || showSeasonPicker)
-            if let error {
+        ZStack(alignment: .topLeading) {
+            Color.tvBackground
+            if expired {
+                reconnect
+            } else {
+                if homeAvailable {
+                    home
+                        .shown(showingHome && catalogPresentation == nil)
+                        .disabled(openingVideo || panelOpen)
+                }
+                if !showingHome {
+                    libraryPage
+                        .shown(catalogPresentation == nil)
+                        .disabled(openingVideo || panelOpen)
+                }
+                if let presentation = catalogPresentation {
+                    TVForYouScreen(
+                        client: client.selecting(nil),
+                        mode: presentation.mode,
+                        initialSelected: presentation.initialSelected,
+                        takesFocus: presentation.takesFocus,
+                        lockNavigation: { navigationLocked = $0 },
+                        coverNavigation: { navigationCovered = $0 },
+                        leave: leaveCatalog
+                    )
+                    .id(presentation.id)
+                }
+            }
+            navigation
+                .environment(\.tvFocusLocked, navigationLocked)
+                .disabled(panelOpen || navigationCovered)
+                .opacity(navigationCovered ? 0 : 1)
+            if let error, !expired, !showsCatalogFailure {
                 Label(error, systemImage: "exclamationmark.circle")
-                    .font(.callout).foregroundStyle(Color.tvWarning)
-                    .padding(.horizontal, 88).padding(.vertical, 12)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.tvWarning)
+                    .padding(.horizontal, 30).padding(.vertical, 20)
+                    .background(Color.tvRaised, in: .rect(cornerRadius: 16))
+                    .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, TVLayout.bottom)
                     .accessibilityIdentifier("library.error")
             }
-            if !expired && showingHome {
-                HomeScreen(client: client, focus: $focus, refreshID: homeRefresh,
-                           onSelect: openHomeCard, browse: { changeCategory(kind) },
-                           unavailable: {
-                               homeSupported = false
-                               changeCategory(kind)
-                           }, expired: linkExpired, onDetails: { card, key in
-                               openDetails(card.entry, key: key, namespace: "home")
-                           }, onOpenShow: { card, key in
-                               openShowFromHome(card, key: key)
-                           }, onShelfMutated: onShelfMutated)
-                    .disabled(busy || detailsEntry != nil || showSeasonPicker)
-            } else if !expired {
-                libraryScrollContent
-                    .disabled(detailsEntry != nil || showSeasonPicker)
-            }
         }
-        .background(Color.tvBackground.ignoresSafeArea())
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
         .overlay {
             if isPresented && openingVideo {
+                // Everything behind it is out of reach. It holds the focus, so that Back still works.
                 TVPlaybackLoading()
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused($loadingFocus)
+                    .task { loadingFocus = true }
             }
         }
-        .overlay {
-            if let entry = detailsEntry {
-                episodeDetailsOverlay(for: entry)
-            } else if showSeasonPicker, let title, !availableSeasons.isEmpty {
-                TVSeasonPickerOverlay(
-                    showTitle: title.title,
-                    seasons: availableSeasons,
-                    selectedSeason: activeSeasonNumber,
-                    select: { season in
-                        showSeasonPicker = false
-                        guard selectedSeason != season, !busy else {
-                            focus = "season-picker"
-                            return
-                        }
-                        selectedSeason = season
-                        episodeOffset = 0
-                        Task { await load(0) }
-                    },
-                    close: {
-                        showSeasonPicker = false
-                        focus = "season-picker"
-                    }
-                )
-            }
-        }
+        .overlay { panel }
+        .ignoresSafeArea()
         .foregroundStyle(Color.tvText)
         .focusScope(libraryFocusScope)
         .defaultFocus($focus, returnFocus ?? (showingHome ? "home-entry" : kind.id))
@@ -195,6 +223,7 @@ struct LiveLibraryScreen: View {
             libraryOptions = await options ?? []
         }
         .task(id: playListRevision) { await loadPlayList() }
+        .task(id: focus) { await settleStage() }
         .onChange(of: isPresented) { _, visible in
             guard visible, !expired else { return }
             Task {
@@ -237,58 +266,23 @@ struct LiveLibraryScreen: View {
         .onChange(of: returnSeries?.id) { _, _ in adoptReturnSeries() }
         .onChange(of: playbackRefreshRevision) { _, _ in handlePlaybackRefresh() }
         .task { adoptReturnSeries() }
-        .onExitCommand {
-            if detailsEntry != nil {
-                closeEpisodeDetails()
-                return
-            }
-            if showSeasonPicker {
-                showSeasonPicker = false
-                focus = "season-picker"
-                return
-            }
-            if busy && openTask != nil {
-                abandonWork()
-                error = nil
-                if let origin = returnFocus { focus = origin }
-                return
-            }
-            guard isPresented, !accountToolsOpen, !searchOpen, !synopsisOpen,
-                  title != nil else { return }
-            leaveTitle()
-        }
+        .onExitCommand(perform: exitAction)
         .fullScreenCover(isPresented: $accountToolsOpen, onDismiss: dismissAccountTools) {
             switch accountPage {
             case .libraries:
                 libraryPicker
             case .settings:
                 deviceSettings
-            case .tools, .profiles, nil:
+            case .tools, .profiles, .editHome, nil:
                 accountTools
             }
         }
-        .fullScreenCover(item: $catalogPresentation, onDismiss: {
-            focus = showingHome && returnFocus?.hasPrefix("home-card-") == true
-                ? returnFocus : lastCatalogFocusKey
-            catalogSearchQuery = nil
-            if libraryView == .watchlist {
-                Task { await load(catalogOffset) }
-            }
-        }) { presentation in
-            TVForYouScreen(
-                client: client.selecting(nil),
-                mode: presentation.mode,
-                initialSelected: presentation.initialSelected
-            ) {
-                catalogPresentation = nil
-            }
-        }
-        .sheet(isPresented: $searchOpen, onDismiss: {
-            if let catalogSearchQuery {
-                lastCatalogFocusKey = "search"
-                catalogPresentation = CatalogPresentation(mode: .search(catalogSearchQuery))
+        .fullScreenCover(isPresented: $searchOpen, onDismiss: {
+            if let term = catalogSearchQuery {
+                catalogSearchQuery = nil
+                openCatalog(.search(term), from: "search", takesFocus: true)
             } else {
-                focus = "search"
+                moveFocus(to: "search")
             }
         }) { searchEditor }
         .fullScreenCover(isPresented: $synopsisOpen, onDismiss: { focus = "details-secondary" }) {
@@ -298,77 +292,262 @@ struct LiveLibraryScreen: View {
         }
     }
 
-    @ViewBuilder
-    private var libraryScrollContent: some View {
-        GeometryReader { viewport in
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 30) {
-                        if let title {
-                            titleDetail(title)
-                                .id("detail-start")
-                        } else if let pending = returnSeries {
-                            titleDetail(pending)
-                                .id("detail-start")
-                        } else {
-                            shelves(minimumCatalogHeight: max(0, viewport.size.height - 60))
-                                .id("catalog-start")
-                        }
-                        if busy && !openingVideo { ProgressView().frame(maxWidth: .infinity) }
+    // MARK: Going back
+
+    /// Back goes one step up: out of a panel, a title or a page into the top bar, from there to
+    /// Home, and from Home it leaves the app.
+    private var exitAction: (() -> Void)? {
+        guard waitingToPlay else { return stepBack }
+        return stepBack.map { step in { forgetPlayRequest(); step() } }
+    }
+
+    private var stepBack: (() -> Void)? {
+        if detailsEntry != nil { return { closeEpisodeDetails() } }
+        if showSeasonPicker { return { closeSeasonPicker() } }
+        if detailRatingPicker { return { closeRating() } }
+        if busy && openTask != nil && !waitingToPlay {
+            return {
+                abandonWork()
+                error = nil
+                if let origin = openingFrom ?? returnFocus { moveFocus(to: origin) }
+            }
+        }
+        guard isPresented, !expired, !accountToolsOpen, !searchOpen, !synopsisOpen else { return nil }
+        if catalogPresentation == nil && title != nil { return { leaveTitle() } }
+        guard focus.map(isNavigationFocus) == true else {
+            return { moveFocus(to: catalogPresentation?.mode.navigationKey ?? (showingHome ? "home" : kind.id)) }
+        }
+        if catalogPresentation != nil {
+            return { closeCatalog(to: showingHome ? "home" : kind.id) }
+        }
+        return showingHome || !homeAvailable ? nil : { goHome() }
+    }
+
+    /// Puts the focus somewhere else on the page, also where a lower row had locked it out.
+    private func moveFocus(to key: String) {
+        navigationLocked = false
+        Task { @MainActor in
+            await Task.yield()
+            focus = key
+        }
+    }
+
+    private func openCatalog(_ mode: TVCatalogMode, from key: String, selected: LiveRecommendation? = nil,
+                             takesFocus: Bool = false) {
+        forgetPlayRequest()
+        navigationLocked = false
+        navigationCovered = false
+        error = nil
+        lastCatalogFocusKey = key
+        catalogPresentation = CatalogPresentation(mode: mode, initialSelected: selected, takesFocus: takesFocus)
+    }
+
+    /// Back inside For You, the watchlist or search results: to the top bar, or to the card that
+    /// opened the page.
+    private func leaveCatalog() {
+        if isNavigationFocus(lastCatalogFocusKey) {
+            moveFocus(to: lastCatalogFocusKey)
+        } else {
+            closeCatalog(to: lastCatalogFocusKey)
+        }
+    }
+
+    private func closeCatalog(to key: String) {
+        catalogPresentation = nil
+        moveFocus(to: key)
+        // What was saved there may have changed this list.
+        if !showingHome, libraryView == .watchlist { Task { await load(catalogOffset) } }
+    }
+
+    // MARK: Pages
+
+    private var home: some View {
+        HomeScreen(client: client, focus: $focus, refreshID: homeRefresh, editRequest: homeEditRequest,
+                   onSelect: openHomeCard, onPlay: playHomeCard, browse: { changeCategory(kind) },
+                   unavailable: {
+                       homeSupported = false
+                       changeCategory(kind)
+                   }, expired: linkExpired, onDetails: openHomeInfo,
+                   lockNavigation: { navigationLocked = $0 },
+                   coverNavigation: { navigationCovered = $0 },
+                   onShelfMutated: onShelfMutated)
+    }
+
+    private var reconnect: some View {
+        TVMessage(title: "This TV has to be linked again.",
+                  text: reconnectFailed ? "Your server did not answer. Check the connection and try again."
+                      : "Its connection to your server has expired. Your library and your progress are safe.") {
+            control(disconnecting ? "Connecting…" : "Reconnect", key: "reconnect", role: .primary) {
+                Task { await unlink() }
+            }
+        }
+        .padding(.horizontal, TVLayout.side)
+        .padding(.top, 400)
+        .focusSection()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("library.error")
+    }
+
+    private var libraryPage: some View {
+        ZStack(alignment: .topLeading) {
+            TVBackdrop(picture: backdropPicture, dimmed: backdropDimmed,
+                       height: title != nil && kind == .movie ? TVLayout.screen.height : 880)
+            if catalog == nil && title == nil && busy && !openingVideo {
+                TVPageLoading(label: "Loading \(kind.label)")
+            } else if showsCatalogFailure {
+                TVMessage(title: "Couldn’t load \(kind.label).", text: error) {
+                    control("Try again", key: "catalog-retry", role: .primary) { Task { await load(catalogOffset) } }
+                }
+                .padding(.horizontal, TVLayout.side)
+                .padding(.top, 400)
+                .focusSection()
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("library.error")
+            } else {
+                libraryScroll
+            }
+        }
+    }
+
+    private var showsCatalogFailure: Bool {
+        !showingHome && catalogPresentation == nil && title == nil && returnSeries == nil
+            && catalog == nil && !busy && error != nil
+    }
+
+    private var backdropPicture: TVBackdropPicture? {
+        (title ?? returnSeries ?? catalogStage).map { .entry($0, client: client) }
+    }
+
+    /// The picture steps back while the focus is in the titles or the episodes.
+    private var backdropDimmed: Bool {
+        guard let section = shelfAnchor(for: focus) else { return false }
+        return section == "catalog-shelf" || section == "episode-grid"
+    }
+
+    private var libraryScroll: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 32) {
+                    if let title = title ?? returnSeries {
+                        titleDetail(title)
+                    } else {
+                        catalogContent
                     }
-                    .padding(.bottom, 50)
                 }
-                // Leave space for the focused artwork at both scrolling edges.
-                .safeAreaPadding(.vertical, 36)
-                .overlay(alignment: .top) {
-                    LinearGradient(colors: [.tvBackground, .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 36)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                .overlay(alignment: .bottom) {
-                    LinearGradient(colors: [.clear, .tvBackground],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 36)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                .padding(.bottom, 60)
-                .id(title?.id ?? "catalog-\(kind.rawValue)-\(libraryView.rawValue)-\(catalogOffset)-\(query)")
-                .onChange(of: focus) { previous, current in
-                    guard let current else { return }
-                    if title != nil {
-                        if previous?.hasPrefix("episode-") == true && isNavigationFocus(current) {
-                            scrollToShelf("detail-start", using: scroll)
-                        }
-                        return
-                    }
-                    let previousShelf = shelfAnchor(for: previous)
-                    if let section = shelfAnchor(for: current), section != previousShelf {
-                        scrollToShelf(current == catalogReturnFocus ? current : section, using: scroll)
-                    } else if previousShelf != nil && isNavigationFocus(current) {
-                        // The toolbar can win focus when the hero is fully above the viewport.
-                        scrollToShelf("catalog-start", using: scroll)
-                    }
-                }
-                .onChange(of: episodeOffset) { _, _ in
-                    guard title != nil, let episodes else { return }
-                    scrollToShelf("episode-grid", using: scroll)
-                    focus = episodes.items.first(where: { $0.watchPath != nil })
-                        .map { "episode-\($0.id)" } ?? "details-secondary"
-                }
-                .task(id: title?.id) {
-                    guard title == nil, let origin = catalogReturnFocus else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled, title == nil else { return }
-                    scroll.scrollTo(origin, anchor: .top)
-                    await Task.yield()
-                    guard !Task.isCancelled, title == nil else { return }
-                    resetFocus(in: libraryFocusScope)
-                    focus = origin
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .safeAreaPadding(.top, TVLayout.top)
+            .safeAreaPadding(.bottom, TVLayout.bottom)
+            .mask {
+                // What scrolls up fades out before it reaches the top bar.
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: TVLayout.top - 30)
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 22)
+                    Color.black
                 }
             }
+            .id(title?.id ?? "catalog-\(kind.rawValue)-\(query)")
+            .onChange(of: focus) { previous, current in
+                guard let current else { return }
+                let section = shelfAnchor(for: current)
+                lockNavigation(at: section)
+                let before = shelfAnchor(for: previous)
+                if let section, section != before {
+                    scrollToShelf(section == "catalog-shelf" && current == catalogReturnFocus ? current : section,
+                                  using: scroll)
+                } else if section == nil, before != nil, isNavigationFocus(current) {
+                    scrollToShelf(title == nil ? "catalog-start" : "detail-start", using: scroll)
+                }
+            }
+            .onChange(of: libraryView) { _, _ in scroll.scrollTo("catalog-shelf", anchor: .top) }
+            .onChange(of: busy) { _, loading in
+                // The list may have taken the row above it away.
+                if !loading, focus?.hasPrefix("filter-") == true {
+                    lockNavigation(at: "catalog-shelf")
+                    scroll.scrollTo("catalog-shelf", anchor: .top)
+                }
+            }
+            .onChange(of: catalogOffset) { _, _ in
+                guard title == nil, focus == nil || focus == "next" || focus == "previous",
+                      let first = catalog?.items.first else { return }
+                scrollToShelf("catalog-shelf", using: scroll)
+                focus = "catalog-\(first.id)"
+            }
+            .onChange(of: episodeOffset) { _, _ in
+                guard title != nil, let episodes else { return }
+                scrollToShelf("episode-grid", using: scroll)
+                focus = episodes.items.first(where: { $0.watchPath != nil })
+                    .map { "episode-\($0.id)" } ?? "details-secondary"
+            }
+            .task(id: title?.id) {
+                if let opened = title {
+                    guard openingTitle else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, title?.id == opened.id else { return }
+                    openingTitle = false
+                    focus = resolvedHeroPlayTarget(for: opened) == nil ? "details-secondary" : "detail-play"
+                    await Task.yield()
+                    if !Task.isCancelled { navigationLocked = false }
+                    return
+                }
+                guard let origin = catalogReturnFocus else { return }
+                await Task.yield()
+                guard !Task.isCancelled, title == nil else { return }
+                if origin.hasPrefix("catalog-") { scroll.scrollTo(origin, anchor: .center) }
+                await Task.yield()
+                guard !Task.isCancelled, title == nil else { return }
+                resetFocus(in: libraryFocusScope)
+                focus = origin
+            }
+        }
+    }
+
+    // MARK: Panels
+
+    @ViewBuilder
+    private var panel: some View {
+        if let entry = detailsEntry {
+            episodeDetailsOverlay(for: entry)
+        } else if showSeasonPicker, let title, !availableSeasons.isEmpty {
+            TVSeasonPickerOverlay(
+                showTitle: title.title,
+                seasons: availableSeasons,
+                selectedSeason: activeSeasonNumber,
+                select: { season in
+                    closeSeasonPicker()
+                    let previous = selectedSeason
+                    guard previous != season else { return }
+                    abandonWork()
+                    selectedSeason = season
+                    Task {
+                        await load(0)
+                        if error != nil, selectedSeason == season { selectedSeason = previous }
+                    }
+                },
+                close: closeSeasonPicker
+            )
+        } else if detailRatingPicker, let title {
+            TVRatingPanel(title: title.title, current: title.rating, choose: { score in
+                closeRating()
+                Task { await rateLibraryEntry(title, score: score) }
+            }, close: closeRating)
+        }
+    }
+
+    private func closeSeasonPicker() {
+        showSeasonPicker = false
+        Task { @MainActor in
+            await Task.yield()
+            focus = "season-picker"
+        }
+    }
+
+    private func closeRating() {
+        detailRatingPicker = false
+        Task { @MainActor in
+            await Task.yield()
+            focus = "detail-rate"
         }
     }
 
@@ -410,329 +589,209 @@ struct LiveLibraryScreen: View {
         )
     }
 
+    // MARK: Top bar
+
     private var navigation: some View {
-        HStack(spacing: 12) {
-            TVBrandMark(size: 36)
-                .fixedSize()
-                .padding(.trailing, 14)
-            if homeSupported && client.selectedLibrary == nil {
-                navigationButton("Home", key: "home", selected: showingHome, action: goHome)
-                    .disabled(expired || busy)
+        let page = catalogPresentation?.mode.navigationKey
+        return HStack(spacing: 6) {
+            TVBrandMark(size: 44)
+                .padding(.trailing, 20)
+            if homeAvailable {
+                navigationButton("Home", key: "home", selected: page == nil && showingHome, action: goHome)
+                    .disabled(expired || openingVideo)
             }
             ForEach(LiveLibraryKind.allCases.filter { $0 != .cloud }) { tab in
-                let selected = !showingHome && tab == kind
-                navigationButton(tab.label, key: tab.id, selected: selected) {
+                navigationButton(tab.label, key: tab.id, selected: page == nil && !showingHome && tab == kind) {
                     changeCategory(tab)
                 }
-                // A passive refresh must not disable a Top Shelf return target.
-                .disabled(expired || (busy && returnFocus != tab.id))
+                // Opening a video must not disable a Top Shelf return target.
+                .disabled(expired || (openingVideo && returnFocus != tab.id))
             }
-            navigationButton("For You", key: "for-you") {
-                catalogSearchQuery = nil
-                lastCatalogFocusKey = "for-you"
-                catalogPresentation = CatalogPresentation(mode: .forYou)
+            navigationButton("For You", key: "for-you", selected: page == "for-you") {
+                openCatalog(.forYou, from: "for-you")
             }
-            .disabled(expired || busy)
-            navigationButton("Watchlist", key: "watchlist") {
-                catalogSearchQuery = nil
-                lastCatalogFocusKey = "watchlist"
-                catalogPresentation = CatalogPresentation(mode: .watchlist)
+            .disabled(expired || openingVideo)
+            navigationButton("Watchlist", key: "watchlist", selected: page == "watchlist") {
+                openCatalog(.watchlist, from: "watchlist")
             }
             .accessibilityIdentifier("library.watchlist")
-            .disabled(expired || busy)
+            .disabled(expired || openingVideo)
             Spacer(minLength: 20)
             if client.isDemo {
-                navigationButton("Demo · Connect Server", key: "demo-connect",
-                                 icon: "link.badge.plus", selected: true) {
+                navigationButton("Connect a server", key: "demo-connect", symbol: "link", showsLabel: true) {
                     disconnect()
                 }
                 .accessibilityIdentifier("library.demo-connect")
+                .disabled(openingVideo)
             }
-            navigationButton("Search", key: "search", icon: "magnifyingglass",
-                             selected: !query.isEmpty) {
+            navigationButton("Search", key: "search", symbol: "magnifyingglass",
+                             selected: page == "search" || (page == nil && !query.isEmpty)) {
+                forgetPlayRequest()
                 search = query
                 searchOpen = true
             }
             .accessibilityValue(query.isEmpty ? "" : "Filtering for \(query)")
             .accessibilityIdentifier("library.search")
-            .disabled(expired || busy)
-            navigationButton("Account & tools", key: "account-tools", icon: "person.crop.circle") {
+            .disabled(expired || openingVideo)
+            navigationButton("Account & tools", key: "account-tools", symbol: "person.crop.circle") {
+                forgetPlayRequest()
                 accountDefaultTool = client.isDemo ? .settings : .profiles
-                accountToolFocus = nil
                 accountPage = .tools
                 accountToolsOpen = true
             }
             .accessibilityValue(spin ? "Refreshing library" : "")
             .accessibilityIdentifier("library.account-tools")
-            .disabled(busy && !spin)
+            .disabled(openingVideo)
         }
-        .padding(.horizontal, 88)
-        .padding(.top, 24)
-        .padding(.bottom, 18)
+        .padding(.horizontal, TVLayout.side)
+        .frame(width: TVLayout.screen.width, height: TVLayout.barHeight)
         .focusSection()
+        .padding(.top, TVLayout.barTop)
     }
 
-    private func navigationButton(_ label: String, key: String, icon: String? = nil,
+    private func navigationButton(_ label: String, key: String, symbol: String? = nil, showsLabel: Bool = false,
                                   selected: Bool = false, action: @escaping () -> Void) -> some View {
         let focused = focus == key
         return Button(action: action) {
-            Group {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 29, weight: .medium))
-                } else {
-                    Text(label)
-                        .font(.callout.weight(.semibold))
-                }
+            HStack(spacing: 12) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 28, weight: .semibold)) }
+                if symbol == nil || showsLabel { Text(label).font(.body.weight(.semibold)) }
             }
-            .foregroundStyle(focused ? Color.tvText : selected ? Color.tvAccent : Color.tvText)
-            .padding(.horizontal, 16)
-            .frame(minWidth: 64, minHeight: 64)
-            .background(focused ? Color.tvFocusSurface : .clear, in: .rect(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(focused ? Color.tvFocusBorder : .clear, lineWidth: 3)
-                    .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                if selected && !focused {
-                    Capsule().fill(Color.tvAccent).frame(height: 3).padding(.horizontal, 16)
-                }
-            }
-            .contentShape(Rectangle())
-            .scaleEffect(focused && !reduceMotion ? 1.045 : 1)
+            .foregroundStyle(focused ? Color.tvOnFocus : selected ? .tvText : .tvMuted)
+            .padding(.horizontal, symbol == nil || showsLabel ? 24 : 0)
+            .frame(minWidth: TVLayout.barHeight, minHeight: TVLayout.barHeight)
+            .background(focused ? Color.tvFocus : selected ? .tvFill : .clear, in: .capsule)
+            .scaleEffect(focused && !reduceMotion ? 1.05 : 1)
             .animation(reduceMotion ? nil : TVMotion.focusSpring, value: focused)
         }
         .buttonStyle(TVBareButtonStyle())
         .fixedSize()
-        .focusEffectDisabled()
         .focused($focus, equals: key)
         .accessibilityLabel(label)
         .accessibilityIdentifier("nav-\(key)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    // MARK: Account
+
     private var accountTools: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Text("Account & tools")
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            if !client.isDemo {
-                accountButton("Profiles", icon: "person.crop.circle", key: .profiles) {
-                    accountPage = .profiles
-                    accountToolsOpen = false
-                }
-            }
-            if !expired && (libraryOptions.count > 1 || client.selectedLibrary != nil) {
-                accountButton("Switch library", icon: "rectangle.stack", key: .libraries) {
-                    accountDefaultTool = .libraries
-                    accountPage = .libraries
-                }
-                .accessibilityValue(client.selectedLibrary?.name ?? "Personal library")
-            }
-            accountButton(expired ? "Reconnect" : "Settings",
-                          icon: expired ? "link" : "gearshape", key: .settings) {
-                if expired {
-                    Task { await unlink() }
+        TVFocusPage(start: accountDefaultTool) { rowFocus in
+            TVRowsPage(title: "Account & tools") {
+                if expired, let error {
+                    Text(error).foregroundStyle(Color.tvWarning)
                 } else {
-                    accountDefaultTool = .settings
-                    accountPage = .settings
+                    Text(client.isDemo
+                         ? "You are looking around in Demo Mode, with free films from the Blender studio."
+                         : "Who is watching, which library is open, and how this Apple TV plays.")
                 }
-            }
-            if !expired {
-                accountButton("Refresh library", icon: "arrow.clockwise", key: .refresh) {
-                    if showingHome {
-                        homeRefresh = UUID()
-                    } else {
-                        Task { await refresh(preservingContents: true) }
+            } rows: {
+                if !client.isDemo {
+                    accountRow("Profiles", symbol: "person.2", key: .profiles, focus: rowFocus) {
+                        accountPage = .profiles
+                        accountToolsOpen = false
                     }
-                    accountToolsOpen = false
                 }
-                .disabled(spin)
+                if !expired && (libraryOptions.count > 1 || client.selectedLibrary != nil) {
+                    accountRow("Switch library", symbol: "rectangle.stack", key: .libraries,
+                               value: client.selectedLibrary?.name ?? "Personal library", focus: rowFocus) {
+                        accountDefaultTool = .libraries
+                        accountPage = .libraries
+                    }
+                }
+                if !expired && homeAvailable {
+                    accountRow("Edit Home", symbol: "slider.horizontal.3", key: .editHome, focus: rowFocus) {
+                        accountPage = .editHome
+                        accountToolsOpen = false
+                    }
+                }
+                accountRow(expired ? "Reconnect" : "Settings",
+                           symbol: expired ? "link" : "gearshape", key: .settings, focus: rowFocus) {
+                    if expired {
+                        Task { await unlink() }
+                    } else {
+                        accountDefaultTool = .settings
+                        accountPage = .settings
+                    }
+                }
+                if !expired {
+                    accountRow("Refresh library", symbol: "arrow.clockwise", key: .refresh, focus: rowFocus) {
+                        if showingHome {
+                            homeRefresh = UUID()
+                        } else {
+                            Task { await refresh(preservingContents: true) }
+                        }
+                        accountToolsOpen = false
+                    }
+                    .disabled(busy)
+                }
+                accountRow("Done", symbol: "xmark", key: .done, focus: rowFocus) { accountToolsOpen = false }
             }
-            if expired, let error {
-                Text(error).foregroundStyle(Color.tvWarning)
-            }
-            accountButton("Done", icon: "xmark", key: .done) { accountToolsOpen = false }
         }
-        .padding(70)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .background(Color.tvBackground.ignoresSafeArea())
-        .foregroundStyle(Color.tvText)
-        .defaultFocus($accountToolFocus, accountDefaultTool)
-        .disabled(busy)
-        .onExitCommand {
-            guard !busy else { return }
-            accountToolsOpen = false
-        }
+        .onExitCommand { accountToolsOpen = false }
     }
 
-    private func accountButton(_ label: String, icon: String, key: AccountTool,
-                               action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(label, systemImage: icon)
-                .frame(width: 380, alignment: .leading)
-        }
-        .buttonStyle(TVActionStyle(focused: accountToolFocus == key, compact: true))
-        .focusEffectDisabled()
-        .focused($accountToolFocus, equals: key)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("account-tools.\(key.rawValue)")
+    private func accountRow(_ label: String, symbol: String, key: AccountTool, value: String? = nil,
+                            focus: FocusState<AccountTool?>.Binding,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) { TVRowLabel(title: label, value: value, symbol: symbol) }
+            .buttonStyle(TVRowStyle(focused: focus.wrappedValue == key))
+            .focused(focus, equals: key)
+            .accessibilityLabel(label)
+            .accessibilityValue(value ?? "")
+            .accessibilityIdentifier("account-tools.\(key.rawValue)")
     }
 
     private func dismissAccountTools() {
         let destination = accountPage
         accountPage = nil
         confirmsDisconnect = false
-        guard destination != nil, isPresented else { return }
-        if destination == .profiles {
+        guard let destination, isPresented else { return }
+        switch destination {
+        case .profiles:
             openProfiles()
-        } else {
-            focus = "account-tools"
+        case .editHome:
+            catalogPresentation = nil
+            goHome()
+            homeEditRequest = UUID()
+        case .tools, .libraries, .settings:
+            moveFocus(to: "account-tools")
         }
-    }
-
-    private var searchTerm: String {
-        String(search.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
-    }
-
-    private var searchEditor: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text("Search titles")
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("library.search.editor")
-            Button { searchKeyboardRequest.toggle() } label: {
-                LibrarySearchPrompt(text: search)
-            }
-            .buttonStyle(TVLibraryTileStyle())
-            .focusEffectDisabled()
-            .focused($searchFieldFocused)
-            .accessibilityLabel("Title")
-            .accessibilityValue(search)
-            .accessibilityHint("Opens the Apple TV keyboard")
-            .accessibilityIdentifier("library.search.field")
-            .background {
-                TVSystemKeyboard(text: $search, requested: searchKeyboardRequest, prompt: "Title", returnKey: .search) {
-                    searchCatalog()
-                }
-                .frame(width: 1, height: 1)
-                .clipped()
-                .accessibilityHidden(true)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 20) {
-                    searchActionButtons
-                }
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 20) {
-                        Button("Search catalog") { searchCatalog() }
-                            .buttonStyle(TVActionStyle(tint: .tvAccent))
-                            .fixedSize(horizontal: true, vertical: false)
-                            .focusEffectDisabled()
-                            .disabled(searchTerm.count < 2)
-                        Button("Search library") { applySearch(searchTerm) }
-                            .buttonStyle(TVActionStyle())
-                            .fixedSize(horizontal: true, vertical: false)
-                            .focusEffectDisabled()
-                            .disabled(searchTerm.isEmpty)
-                    }
-                    HStack(spacing: 20) {
-                        if !query.isEmpty {
-                            Button("Clear filter") { applySearch("") }
-                                .buttonStyle(TVActionStyle())
-                                .fixedSize(horizontal: true, vertical: false)
-                                .focusEffectDisabled()
-                        }
-                        Button("Cancel") { searchOpen = false }
-                            .buttonStyle(TVActionStyle())
-                            .fixedSize(horizontal: true, vertical: false)
-                            .focusEffectDisabled()
-                    }
-                }
-            }
-        }
-        .padding(70)
-        .frame(width: 1080, alignment: .leading)
-        .background(Color.tvBackground.ignoresSafeArea())
-        .foregroundStyle(Color.tvText)
-        .defaultFocus($searchFieldFocused, true)
-    }
-
-    @ViewBuilder
-    private var searchActionButtons: some View {
-        Button("Search catalog") { searchCatalog() }
-            .buttonStyle(TVActionStyle(tint: .tvAccent))
-            .fixedSize(horizontal: true, vertical: false)
-            .focusEffectDisabled()
-            .disabled(searchTerm.count < 2)
-        Button("Search library") { applySearch(searchTerm) }
-            .buttonStyle(TVActionStyle())
-            .fixedSize(horizontal: true, vertical: false)
-            .focusEffectDisabled()
-            .disabled(searchTerm.isEmpty)
-        if !query.isEmpty {
-            Button("Clear filter") { applySearch("") }
-                .buttonStyle(TVActionStyle())
-                .fixedSize(horizontal: true, vertical: false)
-                .focusEffectDisabled()
-        }
-        Button("Cancel") { searchOpen = false }
-            .buttonStyle(TVActionStyle())
-            .fixedSize(horizontal: true, vertical: false)
-            .focusEffectDisabled()
     }
 
     private var libraryPicker: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Text("Choose a library")
-                .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            Text("Your viewing progress follows the current profile.")
-                .foregroundStyle(Color.tvMuted)
-            ForEach(libraryOptions) { option in
-                let current = client.selectedLibrary?.id == option.id ||
-                    (client.selectedLibrary == nil && option.kind == .personal)
-                Button {
-                    if current {
-                        accountPage = .tools
-                    } else {
-                        accountToolsOpen = false
-                        chooseLibrary(option)
+        TVFocusPage(start: libraryOptions.first { $0.id == client.selectedLibrary?.id }?.id ??
+                    libraryOptions.first?.id ?? (client.selectedLibrary == nil ? "done" : "personal")) { rowFocus in
+            TVRowsPage(title: "Choose a library") {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("Your viewing progress follows the current profile.")
+                    if libraryOptionsFailed {
+                        Text("Couldn’t refresh available libraries. Try again after checking the connection.")
+                            .foregroundStyle(Color.tvWarning)
                     }
-                } label: {
-                    Label(option.name, systemImage: current ? "checkmark.circle.fill" : "rectangle.stack")
                 }
-                .buttonStyle(TVActionStyle(focused: libraryFocus == option.id))
-                .focusEffectDisabled()
-                .focused($libraryFocus, equals: option.id)
-                .accessibilityAddTraits(current ? .isSelected : [])
-            }
-            if client.selectedLibrary != nil && !libraryOptions.contains(where: { $0.kind == .personal }) {
-                Button("Personal library") {
-                    accountToolsOpen = false
-                    chooseLibrary(nil)
+            } rows: {
+                ForEach(libraryOptions) { option in
+                    let current = client.selectedLibrary?.id == option.id ||
+                        (client.selectedLibrary == nil && option.kind == .personal)
+                    libraryRow(option.name, key: option.id, current: current, focus: rowFocus) {
+                        if current {
+                            accountPage = .tools
+                        } else {
+                            accountToolsOpen = false
+                            chooseLibrary(option)
+                        }
+                    }
                 }
-                .buttonStyle(TVActionStyle(focused: libraryFocus == "personal"))
-                .focusEffectDisabled()
-                .focused($libraryFocus, equals: "personal")
+                if client.selectedLibrary != nil && !libraryOptions.contains(where: { $0.kind == .personal }) {
+                    libraryRow("Personal library", key: "personal", current: false, focus: rowFocus) {
+                        accountToolsOpen = false
+                        chooseLibrary(nil)
+                    }
+                }
+                libraryRow("Done", key: "done", current: false, focus: rowFocus) { accountPage = .tools }
             }
-            if libraryOptionsFailed {
-                Text("Couldn’t refresh available libraries. Try again after checking the connection.")
-                    .font(.callout).foregroundStyle(Color.tvWarning)
-            }
-            Button("Done") { accountPage = .tools }
-                .buttonStyle(TVActionStyle(focused: libraryFocus == "done"))
-                .focusEffectDisabled()
-                .focused($libraryFocus, equals: "done")
         }
-        .padding(70)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.tvBackground.ignoresSafeArea())
-        .foregroundStyle(Color.tvText)
         .onExitCommand { accountPage = .tools }
-        .defaultFocus($libraryFocus,
-                      libraryOptions.first { $0.id == client.selectedLibrary?.id }?.id ??
-                      libraryOptions.first?.id ?? (client.selectedLibrary == nil ? "done" : "personal"))
         .task {
             libraryOptionsFailed = false
             do {
@@ -745,129 +804,84 @@ struct LiveLibraryScreen: View {
         }
     }
 
+    private func libraryRow(_ name: String, key: String, current: Bool, focus: FocusState<String?>.Binding,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) { TVRowLabel(title: name, checked: current) }
+            .buttonStyle(TVRowStyle(focused: focus.wrappedValue == key))
+            .focused(focus, equals: key)
+            .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
     private var deviceSettings: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 16) {
-                TVBrandMark(size: 32)
-                Text("Omakase Plus").font(.headline).foregroundStyle(Color.tvAccent)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Omakase Plus")
-            Text(confirmsDisconnect ? "Disconnect this profile?" : "This Apple TV")
-                .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            Text(client.isDemo
-                 ? "You are exploring the built-in Creative Commons Demo Mode (Blender Open Movies)."
-                 : (confirmsDisconnect
-                    ? "Link this profile again to watch its library on this TV."
-                    : "Manage this profile’s connection in Devices on the web."))
-                .foregroundStyle(Color.tvMuted)
-            if !confirmsDisconnect {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(client.isDemo ? "Demo Mode · Sample Catalog" : "Sources are managed on the web",
-                          systemImage: client.isDemo ? "film.stack" : "link.badge.plus")
-                        .font(.headline)
-                        .foregroundStyle(Color.tvAccent)
+        TVFocusPage(start: confirmsDisconnect ? SettingsAction.cancel : .done) { rowFocus in
+            TVRowsPage(title: confirmsDisconnect ? "Disconnect this profile?" : "This Apple TV") {
+                VStack(alignment: .leading, spacing: 30) {
                     Text(client.isDemo
-                         ? "Switch to your own self-hosted Omakase Plus server anytime from Demo · Connect Server."
-                         : "Open your Omakase Plus server in a browser, then visit Settings → Connections to review linked media servers and cloud sources.")
-                        .foregroundStyle(Color.tvMuted)
-                }
-                .frame(maxWidth: 980, alignment: .leading)
-            }
-            if let error { Text(error).foregroundStyle(Color.tvWarning) }
-            Text("Playback")
-                .font(.headline).foregroundStyle(Color.tvAccent)
-                .accessibilityAddTraits(.isHeader)
-            Button {
-                audioLanguage = nextLanguage(audioLanguage)
-            } label: {
-                Label("Audio language: \(languageLabel(audioLanguage))", systemImage: "waveform")
-            }
-            .buttonStyle(TVActionStyle(focused: settingsFocus == .audio, compact: true,
-                                       selected: audioLanguage != "auto"))
-            .focusEffectDisabled()
-            .focused($settingsFocus, equals: .audio)
-            .accessibilityIdentifier("device.settings.audio")
-            .accessibilityValue(languageLabel(audioLanguage))
-            .accessibilityHint("Cycles the preferred audio language when multiple audio tracks exist")
-            Button {
-                subtitlesAlways.toggle()
-            } label: {
-                Label(
-                    subtitlesAlways ? "Subtitles: Always on" : "Subtitles: Only when chosen",
-                    systemImage: subtitlesAlways ? "captions.bubble.fill" : "captions.bubble"
-                )
-            }
-            .buttonStyle(TVActionStyle(focused: settingsFocus == .subtitle, compact: true, selected: subtitlesAlways))
-            .focusEffectDisabled()
-            .focused($settingsFocus, equals: .subtitle)
-            .accessibilityIdentifier("device.settings.subtitles")
-            .accessibilityValue(subtitlesAlways ? "On" : "Off")
-            .accessibilityHint("Turns subtitles on automatically for every video that includes text subtitles")
-            Button {
-                subtitleLanguage = nextLanguage(subtitleLanguage)
-            } label: {
-                Label("Subtitle language: \(languageLabel(subtitleLanguage))", systemImage: "text.bubble")
-            }
-            .buttonStyle(TVActionStyle(focused: settingsFocus == .subtitleLanguage, compact: true,
-                                       selected: subtitleLanguage != "auto"))
-            .focusEffectDisabled()
-            .focused($settingsFocus, equals: .subtitleLanguage)
-            .accessibilityIdentifier("device.settings.subtitle-language")
-            .accessibilityValue(languageLabel(subtitleLanguage))
-            .accessibilityHint("Cycles the preferred subtitle track language")
-            Text("About")
-                .font(.headline).foregroundStyle(Color.tvAccent)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(versionLabel)
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(Color.tvMuted)
-                    .accessibilityIdentifier("device.settings.version")
-                Text("Early Public Release · Solo-Developed")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(Color.tvText)
-                Text("Report bugs or feedback at github.com/JhinxDev/omakase-plus/issues")
-                    .font(.caption)
-                    .foregroundStyle(Color.tvMuted)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("device.settings.about-release")
-            HStack(spacing: 24) {
-                if client.isDemo {
-                    settingsButton("Done", key: .done) { accountPage = .tools }
-                    settingsButton("Connect Your Server", key: .disconnect) {
-                        accountToolsOpen = false
-                        disconnect()
+                         ? "You are looking around in Demo Mode, with free films from the Blender studio."
+                         : (confirmsDisconnect
+                            ? "Link this profile again to watch its library on this TV."
+                            : "What your library is made of is set on the web, under Settings → Connections. This TV is listed there under Devices."))
+                    if let error { Text(error).foregroundStyle(Color.tvWarning) }
+                    if !confirmsDisconnect {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(versionLabel).monospacedDigit()
+                                .foregroundStyle(Color.tvText)
+                                .accessibilityIdentifier("device.settings.version")
+                            Text("Early Public Release · Solo-Developed")
+                            Text("Report a problem at github.com/JhinxDev/omakase-plus/issues")
+                        }
+                        .font(.caption)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("device.settings.about-release")
                     }
-                    .accessibilityIdentifier("device.settings.connect-server")
-                } else if confirmsDisconnect {
-                    settingsButton("Cancel", key: .cancel) { confirmsDisconnect = false }
-                    settingsButton(busy ? "Disconnecting…" : "Disconnect", key: .confirmDisconnect,
-                                   role: .destructive) {
+                }
+            } rows: {
+                if confirmsDisconnect {
+                    settingsRow("Cancel", key: .cancel, focus: rowFocus) { confirmsDisconnect = false }
+                    settingsRow(disconnecting ? "Disconnecting…" : "Disconnect", key: .confirmDisconnect, destructive: true,
+                                focus: rowFocus) {
                         Task { await unlink() }
                     }
                 } else {
-                    settingsButton("Done", key: .done) { accountPage = .tools }
-                    settingsButton("Disconnect this profile", key: .disconnect, role: .destructive) {
-                        confirmsDisconnect = true
+                    settingsRow("Done", key: .done, focus: rowFocus) { accountPage = .tools }
+                    TVRowsHeading(text: "Playback")
+                    settingsRow("Audio language", key: .audio, value: languageLabel(audioLanguage), focus: rowFocus) {
+                        audioLanguage = nextLanguage(audioLanguage)
+                    }
+                    .accessibilityIdentifier("device.settings.audio")
+                    .accessibilityHint("Cycles the preferred audio language when multiple audio tracks exist")
+                    settingsRow("Subtitles", key: .subtitle, value: subtitlesAlways ? "Always on" : "Only when chosen",
+                                focus: rowFocus) {
+                        subtitlesAlways.toggle()
+                    }
+                    .accessibilityIdentifier("device.settings.subtitles")
+                    .accessibilityHint("Turns subtitles on automatically for every video that includes text subtitles")
+                    settingsRow("Subtitle language", key: .subtitleLanguage, value: languageLabel(subtitleLanguage),
+                                focus: rowFocus) {
+                        subtitleLanguage = nextLanguage(subtitleLanguage)
+                    }
+                    .accessibilityIdentifier("device.settings.subtitle-language")
+                    .accessibilityHint("Cycles the preferred subtitle track language")
+                    TVRowsHeading(text: "Connection")
+                    if client.isDemo {
+                        settingsRow("Connect your server", key: .disconnect, focus: rowFocus) {
+                            accountToolsOpen = false
+                            disconnect()
+                        }
+                        .accessibilityIdentifier("device.settings.connect-server")
+                    } else {
+                        settingsRow("Disconnect this profile", key: .disconnect, destructive: true, focus: rowFocus) {
+                            confirmsDisconnect = true
+                        }
                     }
                 }
             }
-            .focusSection()
-            .disabled(busy)
         }
-        .padding(70)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.tvBackground.ignoresSafeArea())
+        .disabled(disconnecting)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("device.settings.screen")
-        .defaultFocus($settingsFocus, confirmsDisconnect ? .cancel : .done)
-        .onChange(of: confirmsDisconnect) { _, confirming in
-            settingsFocus = confirming ? .cancel : .done
-        }
         .onExitCommand {
-            guard !busy else { return }
+            guard !disconnecting else { return }
             if confirmsDisconnect {
                 confirmsDisconnect = false
             } else {
@@ -876,143 +890,276 @@ struct LiveLibraryScreen: View {
         }
     }
 
-    private func settingsButton(_ title: String, key: SettingsAction, role: ButtonRole? = nil,
-                                action: @escaping () -> Void) -> some View {
-        Button(title, role: role, action: action)
-            .buttonStyle(TVActionStyle(focused: settingsFocus == key, tint: role == .destructive ? .red : .tvText))
-            .focusEffectDisabled()
-            .focused($settingsFocus, equals: key)
+    private func settingsRow(_ title: String, key: SettingsAction, value: String? = nil, destructive: Bool = false,
+                             focus: FocusState<SettingsAction?>.Binding,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) { TVRowLabel(title: title, value: value) }
+            .buttonStyle(TVRowStyle(focused: focus.wrappedValue == key, destructive: destructive))
+            .focused(focus, equals: key)
+            .accessibilityLabel(title)
+            .accessibilityValue(value ?? "")
     }
 
-    private func shelves(minimumCatalogHeight: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 36) {
-            if let featured = catalog?.featured, query.isEmpty, catalogOffset == 0 {
-                TVCinemaFeature(entry: featured, client: client,
-                                label: catalog?.featuredRecent == true ? "Last played" : "") {
-                    HStack(spacing: 18) {
-                        if featured.featuredPath != nil || featured.watchPath != nil {
-                            control(featuredAction(featured), key: "feature-play", icon: "play.fill", accent: true) {
-                                launchOpen(featured, origin: "feature-play", featured: true, resumeImmediately: true)
-                            }
-                            .disabled(busy)
-                        }
-                        control("More info", key: "feature-details", icon: "info.circle") {
-                            show(featured, origin: "feature-details")
-                        }
-                        .disabled(busy)
-                        .id("feature-details")
-                    }
-                }
-                .padding(.horizontal, 88)
-                .id("featured-shelf")
-            }
-            if libraryView != .watched && libraryView != .watchlist,
-               let watching = catalog?.continueWatching, !watching.isEmpty, query.isEmpty, catalogOffset == 0 {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Continue watching").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        .padding(.horizontal, 88)
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 24) {
-                            ForEach(watching) { entry in
-                                poster(entry, namespace: "continue", wide: true)
-                                    .frame(width: 308)
-                            }
-                        }
-                        .padding(.horizontal, 88)
-                        .padding(.vertical, 16)
-                    }
-                    .scrollIndicators(.hidden)
-                }
-                .focusSection()
-                .id("continue-shelf")
-            }
-            if let catalog {
-                VStack(alignment: .leading, spacing: 20) {
+    // MARK: Search
+
+    private var searchTerm: String {
+        String(search.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+    }
+
+    private var searchEditor: some View {
+        TVFocusPage(start: SearchAction.field) { rowFocus in
+            TVRowsPage(title: "Search") {
+                Text("Look for a title in the whole catalog, or only among the titles you have.")
+            } rows: {
+                Button { searchKeyboardRequest.toggle() } label: {
                     HStack(spacing: 20) {
-                        Text(query.isEmpty ? catalogHeading : "Search results")
-                            .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        if kind != .cloud && query.isEmpty {
-                            HStack(spacing: 12) {
-                                ForEach(LiveLibraryViewFilter.allCases) { filter in
-                                    control(
-                                        filter.label,
-                                        key: "filter-\(filter.rawValue)",
-                                        compact: true,
-                                        selected: libraryView == filter
-                                    ) {
-                                        guard libraryView != filter, !busy else { return }
-                                        libraryView = filter
-                                        self.catalog = nil
-                                        catalogOffset = 0
-                                        Task { await load(0) }
-                                    }
-                                    .accessibilityIdentifier("library.filter.\(filter.rawValue)")
-                                }
-                            }
-                        }
+                        Image(systemName: "magnifyingglass").font(.system(size: 28, weight: .semibold))
+                        Text(search.isEmpty ? "Movies, TV shows and anime" : search)
+                            .opacity(search.isEmpty ? 0.7 : 1)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    if !query.isEmpty {
-                        Text(query).foregroundStyle(Color.tvMuted).lineLimit(2)
+                    .font(.body.weight(.medium))
+                    .tvInputSurface(focused: rowFocus.wrappedValue == .field)
+                }
+                .buttonStyle(TVBareButtonStyle())
+                .focused(rowFocus, equals: .field)
+                .accessibilityLabel("Title")
+                .accessibilityValue(search)
+                .accessibilityHint("Opens the Apple TV keyboard")
+                .accessibilityIdentifier("library.search.field")
+                .background {
+                    TVSystemKeyboard(text: $search, requested: searchKeyboardRequest, prompt: "Title", returnKey: .search) {
+                        searchCatalog()
                     }
-                    if catalog.items.isEmpty {
-                        Text(
-                            !query.isEmpty
-                                ? "No titles match your search."
-                                : libraryView == .watchlist
-                                    ? "No \(kind.label.lowercased()) saved in your watchlist yet."
-                                    : "This section is empty."
-                        )
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 12)
-                    } else if kind == .cloud {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(catalog.items) { entry in cloudRow(entry, namespace: "catalog") }
-                        }
-                        pagination(offset: catalogOffset, next: catalog.nextOffset)
-                    } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 205), spacing: 24)],
-                                  alignment: .leading, spacing: 28) {
-                            ForEach(catalog.items) { entry in
-                                poster(entry, namespace: "catalog", wide: false)
-                            }
-                        }
-                        pagination(offset: catalogOffset, next: catalog.nextOffset)
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .accessibilityHidden(true)
+                }
+                .padding(.bottom, 20)
+                searchRow("Search catalog", symbol: "sparkle.magnifyingglass", key: .catalog, focus: rowFocus,
+                          action: searchCatalog)
+                    .disabled(searchTerm.count < 2)
+                searchRow("Search library", symbol: "rectangle.stack", key: .library, focus: rowFocus) { applySearch(searchTerm) }
+                    .disabled(searchTerm.isEmpty)
+                if !query.isEmpty {
+                    searchRow("Clear filter", symbol: "line.3.horizontal.decrease", key: .clear, focus: rowFocus) { applySearch("") }
+                }
+                searchRow("Cancel", symbol: "xmark", key: .cancel, focus: rowFocus) { searchOpen = false }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("library.search.editor")
+        .onExitCommand { searchOpen = false }
+    }
+
+    private func searchRow(_ label: String, symbol: String, key: SearchAction,
+                           focus: FocusState<SearchAction?>.Binding,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) { TVRowLabel(title: label, symbol: symbol) }
+            .buttonStyle(TVRowStyle(focused: focus.wrappedValue == key))
+            .focused(focus, equals: key)
+            .accessibilityLabel(label)
+    }
+
+    // MARK: Library page
+
+    private var continueWatching: [LiveLibraryEntry] {
+        guard libraryView != .watched, libraryView != .watchlist, query.isEmpty, catalogOffset == 0 else { return [] }
+        return catalog?.continueWatching ?? []
+    }
+
+    /// The title the top of the page tells about: the focused one from Continue watching, else
+    /// the one the server puts first.
+    private var catalogStage: LiveLibraryEntry? {
+        guard query.isEmpty, catalogOffset == 0 else { return nil }
+        return continueWatching.first { $0.id == stagedID } ?? catalog?.featured ?? continueWatching.first
+    }
+
+    private func settleStage() async {
+        guard let key = focus, key.hasPrefix("continue-") else { return }
+        do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+        if !Task.isCancelled, focus == key { stagedID = String(key.dropFirst("continue-".count)) }
+    }
+
+    private var catalogContent: some View {
+        VStack(alignment: .leading, spacing: 40) {
+            VStack(alignment: .leading, spacing: TVLayout.rowsTop - TVLayout.stageBottom) {
+                if let entry = catalogStage { stage(entry) }
+                if !continueWatching.isEmpty { continueShelf }
+            }
+            .id("catalog-start")
+            if let catalog { wall(catalog) }
+        }
+    }
+
+    private func stage(_ entry: LiveLibraryEntry) -> some View {
+        TVStage(
+            id: entry.id,
+            title: entry.title,
+            facts: tvFacts([
+                catalog?.featuredRecent == true && entry.id == catalog?.featured?.id ? "Last played" : nil,
+                LiveServerWords.note(entry.note), entry.year.map(String.init), entry.genres?.prefix(2).joined(separator: " · "),
+            ]),
+            progress: Self.stageProgress(entry.progress),
+            summary: entry.summary
+        ) {
+            HStack(spacing: 20) {
+                if entry.featuredPath != nil || entry.watchPath != nil {
+                    control(featuredAction(entry), key: "feature-play", icon: "play.fill", role: .primary) {
+                        launchOpen(entry, origin: "feature-play", featured: entry.featuredPath != nil,
+                                   resumeImmediately: true)
                     }
                 }
-                // A sparse last shelf still needs enough scroll extent to leave
-                // the complete hero above the viewport, just like a long catalog.
-                .frame(minHeight: minimumCatalogHeight, alignment: .topLeading)
-                .padding(.horizontal, 88)
-                .focusSection()
-                .id("catalog-shelf")
+                control("More info", key: "feature-details") { show(entry, origin: "feature-details") }
+            }
+        }
+        .padding(.horizontal, TVLayout.side)
+        .frame(height: TVLayout.stageBottom - TVLayout.top, alignment: .bottomLeading)
+        .focusSection()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("library.feature")
+    }
+
+    private static func stageProgress(_ value: Double?) -> (value: Double, label: String?)? {
+        guard let value, value > 0, value <= 1 else { return nil }
+        return (value, nil)
+    }
+
+    private var continueShelf: some View {
+        TVShelf(title: "Continue Watching") {
+            ForEach(continueWatching) { entry in
+                poster(entry, namespace: "continue", wide: true).frame(width: TVLayout.cardWidth)
             }
         }
     }
 
-    @ViewBuilder
-    private func titleDetail(_ entry: LiveLibraryEntry) -> some View {
-        if kind == .cloud {
-            VStack(alignment: .leading, spacing: 20) {
-                control("Back to Cloud", key: "details-secondary", icon: "arrow.left", action: leaveTitle)
-                Text(entry.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
-                if let episodes {
-                    if episodes.items.isEmpty { Text("No files available").foregroundStyle(Color.tvMuted) }
-                    ForEach(episodes.items) { file in cloudRow(file, namespace: "episode") }
-                    pagination(offset: episodeOffset, next: episodes.nextOffset)
-                } else if busy {
-                    ProgressView("Loading files…")
+    private func wall(_ catalog: LiveLibraryPage) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            HStack(spacing: 14) {
+                TVSectionTitle(text: query.isEmpty ? catalogHeading : "Results for “\(query)”")
+                Spacer()
+                if kind != .cloud && query.isEmpty {
+                    ForEach(LiveLibraryViewFilter.allCases) { filter in
+                        control(filter.label, key: "filter-\(filter.rawValue)", compact: true,
+                                selected: libraryView == filter) {
+                            let previous = libraryView
+                            guard previous != filter else { return }
+                            abandonWork()
+                            libraryView = filter
+                            Task {
+                                await load(0)
+                                if error != nil, libraryView == filter { libraryView = previous }
+                            }
+                        }
+                        .accessibilityAddTraits(libraryView == filter ? .isSelected : [])
+                        .accessibilityIdentifier("library.filter.\(filter.rawValue)")
+                    }
                 }
             }
-            .padding(.horizontal, 88)
-        } else {
-            standardTitleDetail(entry)
+            .frame(minHeight: 56)
+            .focusSection()
+            if catalog.items.isEmpty {
+                Text(emptyCatalog).font(.body).foregroundStyle(Color.tvMuted)
+            } else if kind == .cloud {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(catalog.items) { entry in cloudRow(entry, namespace: "catalog") }
+                }
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32, alignment: .top), count: 7),
+                          alignment: .leading, spacing: 30) {
+                    ForEach(catalog.items) { entry in poster(entry, namespace: "catalog", wide: false) }
+                }
+                .modifier(TVTurning(active: turning))
+                // Down from the filters on the right reaches a list that fills only the left.
+                .focusSection()
+            }
+            pagination(offset: catalogOffset, next: catalog.nextOffset)
         }
+        // A short list still needs the room to move the top of the page out of sight.
+        .frame(minHeight: TVLayout.screen.height - TVLayout.top - TVLayout.bottom, alignment: .topLeading)
+        .padding(.horizontal, TVLayout.side)
+        .focusSection()
+        .id("catalog-shelf")
+    }
+
+    /// Another list is on its way; the one on screen steps back until it is here.
+    private var turning: Bool { busy && !openingVideo && !spin }
+
+    private var emptyCatalog: String {
+        if !query.isEmpty { return "No title in your library matches." }
+        return switch libraryView {
+        case .watchlist: "No \(kind.label.lowercased()) on your watchlist yet."
+        case .watching: "You are not in the middle of anything here."
+        case .watched: "Nothing here is marked as watched yet."
+        case .collection: "There are no \(kind.label.lowercased()) in this library yet."
+        }
+    }
+
+    private var catalogHeading: String {
+        switch libraryView {
+        case .collection: "All \(kind.label)"
+        case .watching: "Watching"
+        case .watched: "Watched"
+        case .watchlist: "Watchlist"
+        }
+    }
+
+    private func poster(_ entry: LiveLibraryEntry, namespace: String, wide: Bool) -> some View {
+        let key = "\(namespace)-\(entry.id)"
+        let focused = focus == key
+        let opensVideo = kind == .movie && namespace == "continue" && (entry.featuredPath != nil || entry.watchPath != nil)
+        return Button {
+            if suppressEpisodePlay == key {
+                suppressEpisodePlay = nil
+                return
+            }
+            if opensVideo {
+                launchOpen(entry, origin: key, featured: true, resumeImmediately: true)
+            } else if libraryView == .watchlist && entry.watchPath == nil && kind != .cloud {
+                openCatalog(.watchlist, from: key, selected: catalogCard(from: entry), takesFocus: true)
+            } else {
+                show(entry, origin: key, initialSeason: namespace == "continue" ? Self.seasonNumber(from: entry.note) : nil)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: wide ? 4 : 2) {
+                TVLibraryArtwork(entry: entry, client: client, banner: wide)
+                    .aspectRatio(wide ? 16.0 / 9 : 2.0 / 3, contentMode: .fit)
+                    .overlay(alignment: .bottom) {
+                        if wide, let progress = entry.progress, progress > 0, progress <= 1 {
+                            TVMeter(value: progress).padding(16).accessibilityLabel("Watched")
+                        }
+                    }
+                    .tvPicture(focused: focused)
+                    .padding(.bottom, wide ? 14 : 12)
+                Text(entry.title)
+                    .font((wide ? Font.body : .caption).weight(.semibold))
+                    .lineLimit(wide ? 1 : 2)
+                Text(LiveServerWords.note(entry.note) ?? " ")
+                    .font(wide ? .caption : .caption2).foregroundStyle(Color.tvMuted).lineLimit(1)
+                if !wide { Spacer(minLength: 0) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(TVLibraryTileStyle(longPress: {
+            guard !busy else { return }
+            openDetails(entry, key: key, namespace: namespace)
+        }))
+        .focused($focus, equals: key)
+        .zIndex(focused ? 1 : 0)
+        .accessibilityIdentifier(key)
+        .id(key)
+        .accessibilityLabel(entry.title)
+        .accessibilityHint(LiveServerWords.note(entry.note) ?? "")
+        .accessibilityAction(named: "Details") {
+            guard !busy else { return }
+            openDetails(entry, key: key, namespace: namespace)
+        }
+        .disabled(openingVideo)
     }
 
     private func cloudRow(_ entry: LiveLibraryEntry, namespace: String) -> some View {
         let key = "\(namespace)-\(entry.id)"
-        let focused = focus == key
         return Button {
             if entry.isFolder == true {
                 show(entry, origin: key)
@@ -1020,122 +1167,95 @@ struct LiveLibraryScreen: View {
                 launchOpen(entry, origin: key, resumeImmediately: true)
             }
         } label: {
-            HStack(spacing: 18) {
-                Image(systemName: entry.isFolder == true ? "folder" : "film")
-                    .frame(width: 44)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(entry.title).font(.callout.weight(.semibold)).lineLimit(2)
-                    Text(entry.note).font(.caption)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(16)
-            .foregroundStyle(focused ? Color.tvFocus : Color.tvText)
+            TVRowLabel(title: entry.title, detail: entry.note, symbol: entry.isFolder == true ? "folder" : "film")
         }
-        .buttonStyle(TVLibraryTileStyle(focused: focused))
-        .focusEffectDisabled()
+        .buttonStyle(TVRowStyle(focused: focus == key))
         .focused($focus, equals: key)
         .id(key)
         .accessibilityIdentifier(key)
-        .disabled(busy || (entry.isFolder != true && entry.watchPath == nil))
+        .disabled(openingVideo || (entry.isFolder != true && entry.watchPath == nil))
     }
 
-    private var catalogHeading: String {
-        switch libraryView {
-        case .collection: "All \(kind.label)"
-        case .watching: "Watching \(kind.label)"
-        case .watched: "Watched \(kind.label)"
-        case .watchlist: "Watchlist \(kind.label)"
-        }
-    }
+    // MARK: Title page
 
-    private func standardTitleDetail(_ entry: LiveLibraryEntry) -> some View {
-        VStack(alignment: .leading, spacing: 30) {
-            TVCinemaFeature(entry: entry, client: client, label: kind.label) {
-                VStack(alignment: .leading, spacing: 16) {
-                    let meta = detailMetadataLine(entry)
-                    if !meta.isEmpty {
-                        Text(meta.joined(separator: " · "))
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(Color.tvAccent)
+    @ViewBuilder
+    private func titleDetail(_ entry: LiveLibraryEntry) -> some View {
+        if kind == .cloud {
+            VStack(alignment: .leading, spacing: 24) {
+                Text(entry.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                control("Back to Cloud", key: "details-secondary", icon: "chevron.left", compact: true, action: leaveTitle)
+                if let episodes {
+                    if episodes.items.isEmpty {
+                        Text("No files available").font(.body).foregroundStyle(Color.tvMuted)
                     }
-                    if let detailTrackFeedback {
-                        Text(detailTrackFeedback)
-                            .font(.callout)
-                            .foregroundStyle(Color.tvAccent)
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(episodes.items) { file in cloudRow(file, namespace: "episode") }
                     }
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 18) {
-                            if let primaryTarget = resolvedHeroPlayTarget(for: entry) {
-                                control(heroPlayLabel(for: primaryTarget, fallbackEntry: entry),
-                                        key: "detail-play", icon: "play.fill", accent: true) {
-                                    launchOpen(primaryTarget.entry, origin: "detail-play",
-                                               featured: primaryTarget.featured,
-                                               resumeImmediately: true)
-                                }
-                                .disabled(busy || detailSaving)
-                            }
-                            if synopsis(for: entry) != nil {
-                                control(kind == .movie ? "Movie details" : "About this series", key: "details-secondary", icon: "text.alignleft") {
-                                    synopsisOpen = true
-                                }
-                            } else {
-                                control("Back to \(kind.label)", key: "details-secondary", icon: "arrow.left", action: leaveTitle)
-                            }
-                        }
-                        if kind != .cloud && client.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
-                            HStack(spacing: 18) {
-                                control(detailSaving ? "Saving…" : "Mark Watched", key: "detail-watched", icon: "checkmark.circle") {
-                                    Task { await markTitleWatched(entry) }
-                                }
-                                .disabled(busy || detailSaving)
-                                control("Rate", key: "detail-rate", icon: "star", selected: detailRatingPicker) {
-                                    detailRatingPicker.toggle()
-                                }
-                                .disabled(busy || detailSaving)
-                            }
-                        }
-                    }
-                    if detailRatingPicker {
-                        let firstHalf: [Double] = [6.0, 7.0, 7.5, 8.0]
-                        let secondHalf: [Double] = [8.5, 9.0, 9.5, 10.0]
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 12) {
-                                ForEach(firstHalf + secondHalf, id: \.self) { ratingValue in
-                                    let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
-                                    control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
-                                        Task { await rateLibraryEntry(entry, score: ratingValue) }
-                                    }
-                                    .disabled(detailSaving)
-                                }
-                            }
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack(spacing: 12) {
-                                    ForEach(firstHalf, id: \.self) { ratingValue in
-                                        let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
-                                        control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
-                                            Task { await rateLibraryEntry(entry, score: ratingValue) }
-                                        }
-                                        .disabled(detailSaving)
-                                    }
-                                }
-                                HStack(spacing: 12) {
-                                    ForEach(secondHalf, id: \.self) { ratingValue in
-                                        let text = ratingValue == floor(ratingValue) ? String(Int(ratingValue)) : String(format: "%.1f", ratingValue)
-                                        control("\(text)/10", key: "detail-rate-\(text)", compact: true) {
-                                            Task { await rateLibraryEntry(entry, score: ratingValue) }
-                                        }
-                                        .disabled(detailSaving)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    pagination(offset: episodeOffset, next: episodes.nextOffset)
+                } else if busy {
+                    ProgressView().frame(maxWidth: .infinity)
                 }
             }
-            if kind != .movie, episodes != nil { episodeGrid.id("episode-grid") }
+            .padding(.horizontal, TVLayout.side)
+            .id("detail-start")
+        } else {
+            titleStage(entry).id("detail-start")
+            if kind != .movie {
+                if episodes != nil {
+                    // Far enough down that the buttons are out of sight once this row is at the top.
+                    episodeGrid.id("episode-grid").padding(.top, 16)
+                } else if busy && !openingVideo {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
+                }
+            }
         }
-        .padding(.horizontal, 88)
+    }
+
+    private func titleStage(_ entry: LiveLibraryEntry) -> some View {
+        let target = resolvedHeroPlayTarget(for: entry)
+        let progress = target?.entry.watched == true ? nil : target?.entry.progress
+        return TVStage(
+            id: entry.id,
+            title: entry.title,
+            facts: tvFacts([LiveServerWords.note(entry.note)] + detailMetadataLine(entry)),
+            progress: Self.stageProgress(progress),
+            summary: synopsis(for: entry),
+            summaryLines: kind == .movie ? 4 : 3,
+            notice: detailTrackFeedback,
+            noticeIsWarning: detailTrackFailed
+        ) {
+            HStack(spacing: 20) {
+                if let target {
+                    control(heroPlayLabel(for: target, fallbackEntry: entry),
+                            key: "detail-play", icon: "play.fill", role: .primary) {
+                        launchOpen(target.entry, origin: "detail-play", featured: target.featured,
+                                   resumeImmediately: true)
+                    }
+                }
+                if client.selectedLibrary == nil && (entry.mediaIdentifier != nil || kind == .movie) {
+                    control(detailSaving ? "Saving…" : "Mark Watched", key: "detail-watched") {
+                        Task { await markTitleWatched(entry) }
+                    }
+                    control("Rate", key: "detail-rate") {
+                        forgetPlayRequest()
+                        detailRatingPicker = true
+                    }
+                }
+                if synopsis(for: entry) != nil {
+                    control("Read more", key: "details-secondary") {
+                        forgetPlayRequest()
+                        synopsisOpen = true
+                    }
+                } else {
+                    control("Back to \(kind.label)", key: "details-secondary", action: leaveTitle)
+                }
+            }
+        }
+        .padding(.horizontal, TVLayout.side)
+        .frame(height: kind == .movie ? 830 : 464, alignment: .bottomLeading)
+        .focusSection()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("library.feature")
     }
 
     private var availableSeasons: [LiveSeasonSummary] {
@@ -1178,17 +1298,17 @@ struct LiveLibraryScreen: View {
         if kind == .tv {
             let count = episodes?.seasonCount ?? availableSeasons.filter { $0.seasonNumber > 0 }.count
             if count > 0 {
-                parts.append("\(count) Season\(count == 1 ? "" : "s")")
+                parts.append("\(count) season\(count == 1 ? "" : "s")")
             }
         }
-        if let status = entry.watchStatus, !status.isEmpty, status != "unwatched", status != "unknown" {
-            parts.append(status.capitalized)
-        }
-        if let rating = entry.rating {
-            parts.append(String(format: "%.1f / 10", rating))
-        }
         if let genres = entry.genres, !genres.isEmpty {
-            parts.append(genres.prefix(3).joined(separator: ", "))
+            parts.append(genres.prefix(2).joined(separator: " · "))
+        }
+        if let status = entry.watchStatus, !status.isEmpty, status != "unwatched", status != "unknown" {
+            parts.append(status.replacingOccurrences(of: "_", with: " ").localizedCapitalized)
+        }
+        if let rating = entry.rating, rating > 0 {
+            parts.append("You gave it \(TVRatingPanel.label(rating))")
         }
         return parts
     }
@@ -1221,42 +1341,112 @@ struct LiveLibraryScreen: View {
     }
 
     private var episodeGrid: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 20) {
-                Text("Episodes").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
+        VStack(alignment: .leading, spacing: 26) {
+            HStack(spacing: 24) {
+                TVSectionTitle(text: "Episodes")
                 if kind == .tv && !availableSeasons.isEmpty {
                     control(seasonButtonLabel, key: "season-picker", icon: "chevron.down", compact: true) {
                         showSeasonPicker = true
                     }
                     .accessibilityIdentifier("library.season-picker")
-                    .disabled(busy)
                 }
-            }
-            if episodes?.hasUncheckedEpisodes == true {
-                VStack(alignment: .leading, spacing: 14) {
+                if episodes?.hasUncheckedEpisodes == true {
+                    Spacer()
                     Text("Some episodes have not been checked yet.")
-                        .font(.callout).foregroundStyle(Color.tvWarning)
+                        .font(.caption).foregroundStyle(Color.tvWarning)
                     control(checkingEpisodes ? "Checking…" : "Check again", key: "episode-recheck", icon: "arrow.clockwise", compact: true) {
                         Task { await recheckEpisodes() }
                     }
                     .accessibilityHint("Check the current episode page for available files")
                     .accessibilityIdentifier("library.episode-recheck")
                 }
-                .padding(.vertical, 12)
             }
+            .frame(minHeight: 56)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
             if let episodes, !episodes.items.isEmpty {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 26, alignment: .topLeading),
-                                            count: 4), alignment: .leading, spacing: 30) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(TVLayout.cardWidth), spacing: TVLayout.gutter,
+                                                             alignment: .topLeading), count: 4),
+                          alignment: .leading, spacing: 40) {
                     ForEach(episodes.items) { episode in episodeCard(episode) }
                 }
+                .modifier(TVTurning(active: turning))
                 pagination(offset: episodeOffset, next: episodes.nextOffset)
             } else if !busy {
                 Text(episodes?.hasUncheckedEpisodes == true ? "Episode availability is still being checked." : "No episodes are ready to play.")
-                    .foregroundStyle(Color.tvMuted)
+                    .font(.body).foregroundStyle(Color.tvMuted)
             }
         }
+        .frame(minHeight: TVLayout.screen.height - TVLayout.top - TVLayout.bottom, alignment: .topLeading)
+        .padding(.horizontal, TVLayout.side)
         .focusSection()
+    }
+
+    private func episodeCard(_ entry: LiveLibraryEntry) -> some View {
+        let key = "episode-\(entry.id)"
+        let focused = focus == key
+        let playable = entry.watchPath != nil
+        let watched = entry.watched == true
+        let status = watched ? "Watched" : entry.progress != nil ? "In progress" : nil
+        return Button {
+            if suppressEpisodePlay == key {
+                suppressEpisodePlay = nil
+                return
+            }
+            launchOpen(entry, origin: key, resumeImmediately: true)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                TVArtworkPlaceholder(compact: true)
+                    .frame(width: TVLayout.cardWidth, height: TVLayout.cardHeight)
+                    .overlay {
+                        TVLibraryArtwork(entry: entry, client: client, banner: true, showsPlaceholder: false)
+                    }
+                    .overlay {
+                        // Seen or missing episodes step back, so the next one stands out.
+                        Color.black.opacity(focused ? 0 : !playable ? 0.6 : watched ? 0.42 : 0)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if watched {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(Color.tvText)
+                                .frame(width: 40, height: 40)
+                                .background(.black.opacity(0.7), in: .circle)
+                                .padding(12)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if let progress = entry.progress, !watched, progress > 0, progress <= 1 {
+                            TVMeter(value: progress).padding(16).accessibilityLabel("Episode progress")
+                        }
+                    }
+                    .tvPicture(focused: focused)
+                    .padding(.bottom, 14)
+                Text(entry.episodeDisplayTitle).font(.body.weight(.semibold)).lineLimit(1)
+                Text(tvFacts([entry.note == entry.title ? nil : LiveServerWords.note(entry.note), entry.durationLabel, entry.unavailableLabel]))
+                    .font(.caption).monospacedDigit().lineLimit(1, reservesSpace: true)
+                    .foregroundStyle(entry.availabilityPending ? Color.tvWarning : Color.tvMuted)
+                if let summary = entry.summary, !summary.isEmpty {
+                    Text(summary).font(.caption2).foregroundStyle(Color.tvDim).lineLimit(2).padding(.top, 2)
+                }
+            }
+            .opacity(playable ? 1 : 0.6)
+            .frame(width: TVLayout.cardWidth, alignment: .leading)
+        }
+        .buttonStyle(TVLibraryTileStyle(longPress: {
+            guard !busy, playable else { return }
+            openDetails(entry, key: key, namespace: "episode")
+        }))
+        .focused($focus, equals: key)
+        .zIndex(focused ? 1 : 0)
+        .accessibilityIdentifier(key)
+        .accessibilityLabel([LiveServerWords.note(entry.note), entry.episodeDisplayTitle, entry.durationLabel, status, entry.unavailableLabel, entry.summary]
+            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAction(named: "Episode details") {
+            guard !busy, playable else { return }
+            openDetails(entry, key: key, namespace: "episode")
+        }
+        .disabled(openingVideo || !playable)
     }
 
     private func recheckEpisodes() async {
@@ -1276,6 +1466,8 @@ struct LiveLibraryScreen: View {
         }
     }
 
+    // MARK: Parts
+
     private func scrollToShelf(_ id: String, using scroll: ScrollViewProxy) {
         withAnimation(reduceMotion ? nil : TVMotion.shelfScroll) {
             scroll.scrollTo(id, anchor: .top)
@@ -1287,179 +1479,53 @@ struct LiveLibraryScreen: View {
             ["home", "for-you", "watchlist", "demo-connect", "search", "account-tools"].contains(key)
     }
 
-    private func control(_ label: String, key: String, icon: String? = nil, accent: Bool = false,
+    private func control(_ label: String, key: String, icon: String? = nil, role: TVActionStyle.Role = .plain,
                          compact: Bool = false, selected: Bool = false,
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
             if let icon { Label(label, systemImage: icon) }
             else { Text(label) }
         }
-        .buttonStyle(TVActionStyle(focused: focus == key, tint: accent ? .tvAccent : .tvText,
-                                   compact: compact, selected: selected))
+        .buttonStyle(TVActionStyle(focused: focus == key, role: role, compact: compact, selected: selected))
         .fixedSize(horizontal: true, vertical: false)
-        .focusEffectDisabled()
         .focused($focus, equals: key)
         .accessibilityLabel(label)
+        .accessibilityIdentifier(key)
     }
 
+    /// The part of the page a focus key belongs to, named after where the page scrolls for it.
     private func shelfAnchor(for key: String?) -> String? {
         guard let key else { return nil }
-        if key.hasPrefix("feature-") { return "featured-shelf" }
-        if key.hasPrefix("continue-") { return "continue-shelf" }
-        if key.hasPrefix("catalog-") || key == "previous" || key == "next" { return "catalog-shelf" }
+        if title != nil {
+            if key.hasPrefix("detail") { return "detail-start" }
+            if key.hasPrefix("episode-") || ["season-picker", "previous", "next"].contains(key) { return "episode-grid" }
+            return nil
+        }
+        if key.hasPrefix("feature-") || key.hasPrefix("continue-") { return "catalog-start" }
+        if key.hasPrefix("catalog-") || key.hasPrefix("filter-") || key == "previous" || key == "next" {
+            return "catalog-shelf"
+        }
         return nil
     }
 
-    private func poster(_ entry: LiveLibraryEntry, namespace: String, wide: Bool) -> some View {
-        let key = "\(namespace)-\(entry.id)"
-        let focused = focus == key
-        let opensVideo = kind == .movie && namespace == "continue" && (entry.featuredPath != nil || entry.watchPath != nil)
-        return Button {
-            if suppressEpisodePlay == key {
-                suppressEpisodePlay = nil
-                return
-            }
-            if opensVideo {
-                launchOpen(entry, origin: key, featured: true, resumeImmediately: true)
-            } else if libraryView == .watchlist && entry.watchPath == nil && kind != .cloud {
-                lastCatalogFocusKey = key
-                catalogPresentation = CatalogPresentation(
-                    mode: .watchlist,
-                    initialSelected: catalogCard(from: entry)
-                )
-            } else {
-                show(entry, origin: key, initialSeason: namespace == "continue" ? Self.seasonNumber(from: entry.note) : nil)
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                TVLibraryArtwork(entry: entry, client: client, banner: wide)
-                    .aspectRatio(wide ? 16.0 / 9 : 2.0 / 3, contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: 10))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(focused ? Color.tvFocus : Color.tvKeyline, lineWidth: focused ? 4 : 1)
-                    }
-                Text(entry.title).font(.callout.weight(.semibold)).lineLimit(2, reservesSpace: true)
-                    .foregroundStyle(focused ? Color.tvFocus : Color.tvText)
-                Text(entry.note).font(.caption).foregroundStyle(focused ? Color.tvText : Color.tvMuted).lineLimit(1)
-                if wide, let progress = entry.progress, (0...1).contains(progress) {
-                    ProgressView(value: progress).tint(Color.tvFocus)
-                        .accessibilityLabel("Watched")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(TVLibraryTileStyle(focused: focused, longPress: {
-            guard !busy else { return }
-            openDetails(entry, key: key, namespace: namespace)
-        }))
-        .focusEffectDisabled()
-        .focused($focus, equals: key)
-        .zIndex(focused ? 1 : 0)
-        .accessibilityIdentifier(key)
-        .id(key)
-        .accessibilityLabel(entry.title)
-        .accessibilityHint(entry.note)
-        .accessibilityAction(named: "Details") {
-            guard !busy else { return }
-            openDetails(entry, key: key, namespace: namespace)
-        }
-        .disabled(busy)
-    }
-
-    private func episodeCard(_ entry: LiveLibraryEntry) -> some View {
-        let key = "episode-\(entry.id)"
-        let focused = focus == key
-        let status = entry.watched == true ? "Watched" : entry.progress != nil ? "In progress" : nil
-        return Button {
-            if suppressEpisodePlay == key {
-                suppressEpisodePlay = nil
-                return
-            }
-            launchOpen(entry, origin: key, resumeImmediately: true)
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                TVArtworkPlaceholder(compact: true)
-                    .aspectRatio(16.0 / 9, contentMode: .fit)
-                    .overlay {
-                        TVLibraryArtwork(entry: entry, client: client, banner: true, showsPlaceholder: false)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if let status {
-                            Text(status)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(.black.opacity(0.84), in: .rect(cornerRadius: 6))
-                                .padding(10)
-                        }
-                    }
-                    .clipShape(.rect(cornerRadius: 10))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(focused ? Color.tvFocus : Color.tvKeyline,
-                                          lineWidth: focused ? 5 : 1)
-                    }
-                if entry.note != entry.title {
-                    Text(entry.note).font(.caption.monospacedDigit()).foregroundStyle(Color.tvMuted)
-                }
-                Text(entry.episodeDisplayTitle).font(.callout.weight(.semibold)).lineLimit(2, reservesSpace: true)
-                    .foregroundStyle(Color.tvText)
-                if let runtime = entry.durationLabel {
-                    Text(runtime).font(.caption.monospacedDigit()).foregroundStyle(Color.tvMuted)
-                }
-                if let summary = entry.summary, !summary.isEmpty {
-                    Text(summary).font(.caption).foregroundStyle(Color.tvMuted).lineLimit(2, reservesSpace: true)
-                }
-                if let progress = entry.progress, entry.watched != true, (0...1).contains(progress) {
-                    ProgressView(value: progress).tint(Color.tvFocus)
-                        .accessibilityLabel("Episode progress")
-                }
-                if let availability = entry.unavailableLabel {
-                    Text(availability).font(.caption)
-                        .foregroundStyle(entry.availabilityPending ? Color.tvWarning : Color.tvMuted)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(focused ? Color.tvFocusSurface : Color.tvSurface, in: .rect(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(focused ? Color.tvFocusBorder : Color.tvKeyline, lineWidth: focused ? 3 : 1)
-                    .allowsHitTesting(false)
-            }
-        }
-        .buttonStyle(TVLibraryTileStyle(focused: focused, longPress: {
-            guard !busy, entry.watchPath != nil else { return }
-            openDetails(entry, key: key, namespace: "episode")
-        }))
-        .focusEffectDisabled()
-        .focused($focus, equals: key)
-        .zIndex(focused ? 1 : 0)
-        .accessibilityIdentifier(key)
-        .accessibilityLabel([entry.note, entry.episodeDisplayTitle, entry.durationLabel, status, entry.unavailableLabel, entry.summary]
-            .compactMap { $0 }.joined(separator: ", "))
-        .accessibilityAction(named: "Episode details") {
-            guard !busy, entry.watchPath != nil else { return }
-            openDetails(entry, key: key, namespace: "episode")
-        }
-        .disabled(busy || entry.watchPath == nil)
-    }
-
+    @ViewBuilder
     private func pagination(offset: Int, next: Int?) -> some View {
-        HStack(spacing: 16) {
-            if offset > 0 {
-                control("Previous page", key: "previous", icon: "chevron.left") {
-                    Task { await load(offset - 30) }
+        if offset > 0 || next != nil {
+            HStack(spacing: 20) {
+                if offset > 0 {
+                    control("Previous page", key: "previous", icon: "chevron.left", compact: true) {
+                        Task { await load(offset - 30) }
+                    }
+                }
+                if let next {
+                    control("Next page", key: "next", icon: "chevron.right", compact: true) {
+                        Task { await load(next) }
+                    }
                 }
             }
-            if let next {
-                control("Next page", key: "next", icon: "chevron.right") {
-                    Task { await load(next) }
-                }
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
         }
-        .disabled(busy)
     }
 
     private func resolvedHeroPlayTarget(for entry: LiveLibraryEntry) -> (entry: LiveLibraryEntry, featured: Bool)? {
@@ -1509,8 +1575,10 @@ struct LiveLibraryScreen: View {
     }
 
     private func applySearch(_ term: String) {
-        guard !busy else { return }
+        abandonWork()
         searchOpen = false
+        navigationLocked = false
+        catalogPresentation = nil
         openedFromHome = false
         homeReturnFocus = nil
         showSeasonPicker = false
@@ -1524,12 +1592,16 @@ struct LiveLibraryScreen: View {
         catalog = nil
         Task {
             await load(0)
-            if !expired { focus = "search" }
+            guard !expired else { return }
+            focus = term.isEmpty ? "search" : catalog?.items.first.map { "catalog-\($0.id)" } ?? "search"
         }
     }
 
     private func goHome() {
-        guard !showingHome else { return }
+        navigationLocked = false
+        abandonWork()
+        if catalogPresentation != nil { catalogPresentation = nil }
+        else if showingHome { return }
         openedFromHome = false
         homeReturnFocus = nil
         showSeasonPicker = false
@@ -1539,8 +1611,11 @@ struct LiveLibraryScreen: View {
         title = nil
         episodes = nil
         error = nil
-        focus = "home-entry"
-        homeOpen = true
+        if !showingHome {
+            homeOpen = true
+            homeRefresh = UUID()
+        }
+        moveFocus(to: "home")
     }
 
     private func openShowFromHome(_ card: HomeCard, key: String) {
@@ -1564,6 +1639,7 @@ struct LiveLibraryScreen: View {
             kind: kind.rawValue,
             title: entry.title,
             posterURL: entry.posterURL,
+            backdropURL: entry.backdropURL,
             summary: entry.summary,
             canRequest: kind != .cloud,
             year: entry.year,
@@ -1582,19 +1658,39 @@ struct LiveLibraryScreen: View {
         if (card.domain == .tv || card.domain == .anime) && !card.id.hasPrefix("watchlist-") {
             openShowFromHome(card, key: key)
         } else if card.entry.watchPath != nil {
-            kind = card.domain
-            launchOpen(card.entry, origin: key, resumeImmediately: true)
+            playHomeCard(card, key: key)
         } else if card.id.hasPrefix("watchlist-") {
-            catalogSearchQuery = card.title
-            lastCatalogFocusKey = key
-            catalogPresentation = CatalogPresentation(mode: .search(card.title))
+            openCatalog(.search(card.title), from: key, takesFocus: true)
         } else {
             openDetails(card.entry, key: key, namespace: "home")
         }
     }
 
-    private func changeCategory(_ tab: LiveLibraryKind) {
+    /// Starts the video a Home card stands for, also when it belongs to a series.
+    private func playHomeCard(_ card: HomeCard, key: String) {
+        guard !busy, card.entry.watchPath != nil else { return }
+        returnFocus = key
+        kind = card.domain
+        launchOpen(card.entry, origin: key, resumeImmediately: true)
+    }
+
+    private func openHomeInfo(_ card: HomeCard, key: String) {
         guard !busy else { return }
+        if card.id.hasPrefix("watchlist-") {
+            openCatalog(.search(card.title), from: key, takesFocus: true)
+        } else if card.domain == .cloud {
+            returnFocus = key
+            openDetails(card.entry, key: key, namespace: "home")
+        } else {
+            openShowFromHome(card, key: key)
+        }
+    }
+
+    private func changeCategory(_ tab: LiveLibraryKind) {
+        abandonWork()
+        navigationLocked = false
+        catalogPresentation = nil
+        stagedID = nil
         openedFromHome = false
         homeReturnFocus = nil
         showSeasonPicker = false
@@ -1675,7 +1771,7 @@ struct LiveLibraryScreen: View {
             )
             closeEpisodeDetails()
             onShelfMutated?()
-            await refresh(preservingContents: false)
+            await refreshContinue(without: entry)
         } catch FixtureConnectionError.unauthorized {
             closeEpisodeDetails()
             linkExpired()
@@ -1683,6 +1779,13 @@ struct LiveLibraryScreen: View {
             closeEpisodeDetails()
             self.error = "Couldn’t mark this title as watched."
         }
+    }
+
+    /// Reads the page again and puts the focus on the card that took the place of one that left.
+    private func refreshContinue(without entry: LiveLibraryEntry) async {
+        await refresh(preservingContents: true)
+        guard !expired, title == nil, !continueWatching.contains(where: { $0.id == entry.id }) else { return }
+        moveFocus(to: continueWatching.first.map { "continue-\($0.id)" } ?? kind.id)
     }
 
     private func hideContinueFromLibrary(_ entry: LiveLibraryEntry) async {
@@ -1693,7 +1796,7 @@ struct LiveLibraryScreen: View {
             try await client.hideContinueWatching(domain: kind.rawValue, cardID: entry.id)
             closeEpisodeDetails()
             onShelfMutated?()
-            await refresh(preservingContents: false)
+            await refreshContinue(without: entry)
         } catch FixtureConnectionError.unauthorized {
             closeEpisodeDetails()
             linkExpired()
@@ -1704,6 +1807,11 @@ struct LiveLibraryScreen: View {
     }
 
     private func show(_ entry: LiveLibraryEntry, origin: String, initialSeason: Int? = nil) {
+        // The card that had the focus is gone before the page is there. Without the lock the top
+        // bar would catch the focus, and it would never come back to the page.
+        openingTitle = title?.id != entry.id
+        navigationLocked = openingTitle
+        abandonWork()
         returnFocus = nil
         catalogReturnFocus = origin
         title = entry
@@ -1712,7 +1820,7 @@ struct LiveLibraryScreen: View {
         episodes = nil
         episodeOffset = 0
         selectedSeason = initialSeason
-        focus = entry.featuredPath != nil || entry.watchPath != nil ? "detail-play" : "details-secondary"
+        if !openingTitle { moveFocus(to: resolvedHeroPlayTarget(for: entry) == nil ? "details-secondary" : "detail-play") }
         if kind != .movie && (kind != .cloud || entry.isFolder == true) { Task { await load(0) } }
     }
 
@@ -1736,35 +1844,38 @@ struct LiveLibraryScreen: View {
                 progress: entry.episodeTotal ?? entry.progressEpisodes,
                 episodeTotal: entry.episodeTotal
             )
-            detailTrackFeedback = result.detail
+            detailTrackFeedback = LiveServerWords.feedback(result.detail)
+            detailTrackFailed = false
             onShelfMutated?()
-            focus = "details-secondary"
         } catch FixtureConnectionError.unauthorized {
             linkExpired()
         } catch {
-            detailTrackFeedback = "Could not save tracking update."
+            detailTrackFeedback = "Couldn’t save that. Try again."
+            detailTrackFailed = true
         }
     }
 
     /// A rating leaves the watch status and progress as they are.
     private func rateLibraryEntry(_ entry: LiveLibraryEntry, score: Double) async {
-        guard !detailSaving else { return }
+        // Chosen while "Mark Watched" is still on its way: it waits for its turn.
+        while detailSaving { try? await Task.sleep(for: .milliseconds(60)) }
         detailSaving = true
-        detailRatingPicker = false
         defer { detailSaving = false }
         do {
             switch try await client.rate(entry, kind: kind, score: score) {
             case .saved(let result):
-                detailTrackFeedback = result.detail
+                detailTrackFeedback = LiveServerWords.feedback(result.detail)
+                detailTrackFailed = false
                 onShelfMutated?()
             case .refused(let reason):
                 detailTrackFeedback = reason
+                detailTrackFailed = true
             }
-            focus = "details-secondary"
         } catch FixtureConnectionError.unauthorized {
             linkExpired()
         } catch {
-            detailTrackFeedback = "Could not save your rating."
+            detailTrackFeedback = "Couldn’t save your rating. Try again."
+            detailTrackFailed = true
         }
     }
 
@@ -1781,10 +1892,14 @@ struct LiveLibraryScreen: View {
             returnFocus = homeKey
             homeOpen = true
             homeRefresh = UUID()
-            focus = homeKey ?? "home-entry"
+            moveFocus(to: homeKey ?? "home")
             return
         }
         returnFocus = catalogReturnFocus
+        if openingTitle {
+            openingTitle = false
+            navigationLocked = false
+        }
         title = nil
         episodes = nil
         error = nil
@@ -1873,9 +1988,36 @@ struct LiveLibraryScreen: View {
     private func abandonWork() {
         openTask?.cancel()
         openTask = nil
+        waitingToPlay = false
         work += 1
         busy = false
         openingVideo = false
+    }
+
+    /// Something else was chosen before the page was there. The video must not start over it.
+    private func forgetPlayRequest() {
+        guard waitingToPlay else { return }
+        openTask?.cancel()
+        openTask = nil
+        waitingToPlay = false
+    }
+
+    /// A way in from outside finds no open panel, and the top bar where it belongs.
+    private func closePanels() {
+        forgetPlayRequest()
+        suppressEpisodePlay = nil
+        detailsEntry = nil
+        showSeasonPicker = false
+        detailRatingPicker = false
+        openingTitle = false
+        navigationLocked = false
+        navigationCovered = false
+    }
+
+    /// The top bar is out of reach from the lists, as long as something above them comes first.
+    private func lockNavigation(at section: String?) {
+        navigationLocked = section == "episode-grid"
+            || (section == "catalog-shelf" && (catalogStage != nil || !continueWatching.isEmpty))
     }
 
     /// Back from a title page, also while the server has not answered yet.
@@ -1887,6 +2029,7 @@ struct LiveLibraryScreen: View {
     private func followTopShelf() async {
         guard isPresented, !expired, !busy, let destination = topShelfDestination else { return }
         topShelfDestination = nil
+        closePanels()
         homeOpen = false
         catalogPresentation = nil
         catalogSearchQuery = nil
@@ -1962,7 +2105,8 @@ struct LiveLibraryScreen: View {
         defer {
             if current == work {
                 busy = false
-                if !expired, focus == nil { focus = previousFocus ?? kind.id }
+                if !expired, focus == nil, catalogPresentation == nil, !showingHome, !searchOpen,
+                   !accountToolsOpen { focus = previousFocus ?? kind.id }
             }
         }
         do {
@@ -1994,8 +2138,13 @@ struct LiveLibraryScreen: View {
                         guard current == work else { return }
                     }
                 }
+                let first = episodes == nil
                 episodes = resolvedPage
                 episodeOffset = offset
+                // Play appears once the episodes are known. Nobody has moved yet, so start there.
+                if first, focus == "details-secondary", let title, resolvedHeroPlayTarget(for: title) != nil {
+                    moveFocus(to: "detail-play")
+                }
                 // Turning to another page of the same list does not change the list.
                 if offset == 0 || playList?.titleID != title?.id || playList?.season != selectedSeason {
                     playListRevision += 1
@@ -2013,7 +2162,10 @@ struct LiveLibraryScreen: View {
             return
         } catch {
             guard current == work else { return }
-            self.error = "Couldn’t load this section. Select a category or Refresh to try again."
+            self.error = "Check the connection to your server and try again."
+            if showsCatalogFailure || (title == nil && catalog == nil && catalogPresentation == nil && !showingHome) {
+                moveFocus(to: "catalog-retry")
+            }
         }
     }
 
@@ -2041,9 +2193,15 @@ struct LiveLibraryScreen: View {
     @discardableResult
     private func launchOpen(_ entry: LiveLibraryEntry, origin: String, featured: Bool = false,
                             resumeImmediately: Bool = false) -> Task<Void, Never>? {
-        guard !busy else { return nil }
+        guard !openingVideo else { return nil }
         openTask?.cancel()
+        waitingToPlay = busy
         let task = Task {
+            while busy, !openingVideo, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            guard !Task.isCancelled else { return }
+            waitingToPlay = false
             await open(entry, origin: origin, featured: featured, resumeImmediately: resumeImmediately)
         }
         openTask = task
@@ -2056,12 +2214,16 @@ struct LiveLibraryScreen: View {
         let current = startWork()
         let playsDirectly = resumeImmediately || (featured && (entry.progress ?? 0) > 0)
         openingVideo = playsDirectly
+        openingFrom = origin
         error = nil
+        var opened = false
         defer {
             if current == work {
                 busy = false
                 openingVideo = false
                 openTask = nil
+                // It did not start: back to where it was chosen.
+                if playsDirectly, !opened, !expired { moveFocus(to: origin) }
             }
         }
         do {
@@ -2074,6 +2236,7 @@ struct LiveLibraryScreen: View {
                 Task { await client.release(pass) }
                 return
             }
+            opened = true
             returnFocus = origin
             let episode = featured ? episodes?.items.first(where: { $0.watchPath == entry.featuredPath }) : entry
             select(pass, title ?? entry, pass.card.episodeTitle == nil ? nil : episode, playsDirectly)
@@ -2094,19 +2257,22 @@ struct LiveLibraryScreen: View {
     }
 
     private func unlink() async {
-        guard !busy else { return }
-        busy = true
+        guard !disconnecting else { return }
+        abandonWork()
+        disconnecting = true
+        reconnectFailed = false
         error = nil
-        defer { busy = false }
+        defer { disconnecting = false }
         do {
             try await client.unlink()
             disconnect()
         } catch is CancellationError {
             return
         } catch {
+            reconnectFailed = expired
             self.error = "Couldn’t disconnect this TV. Try again or remove it from Devices in Omakase Plus."
-            if accountPage == .settings { settingsFocus = .cancel }
-            else { focus = "account-tools" }
+            // The settings page finds its own way back to Cancel.
+            if accountPage != .settings { focus = expired ? "reconnect" : "account-tools" }
         }
     }
 
@@ -2115,7 +2281,10 @@ struct LiveLibraryScreen: View {
         expired = true
         catalog = nil
         episodes = nil
+        catalogPresentation = nil
+        reconnectFailed = false
+        closePanels()
         error = "This TV’s connection expired. Link it again to continue."
-        focus = "account-tools"
+        moveFocus(to: "reconnect")
     }
 }

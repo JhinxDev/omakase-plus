@@ -39,7 +39,7 @@ struct PhoneHomeEditor: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Default spotlight") {
+                Section {
                     Picker("Spotlight focus", selection: $spotlightDomain) {
                         Text("Auto").tag("auto")
                         Text("Anime").tag("anime")
@@ -47,41 +47,63 @@ struct PhoneHomeEditor: View {
                         Text("TV Shows").tag("tv")
                     }
                     .pickerStyle(.segmented)
-                    .listRowBackground(Color.appSurface)
+                } header: {
+                    PhoneListHeading("Default spotlight")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+
                 Section {
                     ForEach($rows) { $row in
-                        HStack(spacing: 12) {
+                        HStack(spacing: 4) {
                             Text(row.label)
-                                .foregroundStyle(row.hidden ? Color.appMuted : Color.appText)
-                                .strikethrough(row.hidden, color: Color.appMuted)
-                            Spacer()
+                                .foregroundStyle(row.hidden ? Color.appDim : Color.appText)
+                                .strikethrough(row.hidden, color: Color.appDim)
+                            Spacer(minLength: 0)
                             Button {
                                 row.hidden.toggle()
                             } label: {
                                 Image(systemName: row.hidden ? "eye.slash" : "eye")
-                                    .foregroundStyle(row.hidden ? Color.appMuted : Color.appAccent)
-                                    .frame(minWidth: 44, minHeight: 44)
+                                    .foregroundStyle(row.hidden ? Color.appDim : Color.appAccent)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
                             .accessibilityLabel(row.hidden ? "Show \(row.label)" : "Hide \(row.label)")
                             .accessibilityIdentifier("phone.home.editor.toggle.\(row.id)")
                         }
-                        .listRowBackground(Color.appSurface)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(Color.appKeyline)
                     }
                     .onMove { rows.move(fromOffsets: $0, toOffset: $1) }
-                } footer: {
+
+                    // A row rather than a list footer, which gets its own grey band.
                     Text(footerText)
-                        .foregroundStyle(errorText == nil ? Color.appMuted : Color.appWarning)
+                        .font(.footnote)
+                        .foregroundStyle(errorText == nil ? Color.appDim : Color.appWarning)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } header: {
+                    PhoneListHeading("Shelves")
                 }
+                .listSectionSeparator(.hidden)
+
                 Section {
-                    Button("Reset to default layout", role: .destructive) {
+                    Button(role: .destructive) {
                         Task { await reset() }
+                    } label: {
+                        Text("Reset to default layout")
+                            .foregroundStyle(Color.appBad)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .disabled(saving)
                 }
-                .listRowBackground(Color.appSurface)
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
             }
+            .listStyle(.grouped)
             .environment(\.editMode, .constant(.active))
             .scrollContentBackground(.hidden)
             .background(Color.appBackground.ignoresSafeArea())
@@ -92,6 +114,7 @@ struct PhoneHomeEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .tint(Color.appText)
                         .disabled(saving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -101,11 +124,13 @@ struct PhoneHomeEditor: View {
                         if saving { ProgressView() } else { Text("Done").bold() }
                     }
                     .disabled(saving || visibleCount == 0)
+                    .phoneConfirmTint()
                     .accessibilityIdentifier("phone.home.editor.done")
                 }
             }
         }
         .interactiveDismissDisabled(saving)
+        .presentationBackground(Color.appBackground)
     }
 
     private var footerText: String {

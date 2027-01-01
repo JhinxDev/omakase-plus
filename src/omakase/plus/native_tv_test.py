@@ -2085,6 +2085,7 @@ def create_native_tv_test_router(
             "kind": card["kind"],
             "title": card["title"],
             "poster_url": card.get("poster_url"),
+            "backdrop_url": card.get("backdrop_url"),
             "summary": card.get("summary"),
             "request": native_request_status(card.get("request")),
             "can_request": card["can_request"],
@@ -2203,15 +2204,7 @@ def create_native_tv_test_router(
         """Map a request's web poster link onto an artwork the paired client can fetch."""
         title_id = str(item.get("title_id") or "")
         if item.get("kind") == "anime":
-            if not re.fullmatch(r"[1-9][0-9]{0,9}", title_id):
-                return None
-            monitor = db.execute(
-                "SELECT id FROM media_monitors WHERE user_id=? AND anilist_id=? ORDER BY id LIMIT 1",
-                (scope.viewer_id, int(title_id)),
-            ).fetchone()
-            if monitor and anime_artwork_id(db, scope, str(monitor[0])):
-                return f"artwork/{monitor[0]}/poster"
-            return None
+            return translate(f"/plus/media/{title_id}/poster", "poster")
         return translate(item.get("poster_href"), "poster")
 
     @router.get(LIBRARY_API + "/home")
@@ -2421,12 +2414,28 @@ def create_native_tv_test_router(
 
         memo = {}
 
+        def anime_picture(anilist_id, style):
+            if ("anime", anilist_id) not in memo:
+                monitor = db.execute(
+                    "SELECT id FROM media_monitors WHERE user_id=? AND anilist_id=? ORDER BY id LIMIT 1",
+                    (scope.viewer_id, int(anilist_id)),
+                ).fetchone()
+                key = str(monitor[0]) if monitor else ""
+                memo["anime", anilist_id] = key if anime_artwork_id(db, scope, key) else ""
+            key = memo["anime", anilist_id]
+            return (
+                f"artwork/{key}/{'banner' if style == 'landscape' else 'poster'}" if key else None
+            )
+
         def translate(raw, style):
             if not isinstance(raw, str):
                 return None
             url = urlsplit(raw)
             if url.scheme or url.netloc:
                 return _tmdb_image(raw)
+            anime = re.fullmatch(r"/plus/media/([1-9][0-9]{0,9})/(?:banner|poster)", url.path)
+            if anime:
+                return anime_picture(anime.group(1), style)
             match = re.fullmatch(r"/plus/(movies|tv)/([A-Za-z0-9]+)/artwork", url.path)
             if not match:
                 return None
@@ -2458,6 +2467,8 @@ def create_native_tv_test_router(
 
     def project_home_artwork(db, scope, payload):
         """Translate cookie-authenticated web routes into native artwork targets."""
+        # The banner shares its pictures with the card it was made from. Each is translated once.
+        payload["banner"]["artwork"] = dict(payload["banner"]["artwork"])
         cards = [payload["banner"]]
         cards.extend(card for row in payload["rows"] for card in row["cards"])
         translate = artwork_translator(db, scope)
@@ -2478,6 +2489,10 @@ def create_native_tv_test_router(
                     card["episode_artwork"] = (
                         f"episode-artwork/tv/{tv_ep.group(1)}/{tv_ep.group(2)}/{tv_ep.group(3)}"
                     )
+            if str(card.get("id") or "").startswith("recent-"):
+                # History shows stills that only the web can load. The apps get the series instead.
+                series = artwork["poster"] or artwork["landscape"]
+                artwork.update(landscape=series, poster=series)
             if card.get("domain") == "anime":
                 if card.get("id", "").startswith("watchlist-") and re.fullmatch(
                     r"[1-9][0-9]{0,9}", key
@@ -2667,7 +2682,7 @@ def create_native_tv_test_router(
 
     @router.get(LIBRARY_API + "/watchlist/all")
     async def library_watchlist_all(request: Request, db=Depends(get_db)):
-        from omakase.plus import discover_hub, for_you
+        from omakase.plus import discover_hub, for_you, posters
         from omakase.plus.product_views import saved_media_watchlist
 
         _, _, scope = requested_scope(request, db)
@@ -2683,6 +2698,7 @@ def create_native_tv_test_router(
                 {
                     "id": aid,
                     "title": row["title"],
+                    "backdrop_url": posters.remembered_banner_url(aid),
                     "summary": syn.get("description_preview") or "",
                     "format": "Anime",
                     "owned": False,
@@ -2704,6 +2720,7 @@ def create_native_tv_test_router(
                     "tmdb_id": row.get("media_id"),
                     "title": row["title"],
                     "poster_url": row.get("poster_url"),
+                    "backdrop_url": row.get("backdrop_url"),
                     "year": row.get("year"),
                     "format": "Movie",
                     "owned": False,
@@ -2725,6 +2742,7 @@ def create_native_tv_test_router(
                         "tmdb_id": media_id,
                         "title": row["title"],
                         "poster_url": row.get("poster_url"),
+                        "backdrop_url": row.get("backdrop_url"),
                         "year": row.get("year"),
                         "format": "TV show",
                         "owned": False,

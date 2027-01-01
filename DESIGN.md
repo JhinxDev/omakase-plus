@@ -158,8 +158,55 @@ These rules decide what a page may say. They matter more than the looks.
 
 ## iPhone and Apple TV
 
-The apps use the same data and the same words for a state, and their own system controls. The web
-player's buttons and subtitle canvas are not a model for them. On Apple TV the system player is the
-default; the direct player is the fallback for files it cannot open. It shows its choices only after
-Audio or Subtitles is opened, and gives the focus back to the button it came from. Compiling does not
-prove that a remote can use it: check on a device and say so.
+The apps use the same data, the same words for a state and the same colours as the web, with the
+type, controls and gestures of their own system. Both follow one idea: **the picture is the page**.
+It fills the screen to the edges, fades into the background at the bottom, and the title stands on it.
+
+Shared rules:
+
+- Colours are the web tokens as sRGB: background `0B0A0F`, surfaces `14131A`, `1D1C25`, `292732`,
+  text `F4F4F8`, `C2C1CB`, `9B99A7`, violet `6D44D1` (pressed or focused `7C53E5`), lilac `C6B6FD`,
+  progress `A287FE`, good `6CD79D`, warning `F3C264`, bad `FC7E78`. They live in `TVDesign.swift` and
+  `PhoneTheme.swift` and nowhere else.
+- One violet button per screen, for the next step. Every other button is a soft grey fill. No outlines.
+- Under a title stands one line of facts, joined with " · ", then a thin progress bar with the time
+  that is left. The same fact never stands twice on a card.
+- Pictures have no frame. Titles stand under them, one grey line of facts below.
+- No uppercase labels, no label above a heading, no box around a section, no box inside a box.
+  Settings and choices are plain rows with a hairline between them.
+- No "In Library" or "Ready" marks. A mark appears only for an exception.
+- A title without a wide picture shows its own poster, sharp at the right edge in front of its own blurred
+  light, never another title's picture.
+- Nothing about downloading, torrents, requests or other tools appears in the apps.
+
+Apple TV:
+
+- Content keeps 80 points from the sides and 60 from the bottom; pictures run to the edges. Text is at
+  least 23 points, normally 29.
+- The same bar stands at the top of every page. For You, Watchlist and search results open under it.
+- **The stage** is the upper half: title, facts, progress, two lines of story, the buttons. It always
+  describes the thing below that has the focus. Rows slide under it, and the row with the focus
+  always stands in the same place. On a library or title page the stage moves away once the focus is in
+  the wall of posters or the episodes, and the picture behind them turns dark.
+- The focus is lilac: a filled button with dark text, or a picture with a lilac line around it, a little
+  larger and with a deeper shadow. Never white, and never only a colour change.
+- Holding the select button opens the options of a card. The same options are behind the "..." button on
+  the stage, so nobody has to know the gesture.
+- Back goes one step up: out of a panel or a title, from a card to the top bar, from there to Home, and
+  from Home out of the app. No page has a back button of its own.
+- Account, settings, search and the choices of a card are plain rows; what is set stands at the right.
+- The system player is the default; the direct player is the fallback for files it cannot open. It shows
+  its choices only after Audio or Subtitles is opened, and gives the focus back to the button it came from.
+  Its controls hide after six seconds while the video plays, and nothing stays on the picture. Any press
+  or swipe brings them back. They stay while it is paused and with VoiceOver.
+
+iPhone:
+
+- Home and title pages start with the picture at the very top edge, behind the status bar and the
+  toolbar. The main button takes the full width that is left beside "Details".
+- "Continue watching" is a list: picture left, title and facts right, a menu at the end. Tapping the
+  picture plays; tapping the text opens the title page.
+- Buttons are at least 44 points high and never cut their text, also with large text sizes.
+
+Compiling does not prove that a remote or a thumb can use it: look at the simulator pictures, then check
+on a device, and say which of the two happened.

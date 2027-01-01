@@ -234,7 +234,7 @@ Personal library only.
 
 A For You or search page is `category`, `rows[]` (`key`, `title`, `cards`), `requests`,
 `warnings[]` (`kind`, `label`, `detail`). A card has `id`, `kind`, `title`,
-`poster_url`, `summary`, `request`, `can_request`, `year`, `format`, `episodes`,
+`poster_url`, `backdrop_url`, `summary`, `request`, `can_request`, `year`, `format`, `episodes`,
 `score`, `score_label`, `genres`, `airing`, `trailer_id`, `tmdb_id`, `owned`, `saved`,
 `watch_status`. Most can be `null`.
 

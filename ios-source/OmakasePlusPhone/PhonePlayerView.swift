@@ -63,30 +63,27 @@ struct PhonePlayerView: View {
 
             if ended && !upNextCancelled && pass.nextWatchPath != nil {
                 VStack(spacing: 14) {
-                    Text("UP NEXT")
-                        .font(.caption.weight(.semibold))
-                        .tracking(2)
-                        .foregroundStyle(Color.appAccent)
+                    Text("Up next")
+                        .font(.title3.bold())
+                        .foregroundStyle(Color.appText)
                     Text("Starting next episode in \(upNextSeconds)s")
-                        .font(.headline)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.appMuted)
                         .monospacedDigit()
-                    HStack(spacing: 12) {
+                    VStack(spacing: 10) {
                         Button(openingNext ? "Opening…" : "Play Next Episode") {
                             upNextCancelled = true
                             ended = false
                             startNextEpisode()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color.appAccent)
-                        .foregroundStyle(Color.appBackground)
+                        .buttonStyle(PhonePrimaryButtonStyle())
                         .disabled(openingNext)
 
                         Button("Close", role: .cancel) {
                             upNextCancelled = true
                             Task { await store.closePlayer() }
                         }
-                        .buttonStyle(.bordered)
-                        .tint(Color.appText)
+                        .buttonStyle(PhoneSecondaryButtonStyle())
                     }
                 }
                 .padding(24)
@@ -118,11 +115,12 @@ struct PhonePlayerView: View {
                         .foregroundStyle(Color.appWarning)
                     Text("Playback Unavailable")
                         .font(.headline)
+                        .foregroundStyle(Color.appText)
                     Text(playbackError)
                         .font(.subheadline)
                         .foregroundStyle(Color.appMuted)
                         .multilineTextAlignment(.center)
-                    HStack(spacing: 12) {
+                    VStack(spacing: 10) {
                         Button("Retry") {
                             self.playbackError = nil
                             Task {
@@ -130,15 +128,12 @@ struct PhonePlayerView: View {
                                 reloadToken += 1
                             }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color.appAccent)
-                        .foregroundStyle(Color.appBackground)
+                        .buttonStyle(PhonePrimaryButtonStyle())
 
                         Button("Close", role: .cancel) {
                             Task { await store.closePlayer() }
                         }
-                        .buttonStyle(.bordered)
-                        .tint(Color.appText)
+                        .buttonStyle(PhoneSecondaryButtonStyle())
                     }
                 }
                 .padding(24)

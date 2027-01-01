@@ -34,7 +34,7 @@ struct PlayerScreen: View {
             if let direct = session.directEngine {
                 DirectPlayerControls(session: session, engine: direct, next: nextAction,
                                      openingNext: nextTask != nil, mediaInformation: mediaInformation,
-                                     dismiss: dismiss)
+                                     covered: showingUpNext, dismiss: dismiss)
                     .disabled(showingUpNext)
             } else {
                 NativePlayer(session: session, nextAction: nextAction,
@@ -50,26 +50,25 @@ struct PlayerScreen: View {
                 )
             }
             if showingUpNext {
-                ZStack {
-                    Color.black.opacity(0.68).ignoresSafeArea()
-                    VStack(alignment: .leading, spacing: 20) {
-                        Text("UP NEXT")
-                            .font(.headline.weight(.semibold))
-                            .tracking(3)
-                            .foregroundStyle(Color(red: 0.765, green: 0.694, blue: 1))
-                        Text("Starting next episode in \(upNextSeconds)s")
-                            .font(.largeTitle.bold())
+                ZStack(alignment: .bottomLeading) {
+                    LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.9)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .ignoresSafeArea()
+                    VStack(alignment: .leading, spacing: 30) {
+                        Text("Next episode in \(upNextSeconds)")
+                            .font(.title2.bold())
                             .foregroundStyle(.white)
                             .monospacedDigit()
+                            .accessibilityLabel("Next episode in \(upNextSeconds) seconds")
                         HStack(spacing: 20) {
                             Button {
                                 upNextCancelled = true
                                 openNext()
                             } label: {
-                                Label("Play Next Episode", systemImage: "play.fill")
-                                    .font(.headline.weight(.semibold))
-                                    .padding(.horizontal, 28)
-                                    .padding(.vertical, 16)
+                                Label("Play now", systemImage: "play.fill")
+                                    .font(.body.weight(.semibold))
+                                    .padding(.horizontal, 32)
+                                    .frame(minHeight: 62)
                             }
                             .buttonStyle(PlayerControlStyle(focused: upNextFocus == .playNext))
                             .focusEffectDisabled()
@@ -80,10 +79,10 @@ struct PlayerScreen: View {
                                 upNextCancelled = true
                                 dismiss()
                             } label: {
-                                Text("Back to Show")
-                                    .font(.headline.weight(.semibold))
-                                    .padding(.horizontal, 24)
-                                    .padding(.vertical, 16)
+                                Text("Back to the show")
+                                    .font(.body.weight(.semibold))
+                                    .padding(.horizontal, 32)
+                                    .frame(minHeight: 62)
                             }
                             .buttonStyle(PlayerControlStyle(focused: upNextFocus == .close))
                             .focusEffectDisabled()
@@ -92,14 +91,8 @@ struct PlayerScreen: View {
                         }
                         .focusSection()
                     }
-                    .padding(44)
-                    .background(Color(red: 0.08, green: 0.09, blue: 0.13), in: RoundedRectangle(cornerRadius: 24))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 24)
-                            .strokeBorder(.white.opacity(0.18), lineWidth: 1)
-                    }
-                    .shadow(color: .black.opacity(0.55), radius: 32, y: 18)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .defaultFocus($upNextFocus, .playNext)
                 .task(id: showingUpNext) {
                     upNextSeconds = 8
@@ -123,30 +116,29 @@ struct PlayerScreen: View {
                     upNextCancelled = true
                     dismiss()
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("player.upNext.overlay")
             }
         }
         .overlay(alignment: .topTrailing) {
             if nextTask != nil || nextError {
                 Text(nextError ? "Couldn’t open the next episode" : "Opening next episode…")
-                    .font(.callout.weight(.medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 14)
-                    .background(Color.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 12))
-                    .padding(44)
+                    .padding(.horizontal, 30)
+                    .padding(.vertical, 20)
+                    .background(PlayerLook.panel, in: .rect(cornerRadius: 16))
                     .allowsHitTesting(false)
             }
         }
         .overlay(alignment: .top) {
             if session.resumeNotSaving {
                 Text(LiveResumeWriter.troubleNotice)
-                    .font(.callout.weight(.medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 14)
-                    .background(Color.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 12))
-                    .padding(44)
+                    .padding(.horizontal, 30)
+                    .padding(.vertical, 20)
+                    .background(PlayerLook.panel, in: .rect(cornerRadius: 16))
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("player.resumeNotSaving")
             }
@@ -219,13 +211,21 @@ private struct DirectTransportProgressView: View {
         if clock.duration > 0 {
             HStack(spacing: 16) {
                 Text(PlaybackSession.clock(clock.position))
-                ProgressView(value: min(max(0, clock.position), clock.duration),
-                             total: clock.duration)
-                    .tint(.white)
+                // The rest of a ProgressView is almost black here, and films often are as well.
+                Capsule().fill(.white.opacity(0.28))
+                    .overlay(alignment: .leading) {
+                        GeometryReader { bar in
+                            Capsule().fill(PlayerLook.meter)
+                                .frame(width: bar.size.width * min(1, max(0, clock.position / clock.duration)))
+                        }
+                    }
+                    .frame(height: 8)
+                    .accessibilityElement()
                     .accessibilityLabel("Playback progress")
+                    .accessibilityValue("\(Int((min(1, max(0, clock.position / clock.duration)) * 100).rounded())) percent")
                 Text(PlaybackSession.clock(clock.duration))
             }
-            .font(.system(size: 22, weight: .medium).monospacedDigit())
+            .font(.system(size: 25, weight: .medium).monospacedDigit())
             .foregroundStyle(.white.opacity(0.86))
         }
     }
@@ -238,9 +238,12 @@ private struct DirectPlayerControls: View {
     let next: (() -> Void)?
     let openingNext: Bool
     let mediaInformation: LiveMediaInformation?
+    /// "Next episode" stands over the film and needs the place of the controls.
+    let covered: Bool
     let dismiss: () -> Void
 
     @State private var showingControls = true
+    @State private var presses = 0
     @State private var selector: TrackKind?
     @State private var showsMediaInformation = false
     @State private var returnFocus: Control = .play
@@ -255,6 +258,13 @@ private struct DirectPlayerControls: View {
         case done, off, track(String)
     }
 
+    /// Every change here means that someone uses the controls, and they stay a while longer.
+    private struct Use: Equatable {
+        let focus: Control?
+        let playing: Bool
+        let presses: Int
+    }
+
     var body: some View {
         ZStack {
             VLCPlayerView(engine: engine)
@@ -262,50 +272,90 @@ private struct DirectPlayerControls: View {
                 .accessibilityHidden(true)
 
             if showsMediaInformation {
-                VStack(alignment: .leading, spacing: 22) {
-                    Text("Media Info").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 30) {
+                    Text("Media Info").font(.title3.bold())
                     MediaInformationPanel(info: mediaInformation, tracks: engine.mediaTracks)
                     control(.infoDone, "Done", icon: "checkmark", width: 140, caption: true) {
                         closeMediaInformation()
                     }
                 }
-                .padding(38)
+                .padding(44)
                 .foregroundStyle(.white)
-                .background(.black.opacity(0.9), in: .rect(cornerRadius: 24))
+                .background(PlayerLook.panel, in: .rect(cornerRadius: 32))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.35).ignoresSafeArea())
+                .background(Color.black.opacity(0.55).ignoresSafeArea())
                 .defaultFocus($controlFocus, .infoDone)
             } else if let selector {
                 trackSelector(selector)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black.opacity(0.48).ignoresSafeArea())
+                    .background(Color.black.opacity(0.55).ignoresSafeArea())
+            } else if covered {
+                EmptyView()
             } else if showingControls {
                 transport
-                    .padding(.horizontal, 48)
-                    .padding(.bottom, 44)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .background {
+                        LinearGradient(colors: [.clear, .black.opacity(0.88)],
+                                       startPoint: .center, endPoint: .bottom)
+                            .ignoresSafeArea()
+                    }
                     .defaultFocus($controlFocus, returnFocus)
                     .task {
                         await Task.yield()
                         guard !Task.isCancelled else { return }
                         controlFocus = returnFocus
                     }
+                    .task(id: Use(focus: controlFocus, playing: session.isDirectPlaybackRequested, presses: presses)) {
+                        // VoiceOver and Switch Control read at their own pace.
+                        guard session.isDirectPlaybackRequested, !UIAccessibility.isVoiceOverRunning,
+                              !UIAccessibility.isSwitchControlRunning else { return }
+                        // A file that is still opening has no picture to make room for.
+                        while session.duration <= 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(250)) }
+                        try? await Task.sleep(for: PlaybackSession.controlsStay)
+                        guard !Task.isCancelled else { return }
+                        showingControls = false
+                    }
             } else {
-                control(.show, "Show Controls", icon: "chevron.up", width: 196, caption: true) {
-                    returnFocus = .play
-                    showingControls = true
+                // Nothing stands on the film. This takes the focus, so that any press or swipe
+                // brings the controls back.
+                Button(action: showControls) {
+                    Color.clear.contentShape(.rect)
                 }
-                .padding(.bottom, 44)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .buttonStyle(PlayerFilmStyle())
+                .focusEffectDisabled()
+                .focused($controlFocus, equals: .show)
+                .onMoveCommand { _ in showControls() }
+                .ignoresSafeArea()
                 .defaultFocus($controlFocus, .show)
+                .task {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    controlFocus = .show
+                }
+                .accessibilityLabel("Show Controls")
+                .accessibilityIdentifier("direct.control.show")
             }
         }
-        .onPlayPauseCommand { session.togglePlayPause() }
+        .onPlayPauseCommand {
+            session.togglePlayPause()
+            showControls()
+        }
+        .onChange(of: session.isDirectPlaybackRequested) { _, playing in
+            // A film that stops by itself must not leave a still picture without a word.
+            if !playing { showControls() }
+        }
         .onExitCommand(perform: goBack)
     }
 
+    private func showControls() {
+        presses += 1
+        guard !showingControls else { return }
+        returnFocus = .play
+        showingControls = true
+    }
+
     private var transport: some View {
-        VStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 30) {
             DirectTransportProgressView(clock: session.clock)
 
             HStack(spacing: 14) {
@@ -340,19 +390,16 @@ private struct DirectPlayerControls: View {
                 }
             }
         }
-        .padding(22)
-        .background(Color.black.opacity(0.86), in: .rect(cornerRadius: 24))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24)
-                .strokeBorder(.white.opacity(0.18), lineWidth: 1)
-        }
     }
 
     private func control(
         _ item: Control, _ label: String, icon: String, width: CGFloat,
         caption: Bool = false, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        Button {
+            presses += 1
+            action()
+        } label: {
             HStack(spacing: 8) {
                 Image(systemName: icon).font(.system(size: caption ? 24 : 30, weight: .semibold))
                 if caption {
@@ -371,24 +418,25 @@ private struct DirectPlayerControls: View {
     private func trackSelector(_ kind: TrackKind) -> some View {
         let tracks = session.directTracks.filter { $0.kind == kind }
         let selected = engine.selectedTrackID(kind: kind)
-        let initialFocus: TrackRow = kind == .subtitle ? .off
-            : tracks.first.map { .track($0.id) } ?? .done
+        // The list begins at the track that plays.
+        let initialFocus: TrackRow = tracks.first { $0.id == selected }.map { .track($0.id) }
+            ?? (kind == .subtitle ? .off : tracks.first.map { .track($0.id) } ?? .done)
 
         return VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text(kind == .subtitle ? "Subtitles" : "Audio Tracks")
-                    .font(.system(size: 36, weight: .semibold))
+                Text(kind == .subtitle ? "Subtitles" : "Audio")
+                    .font(.title3.bold())
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Done", action: closeSelector)
-                    .font(.system(size: 24, weight: .semibold))
-                    .frame(minWidth: 110)
+                Button(action: closeSelector) {
+                    Text("Done").font(.system(size: 25, weight: .semibold)).frame(width: 120, height: 56)
+                }
                     .buttonStyle(PlayerControlStyle(focused: trackFocus == .done))
                     .focused($trackFocus, equals: .done)
                     .accessibilityIdentifier("direct.track.done")
             }
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: 4) {
                     if kind == .subtitle {
                         trackRow(.off, title: "Off", active: selected == nil, kind: kind, id: nil)
                     }
@@ -402,16 +450,12 @@ private struct DirectPlayerControls: View {
                 }
                 .padding(3)
             }
-            .frame(height: 322)
+            .frame(height: 440)
         }
         .foregroundStyle(.white)
-        .padding(30)
-        .frame(width: 746)
-        .background(Color(red: 0.07, green: 0.08, blue: 0.11), in: .rect(cornerRadius: 26))
-        .overlay {
-            RoundedRectangle(cornerRadius: 26)
-                .strokeBorder(.white.opacity(0.18), lineWidth: 1)
-        }
+        .padding(40)
+        .frame(width: 820)
+        .background(PlayerLook.panel, in: .rect(cornerRadius: 32))
         .accessibilityIdentifier("direct.track.selector")
         .defaultFocus($trackFocus, initialFocus)
         .task(id: kind) {
@@ -428,22 +472,22 @@ private struct DirectPlayerControls: View {
             if session.selectTrack(kind: kind, id: id) { closeSelector() }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 21, weight: .bold))
-                    .opacity(active ? 1 : 0)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
                 Text(title)
-                    .font(.system(size: 25, weight: .medium))
+                    .font(.system(size: 29, weight: .medium))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 26, weight: .bold))
+                    .opacity(active ? 1 : 0)
+                    .frame(width: 34)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .frame(minHeight: 61)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+            .frame(minHeight: 72)
         }
-        .buttonStyle(PlayerControlStyle(focused: trackFocus == row))
+        .buttonStyle(PlayerControlStyle(focused: trackFocus == row, row: true))
         .focused($trackFocus, equals: row)
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier(id.map { "direct.track.\(kind.rawValue).\($0)" } ?? "direct.track.off")
@@ -536,21 +580,33 @@ private struct MediaInformationPanel: View {
     }
 }
 
+/// The app's colours, here because this file is also built without the app's own design file.
+private enum PlayerLook {
+    static let panel = Color(.sRGB, red: 0x1D / 255, green: 0x1C / 255, blue: 0x25 / 255)
+    static let focus = Color(.sRGB, red: 0xC6 / 255, green: 0xB6 / 255, blue: 0xFD / 255)
+    static let onFocus = Color(.sRGB, red: 0x15 / 255, green: 0x10 / 255, blue: 0x1F / 255)
+    static let meter = Color(.sRGB, red: 0xA2 / 255, green: 0x87 / 255, blue: 0xFE / 255)
+}
+
+/// The film itself: in focus, without any sign of it.
+private struct PlayerFilmStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
 private struct PlayerControlStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let focused: Bool
+    /// A line in a list stays plain until it has the focus.
+    var row = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(.white)
+            .foregroundStyle(focused ? PlayerLook.onFocus : .white)
             .padding(3)
-            .background(focused ? Color(red: 0.16, green: 0.13, blue: 0.25) : Color.white.opacity(0.1),
-                        in: .rect(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(focused ? Color(red: 0.69, green: 0.55, blue: 0.96) : .white.opacity(0.18),
-                                  lineWidth: focused ? 3 : 1)
-            }
+            .background(focused ? PlayerLook.focus : .white.opacity(row ? 0 : 0.14), in: .rect(cornerRadius: 14))
+            .scaleEffect(focused && !row && !reduceMotion ? 1.05 : 1)
+            .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0), value: focused)
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.42)
     }
 }

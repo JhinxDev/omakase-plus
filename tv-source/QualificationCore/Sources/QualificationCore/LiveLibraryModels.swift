@@ -493,6 +493,9 @@ public struct LiveRecommendation: Decodable, Identifiable, Sendable {
     public let kind: String
     public let title: String
     public let posterURL: URL?
+    /// The wide picture behind a selected title. Nil when there is none or the server
+    /// is older. Fetch it with `LiveLibraryClient.recommendationBackdrop(_:)`.
+    public let backdropURL: URL?
     public let summary: String?
     public let request: LiveTitleRequest?
     public let canRequest: Bool
@@ -510,8 +513,8 @@ public struct LiveRecommendation: Decodable, Identifiable, Sendable {
     public let watchStatus: String?
 
     public init(
-        id: String, kind: String, title: String, posterURL: URL? = nil, summary: String? = nil,
-        request: LiveTitleRequest? = nil, canRequest: Bool = false, year: Int? = nil,
+        id: String, kind: String, title: String, posterURL: URL? = nil, backdropURL: URL? = nil,
+        summary: String? = nil, request: LiveTitleRequest? = nil, canRequest: Bool = false, year: Int? = nil,
         format: String? = nil, episodes: Int? = nil, score: Double? = nil,
         scoreLabel: String? = nil, genres: [String]? = nil, airing: Bool? = nil,
         trailerID: String? = nil, tmdbID: Int? = nil, owned: Bool? = nil,
@@ -521,6 +524,7 @@ public struct LiveRecommendation: Decodable, Identifiable, Sendable {
         self.kind = kind
         self.title = title
         self.posterURL = posterURL
+        self.backdropURL = backdropURL
         self.summary = summary
         self.request = request
         self.canRequest = canRequest
@@ -551,8 +555,34 @@ public struct LiveRecommendation: Decodable, Identifiable, Sendable {
 
     public var trackMediaID: Int? { tmdbID ?? Int(id) }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(String.self, forKey: .kind)
+        title = try c.decode(String.self, forKey: .title)
+        posterURL = try c.decodeIfPresent(URL.self, forKey: .posterURL)
+        // A wide picture is decoration: a value that cannot be read must not lose the page.
+        backdropURL = try? c.decodeIfPresent(URL.self, forKey: .backdropURL)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        request = try c.decodeIfPresent(LiveTitleRequest.self, forKey: .request)
+        canRequest = try c.decode(Bool.self, forKey: .canRequest)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        format = try c.decodeIfPresent(String.self, forKey: .format)
+        episodes = try c.decodeIfPresent(Int.self, forKey: .episodes)
+        score = try c.decodeIfPresent(Double.self, forKey: .score)
+        scoreLabel = try c.decodeIfPresent(String.self, forKey: .scoreLabel)
+        genres = try c.decodeIfPresent([String].self, forKey: .genres)
+        airing = try c.decodeIfPresent(Bool.self, forKey: .airing)
+        trailerID = try c.decodeIfPresent(String.self, forKey: .trailerID)
+        tmdbID = try c.decodeIfPresent(Int.self, forKey: .tmdbID)
+        owned = try c.decodeIfPresent(Bool.self, forKey: .owned)
+        saved = try c.decodeIfPresent(Bool.self, forKey: .saved)
+        watchStatus = try c.decodeIfPresent(String.self, forKey: .watchStatus)
+    }
+
     enum CodingKeys: String, CodingKey {
-        case id, kind, title, posterURL = "poster_url", summary, request, canRequest = "can_request"
+        case id, kind, title, posterURL = "poster_url", backdropURL = "backdrop_url"
+        case summary, request, canRequest = "can_request"
         case year, format, episodes, score, scoreLabel = "score_label", genres, airing
         case trailerID = "trailer_id", tmdbID = "tmdb_id", owned, saved, watchStatus = "watch_status"
     }

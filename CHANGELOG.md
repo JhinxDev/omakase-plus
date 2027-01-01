@@ -4,7 +4,28 @@ All notable public changes to Omakase Plus. Public releases use the same
 version in `pyproject.toml`, the package `__version__`, the Git tag and the
 GitHub Release.
 
-## Unreleased
+## 1.4.0 - 2027-01-01
+
+The iPhone and Apple TV apps have a new design, the same one as the website.
+
+### Changed
+
+- **The Apple TV app is rebuilt.** The title in focus fills the top of the screen with its picture, its story, how far you are and what you can do. The rows slide under it. One bar at the top leads to Home, Anime, Movies, TV, For You, Watchlist, Search and your account. Title pages, episodes, seasons, settings, search, profiles, pairing and the player follow the same design.
+- **Resume on the Apple TV Home plays at once.** It used to open the page of the series first.
+- **Back goes one step up** on Apple TV: from a panel to the page, from a title to its list, from a page to the top bar, and from Home out of the app.
+- **The iPhone app is rebuilt** with the colors, type and cards of the website.
+- **Wide pictures in For You, Watchlist and Search.** The server now sends them to the apps along with the posters.
+
+### Fixed
+
+- Apple TV no longer shows the picture of another title when a title has no wide picture of its own.
+- Apple TV says when marking a title as watched or removing it from **Continue watching** did not work.
+- Long stories can be read to the end on Apple TV.
+- On Apple TV the row in focus lights up on **Search**, **Account & tools** and **Settings**, and going back returns to the row you came from.
+- Home on Apple TV always shows the newest progress after a video. A refresh that was still running could keep the old one.
+- When a catalog does not answer, the apps say which list may be incomplete instead of quoting the server.
+- In the apps, the first card under **Continue watching** shows its episode like the other cards, and every card under **Recently Watched** has a picture.
+- The iPhone library shows the poster of a title you are in the middle of. It used to show a slice of the episode picture.
 
 ## 1.3.1 - 2026-12-30
 

@@ -17,9 +17,9 @@ actor DemoCatalogSession {
     private var trackedStatuses: [String: String] = [:]
     private var trackedScores: [String: Double] = [:]
     private var layoutRows: [LayoutRowState] = [
-        LayoutRowState(id: "continue-movies", label: "Continue Watching · Movies", hidden: false),
-        LayoutRowState(id: "continue-tv", label: "Continue Watching · Series", hidden: false),
-        LayoutRowState(id: "continue-anime", label: "Continue Watching · Animation", hidden: false),
+        LayoutRowState(id: "continue-movies", label: "Continue Watching Movies", hidden: false),
+        LayoutRowState(id: "continue-tv", label: "Continue Watching TV Shows", hidden: false),
+        LayoutRowState(id: "continue-anime", label: "Continue Watching Animation", hidden: false),
         LayoutRowState(id: "recently-added", label: "Demo Open Movies", hidden: false),
     ]
 
@@ -127,9 +127,9 @@ actor DemoCatalogSession {
             spotlightDomain = "auto"
             hiddenContinueIDs.removeAll()
             layoutRows = [
-                LayoutRowState(id: "continue-movies", label: "Continue Watching · Movies", hidden: false),
-                LayoutRowState(id: "continue-tv", label: "Continue Watching · Series", hidden: false),
-                LayoutRowState(id: "continue-anime", label: "Continue Watching · Animation", hidden: false),
+                LayoutRowState(id: "continue-movies", label: "Continue Watching Movies", hidden: false),
+                LayoutRowState(id: "continue-tv", label: "Continue Watching TV Shows", hidden: false),
+                LayoutRowState(id: "continue-anime", label: "Continue Watching Animation", hidden: false),
                 LayoutRowState(id: "recently-added", label: "Demo Open Movies", hidden: false),
             ]
         case "spotlight":
@@ -377,7 +377,7 @@ actor DemoCatalogSession {
     }
 
     func artworkData(forEntry entry: LiveLibraryEntry, banner: Bool) async -> Data? {
-        if let epPath = entry.episodeArtwork, let epURL = provider.episodeArtworkURL(forPath: epPath) {
+        if banner || entry.posterURL == nil, let epPath = entry.episodeArtwork, let epURL = provider.episodeArtworkURL(forPath: epPath) {
             return await artworkData(forURL: epURL, banner: true)
         }
         let candidate = banner ? (entry.backdropURL ?? entry.posterURL) : (entry.posterURL ?? entry.backdropURL)
@@ -411,6 +411,13 @@ actor DemoCatalogSession {
         return provider.titles.first!
     }
 
+    private func remainingLabel(for title: DemoCatalogProvider.DemoTitle) -> String {
+        if title.watched { return "Completed" }
+        guard let progress = title.progress else { return "Ready to watch" }
+        let minutes = Int((Double(title.durationSeconds) * (1 - progress) / 60).rounded(.up))
+        return "\(max(1, minutes)) min left"
+    }
+
     private func homeCardDictionary(for title: DemoCatalogProvider.DemoTitle) -> [String: Any] {
         var dict: [String: Any] = [
             "id": title.id,
@@ -418,10 +425,10 @@ actor DemoCatalogSession {
             "title": title.title,
             "title_id": title.id,
             "subtitle": title.subtitle,
-            "detail_label": title.detailLabel,
+            "detail_label": "",
             "progress": [
                 "percent": title.progress.map { Int(($0 * 100).rounded()) } as Any,
-                "remaining_label": title.watched ? "Completed" : (title.progress != nil ? "In progress" : "Ready to watch"),
+                "remaining_label": remainingLabel(for: title),
             ],
             "play_url": title.featuredPath ?? title.watchPath,
             "play_label": title.progress != nil && !title.watched ? "Resume" : "Play",
@@ -454,6 +461,7 @@ actor DemoCatalogSession {
             kind: title.kind.rawValue,
             title: title.title,
             posterURL: title.posterURL,
+            backdropURL: title.backdropURL,
             summary: title.summary,
             request: nil,
             canRequest: false,

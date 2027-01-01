@@ -503,6 +503,93 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertEqual(found?.progressEpisodes, 5)
     }
 
+    func testRecommendationCardsReadTheWidePictureAndOldOrOddValuesKeepThePage() throws {
+        let page = try JSONDecoder().decode(LiveRecommendationsPage.self, from: Data(#"""
+            {"category":"all","requests":[],"rows":[{"key":"top","title":"Top","cards":[
+              {"id":"1","kind":"movie","title":"Wide","can_request":false,
+               "backdrop_url":"https://image.tmdb.org/t/p/w1280/wide.jpg"},
+              {"id":"2","kind":"movie","title":"Older server","can_request":false},
+              {"id":"3","kind":"movie","title":"None","can_request":false,"backdrop_url":null},
+              {"id":"4","kind":"movie","title":"Empty","can_request":false,"backdrop_url":""},
+              {"id":"5","kind":"movie","title":"Number","can_request":true,"backdrop_url":5,"year":2001}
+            ]}]}
+            """#.utf8))
+        let cards = try XCTUnwrap(page.rows.first?.cards)
+        XCTAssertEqual(cards.map(\.title), ["Wide", "Older server", "None", "Empty", "Number"])
+        XCTAssertEqual(cards[0].backdropURL?.absoluteString, "https://image.tmdb.org/t/p/w1280/wide.jpg")
+        XCTAssertEqual(cards.dropFirst().compactMap(\.backdropURL), [])
+        XCTAssertEqual(cards[4].year, 2001)
+        XCTAssertTrue(cards[4].canRequest)
+    }
+
+    func testAPosterIsThePosterAlsoWhileAnEpisodeIsOpen() async throws {
+        let session = StubProtocol.session(hosts: ["poster", "image"]) { _ in .init(status: 200, body: "bytes") }
+        let api = try client(host: "poster", session: session, lifetime: 100)
+        let still = "episode-artwork/anime/7/1/3"
+        let anime = LiveLibraryEntry(homeTitleID: "7", title: "Show", note: "", watchPath: nil, artworkID: "7",
+                                     episodeArtwork: still)
+        let show = LiveLibraryEntry(homeTitleID: "8", title: "Show", note: "", watchPath: nil,
+                                    posterURL: URL(string: "https://image.tmdb.org/t/p/w342/cover.jpg"),
+                                    episodeArtwork: still)
+        let bare = LiveLibraryEntry(homeTitleID: "9", title: "Show", note: "", watchPath: nil, episodeArtwork: still)
+
+        for entry in [anime, show, bare] { _ = try await api.artwork(entry, banner: false) }
+        _ = try await api.artwork(anime, banner: true)
+
+        XCTAssertEqual(StubProtocol.requests(host: "image").map(\.url.path), ["/t/p/w342/cover.jpg"])
+        XCTAssertEqual(StubProtocol.requests(host: "poster").map { $0.url.path.components(separatedBy: "/library/").last },
+                       ["artwork/7/poster", still, still])
+    }
+
+    func testAWidePictureIsLoadedOnlyFromTrustedHostsWithoutTheToken() async throws {
+        let session = StubProtocol.session(hosts: ["image", "s4"]) { request in
+            request.url?.lastPathComponent == "gone.jpg"
+                ? .init(status: 404, body: "{}")
+                : .init(status: 200, body: "wide-bytes")
+        }
+        let api = try client(host: "wide", session: session, lifetime: 100)
+        func wide(_ address: String?) async throws -> Data? {
+            try await api.recommendationBackdrop(LiveRecommendation(
+                id: "1", kind: "movie", title: "Card",
+                backdropURL: address.flatMap { URL(string: $0) }
+            ))
+        }
+
+        let tmdb = try await wide("https://image.tmdb.org/t/p/original/wide.jpg")
+        XCTAssertEqual(tmdb, Data("wide-bytes".utf8))
+        let anilist = try await wide("https://s4.anilist.co/file/anilistcdn/media/anime/banner/1.jpg")
+        XCTAssertEqual(anilist, Data("wide-bytes".utf8))
+        XCTAssertEqual(StubProtocol.requests(host: "image").map(\.url.path), ["/t/p/w1280/wide.jpg"])
+        XCTAssertEqual(StubProtocol.requests(host: "image").map(\.authorization), [nil])
+        XCTAssertEqual(StubProtocol.requests(host: "s4").map(\.authorization), [nil])
+
+        for refused in [
+            nil,
+            "http://image.tmdb.org/t/p/w1280/wide.jpg",
+            "https://image.tmdb.org.evil.example/t/p/w1280/wide.jpg",
+            "https://user@image.tmdb.org/t/p/w1280/wide.jpg",
+            "https://image.tmdb.org:8443/t/p/w1280/wide.jpg",
+            "https://image.tmdb.org/t/p/w1280/wide.jpg?next=1",
+            "https://image.tmdb.org/other/wide.jpg",
+            "https://s4.anilist.co/file/other/wide.jpg",
+            "https://s4.anilist.co/file/anilistcdn/../../wide.jpg",
+            "https://evil.example/file/anilistcdn/wide.jpg",
+            "watchlist/5114/poster",
+        ] {
+            let data = try await wide(refused)
+            XCTAssertNil(data, refused ?? "no address")
+        }
+        XCTAssertEqual(StubProtocol.requests(host: "image").count, 1)
+        XCTAssertEqual(StubProtocol.requests(host: "s4").count, 1)
+        let missing = try await wide("https://image.tmdb.org/t/p/w1280/gone.jpg")
+        XCTAssertNil(missing)
+
+        let demo = LiveLibraryClient.demo()
+        let demoCards = try await demo.recommendations(.movies).rows.flatMap(\.cards)
+        XCTAssertFalse(demoCards.isEmpty)
+        XCTAssertTrue(demoCards.allSatisfy { $0.backdropURL != nil })
+    }
+
     private func client(host: String, session: URLSession, lifetime: TimeInterval) throws -> LiveLibraryClient {
         LiveLibraryClient(origin: try FixtureOrigin("https://\(host).example.invalid"), token: token,
                           session: session, expiresAt: Date().addingTimeInterval(lifetime))

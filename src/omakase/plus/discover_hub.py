@@ -236,6 +236,7 @@ def _parse_anilist_card(item: dict) -> dict | None:
     posters.remember_artwork_url(media_id, "poster", poster_url)
     posters.remember_artwork_url(media_id, "banner", item.get("bannerImage"))
     card["poster_url"] = poster_url
+    card["backdrop_url"] = item.get("bannerImage")
     card["genres"] = tuple(g for g in item.get("genres", []) if isinstance(g, str))[:12]
     return card
 
@@ -830,6 +831,7 @@ def _project_movie_card(card: dict) -> dict:
         "href": f"/plus/movies/{card['imdb_id']}",
         "poster": f"/plus/movies/{card['imdb_id']}/artwork" if card.get("poster_url") else None,
         "poster_url": card.get("poster_url"),
+        "backdrop_url": card.get("backdrop_url"),
         "summary": card.get("overview"),
         "format": "Movie",
         "year": card.get("year"),
@@ -1063,6 +1065,7 @@ async def _screen_shelves(db, user_id, signature, kind):
                     and first_air[:4].isdigit()
                     else None
                 )
+                backdrop = _art(item.get("backdropPath"), "w1280")
                 vote_avg = item.get("voteAverage")
                 score = (
                     round(float(vote_avg) * 10)
@@ -1081,6 +1084,7 @@ async def _screen_shelves(db, user_id, signature, kind):
                         "poster": f"/plus/discover/tv-art/{media_id}" if artwork else None,
                         "artwork": artwork,
                         "poster_url": artwork,
+                        "backdrop_url": backdrop,
                         "kind": "tv",
                         "summary": item.get("overview")
                         if isinstance(item.get("overview"), str)

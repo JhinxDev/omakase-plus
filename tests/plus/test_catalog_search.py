@@ -366,6 +366,34 @@ def _clocked_cache():
     return PublicResults(clock=lambda: now[0]), now
 
 
+def test_the_wide_banner_comes_with_the_same_request(db):
+    banner = "https://s4.anilist.co/file/anilistcdn/media/anime/banner/21-synthetic.jpg"
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content)["query"])
+        return httpx.Response(
+            200,
+            json=_pages(
+                [
+                    _media(21, bannerImage=banner),
+                    _media(22, bannerImage="https://example.invalid/banner.jpg"),
+                    _media(23),
+                ]
+            ),
+        )
+
+    cards = asyncio.run(
+        AnimeCatalogSearch(db, 1, transport=httpx.MockTransport(handler)).search("piece")
+    )
+    assert {card["id"]: card["catalog_backdrop_url"] for card in cards} == {
+        21: banner,
+        22: None,
+        23: None,
+    }
+    assert len(sent) == 1 and "bannerImage" in sent[0]
+
+
 def test_one_request_asks_for_both_orders_and_merges_without_duplicates(db):
     native = _AniList(
         best=[_show(1, "Gundam Alpha", 10), _show(2, "Gundam Beta", 20)],

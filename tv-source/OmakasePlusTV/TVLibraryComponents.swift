@@ -2,32 +2,13 @@ import QualificationCore
 import SwiftUI
 import UIKit
 
-struct LibrarySearchPrompt: View {
-    @Environment(\.isFocused) private var isFocused
-    let text: String
-
-    var body: some View {
-        Text(text.isEmpty ? "Search movies, TV shows and anime" : text)
-            .font(.callout)
-            .foregroundStyle(text.isEmpty && !isFocused ? Color.tvMuted : Color.tvText)
-            .lineLimit(1)
-            .padding(.horizontal, 24)
-            .frame(maxWidth: .infinity, minHeight: 70, alignment: .leading)
-            .background(Color.tvSurface, in: .rect(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(isFocused ? Color.tvFocus : Color.tvKeyline,
-                                  lineWidth: isFocused ? 3 : 2)
-            }
-    }
-}
-
 struct TVSystemKeyboard: UIViewRepresentable {
     @Binding var text: String
     let requested: Bool
     let prompt: String
     var keyboard: UIKeyboardType = .default
     var returnKey: UIReturnKeyType = .done
+    var secure = false
     let submit: () -> Void
 
     func makeUIView(context: Context) -> Field {
@@ -36,6 +17,7 @@ struct TVSystemKeyboard: UIViewRepresentable {
         field.placeholder = prompt
         field.keyboardType = keyboard
         field.returnKeyType = returnKey
+        field.isSecureTextEntry = secure
         if keyboard == .URL {
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
@@ -79,162 +61,59 @@ struct TVSystemKeyboard: UIViewRepresentable {
 }
 
 @MainActor
-struct TVCinemaFeature<Actions: View>: View {
-    let entry: LiveLibraryEntry
-    let client: LiveLibraryClient
-    var label: String = ""
-    @ViewBuilder let actions: () -> Actions
-    @ScaledMetric(relativeTo: .largeTitle) private var artworkTitleSize: CGFloat = 56
-    @ScaledMetric(relativeTo: .largeTitle) private var compactTitleSize: CGFloat = 44
-
-    private var hasArtworkReference: Bool {
-        entry.artworkID != nil || entry.episodeArtwork != nil ||
-        entry.posterURL != nil || entry.backdropURL != nil
-    }
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            Color.tvSurface
-            if hasArtworkReference {
-                GeometryReader { geometry in
-                    TVArtworkPlaceholder(compact: true)
-                        .overlay {
-                            TVLibraryArtwork(entry: entry, client: client, banner: true, showsPlaceholder: false,
-                                             large: true)
-                        }
-                        .frame(width: geometry.size.width * 0.76, height: geometry.size.height)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                LinearGradient(stops: [
-                    .init(color: .tvBackground, location: 0.22),
-                    .init(color: .tvBackground.opacity(0.74), location: 0.49),
-                    .init(color: .clear, location: 0.87),
-                ], startPoint: .leading, endPoint: .trailing)
-                LinearGradient(colors: [.clear, .black.opacity(0.46)], startPoint: .center, endPoint: .bottom)
-            } else {
-                TVArtworkPlaceholder(showsGlow: false)
-                    .frame(width: 300)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 44)
-            }
-            VStack(alignment: .leading, spacing: hasArtworkReference ? 16 : 12) {
-                VStack(alignment: .leading, spacing: hasArtworkReference ? 16 : 12) {
-                    Text(label.isEmpty ? "FROM YOUR LIBRARY" : label.uppercased())
-                        .font(.headline.weight(.semibold)).tracking(4).foregroundStyle(Color.tvFocus)
-                    Text(entry.title).font(.system(size: hasArtworkReference ? artworkTitleSize : compactTitleSize, weight: .bold)).lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
-                    if !entry.note.isEmpty {
-                        Text(entry.note).font(.callout).foregroundStyle(Color.tvMuted)
-                    }
-                    if let summary = entry.summary, !summary.isEmpty {
-                        Text(summary).font(.callout).foregroundStyle(Color.tvMuted).lineLimit(3)
-                    }
-                }
-                .frame(maxWidth: 780, alignment: .leading)
-                actions()
-                    .padding(.top, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(hasArtworkReference ? 44 : 28)
-        }
-        .frame(minHeight: hasArtworkReference ? 390 : 280)
-        .clipShape(.rect(cornerRadius: 16))
-        .focusSection()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("library.feature")
-    }
-}
-
-@MainActor
 struct TVLibraryArtwork: View {
     let entry: LiveLibraryEntry
     let client: LiveLibraryClient
-    var banner: Bool = false
+    var banner = false
     var showsPlaceholder = true
-    /// True for a banner drawn across most of the screen.
-    var large = false
     @State private var image: UIImage?
-    @State private var portraitFallback = false
 
-    init(entry: LiveLibraryEntry, client: LiveLibraryClient, banner: Bool = false, showsPlaceholder: Bool = true,
-         large: Bool = false) {
+    init(entry: LiveLibraryEntry, client: LiveLibraryClient, banner: Bool = false, showsPlaceholder: Bool = true) {
         self.entry = entry
         self.client = client
         self.banner = banner
         self.showsPlaceholder = showsPlaceholder
-        self.large = large
-        self._image = State(initialValue: TVArtworkCache.shared.cached(
-            for: Self.cacheKey(entry, banner: banner, large: large)))
+        self._image = State(initialValue: TVArtworkCache.shared.cached(for: Self.cacheKey(entry, banner: banner)))
     }
 
-    private static func cacheKey(_ entry: LiveLibraryEntry, banner: Bool, large: Bool) -> String {
-        let shape = banner ? (large ? "banner-large" : "banner") : "poster"
-        return "lib:\(entry.id):\(entry.episodeArtwork ?? ""):\(entry.artworkID ?? ""):\(shape)"
+    private static func cacheKey(_ entry: LiveLibraryEntry, banner: Bool) -> String {
+        "lib:\(entry.id):\(entry.episodeArtwork ?? ""):\(entry.artworkID ?? ""):\(banner ? "banner" : "poster")"
     }
 
     var body: some View {
-        (showsPlaceholder || image != nil ? Color.tvSurface : Color.clear)
-            .overlay {
-                GeometryReader { geometry in
-                    if let image {
-                        Image(uiImage: image).resizable().interpolation(.high)
-                            .aspectRatio(contentMode: portraitFallback ? .fit : .fill)
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                            .clipped()
-                    } else if showsPlaceholder && (!banner || entry.episodeArtwork != nil) {
-                        VStack(spacing: 10) {
-                            Image(systemName: "film.stack").font(.system(size: 45, weight: .light))
-                            Text(entry.episodeArtwork == nil ? entry.title : "Image unavailable")
-                                .font(.caption).lineLimit(2)
-                        }
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Color.tvMuted)
-                        .padding(20)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
+        ZStack {
+            if showsPlaceholder && image == nil { TVArtworkPlaceholder(compact: true) }
+            if let image { TVCardPicture(image: image) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(true)
+        .task(id: [entry.id, entry.episodeArtwork, entry.artworkID, entry.posterURL?.absoluteString,
+                   entry.backdropURL?.absoluteString, banner ? "banner" : "poster"]) {
+            let key = Self.cacheKey(entry, banner: banner)
+            if let cached = TVArtworkCache.shared.cached(for: key) {
+                if image !== cached { image = cached }
+                return
             }
-            .accessibilityHidden(true)
-            .task(id: [entry.id, entry.episodeArtwork, entry.artworkID, entry.posterURL?.absoluteString,
-                       entry.backdropURL?.absoluteString, banner ? "banner" : "poster"]) {
-                let primaryKey = Self.cacheKey(entry, banner: banner, large: large)
-                if let cached = TVArtworkCache.shared.cached(for: primaryKey) {
-                    portraitFallback = false
-                    if image !== cached { image = cached }
-                    return
-                }
-                image = nil
-                portraitFallback = false
-                if let data = try? await client.artwork(entry, banner: banner),
-                   !Task.isCancelled,
-                   let decoded = await TVArtworkCache.shared.decodeAndStore(
-                    data, key: primaryKey, maxPixelSize: banner ? (large ? 1920 : 960) : 640
-                   ),
-                   !Task.isCancelled {
-                    image = decoded
-                    return
-                }
-                if banner, entry.episodeArtwork == nil, image == nil, !Task.isCancelled {
-                    let fallbackKey = "lib:\(entry.id)::\(entry.artworkID ?? ""):poster"
-                    if let cachedFallback = TVArtworkCache.shared.cached(for: fallbackKey) {
-                        portraitFallback = true
-                        image = cachedFallback
-                        return
-                    }
-                    if let data = try? await client.artwork(entry, banner: false),
-                       !Task.isCancelled,
-                       let decoded = await TVArtworkCache.shared.decodeAndStore(
-                        data, key: fallbackKey, maxPixelSize: 640
-                       ),
-                       !Task.isCancelled {
-                        portraitFallback = true
-                        image = decoded
-                    }
-                }
+            image = nil
+            let entry = entry, client = client, banner = banner
+            if let loaded = await TVArtworkCache.shared.load(key: key, maxPixelSize: banner ? 960 : 640, fetch: {
+                try await client.artwork(entry, banner: banner)
+            }) {
+                if !Task.isCancelled { image = loaded }
+                return
             }
+            // An episode without its own still keeps the quiet placeholder.
+            guard banner, entry.episodeArtwork == nil, !Task.isCancelled else { return }
+            let fallback = await TVArtworkCache.shared.load(
+                key: "lib:\(entry.id)::\(entry.artworkID ?? ""):poster", maxPixelSize: 640, fetch: {
+                    try await client.artwork(entry, banner: false)
+                })
+            if !Task.isCancelled { image = fallback }
+        }
     }
 }
 
+/// What a long press on a title or an episode shows: what it is, and what can be done with it.
 struct EpisodeDetailsOverlay: View {
     let entry: LiveLibraryEntry
     let details: LiveLibraryDetails?
@@ -254,11 +133,8 @@ struct EpisodeDetailsOverlay: View {
 
     private enum Action: Hashable { case play, series, watched, remove, close }
     private var title: String { details?.title ?? entry.title }
-    private var subtitle: String {
-        if let episodeTitle = details?.episodeTitle, !episodeTitle.isEmpty {
-            return details?.note.isEmpty == false ? "\(details?.note ?? "")  \(episodeTitle)" : episodeTitle
-        }
-        return details?.note.isEmpty == false ? (details?.note ?? "") : entry.note
+    private var facts: String {
+        tvFacts([LiveServerWords.note(details?.note.isEmpty == false ? details?.note ?? "" : entry.note), details?.episodeTitle])
     }
     private var summary: String? {
         for value in [details?.summary, entry.summary] {
@@ -266,124 +142,72 @@ struct EpisodeDetailsOverlay: View {
         }
         return nil
     }
-    private var isEpisode: Bool { details?.episodeNumber != nil || entry.note.contains("Episode") }
-    private var summaryHeight: CGFloat {
-        let count = summary?.count ?? 0
-        if count > 380 { return 180 }
-        if count > 180 { return 120 }
-        return 62
-    }
+    private var first: Action { canPlay ? .play : showSeries != nil ? .series : .close }
 
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(0.55))
-                .ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 0) {
-                ZStack {
+        TVPanel(width: 920) {
+            HStack(alignment: .center, spacing: 32) {
+                Group {
                     if let path = details?.artwork {
                         DetailsArtwork(path: path, client: client, entry: entry)
                     } else {
                         TVLibraryArtwork(entry: entry, client: client, banner: true)
                     }
-                    if loading {
-                        ProgressView().tint(.white)
+                }
+                .frame(width: 340, height: 191)
+                .clipShape(.rect(cornerRadius: 14))
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(title).font(.title3.bold()).lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                    if !facts.isEmpty {
+                        Text(facts).font(.body).foregroundStyle(Color.tvMuted).lineLimit(2)
                     }
                 }
-                .frame(height: 180)
-                .clipped()
-                .overlay(alignment: .bottomLeading) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.75)],
-                                   startPoint: .center, endPoint: .bottom)
-                }
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(isEpisode ? "Episode details" : "Details")
-                        .font(.caption.weight(.semibold)).tracking(2)
-                        .foregroundStyle(Color.tvMuted)
-                    Text(title).font(.title.bold()).lineLimit(2)
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.title3.weight(.semibold)).foregroundStyle(Color.tvFocus)
-                            .lineLimit(2)
-                    }
-                    if let summary {
-                        ScrollView {
-                            Text(summary)
-                                .font(.callout)
-                                .foregroundStyle(Color.tvText)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.trailing, 16)
-                        }
-                        .frame(maxHeight: summaryHeight)
-                    } else if loading {
-                        ProgressView("Loading episode details…").tint(.white)
-                    }
-                    HStack(spacing: 18) {
-                        if canPlay {
-                            Button("Play now", action: play)
-                                .buttonStyle(TVActionStyle(focused: focus == .play, tint: .tvFocus))
-                                .focusEffectDisabled()
-                                .prefersDefaultFocus(in: detailsScope)
-                                .focused($focus, equals: .play)
-                                .disabled(actionBusy)
-                        } else {
-                            Text("Playback unavailable")
-                                .font(.callout).foregroundStyle(Color.tvMuted)
-                        }
-                        if let showSeries, let showSeriesLabel {
-                            Button(showSeriesLabel, action: showSeries)
-                                .buttonStyle(TVActionStyle(focused: focus == .series))
-                                .focusEffectDisabled()
-                                .focused($focus, equals: .series)
-                                .disabled(actionBusy)
-                        }
-                        Button("Close", action: close)
-                            .buttonStyle(TVActionStyle(focused: focus == .close))
-                            .focusEffectDisabled()
-                            .focused($focus, equals: .close)
-                    }
-                    .focusSection()
-                    .padding(.top, 6)
-                    if markWatched != nil || removeContinue != nil {
-                        HStack(spacing: 18) {
-                            if let markWatched {
-                                Button(actionBusy ? "Saving…" : "Mark as Watched", action: markWatched)
-                                    .buttonStyle(TVActionStyle(focused: focus == .watched, tint: .tvAccent, compact: true))
-                                    .focusEffectDisabled()
-                                    .focused($focus, equals: .watched)
-                                    .disabled(actionBusy)
-                            }
-                            if let removeContinue {
-                                Button("Remove from Continue Watching", role: .destructive, action: removeContinue)
-                                    .buttonStyle(TVActionStyle(focused: focus == .remove, tint: .red, compact: true))
-                                    .focusEffectDisabled()
-                                    .focused($focus, equals: .remove)
-                                    .disabled(actionBusy)
-                            }
-                        }
-                        .focusSection()
-                    }
-                }
-                .padding(26)
             }
-            .frame(width: 920, alignment: .leading)
-            .background(Color.tvSurface)
-            .clipShape(.rect(cornerRadius: 22))
-            .overlay {
-                RoundedRectangle(cornerRadius: 22).strokeBorder(Color.tvKeyline, lineWidth: 1)
+            if let summary {
+                Text(summary).font(.body).foregroundStyle(Color.tvMuted).lineSpacing(4).lineLimit(5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if loading {
+                ProgressView().frame(maxWidth: .infinity)
             }
-            .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
+            if !canPlay {
+                Text("This one can’t be played right now.").font(.body).foregroundStyle(Color.tvWarning)
+            }
+            VStack(spacing: 4) {
+                if canPlay {
+                    row("Play now", symbol: "play.fill", key: .play, run: play).disabled(actionBusy)
+                }
+                if let showSeries, let showSeriesLabel {
+                    row(showSeriesLabel, symbol: "list.bullet", key: .series, run: showSeries).disabled(actionBusy)
+                }
+                if let markWatched {
+                    row(actionBusy ? "Saving…" : "Mark as Watched", symbol: "checkmark.circle", key: .watched,
+                        run: markWatched).disabled(actionBusy)
+                }
+                if let removeContinue {
+                    row("Remove from Continue Watching", symbol: "minus.circle", key: .remove, destructive: true,
+                        run: removeContinue).disabled(actionBusy)
+                }
+                row("Close", symbol: "xmark", key: .close, run: close)
+            }
+            .focusSection()
         }
         .focusScope(detailsScope)
-        .defaultFocus($focus, .play)
+        .defaultFocus($focus, first)
         .task {
             await Task.yield()
             resetFocus(in: detailsScope)
-            focus = .play
+            focus = first
         }
         .accessibilityAddTraits(.isModal)
+    }
+
+    private func row(_ label: String, symbol: String, key: Action, destructive: Bool = false,
+                     run: @escaping () -> Void) -> some View {
+        Button(action: run) { TVRowLabel(title: label, symbol: symbol) }
+            .buttonStyle(TVRowStyle(focused: focus == key, destructive: destructive, last: key == .close))
+            .focused($focus, equals: key)
+            .accessibilityLabel(label)
     }
 }
 
@@ -395,27 +219,20 @@ struct DetailsArtwork: View {
     @State private var failed = false
 
     var body: some View {
-        Group {
+        ZStack {
             if let image {
-                Color.tvSurface.overlay {
-                    Image(uiImage: image).resizable().interpolation(.high)
-                        .aspectRatio(contentMode: .fill)
-                }
+                TVCardPicture(image: image)
             } else if failed {
                 TVLibraryArtwork(entry: entry, client: client, banner: true)
             } else {
-                Color.tvSurface.overlay { ProgressView().tint(.white) }
+                TVArtworkPlaceholder(compact: true)
             }
         }
         .task(id: path) {
             failed = false
-            let key = "details:\(path)"
-            if let cached = TVArtworkCache.shared.cached(for: key) {
-                image = cached
-                return
-            }
-            if let data = try? await client.detailsArtwork(path: path), !Task.isCancelled {
-                image = await TVArtworkCache.shared.decodeAndStore(data, key: key, maxPixelSize: 960)
+            let path = path, client = client
+            image = await TVArtworkCache.shared.load(key: "details:\(path)", maxPixelSize: 960) {
+                try await client.detailsArtwork(path: path)
             }
             failed = image == nil
         }
@@ -440,74 +257,34 @@ struct TVSeasonPickerOverlay: View {
     }
 
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(0.62))
-                .ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("SEASONS")
-                            .font(.caption.weight(.semibold)).tracking(2)
-                            .foregroundStyle(Color.tvAccent)
-                        Text(showTitle)
-                            .font(.title2.bold())
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button("Close", action: close)
-                        .buttonStyle(TVActionStyle(focused: focus == .close, compact: true))
-                        .focusEffectDisabled()
-                        .focused($focus, equals: .close)
-                        .accessibilityIdentifier("season-picker.close")
-                }
-                ScrollView {
-                    VStack(spacing: 12) {
-                        ForEach(seasons) { season in
-                            let isCurrent = season.seasonNumber == selectedSeason
-                            let isFocused = focus == .season(season.seasonNumber)
-                            Button {
-                                select(season.seasonNumber)
-                            } label: {
-                                HStack(spacing: 16) {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.title3)
-                                        .foregroundStyle(Color.tvAccent)
-                                        .opacity(isCurrent ? 1 : 0)
-                                        .accessibilityHidden(true)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(season.displayName)
-                                            .font(.callout.weight(.semibold))
-                                            .foregroundStyle(isFocused ? Color.tvFocus : Color.tvText)
-                                        Text(seasonSummaryText(season))
-                                            .font(.caption)
-                                            .foregroundStyle(season.playableCount == 0 ? Color.tvMuted : Color.tvMuted)
-                                    }
-                                    Spacer(minLength: 12)
-                                }
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(TVLibraryTileStyle(focused: isFocused))
-                            .focusEffectDisabled()
-                            .focused($focus, equals: .season(season.seasonNumber))
-                            .accessibilityIdentifier("season-picker.season-\(season.seasonNumber)")
-                            .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        TVPanel {
+            Text(showTitle).font(.title3.bold()).lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 28)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(seasons) { season in
+                        let current = season.seasonNumber == selectedSeason
+                        Button { select(season.seasonNumber) } label: {
+                            TVRowLabel(title: season.displayName, value: seasonSummaryText(season), checked: current)
                         }
+                        .buttonStyle(TVRowStyle(focused: focus == .season(season.seasonNumber),
+                                                last: season.id == seasons.last?.id))
+                        .focused($focus, equals: .season(season.seasonNumber))
+                        .accessibilityIdentifier("season-picker.season-\(season.seasonNumber)")
+                        .accessibilityAddTraits(current ? .isSelected : [])
                     }
-                    .padding(4)
                 }
-                .frame(maxHeight: 540)
+                .padding(.vertical, 8)
             }
-            .padding(34)
-            .frame(width: 720, alignment: .leading)
-            .background(Color.tvSurface, in: .rect(cornerRadius: 22))
-            .overlay {
-                RoundedRectangle(cornerRadius: 22).strokeBorder(Color.tvKeyline, lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
+            .scrollIndicators(.hidden)
+            .frame(maxHeight: min(560, CGFloat(seasons.count) * 86 + 16))
+            .focusSection()
+            Button(action: close) { TVRowLabel(title: "Close", symbol: "xmark") }
+                .buttonStyle(TVRowStyle(focused: focus == .close, last: true))
+                .focused($focus, equals: .close)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("season-picker.close")
         }
         .focusScope(pickerScope)
         .defaultFocus($focus, .season(selectedSeason))
@@ -518,23 +295,68 @@ struct TVSeasonPickerOverlay: View {
         }
         .onExitCommand(perform: close)
         .accessibilityAddTraits(.isModal)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("library.season-picker.overlay")
     }
 
     private func seasonSummaryText(_ season: LiveSeasonSummary) -> String {
-        var parts: [String] = []
-        if season.episodeCount > 0 {
-            if season.watchedCount > 0 {
-                parts.append("\(season.watchedCount) / \(season.episodeCount) watched")
-            } else {
-                parts.append("\(season.episodeCount) episode\(season.episodeCount == 1 ? "" : "s")")
+        guard season.episodeCount > 0 else { return season.playableCount > 0 ? "" : "No episodes" }
+        if season.playableCount == 0 { return "Unavailable" }
+        if season.watchedCount > 0 { return "\(season.watchedCount) of \(season.episodeCount) watched" }
+        return "\(season.episodeCount) episode\(season.episodeCount == 1 ? "" : "s")"
+    }
+}
+
+/// Your own rating, in half steps from 10 down to 1.
+@MainActor
+struct TVRatingPanel: View {
+    let title: String
+    let current: Double?
+    let choose: (Double) -> Void
+    let close: () -> Void
+
+    @FocusState private var focus: Double?
+    @Namespace private var ratingScope
+    @Environment(\.resetFocus) private var resetFocus
+
+    private static let values = stride(from: 10.0, through: 1.0, by: -0.5).map { $0 }
+
+    static func label(_ value: Double) -> String {
+        value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
+    }
+
+    private var first: Double {
+        guard let current, Self.values.contains(current) else { return 8 }
+        return current
+    }
+
+    var body: some View {
+        TVPanel(width: 920) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("How good is it?").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text(title).font(.body).foregroundStyle(Color.tvMuted).lineLimit(1)
             }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 7), spacing: 18) {
+                ForEach(Self.values, id: \.self) { value in
+                    Button { choose(value) } label: {
+                        Text(Self.label(value)).monospacedDigit().frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(TVActionStyle(focused: focus == value, compact: true, selected: current == value))
+                    .focused($focus, equals: value)
+                    .accessibilityLabel("\(Self.label(value)) out of 10")
+                    .accessibilityIdentifier("rating.\(Self.label(value))")
+                }
+            }
+            .focusSection()
         }
-        if season.playableCount == 0 && season.episodeCount > 0 {
-            parts.append("Unavailable")
-        } else if season.playableCount > 0 && season.playableCount < season.episodeCount {
-            parts.append("\(season.playableCount) ready")
+        .focusScope(ratingScope)
+        .defaultFocus($focus, first)
+        .task {
+            await Task.yield()
+            resetFocus(in: ratingScope)
+            focus = first
         }
-        return parts.isEmpty ? "No episodes" : parts.joined(separator: " · ")
+        .onExitCommand(perform: close)
+        .accessibilityAddTraits(.isModal)
     }
 }

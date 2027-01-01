@@ -10,50 +10,45 @@ struct PhoneOnboardingView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    headerCard
-                    if let error = store.errorMessage {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.appWarning)
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12)
-                                    .strokeBorder(Color.appWarning.opacity(0.4), lineWidth: 1)
-                            )
+            GeometryReader { screen in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        header
+                        if let error = store.errorMessage {
+                            PhoneNoteLine(text: error, kind: .warning)
+                        }
+                        if let challenge = store.pairingChallenge {
+                            pairingCode(challenge)
+                        } else if useInvite {
+                            inviteForm
+                        } else {
+                            serverForm
+                        }
+                        Spacer(minLength: 16)
+                        earlyReleaseFooter
                     }
-                    if let challenge = store.pairingChallenge {
-                        pairingCodeCard(challenge)
-                    } else if useInvite {
-                        inviteCard
-                    } else {
-                        serverCard
-                    }
-                    if store.pairingChallenge == nil && store.client == nil {
-                        demoCard
-                    }
-                    earlyReleaseFooter
+                    .padding(.horizontal, 24)
+                    .padding(.top, 40)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, minHeight: screen.size.height, alignment: .topLeading)
                 }
-                .padding(20)
+                .scrollDismissesKeyboard(.interactively)
             }
             .background(
                 ZStack(alignment: .top) {
-                    Color.appBackground.ignoresSafeArea()
+                    Color.appBackground
                     RadialGradient(
-                        colors: [Color.appAccent.opacity(0.14), Color.clear],
+                        colors: [Color.appViolet.opacity(0.28), Color.clear],
                         center: .top,
-                        startRadius: 20,
-                        endRadius: 340
+                        startRadius: 10,
+                        endRadius: 380
                     )
-                    .ignoresSafeArea()
                 }
+                .ignoresSafeArea()
             )
             .foregroundStyle(Color.appText)
             .navigationTitle("Omakase Plus")
-            .toolbarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 if serverURL.isEmpty {
                     serverURL = store.defaultServerOrigin
@@ -62,30 +57,26 @@ struct PhoneOnboardingView: View {
         }
     }
 
-    private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: "play.rectangle.on.rectangle.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.appAccent)
-                Text("Personal Media Companion")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.appAccent)
-                    .textCase(.uppercase)
-            }
-            Text("Connect to your server")
-                .font(.title.bold())
-            Text("Sign in with a one-time pairing code from your self-hosted Omakase Plus server, paste an invitation link, or explore the built-in demo library.")
-                .font(.subheadline)
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PhoneMark(size: 56)
+                .padding(.bottom, 6)
+            Text("Your library, on your iPhone")
+                .font(.largeTitle.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Connect to your own Omakase Plus server, or try the demo with open films.")
+                .font(.body)
                 .foregroundStyle(Color.appMuted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var serverCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Server URL")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.appMuted)
+    private var serverForm: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Server address")
+                .font(.footnote)
+                .foregroundStyle(Color.appDim)
             TextField("https://your-server.example", text: $serverURL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -97,94 +88,81 @@ struct PhoneOnboardingView: View {
                     let target = serverURL
                     Task { await store.startPairing(server: target) }
                 }
-                .padding(14)
-                .background(Color.appRaised, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
+                .modifier(PhoneFieldLook())
+                .accessibilityLabel("Server URL")
                 .accessibilityIdentifier("phone.onboarding.server")
+                .padding(.bottom, 4)
 
             Button {
                 let target = serverURL
                 Task { await store.startPairing(server: target) }
             } label: {
-                HStack {
+                HStack(spacing: 8) {
                     if store.connecting {
-                        ProgressView().tint(.black)
+                        ProgressView().tint(.white)
                     }
                     Text(store.connecting ? "Starting pairing…" : "Connect with pairing code")
-                        .font(.headline)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.appAccent)
-            .foregroundStyle(Color.appBackground)
+            .buttonStyle(PhonePrimaryButtonStyle())
             .disabled(store.connecting || serverURL.trimmingCharacters(in: .whitespacesAndNewlines).count < 8)
             .accessibilityIdentifier("phone.onboarding.pair")
+
+            demoButton
 
             Button("Paste an invite link instead") {
                 store.errorMessage = nil
                 useInvite = true
             }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(Color.appAccent)
+            .buttonStyle(PhoneQuietButtonStyle())
+            .frame(maxWidth: .infinity)
             .accessibilityIdentifier("phone.onboarding.invite")
         }
-        .padding(18)
-        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
     }
 
-    private func pairingCodeCard(_ challenge: LiveLibraryClient.DeviceChallenge) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+    private func pairingCode(_ challenge: LiveLibraryClient.DeviceChallenge) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
             Text("Approve this iPhone")
-                .font(.headline)
+                .font(.title3.bold())
+                .accessibilityAddTraits(.isHeader)
             Text("Open the approval page on your Omakase Plus server and confirm this code:")
                 .font(.subheadline)
                 .foregroundStyle(Color.appMuted)
+                .fixedSize(horizontal: false, vertical: true)
             Text(challenge.code)
-                .font(.largeTitle.weight(.bold).monospaced())
-                .minimumScaleFactor(0.7)
+                .font(.system(.largeTitle, design: .default, weight: .bold))
+                .tracking(6)
+                .minimumScaleFactor(0.5)
                 .lineLimit(1)
-                .foregroundStyle(Color.appAccent)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(Color.appRaised, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.vertical, 12)
                 .textSelection(.enabled)
 
             Link(destination: challenge.verificationURL) {
                 Label("Open approval page in Safari", systemImage: "safari")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.appAccent)
-            .foregroundStyle(Color.appBackground)
+            .buttonStyle(PhonePrimaryButtonStyle())
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 ProgressView()
-                    .tint(Color.appAccent)
+                    .tint(Color.appDim)
                 Text("Waiting for approval…")
                     .font(.footnote)
-                    .foregroundStyle(Color.appMuted)
+                    .foregroundStyle(Color.appDim)
                 Spacer()
                 Button("Cancel", role: .cancel) {
                     store.cancelPairing()
                 }
-                .font(.footnote.weight(.semibold))
+                .buttonStyle(PhoneQuietButtonStyle())
             }
         }
-        .padding(18)
-        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
     }
 
-    private var inviteCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
+    private var inviteForm: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Invitation link")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.appMuted)
+                .font(.footnote)
+                .foregroundStyle(Color.appDim)
             TextField("https://your-server#library-...", text: $inviteLink)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -195,71 +173,49 @@ struct PhoneOnboardingView: View {
                     guard !store.connecting, !trimmed.isEmpty else { return }
                     Task { await store.linkInvite(trimmed) }
                 }
-                .padding(14)
-                .background(Color.appRaised, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
+                .modifier(PhoneFieldLook())
+                .accessibilityLabel("Invitation link")
                 .accessibilityIdentifier("phone.onboarding.inviteField")
+                .padding(.bottom, 4)
 
             Button {
                 let trimmed = inviteLink
                 Task { await store.linkInvite(trimmed) }
             } label: {
                 Text(store.connecting ? "Connecting…" : "Link invite")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.appAccent)
-            .foregroundStyle(Color.appBackground)
+            .buttonStyle(PhonePrimaryButtonStyle())
             .disabled(store.connecting || inviteLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            demoButton
 
             Button("Use server URL and pairing code instead") {
                 store.errorMessage = nil
                 useInvite = false
             }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(Color.appAccent)
+            .buttonStyle(PhoneQuietButtonStyle())
+            .frame(maxWidth: .infinity)
         }
-        .padding(18)
-        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
     }
 
-    private var demoCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles.tv")
-                    .foregroundStyle(Color.appAccent)
-                Text("Explore without a server")
-                    .font(.headline)
-            }
-            Text("Preview Home, Library, Watchlist, and native playback right away using sample Creative Commons Open Movies.")
-                .font(.subheadline)
-                .foregroundStyle(Color.appMuted)
+    @ViewBuilder
+    private var demoButton: some View {
+        if store.client == nil {
             Button {
                 store.enterDemoMode()
             } label: {
                 Label("Try Demo", systemImage: "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
             }
-            .buttonStyle(.bordered)
-            .tint(Color.appAccent)
+            .buttonStyle(PhoneSecondaryButtonStyle())
             .disabled(store.connecting)
             .accessibilityIdentifier("phone.onboarding.demo")
         }
-        .padding(18)
-        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
     }
 
     private var earlyReleaseFooter: some View {
         Text("Early Public Release · Solo-Developed. Built and tested independently; bug reports and feedback are welcome in Settings.")
-            .font(.caption)
-            .foregroundStyle(Color.appMuted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
+            .font(.footnote)
+            .foregroundStyle(Color.appDim)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
