@@ -21,6 +21,8 @@ The iPhone and Apple TV apps have a new design, the same one as the website.
 - Apple TV no longer shows the picture of another title when a title has no wide picture of its own.
 - Apple TV says when marking a title as watched or removing it from **Continue watching** did not work.
 - Long stories can be read to the end on Apple TV.
+- In the apps, the first card under **Continue watching** shows its episode like the other cards, and every card under **Recently Watched** has a picture.
+- The iPhone library shows the poster of a title you are in the middle of. It used to show a slice of the episode picture.
 
 ## 1.3.1 - 2026-12-30
 
