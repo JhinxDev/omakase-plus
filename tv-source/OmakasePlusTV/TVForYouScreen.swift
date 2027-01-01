@@ -156,8 +156,8 @@ struct TVForYouScreen: View {
                 EmptyView()
             }
             Spacer(minLength: 40)
-            if let warnings = page?.warnings, !warnings.isEmpty {
-                Text(warnings.map { "\($0.label): \($0.detail)" }.joined(separator: " "))
+            if let notice = LiveServerWords.incomplete(page?.warnings ?? []) {
+                Text(notice)
                     .font(.caption).foregroundStyle(Color.tvWarning).lineLimit(2)
                     .frame(maxWidth: 900, alignment: .trailing)
             }
@@ -274,8 +274,15 @@ struct TVForYouScreen: View {
         .task(id: card.key) {
             await Task.yield()
             guard !Task.isCancelled, selected?.key == card.key else { return }
-            focus = "watchlist"
+            focus = firstAction(for: card)
         }
+    }
+
+    /// A second press on the poster must not take a saved title off the watchlist.
+    private func firstAction(for card: LiveRecommendation) -> String {
+        guard isSaved(card) else { return "watchlist" }
+        if card.summary?.isEmpty == false { return "read-more" }
+        return card.trackMediaID != nil || card.kind == "movie" ? "rate-toggle" : "watchlist"
     }
 
     // MARK: Words
@@ -450,6 +457,7 @@ struct TVForYouScreen: View {
             savedWatchlistKeys.remove(card.key)
             removedWatchlistKeys.insert(card.key)
             watchStates[card.key] = LiveWatchState(status: nil)
+            guard selected?.key == card.key else { return }
             if mode == .watchlist {
                 closeDetails()
                 return
@@ -467,6 +475,8 @@ struct TVForYouScreen: View {
 
     /// A rating leaves the watch status and progress as they are.
     private func rate(_ card: LiveRecommendation, score: Double) async {
+        // Chosen while another change is still on its way: it waits for its turn.
+        while tracking { try? await Task.sleep(for: .milliseconds(60)) }
         switch LiveRatingPlan.keeping(watchState(card), kind: card.kind, episodeTotal: card.episodes) {
         case .refuse(let reason):
             error = nil
@@ -501,10 +511,11 @@ struct TVForYouScreen: View {
             }
             if status == "not_for_me" || result.removeFromForYou == true {
                 dismissedKeys.insert(card.key)
-                if status == "not_for_me" {
-                    closeDetails()
-                    return
-                }
+            }
+            guard selected?.key == card.key else { return }
+            if status == "not_for_me" {
+                closeDetails()
+                return
             }
             trackNotice = LiveServerWords.feedback(result.detail)
         } catch {

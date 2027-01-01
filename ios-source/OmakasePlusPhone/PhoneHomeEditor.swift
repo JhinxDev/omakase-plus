@@ -65,14 +65,14 @@ struct PhoneHomeEditor: View {
                             } label: {
                                 Image(systemName: row.hidden ? "eye.slash" : "eye")
                                     .foregroundStyle(row.hidden ? Color.appDim : Color.appAccent)
-                                    .frame(width: 44, height: 36)
+                                    .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
                             .accessibilityLabel(row.hidden ? "Show \(row.label)" : "Hide \(row.label)")
                             .accessibilityIdentifier("phone.home.editor.toggle.\(row.id)")
                         }
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparatorTint(Color.appKeyline)
                     }

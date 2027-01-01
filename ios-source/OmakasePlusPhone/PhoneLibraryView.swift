@@ -37,101 +37,113 @@ struct PhoneLibraryView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
-                    if searchOpen {
-                        searchField
-                    }
+            ScrollViewReader { scroll in
+                ScrollView {
+                    // The field is outside the lazy part: it must exist before it can take the keyboard,
+                    // also when the page is scrolled down.
+                    VStack(alignment: .leading, spacing: 20) {
+                        if searchOpen {
+                            searchField
+                        }
 
-                    Picker("Library section", selection: $selectedKind) {
-                        ForEach([LiveLibraryKind.anime, .movie, .tv]) { kind in
-                            Text(kind.label).tag(kind)
+                        sections
+                    }
+                    .id(Self.pageTop)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
+                }
+                .refreshable {
+                    await loadPage(offset: 0, append: false)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .phoneListBar()
+                .background(Color.appBackground.ignoresSafeArea())
+                .foregroundStyle(Color.appText)
+                .navigationTitle("Library")
+                .toolbarTitleDisplayMode(.large)
+                .phoneDemoToolbar(store: store)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            searchOpen = true
+                            scroll.scrollTo(Self.pageTop, anchor: .top)
+                            searchFocused = true
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                        }
+                        .tint(Color.appText)
+                        .accessibilityLabel("Filter \(phoneNoun(selectedKind))")
+                        .accessibilityIdentifier("phone.library.searchButton")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        viewMenu
+                    }
+                }
+                .onChange(of: selectedKind) { _, _ in clear() }
+                .onChange(of: store.selectedLibrary?.id) { _, _ in clear() }
+                .task(id: "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo):\(searchText.trimmingCharacters(in: .whitespacesAndNewlines)):\(searchSubmitToken)") {
+                    let context = "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)"
+                    let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let contextChanged = context != lastFilterContext
+                    let isImmediateSubmit = searchSubmitToken != lastSubmittedToken
+                    lastFilterContext = context
+                    lastSubmittedToken = searchSubmitToken
+                    if !contextChanged && !isImmediateSubmit && !query.isEmpty {
+                        do {
+                            try await Task.sleep(for: .milliseconds(250))
+                        } catch {
+                            return
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-
-                    if let continueList = shownContinueList {
-                        continueSection(continueList)
-                        if !items.isEmpty {
-                            PhoneSectionHeader(
-                                title: selectedView == .collection ? "All \(phoneNoun(selectedKind))" : selectedView.label,
-                                identifier: "phone.library.all"
-                            )
-                            .padding(.horizontal, 16)
-                            .padding(.top, 8)
-                            .padding(.bottom, -8)
-                        }
-                    }
-
-                    results
+                    guard !Task.isCancelled else { return }
+                    activeQuery = query
+                    await loadPage(offset: 0, append: false)
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 32)
-            }
-            .refreshable {
-                await loadPage(offset: 0, append: false)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .phoneListBar()
-            .background(Color.appBackground.ignoresSafeArea())
-            .foregroundStyle(Color.appText)
-            .navigationTitle("Library")
-            .toolbarTitleDisplayMode(.large)
-            .phoneDemoToolbar(store: store)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        searchOpen = true
-                        searchFocused = true
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .tint(Color.appText)
-                    .accessibilityLabel("Filter \(phoneNoun(selectedKind))")
-                    .accessibilityIdentifier("phone.library.searchButton")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    viewMenu
-                }
-            }
-            .onChange(of: selectedKind) { _, _ in
-                items = []
-                nextOffset = nil
-            }
-            .task(id: "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo):\(searchText.trimmingCharacters(in: .whitespacesAndNewlines)):\(searchSubmitToken)") {
-                let context = "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)"
-                let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let contextChanged = context != lastFilterContext
-                let isImmediateSubmit = searchSubmitToken != lastSubmittedToken
-                lastFilterContext = context
-                lastSubmittedToken = searchSubmitToken
-                if !contextChanged && !isImmediateSubmit && !query.isEmpty {
-                    do {
-                        try await Task.sleep(for: .milliseconds(250))
-                    } catch {
-                        return
+                .onAppear {
+                    isTabVisible = true
+                    if store.consumePlaybackRefresh(for: "library") {
+                        Task { await loadPage(offset: 0, append: false) }
                     }
                 }
-                guard !Task.isCancelled else { return }
-                activeQuery = query
-                await loadPage(offset: 0, append: false)
-            }
-            .onAppear {
-                isTabVisible = true
-                if store.consumePlaybackRefresh(for: "library") {
+                .onDisappear { isTabVisible = false }
+                .onChange(of: store.playbackRefreshToken) { _, _ in
+                    guard isTabVisible else { return }
+                    _ = store.consumePlaybackRefresh(for: "library")
                     Task { await loadPage(offset: 0, append: false) }
                 }
+                .sensoryFeedback(.selection, trigger: selectedKind)
+                .sensoryFeedback(.selection, trigger: selectedView)
+                .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
             }
-            .onDisappear { isTabVisible = false }
-            .onChange(of: store.playbackRefreshToken) { _, _ in
-                guard isTabVisible else { return }
-                _ = store.consumePlaybackRefresh(for: "library")
-                Task { await loadPage(offset: 0, append: false) }
+        }
+    }
+
+    private static let pageTop = "library.top"
+
+    private var sections: some View {
+        LazyVStack(alignment: .leading, spacing: 20) {
+            Picker("Library section", selection: $selectedKind) {
+                ForEach([LiveLibraryKind.anime, .movie, .tv]) { kind in
+                    Text(kind.label).tag(kind)
+                }
             }
-            .sensoryFeedback(.selection, trigger: selectedKind)
-            .sensoryFeedback(.selection, trigger: selectedView)
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+
+            if let continueList = shownContinueList {
+                continueSection(continueList)
+                if !items.isEmpty {
+                    PhoneSectionHeader(
+                        title: selectedView == .collection ? "All \(phoneNoun(selectedKind))" : selectedView.label,
+                        identifier: "phone.library.all"
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, -8)
+                }
+            }
+
+            results
         }
     }
 
@@ -163,7 +175,7 @@ struct PhoneLibraryView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(Color.appDim)
-                            .frame(width: 32, height: 44)
+                            .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Clear text")
                 }
@@ -323,7 +335,7 @@ struct PhoneLibraryView: View {
                     PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
                 } label: {
                     PhoneThumbnail(
-                        cacheKey: "lib-cw:\(selectedKind.rawValue):\(entry.id)",
+                        cacheKey: "lib-cw:\(selectedKind.rawValue):\(entry.id):\(entry.episodeArtwork ?? "")",
                         source: .entry(client, entry, true),
                         progress: entry.progress,
                         radius: 10
@@ -454,6 +466,13 @@ struct PhoneLibraryView: View {
         } catch {
             store.errorMessage = "Couldn't remove this item from Continue Watching."
         }
+    }
+
+    /// Nothing of another section or library stays on the page: its menus would act on the wrong title.
+    private func clear() {
+        page = nil
+        items = []
+        nextOffset = nil
     }
 
     private func loadPage(offset: Int, append: Bool) async {

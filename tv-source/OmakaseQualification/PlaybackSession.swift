@@ -31,6 +31,9 @@ final class PlaybackSession: ObservableObject {
         let intent: UInt64
     }
 
+    /// How long the controls of the direct player stay while it plays and nobody uses them.
+    static let controlsStay: Duration = .seconds(6)
+
     @Published private(set) var player: AVPlayer?
     @Published private(set) var status = "Idle"
     @Published private(set) var errorMessage: String?

@@ -161,7 +161,17 @@ final class PhoneShowcaseCaptureTests: XCTestCase {
 
         app.swipeUp(velocity: .slow)
         try await capture("05-ios-library-scrolled", app, after: 1.5)
-        app.swipeDown(velocity: .fast)
+
+        // The filter opens from further down too: its field comes into view and takes the keyboard.
+        app.buttons["phone.library.searchButton"].tap()
+        let filter = app.textFields["phone.library.search"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        let typing = expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: filter)
+        await fulfillment(of: [typing], timeout: 5)
+        try await capture("05b-ios-library-filter", app, after: 1)
+        XCTAssertTrue(filter.isHittable)
+        app.buttons["Cancel"].tap()
+        try await Task.sleep(for: .seconds(1))
 
         // TV shows have seasons, so their page shows every part of the title screen.
         app.segmentedControls.buttons["TV Shows"].tap()

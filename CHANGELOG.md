@@ -21,6 +21,9 @@ The iPhone and Apple TV apps have a new design, the same one as the website.
 - Apple TV no longer shows the picture of another title when a title has no wide picture of its own.
 - Apple TV says when marking a title as watched or removing it from **Continue watching** did not work.
 - Long stories can be read to the end on Apple TV.
+- On Apple TV the row in focus lights up on **Search**, **Account & tools** and **Settings**, and going back returns to the row you came from.
+- Home on Apple TV always shows the newest progress after a video. A refresh that was still running could keep the old one.
+- When a catalog does not answer, the apps say which list may be incomplete instead of quoting the server.
 - In the apps, the first card under **Continue watching** shows its episode like the other cards, and every card under **Recently Watched** has a picture.
 - The iPhone library shows the poster of a title you are in the middle of. It used to show a slice of the episode picture.
 

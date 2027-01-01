@@ -161,7 +161,7 @@ struct PhoneTitleDetailView: View {
         return ZStack(alignment: .top) {
             PhoneStagePicture(
                 wide: PhoneStagePicture.Art(
-                    key: "detail-banner:\(kind.rawValue):\(entry.id)",
+                    key: "detail-banner:\(kind.rawValue):\(entry.id):\(entry.episodeArtwork ?? "")",
                     source: .entry(client, entry, true)
                 ),
                 poster: PhoneStagePicture.Art(

@@ -458,7 +458,35 @@ final class DirectControlsLayoutTests: XCTestCase {
         let playNext = app.buttons["player.upNext.play"]
         XCTAssertTrue(playNext.waitForExistence(timeout: 8), "The end must offer the next episode")
         assertFocusReturns(to: playNext)
+        XCTAssertFalse(play.exists, "The controls must make room for the next episode")
         capture("06-up-next", app)
+    }
+
+    @MainActor
+    func testControlsLeaveThePlayingFilmAlone() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--direct-controls-fixture"]
+        app.launchEnvironment["CONTROLS_STAY"] = "3"
+        app.launch()
+
+        let play = control("play", in: app)
+        let film = control("show", in: app)
+        XCTAssertTrue(play.waitForExistence(timeout: 20), "Direct fixture must open")
+        XCTAssertTrue(film.waitForExistence(timeout: 15), "The controls must hide by themselves")
+        assertFocusReturns(to: film)
+        XCTAssertFalse(play.exists)
+        capture("07-film", app)
+
+        XCUIRemote.shared.press(.down)
+        XCTAssertTrue(play.waitForExistence(timeout: 5), "A swipe must bring the controls back")
+        assertFocusReturns(to: play)
+
+        // Paused, they stay.
+        XCUIRemote.shared.press(.playPause)
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+        XCTAssertFalse(film.waitForExistence(timeout: 6), "The controls must stay while paused")
+        XCUIRemote.shared.press(.playPause)
+        XCTAssertTrue(film.waitForExistence(timeout: 15), "They must hide again once it plays")
     }
 
     @MainActor
@@ -566,6 +594,18 @@ final class ShowcaseCaptureTests: XCTestCase {
                       "Up from the first row reaches the kinds, and VoiceOver knows it")
         await openTab("library.watchlist", in: app)
         attach("13-tvos-watchlist", app)
+
+        // The press that opens a saved title, repeated, must not take it off the list.
+        XCUIRemote.shared.press(.down)
+        try await Task.sleep(for: .seconds(1))
+        XCUIRemote.shared.press(.select)
+        let remove = app.buttons["for-you.watchlist"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 6))
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(remove.label, "Remove from Watchlist")
+        XCTAssertFalse(remove.hasFocus, "A saved title must not open on Remove from Watchlist")
+        XCTAssertTrue(focusedElement(in: app).exists)
+        attach("30-tvos-watchlist-title", app)
     }
 
     @MainActor

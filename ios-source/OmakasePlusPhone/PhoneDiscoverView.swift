@@ -51,11 +51,9 @@ struct PhoneDiscoverView: View {
                         PhoneNoteLine(text: phoneFeedback(feedbackMessage), kind: .success)
                             .padding(.horizontal, 16)
                     }
-                    if let warnings = displayedPage?.warnings, !warnings.isEmpty {
-                        ForEach(warnings) { warning in
-                            PhoneNoteLine(text: warning.detail, kind: .warning)
-                                .padding(.horizontal, 16)
-                        }
+                    if let notice = LiveServerWords.incomplete(displayedPage?.warnings ?? []) {
+                        PhoneNoteLine(text: notice, kind: .warning)
+                            .padding(.horizontal, 16)
                     }
                     if isSearchMode {
                         searchContent

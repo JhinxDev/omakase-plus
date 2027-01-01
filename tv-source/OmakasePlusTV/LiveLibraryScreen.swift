@@ -106,6 +106,13 @@ struct LiveLibraryScreen: View {
     @State private var spin = false
     @State private var openingVideo = false
     @State private var openTask: Task<Void, Never>?
+    /// Play was pressed while the page was still loading, and starts as soon as it is there.
+    @State private var waitingToPlay = false
+    /// The card or button that started the opening, for Back and for a video that does not start.
+    @State private var openingFrom: String?
+    @State private var disconnecting = false
+    @State private var reconnectFailed = false
+    @FocusState private var loadingFocus: Bool
     /// Numbers the load or open that owns `busy`. Back moves it on, so a slow answer to
     /// something already left behind is ignored.
     @State private var work = 0
@@ -163,7 +170,7 @@ struct LiveLibraryScreen: View {
                 if !showingHome {
                     libraryPage
                         .shown(catalogPresentation == nil)
-                        .disabled(panelOpen)
+                        .disabled(openingVideo || panelOpen)
                 }
                 if let presentation = catalogPresentation {
                     TVForYouScreen(
@@ -197,7 +204,12 @@ struct LiveLibraryScreen: View {
         .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
         .overlay {
             if isPresented && openingVideo {
+                // Everything behind it is out of reach. It holds the focus, so that Back still works.
                 TVPlaybackLoading()
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused($loadingFocus)
+                    .task { loadingFocus = true }
             }
         }
         .overlay { panel }
@@ -285,14 +297,19 @@ struct LiveLibraryScreen: View {
     /// Back goes one step up: out of a panel, a title or a page into the top bar, from there to
     /// Home, and from Home it leaves the app.
     private var exitAction: (() -> Void)? {
+        guard waitingToPlay else { return stepBack }
+        return stepBack.map { step in { forgetPlayRequest(); step() } }
+    }
+
+    private var stepBack: (() -> Void)? {
         if detailsEntry != nil { return { closeEpisodeDetails() } }
         if showSeasonPicker { return { closeSeasonPicker() } }
         if detailRatingPicker { return { closeRating() } }
-        if busy && openTask != nil {
+        if busy && openTask != nil && !waitingToPlay {
             return {
                 abandonWork()
                 error = nil
-                if let origin = returnFocus { focus = origin }
+                if let origin = openingFrom ?? returnFocus { moveFocus(to: origin) }
             }
         }
         guard isPresented, !expired, !accountToolsOpen, !searchOpen, !synopsisOpen else { return nil }
@@ -317,6 +334,7 @@ struct LiveLibraryScreen: View {
 
     private func openCatalog(_ mode: TVCatalogMode, from key: String, selected: LiveRecommendation? = nil,
                              takesFocus: Bool = false) {
+        forgetPlayRequest()
         navigationLocked = false
         navigationCovered = false
         error = nil
@@ -357,9 +375,11 @@ struct LiveLibraryScreen: View {
 
     private var reconnect: some View {
         TVMessage(title: "This TV has to be linked again.",
-                  text: "Its connection to your server has expired. Your library and your progress are safe.") {
-            control("Reconnect", key: "reconnect", role: .primary) { Task { await unlink() } }
-                .disabled(busy)
+                  text: reconnectFailed ? "Your server did not answer. Check the connection and try again."
+                      : "Its connection to your server has expired. Your library and your progress are safe.") {
+            control(disconnecting ? "Connecting…" : "Reconnect", key: "reconnect", role: .primary) {
+                Task { await unlink() }
+            }
         }
         .padding(.horizontal, TVLayout.side)
         .padding(.top, 400)
@@ -431,8 +451,7 @@ struct LiveLibraryScreen: View {
             .onChange(of: focus) { previous, current in
                 guard let current else { return }
                 let section = shelfAnchor(for: current)
-                navigationLocked = section == "episode-grid"
-                    || (section == "catalog-shelf" && (catalogStage != nil || !continueWatching.isEmpty))
+                lockNavigation(at: section)
                 let before = shelfAnchor(for: previous)
                 if let section, section != before {
                     scrollToShelf(section == "catalog-shelf" && current == catalogReturnFocus ? current : section,
@@ -444,7 +463,10 @@ struct LiveLibraryScreen: View {
             .onChange(of: libraryView) { _, _ in scroll.scrollTo("catalog-shelf", anchor: .top) }
             .onChange(of: busy) { _, loading in
                 // The list may have taken the row above it away.
-                if !loading, focus?.hasPrefix("filter-") == true { scroll.scrollTo("catalog-shelf", anchor: .top) }
+                if !loading, focus?.hasPrefix("filter-") == true {
+                    lockNavigation(at: "catalog-shelf")
+                    scroll.scrollTo("catalog-shelf", anchor: .top)
+                }
             }
             .onChange(of: catalogOffset) { _, _ in
                 guard title == nil, focus == nil || focus == "next" || focus == "previous",
@@ -600,9 +622,11 @@ struct LiveLibraryScreen: View {
                     disconnect()
                 }
                 .accessibilityIdentifier("library.demo-connect")
+                .disabled(openingVideo)
             }
             navigationButton("Search", key: "search", symbol: "magnifyingglass",
                              selected: page == "search" || (page == nil && !query.isEmpty)) {
+                forgetPlayRequest()
                 search = query
                 searchOpen = true
             }
@@ -610,6 +634,7 @@ struct LiveLibraryScreen: View {
             .accessibilityIdentifier("library.search")
             .disabled(expired || openingVideo)
             navigationButton("Account & tools", key: "account-tools", symbol: "person.crop.circle") {
+                forgetPlayRequest()
                 accountDefaultTool = client.isDemo ? .settings : .profiles
                 accountPage = .tools
                 accountToolsOpen = true
@@ -697,16 +722,12 @@ struct LiveLibraryScreen: View {
                         }
                         accountToolsOpen = false
                     }
-                    .disabled(spin)
+                    .disabled(busy)
                 }
                 accountRow("Done", symbol: "xmark", key: .done, focus: rowFocus) { accountToolsOpen = false }
             }
         }
-        .disabled(busy)
-        .onExitCommand {
-            guard !busy else { return }
-            accountToolsOpen = false
-        }
+        .onExitCommand { accountToolsOpen = false }
     }
 
     private func accountRow(_ label: String, symbol: String, key: AccountTool, value: String? = nil,
@@ -817,7 +838,7 @@ struct LiveLibraryScreen: View {
             } rows: {
                 if confirmsDisconnect {
                     settingsRow("Cancel", key: .cancel, focus: rowFocus) { confirmsDisconnect = false }
-                    settingsRow(busy ? "Disconnecting…" : "Disconnect", key: .confirmDisconnect, destructive: true,
+                    settingsRow(disconnecting ? "Disconnecting…" : "Disconnect", key: .confirmDisconnect, destructive: true,
                                 focus: rowFocus) {
                         Task { await unlink() }
                     }
@@ -856,11 +877,11 @@ struct LiveLibraryScreen: View {
                 }
             }
         }
-        .disabled(busy)
+        .disabled(disconnecting)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("device.settings.screen")
         .onExitCommand {
-            guard !busy else { return }
+            guard !disconnecting else { return }
             if confirmsDisconnect {
                 confirmsDisconnect = false
             } else {
@@ -1830,9 +1851,9 @@ struct LiveLibraryScreen: View {
 
     /// A rating leaves the watch status and progress as they are.
     private func rateLibraryEntry(_ entry: LiveLibraryEntry, score: Double) async {
-        guard !detailSaving else { return }
+        // Chosen while "Mark Watched" is still on its way: it waits for its turn.
+        while detailSaving { try? await Task.sleep(for: .milliseconds(60)) }
         detailSaving = true
-        detailRatingPicker = false
         defer { detailSaving = false }
         do {
             switch try await client.rate(entry, kind: kind, score: score) {
@@ -1961,9 +1982,34 @@ struct LiveLibraryScreen: View {
     private func abandonWork() {
         openTask?.cancel()
         openTask = nil
+        waitingToPlay = false
         work += 1
         busy = false
         openingVideo = false
+    }
+
+    /// Something else was chosen before the page was there. The video must not start over it.
+    private func forgetPlayRequest() {
+        guard waitingToPlay else { return }
+        openTask?.cancel()
+        openTask = nil
+        waitingToPlay = false
+    }
+
+    /// A way in from outside finds no open panel, and the top bar where it belongs.
+    private func closePanels() {
+        detailsEntry = nil
+        showSeasonPicker = false
+        detailRatingPicker = false
+        openingTitle = false
+        navigationLocked = false
+        navigationCovered = false
+    }
+
+    /// The top bar is out of reach from the lists, as long as something above them comes first.
+    private func lockNavigation(at section: String?) {
+        navigationLocked = section == "episode-grid"
+            || (section == "catalog-shelf" && (catalogStage != nil || !continueWatching.isEmpty))
     }
 
     /// Back from a title page, also while the server has not answered yet.
@@ -1975,6 +2021,7 @@ struct LiveLibraryScreen: View {
     private func followTopShelf() async {
         guard isPresented, !expired, !busy, let destination = topShelfDestination else { return }
         topShelfDestination = nil
+        closePanels()
         homeOpen = false
         catalogPresentation = nil
         catalogSearchQuery = nil
@@ -2140,12 +2187,13 @@ struct LiveLibraryScreen: View {
                             resumeImmediately: Bool = false) -> Task<Void, Never>? {
         guard !openingVideo else { return nil }
         openTask?.cancel()
+        waitingToPlay = busy
         let task = Task {
-            // Pressed while the page was still loading: play as soon as it is there.
             while busy, !openingVideo, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(60))
             }
             guard !Task.isCancelled else { return }
+            waitingToPlay = false
             await open(entry, origin: origin, featured: featured, resumeImmediately: resumeImmediately)
         }
         openTask = task
@@ -2158,12 +2206,16 @@ struct LiveLibraryScreen: View {
         let current = startWork()
         let playsDirectly = resumeImmediately || (featured && (entry.progress ?? 0) > 0)
         openingVideo = playsDirectly
+        openingFrom = origin
         error = nil
+        var opened = false
         defer {
             if current == work {
                 busy = false
                 openingVideo = false
                 openTask = nil
+                // It did not start: back to where it was chosen.
+                if playsDirectly, !opened, !expired { moveFocus(to: origin) }
             }
         }
         do {
@@ -2176,6 +2228,7 @@ struct LiveLibraryScreen: View {
                 Task { await client.release(pass) }
                 return
             }
+            opened = true
             returnFocus = origin
             let episode = featured ? episodes?.items.first(where: { $0.watchPath == entry.featuredPath }) : entry
             select(pass, title ?? entry, pass.card.episodeTitle == nil ? nil : episode, playsDirectly)
@@ -2196,16 +2249,19 @@ struct LiveLibraryScreen: View {
     }
 
     private func unlink() async {
-        guard !busy else { return }
-        busy = true
+        guard !disconnecting else { return }
+        abandonWork()
+        disconnecting = true
+        reconnectFailed = false
         error = nil
-        defer { busy = false }
+        defer { disconnecting = false }
         do {
             try await client.unlink()
             disconnect()
         } catch is CancellationError {
             return
         } catch {
+            reconnectFailed = expired
             self.error = "Couldn’t disconnect this TV. Try again or remove it from Devices in Omakase Plus."
             // The settings page finds its own way back to Cancel.
             if accountPage != .settings { focus = expired ? "reconnect" : "account-tools" }
@@ -2218,9 +2274,8 @@ struct LiveLibraryScreen: View {
         catalog = nil
         episodes = nil
         catalogPresentation = nil
-        detailsEntry = nil
-        showSeasonPicker = false
-        detailRatingPicker = false
+        reconnectFailed = false
+        closePanels()
         error = "This TV’s connection expired. Link it again to continue."
         moveFocus(to: "reconnect")
     }

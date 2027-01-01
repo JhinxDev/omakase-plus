@@ -33,7 +33,9 @@ struct HomeScreen: View {
     @State private var projection: HomeProjection?
     @State private var settled: Spot?
     @State private var failed = false
-    @State private var loading = false
+    /// Counts the loads: after playback a newer one must not wait for an older one, nor lose to it.
+    @State private var loads = 0
+    @Environment(\.isEnabled) private var isEnabled
     @State private var editing = false
     @State private var saving = false
     @State private var editError = false
@@ -69,6 +71,12 @@ struct HomeScreen: View {
         }
         .onExitCommand(perform: options == nil ? nil : { closeOptions() })
         .onChange(of: options != nil) { _, open in coverNavigation(open) }
+        .onChange(of: isEnabled) { _, enabled in
+            // Another page took over, for example from the Top Shelf.
+            guard !enabled else { return }
+            options = nil
+            editing = false
+        }
         .onChange(of: editRequest) { _, request in
             if request != nil { openEditor() }
         }
@@ -224,7 +232,7 @@ struct HomeScreen: View {
                 .padding(.bottom, 14)
                 Text(card.title).font(.body.weight(.semibold)).lineLimit(1)
                     .foregroundStyle(Color.tvText)
-                Text(tvFacts([LiveServerWords.note(card.subtitle), card.detailLabel])).font(.caption).lineLimit(1, reservesSpace: true)
+                Text(tvFacts([LiveServerWords.note(card.subtitle), LiveServerWords.note(card.detailLabel)])).font(.caption).lineLimit(1, reservesSpace: true)
                     .foregroundStyle(Color.tvMuted)
             }
             .frame(width: TVLayout.cardWidth, alignment: .leading)
@@ -244,7 +252,7 @@ struct HomeScreen: View {
     private static func stageFacts(_ card: HomeCard) -> String {
         tvFacts([
             LiveServerWords.note(card.subtitle),
-            card.progress.percent == nil ? card.detailLabel : nil,
+            card.progress.percent == nil ? LiveServerWords.note(card.detailLabel) : nil,
             card.year.map(String.init),
             card.genres?.prefix(2).joined(separator: " · "),
         ])
@@ -386,6 +394,7 @@ struct HomeScreen: View {
                 } else {
                     try await client.editHome(action: action, target: row)
                 }
+                loads += 1
                 projection = try await client.homeProjection(as: HomeProjection.self)
                 settled = settled.flatMap { spot(at: $0.key) } ?? opening(in: projection)
             } catch FixtureConnectionError.unauthorized {
@@ -400,13 +409,12 @@ struct HomeScreen: View {
     // MARK: Loading
 
     private func load() async {
-        guard !loading else { return }
-        loading = true
+        loads += 1
+        let current = loads
         failed = false
-        defer { loading = false }
         do {
             let loaded = try await client.homeProjection(as: HomeProjection.self)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, current == loads else { return }
             projection = loaded
             settled = spot(at: focus.wrappedValue) ?? settled.flatMap { spot(at: $0.key) } ?? opening(in: loaded)
             prefetch(loaded)
@@ -427,6 +435,7 @@ struct HomeScreen: View {
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, current == loads else { return }
             failed = true
             guard projection == nil else { return }
             await Task.yield()

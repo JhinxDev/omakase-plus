@@ -252,6 +252,7 @@ struct PhoneStagePicture: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
     @State private var blurred = false
+    @State private var shownKey: String?
 
     init(wide: Art?, poster: Art?) {
         self.wide = wide
@@ -292,10 +293,12 @@ struct PhoneStagePicture: View {
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-            .task(id: "\(wide?.key ?? "")|\(poster?.key ?? "")") {
+            .task(id: pictureKey) {
                 await load()
             }
     }
+
+    private var pictureKey: String { "\(wide?.key ?? "")|\(poster?.key ?? "")" }
 
     private var fade: some View {
         LinearGradient(
@@ -312,6 +315,13 @@ struct PhoneStagePicture: View {
     }
 
     private func load() async {
+        // Another title: its words are already on screen, so the picture before it leaves at once.
+        if shownKey != pictureKey {
+            let known = wide.flatMap { PhoneArtworkCache.shared.image(for: $0.key) }
+            blurred = known.map { $0.size.width < $0.size.height } ?? false
+            image = known
+            shownKey = pictureKey
+        }
         if let wide {
             let loaded = await PhoneArtworkCache.shared.load(key: wide.key, maxPixelSize: 1800, source: wide.source)
             guard !Task.isCancelled else { return }

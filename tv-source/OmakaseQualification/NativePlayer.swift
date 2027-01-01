@@ -34,7 +34,7 @@ struct PlayerScreen: View {
             if let direct = session.directEngine {
                 DirectPlayerControls(session: session, engine: direct, next: nextAction,
                                      openingNext: nextTask != nil, mediaInformation: mediaInformation,
-                                     dismiss: dismiss)
+                                     covered: showingUpNext, dismiss: dismiss)
                     .disabled(showingUpNext)
             } else {
                 NativePlayer(session: session, nextAction: nextAction,
@@ -238,9 +238,12 @@ private struct DirectPlayerControls: View {
     let next: (() -> Void)?
     let openingNext: Bool
     let mediaInformation: LiveMediaInformation?
+    /// "Next episode" stands over the film and needs the place of the controls.
+    let covered: Bool
     let dismiss: () -> Void
 
     @State private var showingControls = true
+    @State private var presses = 0
     @State private var selector: TrackKind?
     @State private var showsMediaInformation = false
     @State private var returnFocus: Control = .play
@@ -253,6 +256,13 @@ private struct DirectPlayerControls: View {
 
     private enum TrackRow: Hashable {
         case done, off, track(String)
+    }
+
+    /// Every change here means that someone uses the controls, and they stay a while longer.
+    private struct Use: Equatable {
+        let focus: Control?
+        let playing: Bool
+        let presses: Int
     }
 
     var body: some View {
@@ -279,6 +289,8 @@ private struct DirectPlayerControls: View {
                 trackSelector(selector)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.black.opacity(0.55).ignoresSafeArea())
+            } else if covered {
+                EmptyView()
             } else if showingControls {
                 transport
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -293,18 +305,47 @@ private struct DirectPlayerControls: View {
                         guard !Task.isCancelled else { return }
                         controlFocus = returnFocus
                     }
+                    .task(id: Use(focus: controlFocus, playing: session.isDirectPlaybackRequested, presses: presses)) {
+                        // VoiceOver and Switch Control read at their own pace.
+                        guard session.isDirectPlaybackRequested, !UIAccessibility.isVoiceOverRunning,
+                              !UIAccessibility.isSwitchControlRunning else { return }
+                        try? await Task.sleep(for: PlaybackSession.controlsStay)
+                        guard !Task.isCancelled else { return }
+                        showingControls = false
+                    }
             } else {
-                control(.show, "Show Controls", icon: "chevron.up", width: 196, caption: true) {
-                    returnFocus = .play
-                    showingControls = true
+                // Nothing stands on the film. This takes the focus, so that any press or swipe
+                // brings the controls back.
+                Button(action: showControls) {
+                    Color.clear.contentShape(.rect)
                 }
-                .padding(.bottom, 44)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .buttonStyle(PlayerFilmStyle())
+                .focusEffectDisabled()
+                .focused($controlFocus, equals: .show)
+                .onMoveCommand { _ in showControls() }
+                .ignoresSafeArea()
                 .defaultFocus($controlFocus, .show)
+                .task {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    controlFocus = .show
+                }
+                .accessibilityLabel("Show Controls")
+                .accessibilityIdentifier("direct.control.show")
             }
         }
-        .onPlayPauseCommand { session.togglePlayPause() }
+        .onPlayPauseCommand {
+            session.togglePlayPause()
+            showControls()
+        }
         .onExitCommand(perform: goBack)
+    }
+
+    private func showControls() {
+        presses += 1
+        guard !showingControls else { return }
+        returnFocus = .play
+        showingControls = true
     }
 
     private var transport: some View {
@@ -349,7 +390,10 @@ private struct DirectPlayerControls: View {
         _ item: Control, _ label: String, icon: String, width: CGFloat,
         caption: Bool = false, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        Button {
+            presses += 1
+            action()
+        } label: {
             HStack(spacing: 8) {
                 Image(systemName: icon).font(.system(size: caption ? 24 : 30, weight: .semibold))
                 if caption {
@@ -536,6 +580,11 @@ private enum PlayerLook {
     static let focus = Color(.sRGB, red: 0xC6 / 255, green: 0xB6 / 255, blue: 0xFD / 255)
     static let onFocus = Color(.sRGB, red: 0x15 / 255, green: 0x10 / 255, blue: 0x1F / 255)
     static let meter = Color(.sRGB, red: 0xA2 / 255, green: 0x87 / 255, blue: 0xFE / 255)
+}
+
+/// The film itself: in focus, without any sign of it.
+private struct PlayerFilmStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 private struct PlayerControlStyle: ButtonStyle {

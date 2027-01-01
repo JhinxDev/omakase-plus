@@ -11,6 +11,10 @@ final class PlaybackClock: ObservableObject {
 /// Drives production PlayerScreen without a media decoder in simulator-only builds.
 @MainActor
 final class PlaybackSession: ObservableObject {
+    /// Long, so that a slow simulator can walk through the controls. One test makes it short.
+    static let controlsStay: Duration = .seconds(
+        Int(ProcessInfo.processInfo.environment["CONTROLS_STAY"] ?? "") ?? 600)
+
     @Published var isPresenting = true
     @Published var status = "Playing"
     let clock = PlaybackClock()

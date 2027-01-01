@@ -56,7 +56,9 @@ final class PhoneArtworkCache {
     }
 
     private nonisolated static func diskURL(for key: String, directory: URL) -> URL {
-        let digest = SHA256.hash(data: Data(key.utf8))
+        // "2": pictures kept by versions before 1.4.0 can be a slice of an episode picture where
+        // the poster belongs. They are fetched again, and the old files go first when space is short.
+        let digest = SHA256.hash(data: Data("2|\(key)".utf8))
         let name = digest.map { String(format: "%02x", $0) }.joined()
         return directory.appendingPathComponent("\(name).img", isDirectory: false)
     }

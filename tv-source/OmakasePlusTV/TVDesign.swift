@@ -522,6 +522,7 @@ struct TVBackdrop: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: TVBackdropImage?
     @State private var opened = false
+    @State private var changes = 0
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -582,6 +583,8 @@ struct TVBackdrop: View {
     }
 
     private func change() async {
+        changes += 1
+        let current = changes
         // A page that opens with its picture at hand shows it at once.
         let fade = reduceMotion || !opened ? nil : TVMotion.backdropTransition
         guard let picture else {
@@ -598,7 +601,7 @@ struct TVBackdrop: View {
         let previous = shown?.id
         let clearing = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, previous != nil, shown?.id == previous else { return }
+            guard !Task.isCancelled, current == changes, previous != nil, shown?.id == previous else { return }
             withAnimation(fade) { shown = nil }
         }
         let loaded = await picture.load()

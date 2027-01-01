@@ -197,6 +197,8 @@ Apple TV:
 - Account, settings, search and the choices of a card are plain rows; what is set stands at the right.
 - The system player is the default; the direct player is the fallback for files it cannot open. It shows
   its choices only after Audio or Subtitles is opened, and gives the focus back to the button it came from.
+  Its controls hide after six seconds while the video plays, and nothing stays on the picture. Any press
+  or swipe brings them back. They stay while it is paused and with VoiceOver.
 
 iPhone:
 
