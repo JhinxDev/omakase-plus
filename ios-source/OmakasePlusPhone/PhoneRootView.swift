@@ -122,7 +122,9 @@ struct PhoneRootView: View {
     }
 
     private var reconnecting: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 14) {
+            PhoneMark(size: 56)
+                .padding(.bottom, 10)
             ProgressView()
                 .tint(Color.appAccent)
             Text("Reconnecting…")
@@ -132,12 +134,10 @@ struct PhoneRootView: View {
                 .foregroundStyle(Color.appMuted)
                 .multilineTextAlignment(.center)
             Button("Try again") { store.resumeIfNeeded() }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.appAccent)
-                .foregroundStyle(Color.appBackground)
+                .buttonStyle(PhonePrimaryButtonStyle())
+                .padding(.top, 10)
             Button("Connect a different server") { store.abandonRestore() }
-                .font(.subheadline)
-                .foregroundStyle(Color.appAccent)
+                .buttonStyle(PhoneQuietButtonStyle())
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

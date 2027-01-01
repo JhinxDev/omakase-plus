@@ -28,12 +28,12 @@ struct PhoneSettingsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("Demo Mode Active", systemImage: "play.tv")
                                 .font(.headline)
-                                .foregroundStyle(Color.appAccent)
-                            Text("Browsing sample Creative Commons Open Movies. Connect your own self-hosted Omakase Plus server to stream your personal library.")
-                                .font(.caption)
+                            Text("Browsing sample Creative Commons Open Movies by the Blender Foundation (CC BY). Connect your own self-hosted Omakase Plus server to stream your personal library.")
+                                .font(.footnote)
                                 .foregroundStyle(Color.appMuted)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 6)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                         Button("Connect Your Server") {
                             Task { await store.exitDemoMode(toOnboarding: true) }
@@ -42,19 +42,25 @@ struct PhoneSettingsView: View {
                         .fontWeight(.semibold)
                         .accessibilityIdentifier("phone.settings.connectServer")
                     } header: {
-                        Text("Demo Session")
+                        PhoneListHeading("Demo session")
                     }
-                    .listRowBackground(Color.appSurface)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 } else if let profile = store.activeProfile {
-                    Section("Connected Server") {
+                    Section {
                         LabeledContent("Profile", value: profile.profile.name)
                         LabeledContent("Server", value: profile.serverAddress)
+                    } header: {
+                        PhoneListHeading("Connected server")
                     }
-                    .listRowBackground(Color.appSurface)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
                 if !store.isDemoMode && store.libraries.count > 1 {
-                    Section("Active Library") {
+                    Section {
                         Button {
                             store.selectLibrary(nil)
                         } label: {
@@ -65,6 +71,7 @@ struct PhoneSettingsView: View {
                                     Image(systemName: "checkmark").foregroundStyle(Color.appAccent)
                                 }
                             }
+                            .contentShape(Rectangle())
                         }
                         ForEach(store.libraries.filter { $0.kind == .household }) { option in
                             Button {
@@ -77,14 +84,19 @@ struct PhoneSettingsView: View {
                                         Image(systemName: "checkmark").foregroundStyle(Color.appAccent)
                                     }
                                 }
+                                .contentShape(Rectangle())
                             }
                         }
+                    } header: {
+                        PhoneListHeading("Active library")
                     }
-                    .listRowBackground(Color.appSurface)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
                 if !store.isDemoMode && store.roster.entries.count > 1 {
-                    Section("Switch Profile") {
+                    Section {
                         ForEach(store.roster.entries) { saved in
                             Button {
                                 store.switchProfile(saved)
@@ -93,56 +105,77 @@ struct PhoneSettingsView: View {
                                     VStack(alignment: .leading) {
                                         Text(saved.profile.name)
                                         Text(saved.serverAddress)
-                                            .font(.caption)
-                                            .foregroundStyle(Color.appMuted)
+                                            .font(.footnote)
+                                            .foregroundStyle(Color.appDim)
                                     }
                                     Spacer()
                                     if saved.id == store.activeProfile?.id {
                                         Image(systemName: "checkmark").foregroundStyle(Color.appAccent)
                                     }
                                 }
+                                .contentShape(Rectangle())
                             }
                         }
+                    } header: {
+                        PhoneListHeading("Switch profile")
                     }
-                    .listRowBackground(Color.appSurface)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
-                Section("Playback Defaults") {
+                Section {
                     Picker("Audio language", selection: $store.audioLanguage) {
                         ForEach(languages, id: \.code) { item in
                             Text(item.label).tag(item.code)
                         }
                     }
                     Toggle("Subtitles always on", isOn: $store.subtitlesAlways)
+                        .tint(Color.appViolet)
                     Picker("Subtitle language", selection: $store.subtitleLanguage) {
                         ForEach(languages, id: \.code) { item in
                             Text(item.label).tag(item.code)
                         }
                     }
+                } header: {
+                    PhoneListHeading("Playback defaults")
                 }
-                .listRowBackground(Color.appSurface)
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
 
-                Section("Storage") {
+                Section {
                     Button(cacheClearedNotice ? "Artwork cache cleared" : "Clear artwork cache") {
                         PhoneArtworkCache.shared.clear()
                         cacheClearedNotice = true
                     }
                     .foregroundStyle(Color.appAccent)
+                } header: {
+                    PhoneListHeading("Storage")
                 }
-                .listRowBackground(Color.appSurface)
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
 
                 if !store.isDemoMode {
-                    Section("Account") {
+                    Section {
                         Button("Add another server or profile") {
                             showAddProfile = true
                         }
                         .foregroundStyle(Color.appAccent)
 
-                        Button("Disconnect this profile", role: .destructive) {
+                        Button(role: .destructive) {
                             confirmDisconnect = true
+                        } label: {
+                            Text("Disconnect this profile")
+                                .foregroundStyle(Color.appBad)
                         }
+                    } header: {
+                        PhoneListHeading("Account")
                     }
-                    .listRowBackground(Color.appSurface)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
                 Section {
@@ -150,38 +183,44 @@ struct PhoneSettingsView: View {
                         Text("Early Public Release · Solo-Developed")
                             .font(.subheadline.weight(.semibold))
                         Text("v1.0.0 is an early public release, built and tested by a solo developer. Community bug reports and feedback directly shape fast updates.")
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(Color.appMuted)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6)
 
                     Link(destination: Self.issuesURL) {
                         Label("Report a Bug / Feedback", systemImage: "ladybug")
                     }
                     .foregroundStyle(Color.appAccent)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                     Link(destination: Self.supportURL) {
                         Label("Support & Documentation", systemImage: "questionmark.circle")
                     }
                     .foregroundStyle(Color.appAccent)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                     Link(destination: Self.privacyURL) {
                         Label("Privacy Policy", systemImage: "hand.raised")
                     }
                     .foregroundStyle(Color.appAccent)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                     LabeledContent("Version", value: appVersionLabel)
                 } header: {
-                    Text("About")
+                    PhoneListHeading("About")
                 }
-                .listRowBackground(Color.appSurface)
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .phoneListBar()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Settings")
-            .toolbarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.large)
             .phoneDemoToolbar(store: store)
             .confirmationDialog(
                 "Disconnect this profile from this iPhone?",
