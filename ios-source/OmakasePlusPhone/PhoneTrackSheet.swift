@@ -78,7 +78,7 @@ struct PhoneTrackSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            List {
                 Section {
                     Picker("Watch status", selection: statusChoice) {
                         if draft.status == nil {
@@ -88,25 +88,25 @@ struct PhoneTrackSheet: View {
                             Text(option.label).tag(Optional(option))
                         }
                     }
+                    .frame(minHeight: 44)
 
                     // The server keeps an episode count for anime only.
                     if kind == "anime" {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Stepper(value: episodeCount, in: 0...(episodeTotal ?? 9999)) {
                                 Text(episodeLabel)
+                                    .monospacedDigit()
                                     .contentTransition(.numericText())
                                     .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: draft.progress)
                             }
                             if let episodeTotal, draft.progress != episodeTotal {
                                 Button("Mark all \(episodeTotal) watched") { draft.progress = episodeTotal }
-                                    .font(.caption.weight(.semibold))
-                                    .buttonStyle(.bordered)
-                                    .tint(Color.appAccent)
+                                    .buttonStyle(PhoneQuietButtonStyle())
                             }
                         }
                     }
                 } header: {
-                    Text(kind == "anime" ? "Omakase & AniList" : "Watch history")
+                    PhoneListHeading(kind == "anime" ? "Omakase & AniList" : "Watch history")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(
@@ -116,26 +116,37 @@ struct PhoneTrackSheet: View {
                         )
                         if !checking, let blocker {
                             Text(blocker)
+                                .foregroundStyle(Color.appWarning)
                         }
                     }
+                    .font(.footnote)
+                    .foregroundStyle(Color.appDim)
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Color.appKeyline)
 
-                Section("Rating") {
+                Section {
                     Toggle("Include rating", isOn: $draft.hasRating)
-                        .tint(Color.appAccent)
+                        .tint(Color.appViolet)
+                        .frame(minHeight: 44)
                     if draft.hasRating {
                         HStack {
                             Text(String(format: "%.1f / 10", draft.rating))
-                                .font(.headline.monospacedDigit())
+                                .font(.title3.weight(.semibold))
+                                .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0), value: draft.rating)
-                                .foregroundStyle(Color.appAccent)
                             Spacer()
-                            Stepper("", value: $draft.rating, in: 1.0...10.0, step: 0.5)
+                            Stepper("Rating", value: $draft.rating, in: 1.0...10.0, step: 0.5)
                                 .labelsHidden()
                         }
+                        .frame(minHeight: 44)
                     }
+                } header: {
+                    PhoneListHeading("Rating")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(Color.appKeyline)
 
                 if allowDismiss {
                     Section {
@@ -143,20 +154,24 @@ struct PhoneTrackSheet: View {
                             Task { await submit(statusOverride: .notForMe) }
                         } label: {
                             Label("Not for me (hide from For You)", systemImage: "eye.slash")
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .foregroundStyle(Color.appBad)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
                         .disabled(saving)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(Color.appKeyline)
                 }
 
                 if let errorMessage {
                     Section {
-                        Text(errorMessage)
-                            .foregroundStyle(Color.appWarning)
-                            .font(.subheadline)
+                        PhoneNoteLine(text: errorMessage, kind: .warning)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             }
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
@@ -165,7 +180,9 @@ struct PhoneTrackSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .tint(Color.appText)
                         .disabled(saving)
+                        .accessibilityIdentifier("phone.track.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saving ? "Saving…" : "Save") {
@@ -173,11 +190,14 @@ struct PhoneTrackSheet: View {
                     }
                     .disabled(saving || checking || blocker != nil)
                     .fontWeight(.semibold)
+                    .phoneConfirmTint()
+                    .accessibilityIdentifier("phone.track.save")
                 }
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .presentationBackground(Color.appBackground)
         // A swipe must not throw away what was entered; Cancel and Save still close the sheet.
         .interactiveDismissDisabled(saving || draft != opened)
         .sensoryFeedback(.success, trigger: savedCount)

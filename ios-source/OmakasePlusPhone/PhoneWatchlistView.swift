@@ -14,7 +14,7 @@ enum PhoneWatchlistFilter: String, CaseIterable, Identifiable {
         case .all: "All"
         case .anime: "Anime"
         case .movie: "Movies"
-        case .tv: "TV Shows"
+        case .tv: "TV shows"
         }
     }
 }
@@ -23,6 +23,7 @@ struct PhoneWatchlistView: View {
     @Bindable var store: PhoneSessionStore
     let client: LiveLibraryClient
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var page: LiveRecommendationsPage?
     @State private var filter: PhoneWatchlistFilter = .all
     @State private var loading = false
@@ -32,7 +33,12 @@ struct PhoneWatchlistView: View {
     @State private var errorMessage: String?
     @State private var removeHapticCount = 0
 
-    private let columns = [GridItem(.adaptive(minimum: 148, maximum: 220), spacing: 14, alignment: .top)]
+    private var columns: [GridItem] {
+        Array(
+            repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+            count: dynamicTypeSize.isAccessibilitySize ? 2 : 3
+        )
+    }
 
     private var visibleCards: [LiveRecommendation] {
         let allCards = page?.rows.flatMap(\.cards) ?? []
@@ -45,92 +51,58 @@ struct PhoneWatchlistView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(PhoneWatchlistFilter.allCases) { item in
-                        let isSelected = filter == item
-                        Button {
-                            filter = item
-                        } label: {
-                            Text(item.label)
-                                .font(.subheadline.weight(.semibold))
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .foregroundStyle(isSelected ? Color.appBackground : Color.appText)
-                                .background(
-                                    isSelected ? Color.appAccent : Color.appSurface,
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        isSelected ? Color.appAccent : Color.appKeyline,
-                                        lineWidth: 1
-                                    )
-                                )
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(PhoneWatchlistFilter.allCases) { item in
+                            PhoneChip(title: item.label, isSelected: filter == item) {
+                                filter = item
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-            }
-            .accessibilityIdentifier("phone.watchlist.filter")
+                .accessibilityIdentifier("phone.watchlist.filter")
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let feedbackMessage {
-                        Label(feedbackMessage, systemImage: "checkmark.circle.fill")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(Color.appAccent)
-                            .padding(.horizontal, 16)
-                    }
-                    if let errorMessage, visibleCards.isEmpty {
-                        VStack(spacing: 12) {
-                            Text(errorMessage)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.appWarning)
-                            Button("Retry") {
-                                Task { await reload() }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color.appAccent)
-                            .foregroundStyle(Color.appBackground)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 220)
-                    } else if let errorMessage {
-                        Text(errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.appWarning)
-                            .padding(.horizontal, 16)
-                    }
-
-                    if loading && page == nil {
-                        ProgressView("Loading Watchlist…")
-                            .tint(Color.appAccent)
-                            .frame(maxWidth: .infinity, minHeight: 240)
-                    } else if visibleCards.isEmpty && errorMessage == nil {
-                        ContentUnavailableView(
-                            filter == .all ? "No Watchlist Titles" : "No \(filter.label) in Watchlist",
-                            systemImage: "bookmark",
-                            description: Text("Save anime, movies, or TV shows in Discover to track or request them later.")
-                        )
-                        .frame(maxWidth: .infinity, minHeight: 240)
-                    } else if !visibleCards.isEmpty {
-                        LazyVGrid(columns: columns, spacing: 16) {
-                            ForEach(visibleCards) { card in
-                                watchlistTile(card)
-                            }
-                        }
+                if let feedbackMessage {
+                    PhoneNoteLine(text: feedbackMessage, kind: .success)
                         .padding(.horizontal, 16)
-                    }
                 }
-                .padding(.vertical, 12)
+                if let errorMessage, visibleCards.isEmpty {
+                    PhoneMessage(icon: "wifi.exclamationmark", title: errorMessage, actionTitle: "Retry") {
+                        Task { await reload() }
+                    }
+                    .padding(.top, 48)
+                } else if let errorMessage {
+                    PhoneNoteLine(text: errorMessage, kind: .warning)
+                        .padding(.horizontal, 16)
+                }
+
+                if loading && page == nil {
+                    PhoneMessage(title: "Loading Watchlist…", loading: true)
+                        .padding(.top, 48)
+                } else if visibleCards.isEmpty && errorMessage == nil {
+                    PhoneMessage(
+                        icon: "bookmark",
+                        title: filter == .all ? "Nothing saved yet" : "No saved \(filter == .tv ? "TV shows" : filter.label.lowercased())",
+                        text: "Save anime, movies, or TV shows in Discover to find them here."
+                    )
+                    .padding(.top, 48)
+                } else if !visibleCards.isEmpty {
+                    LazyVGrid(columns: columns, spacing: 20) {
+                        ForEach(visibleCards) { card in
+                            watchlistTile(card)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
             }
-            .refreshable {
-                await reload()
-            }
+            .padding(.top, 4)
+            .padding(.bottom, 32)
+        }
+        .refreshable {
+            await reload()
         }
         .phoneSoftTopScrollEdge()
         .background(Color.appBackground.ignoresSafeArea())
@@ -145,8 +117,7 @@ struct PhoneWatchlistView: View {
     }
 
     private func watchlistTile(_ card: LiveRecommendation) -> some View {
-        let isOwned = card.owned == true
-        return NavigationLink {
+        NavigationLink {
             PhoneCatalogDetailView(
                 store: store,
                 client: client,
@@ -164,45 +135,12 @@ struct PhoneWatchlistView: View {
                 }
             )
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topTrailing) {
-                    PhoneArtworkView(
-                        cacheKey: "watchlist:\(card.key)",
-                        source: .recommendation(client, card),
-                        maxPixelSize: 420
-                    )
-                    .aspectRatio(2 / 3, contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: 12))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(Color.appKeyline, lineWidth: 1)
-                    )
-
-                    if isOwned {
-                        Text("In Library")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.appBackground.opacity(0.85), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.appAccent.opacity(0.5), lineWidth: 0.75))
-                            .foregroundStyle(Color.appAccent)
-                            .padding(6)
-                    }
-                }
-
-                Text(card.title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(2)
-                    .foregroundStyle(Color.appText)
-                    .multilineTextAlignment(.leading)
-
-                if let subtitle = subtitle(for: card) {
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(Color.appMuted)
-                        .lineLimit(1)
-                }
-            }
+            PhonePosterTile(
+                cacheKey: "watchlist:\(card.key)",
+                source: .recommendation(client, card),
+                title: card.title,
+                facts: subtitle(for: card)
+            )
             .opacity(removingKey == card.key ? 0.45 : 1)
         }
         .buttonStyle(PhonePressButtonStyle())
@@ -214,21 +152,14 @@ struct PhoneWatchlistView: View {
         }
     }
 
-    private func subtitle(for card: LiveRecommendation) -> String? {
-        var parts: [String] = []
-        switch card.kind {
-        case "anime": parts.append("Anime")
-        case "tv": parts.append("TV")
-        case "movie": parts.append("Movie")
-        default: break
+    private func subtitle(for card: LiveRecommendation) -> String {
+        let kind: String? = switch card.kind {
+        case "anime": "Anime"
+        case "tv": "TV"
+        case "movie": "Movie"
+        default: nil
         }
-        if let year = card.year {
-            parts.append(String(year))
-        }
-        if let state = card.request?.displayStatus, !state.isEmpty {
-            parts.append(state)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return phoneFacts([kind, card.year.map { String($0) }])
     }
 
     private func reload(keepFeedback: Bool = false) async {

@@ -9,6 +9,8 @@ struct PhoneCatalogDetailView: View {
     var onDismissed: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var scrolledPast = false
     @State private var isSaved: Bool
     @State private var savingWatchlist = false
     @State private var removingWatchlist = false
@@ -39,41 +41,54 @@ struct PhoneCatalogDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                heroSection
-                actionSection
-                if let feedbackMessage {
-                    Label(feedbackMessage, systemImage: "checkmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.appAccent)
-                }
-                if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.appWarning)
-                }
-                if let summary = card.summary, !summary.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Overview")
-                            .font(.headline)
-                        Text(summary)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.appMuted)
-                            .fixedSize(horizontal: false, vertical: true)
+        GeometryReader { screen in
+            let fullHeight = screen.size.height + screen.safeAreaInsets.top + screen.safeAreaInsets.bottom
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header(height: fullHeight)
+                    actionSection
+                        .padding(.horizontal, 16)
+                    if let feedbackMessage {
+                        PhoneNoteLine(text: phoneFeedback(feedbackMessage), kind: .success)
+                            .padding(.horizontal, 16)
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
+                    if let errorMessage {
+                        PhoneNoteLine(text: errorMessage, kind: .warning)
+                            .padding(.horizontal, 16)
+                    }
+                    if let summary = card.summary, !summary.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Overview")
+                                .font(.title3.bold())
+                                .accessibilityAddTraits(.isHeader)
+                            Text(summary)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.appMuted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 10)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 32)
             }
-            .padding(16)
+            .ignoresSafeArea(edges: .top)
+            .phonePictureBar(solid: scrolledPast)
         }
         .background(Color.appBackground.ignoresSafeArea())
         .foregroundStyle(Color.appText)
         .navigationTitle(card.title)
         .toolbarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(card.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .opacity(scrolledPast ? 1 : 0)
+                    .accessibilityHidden(!scrolledPast)
+            }
+        }
         .sensoryFeedback(.success, trigger: saveHapticCount)
         .sheet(isPresented: $showTrackSheet) {
             PhoneTrackSheet(
@@ -110,207 +125,148 @@ struct PhoneCatalogDetailView: View {
         }
     }
 
-    private var heroSection: some View {
-        ZStack(alignment: .topLeading) {
-            RadialGradient(
-                colors: [Color.appAccent.opacity(0.14), Color.clear],
-                center: .topLeading,
-                startRadius: 10,
-                endRadius: 240
-            )
-            .allowsHitTesting(false)
+    /// The poster, blurred, behind the sharp poster with its title and facts.
+    private func header(height: CGFloat) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .bottom, spacing: 14))
+        var parts: [String?] = metadataChips
+        parts += (card.genres ?? []).prefix(2).map { Optional($0) }
+        parts.append(formattedScore)
+        let facts = phoneFacts(parts)
 
-            HStack(alignment: .top, spacing: 14) {
-                PhoneArtworkView(
-                    cacheKey: "catalog-detail:\(card.key)",
-                    source: .recommendation(client, card),
-                    fallbackIcon: "film",
-                    maxPixelSize: 520
-                )
-                .frame(width: 112, height: 168)
-                .clipShape(.rect(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
-                .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+        return layout {
+            Color.appRaised
+                .frame(width: 120, height: 180)
+                .overlay {
+                    PhoneArtworkView(
+                        cacheKey: "catalog-detail:\(card.key)",
+                        source: .recommendation(client, card),
+                        maxPixelSize: 520
+                    )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(card.title)
-                        .font(.title3.bold())
-
-                    let facts = metadataChips
-                    if !facts.isEmpty {
-                        Text(facts.joined(separator: " · "))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.appMuted)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(card.title)
+                    .font(.title.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("phone.catalog.title")
+                    .onGeometryChange(for: Bool.self) { proxy in
+                        proxy.frame(in: .scrollView(axis: .vertical)).maxY < 104
+                    } action: { passed in
+                        scrolledPast = passed
                     }
-
-                    if let genres = card.genres, !genres.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(genres, id: \.self) { genre in
-                                    Text(genre)
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(Color.appRaised, in: Capsule())
-                                        .foregroundStyle(Color.appMuted)
-                                }
-                            }
-                        }
-                    }
-
-                    if let scoreText = formattedScore {
-                        Label(scoreText, systemImage: "star.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.appAccent)
-                    }
-
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) {
-                            statusBadges
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            statusBadges
-                        }
-                    }
+                if !facts.isEmpty {
+                    Text(facts)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.appMuted)
+                }
+                if isSaved {
+                    Label("In Watchlist", systemImage: "bookmark.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.appMuted)
                 }
             }
-            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.appKeyline, lineWidth: 1))
-    }
-
-    @ViewBuilder
-    private var statusBadges: some View {
-        if card.owned == true {
-            Text("In your library")
-                .font(.caption.weight(.semibold))
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.appAccent.opacity(0.18), in: Capsule())
-                .foregroundStyle(Color.appAccent)
-        }
-        if isSaved {
-            Label("In Watchlist", systemImage: "bookmark.fill")
-                .font(.caption.weight(.semibold))
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.appRaised, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.appAccent.opacity(0.45), lineWidth: 1))
-                .foregroundStyle(Color.appAccent)
+        .padding(.horizontal, 16)
+        .padding(.top, 112)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, minHeight: height * 0.4, alignment: .bottomLeading)
+        .background {
+            PhoneStagePicture(
+                wide: nil,
+                poster: PhoneStagePicture.Art(
+                    key: "catalog-backdrop:\(card.key)",
+                    source: .recommendation(client, card)
+                )
+            )
         }
     }
 
     @ViewBuilder
     private var actionSection: some View {
         let canTrack = card.trackMediaID != nil || card.kind == "movie"
+        let busy = savingWatchlist || removingWatchlist || dismissing
         VStack(spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    primaryActionButtons(canTrack: canTrack)
+            if !isSaved && card.owned != true && canTrack {
+                Button {
+                    Task { await addToWatchlist() }
+                } label: {
+                    Label(savingWatchlist ? "Saving…" : "Add to Watchlist", systemImage: "bookmark.fill")
                 }
-                VStack(spacing: 10) {
-                    primaryActionButtons(canTrack: canTrack)
-                }
+                .buttonStyle(PhonePrimaryButtonStyle())
+                .disabled(busy)
+                .accessibilityIdentifier("phone.catalog.watchlist")
             }
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    secondaryActionButtons(canTrack: canTrack)
+                    greyButtons(canTrack: canTrack)
                 }
                 VStack(spacing: 10) {
-                    secondaryActionButtons(canTrack: canTrack)
+                    greyButtons(canTrack: canTrack)
                 }
             }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 28) {
+                    quietButtons(canTrack: canTrack)
+                }
+                VStack(spacing: 2) {
+                    quietButtons(canTrack: canTrack)
+                }
+            }
+            .disabled(busy)
         }
     }
 
     @ViewBuilder
-    private func primaryActionButtons(canTrack: Bool) -> some View {
-        if !isSaved && card.owned != true && canTrack {
-            Button {
-                Task { await addToWatchlist() }
-            } label: {
-                Label(savingWatchlist ? "Saving…" : "Add to Watchlist", systemImage: "bookmark.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.appAccent)
-            .foregroundStyle(Color.appBackground)
-            .disabled(savingWatchlist || removingWatchlist || dismissing)
-            .accessibilityIdentifier("phone.catalog.watchlist")
-        } else if isSaved && card.owned != true {
-            Button {
-                Task { await removeFromWatchlist() }
-            } label: {
-                Label(
-                    removingWatchlist ? "Removing…" : "Remove from Watchlist",
-                    systemImage: "bookmark.slash"
-                )
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-            }
-            .buttonStyle(.bordered)
-            .tint(Color.appMuted)
-            .disabled(savingWatchlist || removingWatchlist || dismissing)
-            .accessibilityIdentifier("phone.catalog.removeWatchlist")
-        }
-
+    private func greyButtons(canTrack: Bool) -> some View {
         if canTrack {
             Button {
                 showTrackSheet = true
             } label: {
-                Label("Track & rate", systemImage: "checklist")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                Label("Track & rate", systemImage: "star")
             }
-            .buttonStyle(.bordered)
-            .tint(Color.appAccent)
+            .buttonStyle(PhoneSecondaryButtonStyle())
             .disabled(savingWatchlist || removingWatchlist || dismissing)
             .accessibilityIdentifier("phone.catalog.track")
         }
-    }
 
-    @ViewBuilder
-    private func secondaryActionButtons(canTrack: Bool) -> some View {
         if card.youtubeTrailerURL != nil {
             Button {
                 showTrailer = true
             } label: {
                 Label("Watch Trailer", systemImage: "play.rectangle")
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
             }
-            .buttonStyle(.bordered)
-            .tint(Color.appText)
+            .buttonStyle(PhoneSecondaryButtonStyle())
             .accessibilityIdentifier("phone.catalog.trailer")
+        }
+    }
+
+    @ViewBuilder
+    private func quietButtons(canTrack: Bool) -> some View {
+        if isSaved && card.owned != true {
+            Button(role: .destructive) {
+                Task { await removeFromWatchlist() }
+            } label: {
+                Label(removingWatchlist ? "Removing…" : "Remove from Watchlist", systemImage: "bookmark.slash")
+            }
+            .buttonStyle(PhoneQuietButtonStyle())
+            .accessibilityIdentifier("phone.catalog.removeWatchlist")
         }
 
         if canTrack {
-            Button(role: .destructive) {
+            Button {
                 Task { await dismissRecommendation() }
             } label: {
                 Label(dismissing ? "Hiding…" : "Not for me", systemImage: "eye.slash")
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
             }
-            .buttonStyle(.bordered)
-            .tint(Color.appWarning)
-            .disabled(savingWatchlist || removingWatchlist || dismissing)
+            .buttonStyle(PhoneQuietButtonStyle())
             .accessibilityIdentifier("phone.catalog.dismiss")
         }
     }
@@ -320,7 +276,7 @@ struct PhoneCatalogDetailView: View {
         if let format = card.format, !format.isEmpty {
             chips.append(format)
         } else {
-            chips.append(card.kind == "anime" ? "Anime" : card.kind == "tv" ? "TV Show" : "Movie")
+            chips.append(card.kind == "anime" ? "Anime" : card.kind == "tv" ? "TV show" : "Movie")
         }
         if let year = card.year {
             chips.append(String(year))

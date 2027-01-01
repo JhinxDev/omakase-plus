@@ -5,6 +5,7 @@ struct PhoneLibraryView: View {
     @Bindable var store: PhoneSessionStore
     let client: LiveLibraryClient
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedKind: LiveLibraryKind = .anime
     @State private var selectedView: LiveLibraryViewFilter = .collection
     @State private var searchText = ""
@@ -19,150 +20,62 @@ struct PhoneLibraryView: View {
     @State private var errorMessage: String?
     @State private var isTabVisible = false
     @State private var playHapticCount = 0
+    /// A page that could not be added waits for a tap instead of loading by itself.
+    @State private var appendFailed = false
+    /// Counts the loads, so that a slow one cannot overwrite a newer one.
+    @State private var loadGeneration = 0
+    @State private var pageSerial = 0
 
-    private let columns = [GridItem(.adaptive(minimum: 148), spacing: 14, alignment: .top)]
+    private var columns: [GridItem] {
+        Array(
+            repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+            count: dynamicTypeSize.isAccessibilitySize ? 2 : 3
+        )
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker("Library section", selection: $selectedKind) {
-                    ForEach([LiveLibraryKind.anime, .movie, .tv]) { kind in
-                        Text(kind.label).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if selectedView != .watched && selectedView != .watchlist,
-                           let continueList = page?.continueWatching,
-                           !continueList.isEmpty,
-                           activeQuery.isEmpty {
-                            continueSection(continueList)
-                        }
-                        if let errorMessage, items.isEmpty {
-                            VStack(spacing: 12) {
-                                Text(errorMessage)
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color.appWarning)
-                                Button("Retry") {
-                                    Task { await loadPage(offset: 0, append: false) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Color.appAccent)
-                                .foregroundStyle(Color.appBackground)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 220)
-                        } else if let errorMessage {
-                            Text(errorMessage)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.appWarning)
-                                .padding(.horizontal, 16)
-                        }
-                        if items.isEmpty && loading {
-                            ProgressView("Loading \(selectedKind.label)…")
-                                .tint(Color.appAccent)
-                                .frame(maxWidth: .infinity, minHeight: 240)
-                        } else if items.isEmpty && errorMessage == nil {
-                            if !activeQuery.isEmpty {
-                                ContentUnavailableView.search(text: activeQuery)
-                                    .frame(maxWidth: .infinity, minHeight: 220)
-                            } else {
-                                ContentUnavailableView(
-                                    selectedView == .watchlist ? "No Watchlist \(selectedKind.label)" : "No \(selectedKind.label) Yet",
-                                    systemImage: selectedView == .watchlist ? "bookmark" : "film.stack",
-                                    description: Text(
-                                        selectedView == .watchlist
-                                            ? "Save \(selectedKind.label.lowercased()) in Discover to track or request them here."
-                                            : "Add titles to your watchlist in Discover or connect your server library."
-                                    )
-                                )
-                                .frame(maxWidth: .infinity, minHeight: 220)
-                            }
-                        } else if !items.isEmpty {
-                            LazyVGrid(columns: columns, spacing: 16) {
-                                ForEach(items) { entry in
-                                    NavigationLink {
-                                        if selectedView == .watchlist && entry.watchPath == nil && selectedKind != .cloud {
-                                            PhoneCatalogDetailView(
-                                                store: store,
-                                                client: client,
-                                                card: catalogCard(from: entry),
-                                                initiallySaved: true,
-                                                onSavedUpdated: { saved in
-                                                    if !saved {
-                                                        Task { await loadPage(offset: 0, append: false) }
-                                                    }
-                                                }
-                                            )
-                                        } else {
-                                            PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
-                                        }
-                                    } label: {
-                                        posterTile(entry)
-                                    }
-                                    .buttonStyle(PhonePressButtonStyle())
-                                }
-                            }
-                            .padding(.horizontal, 16)
-
-                            if let nextOffset {
-                                Button {
-                                    Task { await loadPage(offset: nextOffset, append: true) }
-                                } label: {
-                                    if loading {
-                                        ProgressView().tint(Color.appAccent)
-                                    } else {
-                                        Text("Load more")
-                                    }
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .buttonStyle(.bordered)
-                                .tint(Color.appAccent)
-                                .padding(.horizontal, 16)
-                            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    Picker("Library section", selection: $selectedKind) {
+                        ForEach([LiveLibraryKind.anime, .movie, .tv]) { kind in
+                            Text(kind.label).tag(kind)
                         }
                     }
-                    .padding(.vertical, 12)
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+
+                    if selectedView != .watched && selectedView != .watchlist,
+                       let continueList = page?.continueWatching,
+                       !continueList.isEmpty,
+                       activeQuery.isEmpty {
+                        continueSection(continueList)
+                    }
+
+                    results
                 }
-                .refreshable {
-                    await loadPage(offset: 0, append: false)
-                }
+                .padding(.top, 8)
+                .padding(.bottom, 32)
+            }
+            .refreshable {
+                await loadPage(offset: 0, append: false)
             }
             .phoneSoftTopScrollEdge()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Library")
-            .toolbarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.large)
             .phoneDemoToolbar(store: store)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("View", selection: $selectedView) {
-                            ForEach(LiveLibraryViewFilter.allCases) { view in
-                                Text(view.label).tag(view)
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(
-                                systemName: selectedView == .collection
-                                    ? "line.3.horizontal.decrease.circle"
-                                    : "line.3.horizontal.decrease.circle.fill"
-                            )
-                            Text(selectedView.label)
-                                .font(.subheadline.weight(.medium))
-                        }
-                        .foregroundStyle(selectedView == .collection ? Color.appText : Color.appAccent)
-                    }
-                    .accessibilityIdentifier("phone.library.viewFilter")
-                    .accessibilityLabel("Filter library view, currently \(selectedView.label)")
+                    viewMenu
                 }
             }
-            .searchable(text: $searchText, prompt: "Filter \(selectedKind.label.lowercased())")
+            .searchable(
+                text: $searchText,
+                placement: .navigationBarDrawer(displayMode: .automatic),
+                prompt: "Filter \(phoneNoun(selectedKind))"
+            )
             .autocorrectionDisabled(true)
             .onChange(of: selectedKind) { _, _ in
                 items = []
@@ -207,124 +120,211 @@ struct PhoneLibraryView: View {
         }
     }
 
+    private var viewMenu: some View {
+        Menu {
+            Picker("View", selection: $selectedView) {
+                ForEach(LiveLibraryViewFilter.allCases) { view in
+                    Text(view.label).tag(view)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(
+                    systemName: selectedView == .collection
+                        ? "line.3.horizontal.decrease.circle"
+                        : "line.3.horizontal.decrease.circle.fill"
+                )
+                Text(selectedView.label)
+                    .font(.subheadline.weight(.medium))
+            }
+            .foregroundStyle(selectedView == .collection ? Color.appText : Color.appAccent)
+        }
+        .accessibilityIdentifier("phone.library.viewFilter")
+        .accessibilityLabel("Filter library view, currently \(selectedView.label)")
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        if let errorMessage, items.isEmpty {
+            PhoneMessage(icon: "wifi.exclamationmark", title: errorMessage, actionTitle: "Retry") {
+                Task { await loadPage(offset: 0, append: false) }
+            }
+            .padding(.top, 32)
+        } else if let errorMessage {
+            PhoneNoteLine(text: errorMessage, kind: .warning)
+                .padding(.horizontal, 16)
+        }
+        if items.isEmpty && loading {
+            PhoneMessage(title: "Loading \(selectedKind.label)…", loading: true)
+                .padding(.top, 48)
+        } else if items.isEmpty && errorMessage == nil {
+            emptyMessage
+                .padding(.top, 32)
+        } else if !items.isEmpty {
+            LazyVGrid(columns: columns, spacing: 20) {
+                ForEach(items) { entry in
+                    NavigationLink {
+                        destination(for: entry)
+                    } label: {
+                        posterTile(entry)
+                    }
+                    .buttonStyle(PhonePressButtonStyle())
+                    .accessibilityIdentifier("phone.library.card.\(entry.id)")
+                }
+            }
+            .padding(.horizontal, 16)
+
+            if let nextOffset {
+                if appendFailed {
+                    Button("Load more") {
+                        Task { await loadPage(offset: nextOffset, append: true) }
+                    }
+                    .buttonStyle(PhoneSecondaryButtonStyle())
+                    .padding(.horizontal, 16)
+                } else {
+                    ProgressView()
+                        .tint(Color.appAccent)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .onAppear {
+                            guard !loading else { return }
+                            Task { await loadPage(offset: nextOffset, append: true) }
+                        }
+                        // A new one for every page, so that a short page loads the next.
+                        .id(pageSerial)
+                }
+            }
+        }
+    }
+
+    private var emptyMessage: PhoneMessage {
+        let noun = phoneNoun(selectedKind)
+        if !activeQuery.isEmpty {
+            return PhoneMessage(
+                icon: "magnifyingglass",
+                title: "No results for “\(activeQuery)”",
+                text: "Check the spelling or try another name."
+            )
+        }
+        if selectedView == .watchlist {
+            return PhoneMessage(
+                icon: "bookmark",
+                title: "No saved \(noun)",
+                text: "Save \(noun) in Discover to find them here."
+            )
+        }
+        return PhoneMessage(
+            icon: "film.stack",
+            title: "No \(noun) yet",
+            text: "Add titles to your watchlist in Discover or connect your server library."
+        )
+    }
+
+    @ViewBuilder
+    private func destination(for entry: LiveLibraryEntry) -> some View {
+        if selectedView == .watchlist && entry.watchPath == nil && selectedKind != .cloud {
+            PhoneCatalogDetailView(
+                store: store,
+                client: client,
+                card: catalogCard(from: entry),
+                initiallySaved: true,
+                onSavedUpdated: { saved in
+                    if !saved {
+                        Task { await loadPage(offset: 0, append: false) }
+                    }
+                }
+            )
+        } else {
+            PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
+        }
+    }
+
     private func continueSection(_ list: [LiveLibraryEntry]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Continue Watching")
-                .font(.headline)
+            PhoneSectionHeader(title: "Continue watching", identifier: "phone.library.continue")
                 .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(list) { entry in
-                        VStack(alignment: .leading, spacing: 6) {
-                            ZStack(alignment: .bottomTrailing) {
-                                NavigationLink {
-                                    PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
-                                } label: {
-                                    PhoneArtworkView(
-                                        cacheKey: "lib-cw:\(selectedKind.rawValue):\(entry.id)",
-                                        source: .entry(client, entry, true)
-                                    )
-                                    .frame(width: 190, height: 107)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
-                                    )
-                                }
-                                .buttonStyle(PhonePressButtonStyle())
-
-                                if entry.featuredPath != nil || entry.watchPath != nil {
-                                    Button {
-                                        playHapticCount += 1
-                                        Task { await store.play(entry, featured: entry.featuredPath != nil) }
-                                    } label: {
-                                        Image(systemName: "play.fill")
-                                            .font(.caption2.bold())
-                                            .foregroundStyle(.white)
-                                            .frame(width: 30, height: 30)
-                                            .phoneOverlayControl(in: Circle())
-                                            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                                            .frame(minWidth: 44, minHeight: 44)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(PhonePressButtonStyle())
-                                    .disabled(store.openingPlayback)
-                                    .accessibilityLabel("Play \(entry.title)")
-                                    .padding(2)
-                                }
-
-                                if let pct = entry.progress, pct > 0 {
-                                    ProgressView(value: min(1, max(0, pct)))
-                                        .tint(Color.appAccent)
-                                        .padding(.horizontal, 8)
-                                        .padding(.bottom, 6)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            NavigationLink {
-                                PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.title)
-                                        .font(.caption.weight(.semibold))
-                                        .lineLimit(1)
-                                        .foregroundStyle(Color.appText)
-                                    if !entry.note.isEmpty {
-                                        Text(entry.note)
-                                            .font(.caption2)
-                                            .foregroundStyle(Color.appMuted)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .frame(width: 190, alignment: .leading)
-                        .contextMenu {
-                            if entry.featuredPath != nil || entry.watchPath != nil {
-                                Button("Play", systemImage: "play.fill") {
-                                    playHapticCount += 1
-                                    Task { await store.play(entry, featured: entry.featuredPath != nil) }
-                                }
-                            }
-                            if selectedKind != .cloud, store.selectedLibrary == nil,
-                               entry.mediaIdentifier != nil || selectedKind == .movie {
-                                Button("Mark as Watched", systemImage: "checkmark.circle") {
-                                    Task { await markContinueWatched(entry) }
-                                }
-                            }
-                            if store.selectedLibrary == nil {
-                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
-                                    Task { await hideContinueEntry(entry) }
-                                }
-                            }
-                        }
-                            }
-                            .buttonStyle(PhonePressButtonStyle())
-                        }
-                        .frame(width: 190, alignment: .leading)
-                        .contextMenu {
-                            if entry.featuredPath != nil || entry.watchPath != nil {
-                                Button("Play", systemImage: "play.fill") {
-                                    playHapticCount += 1
-                                    Task { await store.play(entry, featured: entry.featuredPath != nil) }
-                                }
-                            }
-                            if selectedKind != .cloud, store.selectedLibrary == nil,
-                               entry.mediaIdentifier != nil || selectedKind == .movie {
-                                Button("Mark as Watched", systemImage: "checkmark.circle") {
-                                    Task { await markContinueWatched(entry) }
-                                }
-                            }
-                            if store.selectedLibrary == nil {
-                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
-                                    Task { await hideContinueEntry(entry) }
-                                }
-                            }
-                        }
+                        continueCard(entry)
                     }
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, 16)
             }
             .scrollTargetBehavior(.viewAligned)
+        }
+    }
+
+    private func continueCard(_ entry: LiveLibraryEntry) -> some View {
+        let playable = entry.featuredPath != nil || entry.watchPath != nil
+        return VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                NavigationLink {
+                    PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
+                } label: {
+                    PhoneThumbnail(
+                        cacheKey: "lib-cw:\(selectedKind.rawValue):\(entry.id)",
+                        source: .entry(client, entry, true),
+                        progress: entry.progress,
+                        radius: 10
+                    )
+                    .frame(width: 208, height: 117)
+                }
+                .buttonStyle(PhonePressButtonStyle())
+
+                if playable {
+                    Button {
+                        playHapticCount += 1
+                        Task { await store.play(entry, featured: entry.featuredPath != nil) }
+                    } label: {
+                        PhonePlayGlyph(size: 36)
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PhonePressButtonStyle())
+                    .disabled(store.openingPlayback)
+                    .accessibilityLabel("Play \(entry.title)")
+                }
+            }
+            NavigationLink {
+                PhoneTitleDetailView(store: store, client: client, kind: selectedKind, entry: entry)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(Color.appText)
+                    if let note = phoneLibraryNote(entry.note) {
+                        Text(note)
+                            .font(.footnote)
+                            .foregroundStyle(Color.appDim)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(width: 208, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PhonePressButtonStyle())
+        }
+        .frame(width: 208, alignment: .leading)
+        .contextMenu {
+            if playable {
+                Button("Play", systemImage: "play.fill") {
+                    playHapticCount += 1
+                    Task { await store.play(entry, featured: entry.featuredPath != nil) }
+                }
+            }
+            if selectedKind != .cloud, store.selectedLibrary == nil,
+               entry.mediaIdentifier != nil || selectedKind == .movie {
+                Button("Mark as Watched", systemImage: "checkmark.circle") {
+                    Task { await markContinueWatched(entry) }
+                }
+            }
+            if store.selectedLibrary == nil {
+                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
+                    Task { await hideContinueEntry(entry) }
+                }
+            }
         }
     }
 
@@ -352,35 +352,13 @@ struct PhoneLibraryView: View {
     }
 
     private func posterTile(_ entry: LiveLibraryEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PhoneArtworkView(
-                cacheKey: "lib-poster:\(selectedKind.rawValue):\(entry.id)",
-                source: .entry(client, entry, false)
-            )
-            .aspectRatio(2 / 3, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.appKeyline, lineWidth: 1))
-
-            Text(entry.title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
-                .foregroundStyle(Color.appText)
-            HStack(spacing: 6) {
-                if !entry.note.isEmpty {
-                    Text(entry.note)
-                        .lineLimit(1)
-                }
-                if let rating = entry.rating {
-                    Label(String(format: "%.1f", rating), systemImage: "star.fill")
-                        .foregroundStyle(Color.appAccent)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .layoutPriority(1)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(Color.appMuted)
-        }
-        .accessibilityElement(children: .combine)
+        PhonePosterTile(
+            cacheKey: "lib-poster:\(selectedKind.rawValue):\(entry.id)",
+            source: .entry(client, entry, false),
+            title: entry.title,
+            facts: phoneLibraryNote(entry.note) ?? "",
+            rating: entry.rating
+        )
     }
 
     private func markContinueWatched(_ entry: LiveLibraryEntry) async {
@@ -414,9 +392,12 @@ struct PhoneLibraryView: View {
     }
 
     private func loadPage(offset: Int, append: Bool) async {
+        loadGeneration += 1
+        let generation = loadGeneration
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        appendFailed = false
+        defer { if generation == loadGeneration { loading = false } }
         do {
             let loaded = try await client.page(
                 kind: selectedKind,
@@ -425,6 +406,7 @@ struct PhoneLibraryView: View {
                 query: activeQuery,
                 view: selectedView
             )
+            guard generation == loadGeneration else { return }
             page = loaded
             nextOffset = loaded.nextOffset
             if append {
@@ -433,10 +415,11 @@ struct PhoneLibraryView: View {
             } else {
                 items = loaded.items
             }
+            pageSerial += 1
             let prefetchTargets = loaded.items.prefix(18).map { entry in
                 (
-                    key: "grid:\(selectedKind.rawValue):\(entry.id)",
-                    maxPixelSize: 420,
+                    key: "lib-poster:\(selectedKind.rawValue):\(entry.id)",
+                    maxPixelSize: 630,
                     source: PhoneArtworkSource.entry(client, entry, false)
                 )
             }
@@ -446,6 +429,8 @@ struct PhoneLibraryView: View {
         } catch is CancellationError {
             return
         } catch {
+            guard generation == loadGeneration else { return }
+            appendFailed = append
             errorMessage = "Could not load \(selectedKind.label)."
         }
     }

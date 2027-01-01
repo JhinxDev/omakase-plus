@@ -6,7 +6,14 @@ struct PhoneHomeView: View {
     let client: LiveLibraryClient
     var onOpenSearch: () -> Void = {}
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A card of the merged "Continue watching" list with the row it came from.
+    private struct ContinueItem: Identifiable {
+        let card: PhoneHomeCard
+        let row: PhoneHomeRow
+
+        var id: String { "\(row.id)/\(card.id)" }
+    }
+
     @State private var projection: PhoneHomeProjection?
     @State private var loading = false
     @State private var loadError: String?
@@ -14,55 +21,59 @@ struct PhoneHomeView: View {
     @State private var showEditor = false
     @State private var isTabVisible = false
     @State private var playHapticCount = 0
+    @State private var continueFilter: LiveLibraryKind?
+    @State private var showAllContinue = false
+    @State private var scrolledPast = false
+
+    private let continueLimit = 5
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    if let projection {
-                        heroSection(projection)
-                        let visibleRows = projection.rows.filter { !$0.cards.isEmpty }
-                        if visibleRows.isEmpty {
-                            emptyHomeCard
-                        } else {
-                            ForEach(visibleRows) { row in
-                                shelfSection(row)
-                            }
-                        }
-                    } else if loading {
-                        ProgressView("Loading Home…")
-                            .tint(Color.appAccent)
-                            .frame(maxWidth: .infinity, minHeight: 280)
-                    } else if let loadError {
-                        VStack(spacing: 14) {
-                            Text(loadError)
-                                .foregroundStyle(Color.appWarning)
-                            Button("Retry") {
+            GeometryReader { screen in
+                let fullHeight = screen.size.height + screen.safeAreaInsets.top + screen.safeAreaInsets.bottom
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        if let projection {
+                            stage(projection, height: fullHeight * 0.55)
+                            rows(projection)
+                        } else if loading {
+                            PhoneMessage(title: "Loading Home…", loading: true)
+                                .padding(.top, fullHeight * 0.34)
+                        } else if let loadError {
+                            PhoneMessage(icon: "wifi.exclamationmark", title: loadError, actionTitle: "Retry") {
                                 Task { await loadHome() }
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color.appAccent)
-                            .foregroundStyle(Color.appBackground)
+                            .padding(.top, fullHeight * 0.28)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 260)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 32)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 28)
+                .ignoresSafeArea(edges: .top)
+                .phonePictureBar(solid: scrolledPast)
+                .refreshable {
+                    await loadHome()
+                }
             }
-            .phoneSoftTopScrollEdge()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Home")
             .toolbarTitleDisplayMode(.inline)
-            .phoneDemoToolbar(store: store)
+            .phoneHomeLeadingToolbar(store: store)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("Home")
+                        .font(.headline)
+                        .opacity(scrolledPast ? 1 : 0)
+                        .accessibilityHidden(!scrolledPast)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showEditor = true
                     } label: {
                         Image(systemName: "slider.horizontal.3")
                     }
+                    .tint(Color.appText)
                     .accessibilityLabel("Edit Home")
                     .accessibilityIdentifier("phone.home.edit")
                     .disabled(projection?.layout == nil)
@@ -79,9 +90,6 @@ struct PhoneHomeView: View {
                         await loadHome()
                     }
                 }
-            }
-            .refreshable {
-                await loadHome()
             }
             .task(id: "\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)") {
                 await loadHome()
@@ -102,321 +110,369 @@ struct PhoneHomeView: View {
                 PhoneTitleDetailView(store: store, client: client, kind: item.kind, entry: item.entry)
             }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
+            .sensoryFeedback(.selection, trigger: continueFilter)
         }
     }
 
-    private func domainKey(_ domain: LiveLibraryKind) -> String {
-        domain.rawValue
-    }
+    // MARK: - Spotlight
 
     private func spotlightCard(for key: String, in projection: PhoneHomeProjection?) -> PhoneHomeCard? {
         guard let projection else { return nil }
         return projection.rows.lazy.compactMap { row in
-            row.cards.first { $0.entry.watchPath != nil && domainKey($0.domain) == key }
+            row.cards.first { $0.entry.watchPath != nil && $0.domain.rawValue == key }
         }.first
     }
 
-    private var activeSpotlightDomain: String? {
-        projection?.layout?.spotlightDomain.map { $0 == "movies" ? "movie" : $0 }
-    }
-
-    private var heroCard: PhoneHomeCard? {
-        if let selected = activeSpotlightDomain, let match = spotlightCard(for: selected, in: projection) {
+    private func heroCard(in projection: PhoneHomeProjection) -> PhoneHomeCard? {
+        let domain = projection.layout?.spotlightDomain.map { $0 == "movies" ? "movie" : $0 }
+        if let domain, let match = spotlightCard(for: domain, in: projection) {
             return match
         }
-        return projection?.rows.lazy.compactMap { $0.cards.first(where: { $0.entry.watchPath != nil }) }.first
+        return projection.rows.lazy.compactMap { $0.cards.first(where: { $0.entry.watchPath != nil }) }.first
     }
 
-    private func heroSection(_ projection: PhoneHomeProjection) -> some View {
-        let featured = heroCard
-        let artPath = featured?.artwork.landscape ?? projection.banner.artwork.landscape
-        let spotlightOptions: [(key: String, label: String)] = [
-            ("anime", "Anime"),
-            ("movie", "Movies"),
-            ("tv", "TV Shows"),
-        ].filter { spotlightCard(for: $0.key, in: projection) != nil }
-        return ZStack(alignment: .bottomLeading) {
-            PhoneArtworkView(
-                cacheKey: "home:\(artPath ?? projection.banner.title)",
-                source: artPath.map { .home(client, $0) },
-                maxPixelSize: 1200
-            )
-            .frame(minHeight: 340)
-            .frame(maxWidth: .infinity)
-            .overlay(
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.appBackground.opacity(0.42), location: 0.0),
-                        .init(color: Color.clear, location: 0.28),
-                        .init(color: Color.appBackground.opacity(0.72), location: 0.72),
-                        .init(color: Color.appBackground, location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
+    /// The wide picture and the poster of the title on the stage, never another title's.
+    private func stageArt(in projection: PhoneHomeProjection) -> (wide: String?, poster: String?) {
+        let banner = projection.banner
+        guard let card = heroCard(in: projection) else {
+            return (banner.artwork.landscape, banner.artwork.poster)
+        }
+        let sameTitle = banner.title == card.title
+        return (
+            card.artwork.landscape ?? card.episodeArtwork ?? (sameTitle ? banner.artwork.landscape : nil),
+            card.artwork.poster ?? (sameTitle ? banner.artwork.poster : nil)
+        )
+    }
 
-            VStack(alignment: .leading, spacing: 8) {
-                if spotlightOptions.count > 1 {
-                    PhoneGlassGroup(spacing: 6) {
-                        HStack(spacing: 6) {
-                            ForEach(spotlightOptions, id: \.key) { option in
-                                let selected = (activeSpotlightDomain ?? featured.map { domainKey($0.domain) }) == option.key
-                                Button {
-                                    Task { await updateSpotlight(option.key) }
-                                } label: {
-                                    Text(option.label)
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .foregroundStyle(selected ? Color.appBackground : Color.appText)
-                                        .phoneGlassControl(
-                                            in: Capsule(),
-                                            tint: selected ? Color.appAccent.opacity(0.85) : nil,
-                                            interactive: true
-                                        )
-                                }
-                                .buttonStyle(PhonePressButtonStyle())
-                            }
-                        }
-                    }
-                }
-                Text(featured?.title ?? projection.banner.title)
-                    .font(.title2.bold())
-                    .lineLimit(2)
+    private func stage(_ projection: PhoneHomeProjection, height: CGFloat) -> some View {
+        let featured = heroCard(in: projection)
+        let art = stageArt(in: projection)
+        let title = featured?.title ?? projection.banner.title
+        let facts = featured.map { stageFacts($0) } ?? phoneFacts([projection.banner.mediaDetail])
+        let percent = featured?.progress.percent ?? 0
+
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("phone.home.heroTitle")
-                let subtitle = featured.map { card in
-                    let rawSubtitle = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let remaining = card.progress.remainingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !remaining.isEmpty && !rawSubtitle.localizedCaseInsensitiveContains(remaining) {
-                        return [rawSubtitle, remaining].filter { !$0.isEmpty }.joined(separator: " · ")
+                    .onGeometryChange(for: Bool.self) { proxy in
+                        proxy.frame(in: .scrollView(axis: .vertical)).maxY < 104
+                    } action: { passed in
+                        scrolledPast = passed
                     }
-                    return rawSubtitle
-                } ?? projection.banner.mediaDetail
-                if !subtitle.isEmpty {
-                    Text(subtitle)
+                if !facts.isEmpty {
+                    Text(facts)
                         .font(.subheadline)
                         .foregroundStyle(Color.appMuted)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .accessibilityIdentifier("phone.home.heroSubtitle")
                 }
-                if let featured {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) {
-                            heroActionButtons(featured)
-                        }
-                        VStack(alignment: .leading, spacing: 10) {
-                            heroActionButtons(featured)
-                        }
-                    }
-                }
             }
-            .padding(16)
+            if percent > 0 {
+                PhoneProgressLine(value: Double(percent) / 100, label: featured.flatMap { timeLeft($0) })
+            }
+            if let featured {
+                stageButtons(featured)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .bottomLeading)
-        .clipped()
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
+        .background {
+            PhoneStagePicture(
+                wide: art.wide.map { PhoneStagePicture.Art(key: "home:\($0)", source: .home(client, $0)) },
+                poster: art.poster.map { PhoneStagePicture.Art(key: "home-poster:\($0)", source: .home(client, $0)) }
+            )
+        }
+    }
+
+    private func stageButtons(_ card: PhoneHomeCard) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                playButton(card)
+                detailsButton(card, fill: card.entry.watchPath == nil)
+            }
+            VStack(spacing: 10) {
+                playButton(card)
+                detailsButton(card, fill: true)
+            }
+        }
+        .padding(.top, 2)
     }
 
     @ViewBuilder
-    private func heroActionButtons(_ featured: PhoneHomeCard) -> some View {
-        if featured.entry.watchPath != nil {
+    private func playButton(_ card: PhoneHomeCard) -> some View {
+        if card.entry.watchPath != nil {
             Button {
-                playHapticCount += 1
-                Task { await store.play(featured.entry) }
+                play(card)
             } label: {
-                Label(featured.playLabel, systemImage: "play.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                Label(card.playLabel, systemImage: "play.fill")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.appAccent)
-            .foregroundStyle(Color.appBackground)
+            .buttonStyle(PhonePrimaryButtonStyle())
             .disabled(store.openingPlayback)
         }
-        Button {
-            selectedEntry = PhoneDetailSelection(kind: featured.domain, entry: featured.entry)
-        } label: {
-            Label("More info", systemImage: "info.circle")
-                .font(.subheadline.weight(.semibold))
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+    }
+
+    private func detailsButton(_ card: PhoneHomeCard, fill: Bool) -> some View {
+        Button("Details") {
+            open(card)
         }
-        .buttonStyle(.bordered)
-        .tint(Color.appAccent)
+        .buttonStyle(PhoneSecondaryButtonStyle(fill: fill))
         .accessibilityIdentifier("phone.home.heroInfo")
     }
 
-    private var emptyHomeCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Nothing in progress yet")
-                .font(.headline)
-            Text("Explore Anime, Movies, or TV Shows in your Library or Discover to start watching.")
-                .font(.subheadline)
-                .foregroundStyle(Color.appMuted)
-            Button("Search & Discover", action: onOpenSearch)
-                .buttonStyle(.borderedProminent)
-                .tint(Color.appAccent)
-                .foregroundStyle(Color.appBackground)
+    // MARK: - Facts
+
+    private func remainingLabel(_ card: PhoneHomeCard) -> String {
+        card.progress.remainingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func timeLeft(_ card: PhoneHomeCard) -> String? {
+        let remaining = remainingLabel(card)
+        return remaining.lowercased().hasSuffix(" left") ? remaining : nil
+    }
+
+    /// Where the card stands ("Episode 3", "S1 E2", a year), without the time left.
+    private func place(_ card: PhoneHomeCard) -> [String?] {
+        let remaining = remainingLabel(card)
+        return card.subtitle
+            .components(separatedBy: " · ")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { part in
+                !part.isEmpty
+                    && !part.lowercased().hasSuffix(" left")
+                    && (remaining.isEmpty || !part.localizedCaseInsensitiveContains(remaining))
+            }
+            .map { phoneLibraryNote($0) }
+    }
+
+    /// How far the series is, such as "2 of 10 watched".
+    private func watchedCount(_ card: PhoneHomeCard) -> String? {
+        if let done = card.progressEpisodes, let total = card.episodeTotal, total > 0 {
+            return "\(done) of \(total) watched"
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal, 16)
+        let remaining = remainingLabel(card)
+        guard timeLeft(card) == nil, remaining.contains(where: \.isNumber) else { return nil }
+        return remaining
+    }
+
+    private func stageFacts(_ card: PhoneHomeCard) -> String {
+        var parts = place(card) + [watchedCount(card)]
+        // Without a bar the time left stands with the other facts.
+        if (card.progress.percent ?? 0) <= 0 {
+            parts.append(timeLeft(card))
+        }
+        return phoneFacts(parts)
+    }
+
+    private func listFacts(_ card: PhoneHomeCard) -> String {
+        let upNext = ["Up next", "Next episode ready"].contains(card.detailLabel) ? "Up next" : nil
+        return phoneFacts(place(card) + [timeLeft(card) ?? upNext])
+    }
+
+    // MARK: - Rows
+
+    @ViewBuilder
+    private func rows(_ projection: PhoneHomeProjection) -> some View {
+        let visibleRows = projection.rows.filter { !$0.cards.isEmpty }
+        let continueRows = visibleRows.filter { $0.id.hasPrefix("continue-") }
+        if visibleRows.isEmpty {
+            PhoneMessage(
+                icon: "play.rectangle",
+                title: "Nothing in progress yet",
+                text: "Explore Anime, Movies, or TV Shows in your Library or Discover to start watching.",
+                actionTitle: "Search & Discover",
+                action: onOpenSearch
+            )
+        } else {
+            ForEach(visibleRows) { row in
+                if row.id == continueRows.first?.id {
+                    continueSection(continueRows)
+                } else if !row.id.hasPrefix("continue-") {
+                    shelfSection(row)
+                }
+            }
+        }
+    }
+
+    private func continueSection(_ continueRows: [PhoneHomeRow]) -> some View {
+        let items = continueRows.flatMap { row in row.cards.map { ContinueItem(card: $0, row: row) } }
+        let order: [LiveLibraryKind] = [.anime, .tv, .movie, .cloud]
+        let kinds = order.filter { kind in items.contains { $0.card.domain == kind } }
+        let selected = continueFilter.flatMap { kinds.contains($0) ? $0 : nil }
+        let matching = selected.map { kind in items.filter { $0.card.domain == kind } } ?? items
+        let shown = showAllContinue ? matching : Array(matching.prefix(continueLimit))
+
+        return VStack(alignment: .leading, spacing: 6) {
+            PhoneSectionHeader(
+                title: "Continue watching",
+                identifier: "phone.home.shelf.\(continueRows.first?.id ?? "continue")"
+            )
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+            .contextMenu {
+                ForEach(continueRows) { row in
+                    Button(
+                        continueRows.count == 1 ? "Hide this shelf" : "Hide \(row.label)",
+                        systemImage: "eye.slash"
+                    ) {
+                        Task { await hideShelf(row) }
+                    }
+                }
+            }
+
+            if kinds.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        PhoneChip(title: "All", isSelected: selected == nil) {
+                            continueFilter = nil
+                        }
+                        ForEach(kinds) { kind in
+                            PhoneChip(title: kind == .tv ? "TV shows" : kind.label, isSelected: selected == kind) {
+                                continueFilter = kind
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+
+            VStack(spacing: 0) {
+                ForEach(shown) { item in
+                    continueRow(item)
+                }
+            }
+
+            if matching.count > continueLimit {
+                Button(showAllContinue ? "Show less" : "Show all") {
+                    showAllContinue.toggle()
+                }
+                .buttonStyle(PhoneQuietButtonStyle())
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("phone.home.showAll")
+            }
+        }
+    }
+
+    private func continueRow(_ item: ContinueItem) -> some View {
+        let card = item.card
+        let entry = card.entry
+        let art = card.episodeArtwork ?? card.artwork.landscape ?? card.artwork.poster
+        let isPoster = card.episodeArtwork == nil && card.artwork.landscape == nil
+        let percent = card.progress.percent ?? 0
+        let facts = listFacts(card)
+        let watched = watchedCount(card)
+
+        return HStack(alignment: .center, spacing: 12) {
+            Button {
+                if entry.watchPath != nil {
+                    play(card)
+                } else {
+                    open(card)
+                }
+            } label: {
+                PhoneThumbnail(
+                    cacheKey: "home-card:\(card.id):\(art ?? "")",
+                    source: art.map { .home(client, $0) },
+                    isPoster: isPoster,
+                    progress: Double(percent) / 100,
+                    playGlyph: entry.watchPath != nil
+                )
+                .frame(width: 132, height: 74)
+            }
+            .buttonStyle(PhonePressButtonStyle())
+            .disabled(entry.watchPath != nil && store.openingPlayback)
+            .accessibilityLabel(entry.watchPath != nil ? "\(card.playLabel) \(card.title)" : "View details for \(card.title)")
+
+            Button {
+                open(card)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(card.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.appText)
+                        .lineLimit(2)
+                    if !facts.isEmpty {
+                        Text(facts)
+                            .font(.footnote)
+                            .foregroundStyle(Color.appMuted)
+                            .lineLimit(2)
+                    }
+                    if let watched {
+                        Text(watched)
+                            .font(.footnote)
+                            .foregroundStyle(Color.appDim)
+                            .lineLimit(1)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PhonePressButtonStyle())
+
+            Menu {
+                cardActions(card, row: item.row)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .rotationEffect(.degrees(90))
+                    .foregroundStyle(Color.appDim)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Options for \(card.title)")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
+        .contextMenu {
+            viewActions(card)
+            cardActions(card, row: item.row)
+        }
+    }
+
+    @ViewBuilder
+    private func viewActions(_ card: PhoneHomeCard) -> some View {
+        Button("View details", systemImage: "info.circle") {
+            open(card)
+        }
+        if card.entry.watchPath != nil {
+            Button(card.playLabel, systemImage: "play.fill") {
+                play(card)
+            }
+        }
+    }
+
+    /// What only a card in "Continue watching" offers.
+    @ViewBuilder
+    private func cardActions(_ card: PhoneHomeCard, row: PhoneHomeRow) -> some View {
+        if card.domain != .cloud && (card.anilistID != nil || card.tmdbID != nil || card.domain == .movie || card.entry.mediaIdentifier != nil) {
+            Button("Mark as Watched", systemImage: "checkmark.circle") {
+                Task { await markWatched(card, row: row) }
+            }
+        }
+        Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
+            Task { await hideContinueCard(card, row: row) }
+        }
     }
 
     private func shelfSection(_ row: PhoneHomeRow) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(row.label)
-                .font(.title3.bold())
+        VStack(alignment: .leading, spacing: 10) {
+            PhoneSectionHeader(title: row.label, identifier: "phone.home.shelf.\(row.id)")
                 .padding(.horizontal, 16)
-                .accessibilityIdentifier("phone.home.shelf.\(row.id)")
+                .contentShape(Rectangle())
                 .contextMenu {
                     Button("Hide this shelf", systemImage: "eye.slash") {
                         Task { await hideShelf(row) }
                     }
                 }
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
+                LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(row.cards) { card in
-                        let entry = card.entry
-                        let isContinueRow = row.id.hasPrefix("continue-")
-                        let cardArt = isContinueRow
-                            ? (card.episodeArtwork ?? card.artwork.landscape ?? card.artwork.poster)
-                            : (card.artwork.landscape ?? card.artwork.poster)
-                        let usesPosterFallback = (card.episodeArtwork == nil && card.artwork.landscape == nil && card.artwork.poster != nil)
-                        VStack(alignment: .leading, spacing: 6) {
-                            ZStack(alignment: .bottom) {
-                                Button {
-                                    selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)
-                                } label: {
-                                    PhoneArtworkView(
-                                        cacheKey: "home-card:\(card.id):\(cardArt ?? "")",
-                                        source: cardArt.map { .home(client, $0) },
-                                        maxPixelSize: 520,
-                                        contentMode: usesPosterFallback ? .fit : .fill
-                                    )
-                                    .frame(width: 210, height: 118)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
-                                    )
-                                }
-                                .buttonStyle(PhonePressButtonStyle())
-
-                                if isContinueRow {
-                                    VStack {
-                                        HStack {
-                                            Spacer()
-                                            Menu {
-                                                if card.domain != .cloud && (card.anilistID != nil || card.tmdbID != nil || card.domain == .movie || card.entry.mediaIdentifier != nil) {
-                                                    Button("Mark as Watched", systemImage: "checkmark.circle") {
-                                                        Task { await markWatched(card, row: row) }
-                                                    }
-                                                }
-                                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
-                                                    Task { await hideContinueCard(card, row: row) }
-                                                }
-                                            } label: {
-                                                Image(systemName: "ellipsis")
-                                                    .font(.caption.bold())
-                                                    .foregroundStyle(.white)
-                                                    .frame(width: 28, height: 28)
-                                                    .background(Color.black.opacity(0.62), in: Circle())
-                                                    .frame(minWidth: 44, minHeight: 44)
-                                                    .contentShape(Rectangle())
-                                            }
-                                            .accessibilityLabel("Options for \(card.title)")
-                                        }
-                                        Spacer()
-                                    }
-                                    .frame(width: 210, height: 118)
-                                }
-
-                                if entry.watchPath != nil {
-                                    HStack {
-                                        Spacer()
-                                        Button {
-                                            playHapticCount += 1
-                                            Task { await store.play(entry) }
-                                        } label: {
-                                            Image(systemName: "play.fill")
-                                                .font(.caption.bold())
-                                                .foregroundStyle(.white)
-                                                .frame(width: 32, height: 32)
-                                                .phoneOverlayControl(in: Circle())
-                                                .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                                                .frame(minWidth: 44, minHeight: 44)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(PhonePressButtonStyle())
-                                        .disabled(store.openingPlayback)
-                                        .accessibilityLabel("\(card.playLabel) \(card.title)")
-                                        .padding(.trailing, 2)
-                                        .padding(.bottom, (card.progress.percent ?? 0) > 0 ? 10 : 2)
-                                    }
-                                }
-
-                                if let pct = card.progress.percent, pct > 0 {
-                                    ProgressView(value: Double(min(pct, 100)), total: 100)
-                                        .tint(Color.appAccent)
-                                        .padding(.horizontal, 8)
-                                        .padding(.bottom, 6)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            Button {
-                                selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(card.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .lineLimit(1)
-                                        .foregroundStyle(Color.appText)
-                                    let caption = (card.detailLabel.isEmpty || card.subtitle.localizedCaseInsensitiveContains(card.detailLabel))
-                                        ? card.subtitle
-                                        : [card.subtitle, card.detailLabel].filter { !$0.isEmpty }.joined(separator: " · ")
-                                    if !caption.isEmpty {
-                                        Text(caption)
-                                            .font(.caption)
-                                            .foregroundStyle(Color.appMuted)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .frame(width: 210, alignment: .leading)
-                            }
-                            .buttonStyle(PhonePressButtonStyle())
-                        }
-                        .frame(width: 210, alignment: .leading)
-                        .scrollTransition(.interactive, axis: .horizontal) { [reduceMotion] content, phase in
-                            content
-                                .scaleEffect(reduceMotion || phase.isIdentity ? 1.0 : 0.97)
-                                .opacity(phase.isIdentity ? 1.0 : 0.88)
-                        }
-                        .contextMenu {
-                            Button("View details", systemImage: "info.circle") {
-                                selectedEntry = PhoneDetailSelection(kind: card.domain, entry: entry)
-                            }
-                            if entry.watchPath != nil {
-                                Button(card.playLabel, systemImage: "play.fill") {
-                                    playHapticCount += 1
-                                    Task { await store.play(entry) }
-                                }
-                            }
-                            if row.id.hasPrefix("continue-") {
-                                if card.domain != .cloud && (card.anilistID != nil || card.tmdbID != nil || card.domain == .movie || card.entry.mediaIdentifier != nil) {
-                                    Button("Mark as Watched", systemImage: "checkmark.circle") {
-                                        Task { await markWatched(card, row: row) }
-                                    }
-                                }
-                                Button("Remove from Continue Watching", systemImage: "eye.slash", role: .destructive) {
-                                    Task { await hideContinueCard(card, row: row) }
-                                }
-                            }
-                        }
+                        shelfCard(card)
                     }
                 }
                 .scrollTargetLayout()
@@ -426,31 +482,57 @@ struct PhoneHomeView: View {
         }
     }
 
-    private func updateSpotlight(_ target: String) async {
-        do {
-            _ = try await client.setSpotlightDomain(target)
-            await loadHome()
-        } catch FixtureConnectionError.unauthorized {
-            store.handleUnauthorized()
-        } catch {
-            store.errorMessage = "Couldn't update Home spotlight."
+    private func shelfCard(_ card: PhoneHomeCard) -> some View {
+        let art = card.artwork.landscape ?? card.artwork.poster
+        let facts = phoneFacts(card.subtitle.components(separatedBy: " · ").map { phoneLibraryNote($0) })
+        return Button {
+            open(card)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                PhoneThumbnail(
+                    cacheKey: "home-card:\(card.id):\(art ?? "")",
+                    source: art.map { .home(client, $0) },
+                    isPoster: card.artwork.landscape == nil,
+                    radius: 10
+                )
+                .frame(width: 220, height: 124)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(card.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.appText)
+                        .lineLimit(1)
+                    if !facts.isEmpty {
+                        Text(facts)
+                            .font(.footnote)
+                            .foregroundStyle(Color.appDim)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .frame(width: 220, alignment: .leading)
+            .accessibilityElement(children: .combine)
         }
+        .buttonStyle(PhonePressButtonStyle())
+        .contextMenu {
+            viewActions(card)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func open(_ card: PhoneHomeCard) {
+        selectedEntry = PhoneDetailSelection(kind: card.domain, entry: card.entry)
+    }
+
+    private func play(_ card: PhoneHomeCard) {
+        playHapticCount += 1
+        Task { await store.play(card.entry) }
     }
 
     private func hideContinueCard(_ card: PhoneHomeCard, row: PhoneHomeRow) async {
         do {
-            try await client.hideContinueWatching(domain: domainKey(card.domain), cardID: card.titleID)
-            if var updated = projection {
-                updated.rows = updated.rows.map { existing in
-                    guard existing.id == row.id else { return existing }
-                    return PhoneHomeRow(
-                        id: existing.id,
-                        label: existing.label,
-                        cards: existing.cards.filter { $0.id != card.id }
-                    )
-                }
-                projection = updated
-            }
+            try await client.hideContinueWatching(domain: card.domain.rawValue, cardID: card.titleID)
+            removeFromProjection(card, row: row)
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch {
@@ -469,23 +551,26 @@ struct PhoneHomeView: View {
                 progress: card.episodeTotal ?? card.progressEpisodes,
                 episodeTotal: card.episodeTotal
             )
-            if var updated = projection {
-                updated.rows = updated.rows.map { existing in
-                    guard existing.id == row.id else { return existing }
-                    return PhoneHomeRow(
-                        id: existing.id,
-                        label: existing.label,
-                        cards: existing.cards.filter { $0.id != card.id }
-                    )
-                }
-                projection = updated
-            }
+            removeFromProjection(card, row: row)
             await loadHome()
         } catch FixtureConnectionError.unauthorized {
             store.handleUnauthorized()
         } catch {
             store.errorMessage = "Couldn't mark this title as watched."
         }
+    }
+
+    private func removeFromProjection(_ card: PhoneHomeCard, row: PhoneHomeRow) {
+        guard var updated = projection else { return }
+        updated.rows = updated.rows.map { existing in
+            guard existing.id == row.id else { return existing }
+            return PhoneHomeRow(
+                id: existing.id,
+                label: existing.label,
+                cards: existing.cards.filter { $0.id != card.id }
+            )
+        }
+        projection = updated
     }
 
     private func hideShelf(_ row: PhoneHomeRow) async {
@@ -507,11 +592,11 @@ struct PhoneHomeView: View {
             let loaded = try await client.homeProjection(as: PhoneHomeProjection.self)
             projection = loaded
             var prefetchItems: [(key: String, maxPixelSize: Int, source: PhoneArtworkSource)] = []
-            if let bannerArt = loaded.banner.artwork.landscape {
+            if let stageArt = stageArt(in: loaded).wide {
                 prefetchItems.append((
-                    key: "home:\(bannerArt)",
-                    maxPixelSize: 1200,
-                    source: .home(client, bannerArt)
+                    key: "home:\(stageArt)",
+                    maxPixelSize: 1800,
+                    source: .home(client, stageArt)
                 ))
             }
             for row in loaded.rows {

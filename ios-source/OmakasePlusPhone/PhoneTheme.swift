@@ -4,15 +4,25 @@ import QualificationCore
 import SwiftUI
 import UIKit
 
+// The web tokens as sRGB (DESIGN.md, "iPhone and Apple TV").
 extension Color {
-    static let appBackground = Color(omakaseHex: 0x090B10)
-    static let appSurface = Color(omakaseHex: 0x111520)
-    static let appRaised = Color(omakaseHex: 0x181E2D)
-    static let appKeyline = Color(omakaseHex: 0x262D3E)
-    static let appText = Color(omakaseHex: 0xF4F3F8)
-    static let appMuted = Color(omakaseHex: 0xBDC4D1)
-    static let appAccent = Color(omakaseHex: 0xC4B5FD)
-    static let appWarning = Color(omakaseHex: 0xE9B565)
+    static let appBackground = Color(omakaseHex: 0x0B0A0F)
+    static let appSurface = Color(omakaseHex: 0x14131A)
+    static let appRaised = Color(omakaseHex: 0x1D1C25)
+    static let appHigh = Color(omakaseHex: 0x292732)
+    static let appKeyline = Color.white.opacity(0.085)
+    static let appText = Color(omakaseHex: 0xF4F4F8)
+    static let appMuted = Color(omakaseHex: 0xC2C1CB)
+    static let appDim = Color(omakaseHex: 0x9B99A7)
+    /// The one button for the next step.
+    static let appViolet = Color(omakaseHex: 0x6D44D1)
+    static let appVioletUp = Color(omakaseHex: 0x7C53E5)
+    /// Lilac marks what can be pressed or is chosen.
+    static let appAccent = Color(omakaseHex: 0xC6B6FD)
+    static let appMeter = Color(omakaseHex: 0xA287FE)
+    static let appGood = Color(omakaseHex: 0x6CD79D)
+    static let appWarning = Color(omakaseHex: 0xF3C264)
+    static let appBad = Color(omakaseHex: 0xFC7E78)
 
     private init(omakaseHex value: UInt32) {
         self.init(
@@ -253,12 +263,6 @@ extension View {
     }
 
     @ViewBuilder
-    func phoneOverlayControl<S: InsettableShape>(in shape: S) -> some View {
-        background(.ultraThinMaterial, in: shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
-    }
-
-    @ViewBuilder
     func phoneSoftTopScrollEdge() -> some View {
         if #available(iOS 26, *) {
             scrollEdgeEffectStyle(.soft, for: .top)
@@ -267,8 +271,77 @@ extension View {
         }
     }
 
+    /// Pages that open with a picture keep the bar clear until the picture has scrolled away.
+    @ViewBuilder
+    func phonePictureBar(solid: Bool) -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectHidden(!solid, for: .top)
+        } else {
+            toolbarBackground(solid ? Visibility.visible : Visibility.hidden, for: .navigationBar)
+                .toolbarBackground(Color.appBackground, for: .navigationBar)
+        }
+    }
+
+    /// The tint of a sheet's Save or Done: violet where the bar fills it, lilac where it is text.
+    @ViewBuilder
+    func phoneConfirmTint() -> some View {
+        if #available(iOS 26, *) {
+            tint(Color.appViolet)
+        } else {
+            tint(Color.appAccent)
+        }
+    }
+
+    /// Home carries the Omakase mark at the left, before the demo button.
+    @ViewBuilder
+    func phoneHomeLeadingToolbar(store: PhoneSessionStore) -> some View {
+        if #available(iOS 26, *) {
+            toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    PhoneMark()
+                }
+                .sharedBackgroundVisibility(.hidden)
+                if store.isDemoMode {
+                    ToolbarItem(placement: .topBarLeading) {
+                        PhoneDemoButton(store: store)
+                    }
+                }
+            }
+        } else {
+            toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    PhoneMark()
+                }
+                if store.isDemoMode {
+                    ToolbarItem(placement: .topBarLeading) {
+                        PhoneDemoButton(store: store)
+                    }
+                }
+            }
+        }
+    }
+
     func phoneDemoToolbar(store: PhoneSessionStore) -> some View {
         modifier(PhoneDemoToolbarModifier(store: store))
+    }
+}
+
+private struct PhoneDemoButton: View {
+    let store: PhoneSessionStore
+
+    var body: some View {
+        Button {
+            Task { await store.exitDemoMode(toOnboarding: true) }
+        } label: {
+            Label("Demo", systemImage: "play.tv")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .tint(Color.appAccent)
+        .accessibilityLabel("Demo Mode, Connect Server")
+        .accessibilityIdentifier("phone.demo.connectServer")
     }
 }
 
@@ -279,17 +352,7 @@ private struct PhoneDemoToolbarModifier: ViewModifier {
         content.toolbar {
             if store.isDemoMode {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        Task { await store.exitDemoMode(toOnboarding: true) }
-                    } label: {
-                        Label("Demo", systemImage: "play.tv")
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .tint(Color.appAccent)
-                    .accessibilityLabel("Demo Mode, Connect Server")
-                    .accessibilityIdentifier("phone.demo.connectServer")
+                    PhoneDemoButton(store: store)
                 }
             }
         }
@@ -302,6 +365,7 @@ struct PhoneArtworkView: View {
     let fallbackIcon: String
     let maxPixelSize: Int
     let contentMode: ContentMode
+    let plate: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
@@ -312,25 +376,21 @@ struct PhoneArtworkView: View {
         source: PhoneArtworkSource?,
         fallbackIcon: String = "film",
         maxPixelSize: Int = 640,
-        contentMode: ContentMode = .fill
+        contentMode: ContentMode = .fill,
+        plate: Bool = true
     ) {
         self.cacheKey = cacheKey
         self.source = source
         self.fallbackIcon = fallbackIcon
         self.maxPixelSize = maxPixelSize
         self.contentMode = contentMode
+        self.plate = plate
         _image = State(initialValue: PhoneArtworkCache.shared.image(for: cacheKey))
     }
 
     var body: some View {
         Rectangle()
-            .fill(
-                LinearGradient(
-                    colors: [Color.appRaised, Color.appSurface],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
+            .fill(plate ? Color.appRaised : Color.clear)
             .overlay {
                 if let image {
                     if contentMode == .fit {
@@ -346,8 +406,8 @@ struct PhoneArtworkView: View {
                     }
                 } else {
                     Image(systemName: fallbackIcon)
-                        .font(.title2)
-                        .foregroundStyle(Color.appMuted.opacity(0.55))
+                        .font(.title3)
+                        .foregroundStyle(Color.appDim.opacity(0.5))
                         .accessibilityHidden(true)
                 }
             }
