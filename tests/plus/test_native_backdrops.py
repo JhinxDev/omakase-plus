@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from omakase.plus import discover_hub, for_you, movies_store, posters, search_routes
+from omakase.plus import discover_hub, for_you, home_shell, movies_store, posters, search_routes
 from omakase.plus.movie_discovery import MovieDiscoveryService
 from omakase.plus.movies import MovieService
 from tests.plus.test_native_parity import _pair_personal
@@ -285,3 +285,91 @@ def test_native_home_has_no_wide_picture_rather_than_a_poster(system, monkeypatc
     }
     assert cards["Narrow show"]["artwork"]["poster"] == TMDB_POSTER
     assert cards["Saved movie"]["artwork"]["poster"] == TMDB_POSTER
+
+
+def _home_card(card_id, domain, title_id, landscape, poster=None):
+    return {
+        "id": card_id,
+        "domain": domain,
+        "title": card_id,
+        "title_id": title_id,
+        "episode": {"season": 1, "episode": 3},
+        "artwork": {"landscape": landscape, "poster": poster},
+    }
+
+
+def test_native_home_keeps_the_still_of_the_card_the_banner_was_made_from(system, monkeypatch):
+    app, db, sessions, _ = system
+    device = _pair_personal(app, sessions, monkeypatch=monkeypatch)
+    db.execute(
+        "INSERT INTO tv_catalog VALUES(1,11,?,'2027-01-01T00:00:00Z')",
+        (json.dumps({"title": "Show", "poster_url": TMDB_POSTER, "backdrop_url": TMDB_WIDE}),),
+    )
+    db.commit()
+    lead = _home_card("continue-1", "tv", "11", "/plus/series/artwork/tv/11/1/3")
+    banner = {**_home_card("banner", "tv", "11", None), "artwork": lead["artwork"]}
+    row = {"id": "continue-tv", "label": "Continue Watching", "cards": [lead]}
+    monkeypatch.setattr(
+        home_shell, "projection", lambda *args, **kwargs: {"banner": banner, "rows": [row]}
+    )
+
+    home = device.get(LIBRARY_API + "/home").json()
+
+    card = home["rows"][0]["cards"][0]
+    assert card["episode_artwork"] == "episode-artwork/tv/11/1/3"
+    assert card["artwork"]["landscape"] == TMDB_WIDE
+    assert home["banner"]["artwork"]["landscape"] == TMDB_WIDE
+
+
+def test_native_recently_watched_shows_the_series(system, monkeypatch):
+    app, db, sessions, _ = system
+    device = _pair_personal(app, sessions, monkeypatch=monkeypatch)
+    moment = "2027-01-01T00:00:00Z"
+    db.execute(
+        "INSERT INTO tv_catalog VALUES(1,11,?,?)",
+        (
+            json.dumps({"title": "Show", "poster_url": TMDB_POSTER, "backdrop_url": TMDB_WIDE}),
+            moment,
+        ),
+    )
+    movies_store.upsert_movie(
+        db,
+        1,
+        {
+            "imdb_id": "tt0000001",
+            "tmdb_id": 1,
+            "title": "Movie",
+            "poster_url": TMDB_POSTER,
+            "backdrop_url": TMDB_WIDE,
+        },
+        now=moment,
+    )
+    db.commit()
+    cards = [
+        # Monitor 1 of the fixture is AniList title 100.
+        _home_card("recent-anime-5", "anime", "anime-5", None, "/plus/media/100/poster"),
+        _home_card("recent-anime-6", "anime", "anime-6", None, "/plus/media/999/poster"),
+        _home_card(
+            "recent-tv-7", "tv", "tv-7", "/plus/history/artwork/tv/11/1/3", "/plus/tv/11/artwork"
+        ),
+        _home_card("recent-movie", "movie", "movie-tt0000001", "/plus/movies/tt0000001/artwork"),
+    ]
+    banner = _home_card("banner", "tv", "", None)
+    monkeypatch.setattr(
+        home_shell,
+        "projection",
+        lambda *args, **kwargs: {
+            "banner": banner,
+            "rows": [{"id": "recently-watched", "label": "Recently Watched", "cards": cards}],
+        },
+    )
+
+    home = device.get(LIBRARY_API + "/home")
+
+    assert home.status_code == 200, home.text
+    assert {card["id"]: card["artwork"] for card in home.json()["rows"][0]["cards"]} == {
+        "recent-anime-5": {"landscape": "artwork/1/banner", "poster": "artwork/1/poster"},
+        "recent-anime-6": {"landscape": None, "poster": None},
+        "recent-tv-7": {"landscape": TMDB_WIDE, "poster": TMDB_POSTER},
+        "recent-movie": {"landscape": TMDB_WIDE, "poster": TMDB_POSTER},
+    }
