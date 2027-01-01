@@ -24,21 +24,23 @@ struct PhoneTitleDetailView: View {
     @State private var showSeasonPicker = false
     @State private var playHapticCount = 0
     @State private var scrolledPast = false
+    @State private var synopsisShownHeight: CGFloat = 0
+    @State private var synopsisFullHeight: CGFloat = 0
 
     var body: some View {
         GeometryReader { screen in
             let fullHeight = screen.size.height + screen.safeAreaInsets.top + screen.safeAreaInsets.bottom
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    stage(height: fullHeight)
+                    stage(height: fullHeight, barHeight: screen.safeAreaInsets.top)
                     if kind != .movie {
                         episodesBlock
                     }
                 }
                 .padding(.bottom, 32)
             }
+            .phonePictureBar(solid: scrolledPast, height: screen.safeAreaInsets.top)
             .ignoresSafeArea(edges: .top)
-            .phonePictureBar(solid: scrolledPast)
         }
         .background(Color.appBackground.ignoresSafeArea())
         .foregroundStyle(Color.appText)
@@ -112,9 +114,11 @@ struct PhoneTitleDetailView: View {
                                 Text(season.displayName)
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(Color.appText)
-                                Text(seasonSummaryText(season))
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.appDim)
+                                if !seasonSummaryText(season).isEmpty {
+                                    Text(seasonSummaryText(season))
+                                        .font(.footnote)
+                                        .foregroundStyle(Color.appDim)
+                                }
                             }
                             Spacer()
                             if isCurrent {
@@ -150,7 +154,7 @@ struct PhoneTitleDetailView: View {
     }
 
     /// The picture with the title, its facts and story, and what to do next.
-    private func stage(height: CGFloat) -> some View {
+    private func stage(height: CGFloat, barHeight: CGFloat) -> some View {
         let synopsis = episodePage?.titleSummary ?? entry.summary
         let facts = factsLine
 
@@ -175,7 +179,7 @@ struct PhoneTitleDetailView: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("phone.title.name")
                         .onGeometryChange(for: Bool.self) { proxy in
-                            proxy.frame(in: .scrollView(axis: .vertical)).maxY < 104
+                            proxy.frame(in: .scrollView(axis: .vertical)).maxY < barHeight
                         } action: { passed in
                             scrolledPast = passed
                         }
@@ -183,6 +187,7 @@ struct PhoneTitleDetailView: View {
                         Text(facts)
                             .font(.subheadline)
                             .foregroundStyle(Color.appMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
@@ -201,6 +206,8 @@ struct PhoneTitleDetailView: View {
                 actions
             }
             .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .phoneWordShade()
             .padding(.top, height * 0.26)
         }
     }
@@ -211,7 +218,16 @@ struct PhoneTitleDetailView: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.appMuted)
                 .lineLimit(showFullSynopsis ? nil : 3)
-            if synopsis.count > 130 {
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { synopsisShownHeight = $0 }
+                .background(alignment: .topLeading) {
+                    // The whole text, unseen, says whether three lines cut it.
+                    Text(synopsis)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { synopsisFullHeight = $0 }
+                }
+            if showFullSynopsis || synopsisFullHeight > synopsisShownHeight + 1 {
                 Button(showFullSynopsis ? "Less" : "More") {
                     showFullSynopsis.toggle()
                 }
@@ -379,7 +395,8 @@ struct PhoneTitleDetailView: View {
         } else if season.playableCount > 0 && season.playableCount < season.episodeCount {
             parts.append("\(season.playableCount) ready")
         }
-        return parts.isEmpty ? "No episodes" : parts.joined(separator: " · ")
+        // Empty when the server has not counted this season yet.
+        return parts.joined(separator: " · ")
     }
 
     private var factsLine: String {
@@ -415,10 +432,15 @@ struct PhoneTitleDetailView: View {
     /// What the library says about this title and the other facts do not.
     private var titleNote: String? {
         guard let note = phoneLibraryNote(entry.note) else { return nil }
-        // The play button names the episode; the status covers the rest.
-        if note.range(of: #"^(Episode \d+|S\d+ ?E\d+)"#, options: .regularExpression) != nil { return nil }
-        if ["In progress", "Completed"].contains(note) { return nil }
-        return note
+        // Seasons, episodes, the year and the status already stand elsewhere on this page.
+        var known = #"Season \d+|\d+ Episodes?|Episode \d+|S\d+( ?E\d+)?|\d{4}|In progress|Completed"#
+        if (trackedProgress ?? entry.progressEpisodes) != nil, (entry.episodeTotal ?? 0) > 0 {
+            known += #"|Watched \d+/\d+"#
+        }
+        let rest = note.components(separatedBy: " · ").filter {
+            $0.range(of: "^(\(known))$", options: [.regularExpression, .caseInsensitive]) == nil
+        }
+        return rest.isEmpty ? nil : rest.joined(separator: " · ")
     }
 
     private var episodesBlock: some View {
@@ -480,9 +502,13 @@ struct PhoneTitleDetailView: View {
 
     private func episodeRow(_ episode: LiveLibraryEntry) -> some View {
         let title = episode.episodeDisplayTitle
-        let mark = phoneLibraryNote(episode.note)
+        // A bare season ("S1") says nothing next to the season button.
+        let mark = (phoneLibraryNote(episode.note) ?? "")
+            .components(separatedBy: " · ")
+            .filter { $0.range(of: #"^S\d+$"#, options: .regularExpression) == nil }
+            .joined(separator: " · ")
         let facts = phoneFacts([
-            mark.flatMap { $0.caseInsensitiveCompare(title) == .orderedSame ? nil : $0 },
+            mark.caseInsensitiveCompare(title) == .orderedSame ? nil : mark,
             episode.durationLabel,
             episode.watched == true ? "Watched" : nil,
             episode.unavailableLabel,

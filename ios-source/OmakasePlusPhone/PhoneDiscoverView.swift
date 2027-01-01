@@ -69,7 +69,7 @@ struct PhoneDiscoverView: View {
             .refreshable {
                 await retryLastLoad()
             }
-            .phoneSoftTopScrollEdge()
+            .phoneListBar()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Discover")

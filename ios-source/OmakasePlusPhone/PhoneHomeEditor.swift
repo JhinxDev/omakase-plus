@@ -65,23 +65,29 @@ struct PhoneHomeEditor: View {
                             } label: {
                                 Image(systemName: row.hidden ? "eye.slash" : "eye")
                                     .foregroundStyle(row.hidden ? Color.appDim : Color.appAccent)
-                                    .frame(minWidth: 44, minHeight: 44)
+                                    .frame(width: 44, height: 36)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
                             .accessibilityLabel(row.hidden ? "Show \(row.label)" : "Hide \(row.label)")
                             .accessibilityIdentifier("phone.home.editor.toggle.\(row.id)")
                         }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparatorTint(Color.appKeyline)
                     }
                     .onMove { rows.move(fromOffsets: $0, toOffset: $1) }
-                } header: {
-                    PhoneListHeading("Shelves")
-                } footer: {
+
+                    // A row rather than a list footer, which gets its own grey band.
                     Text(footerText)
                         .font(.footnote)
                         .foregroundStyle(errorText == nil ? Color.appDim : Color.appWarning)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } header: {
+                    PhoneListHeading("Shelves")
                 }
+                .listSectionSeparator(.hidden)
 
                 Section {
                     Button(role: .destructive) {
@@ -89,14 +95,15 @@ struct PhoneHomeEditor: View {
                     } label: {
                         Text("Reset to default layout")
                             .foregroundStyle(Color.appBad)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .disabled(saving)
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
             }
-            .listStyle(.plain)
+            .listStyle(.grouped)
             .environment(\.editMode, .constant(.active))
             .scrollContentBackground(.hidden)
             .background(Color.appBackground.ignoresSafeArea())

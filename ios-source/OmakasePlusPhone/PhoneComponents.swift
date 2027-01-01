@@ -542,6 +542,37 @@ struct PhoneNoteLine: View {
     }
 }
 
+extension View {
+    /// A dark fade that starts a little above the words and holds under them, so that a
+    /// bright part of a picture never stands behind text, however tall the words are.
+    func phoneWordShade() -> some View {
+        background(alignment: .top) {
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.appBackground.opacity(0), Color.appBackground.opacity(0.6)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 96)
+                Color.appBackground.opacity(0.6)
+            }
+            .padding(.top, -96)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A soft grey field without an outline.
+struct PhoneFieldLook: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
 struct PhoneHairline: View {
     var body: some View {
         Rectangle()

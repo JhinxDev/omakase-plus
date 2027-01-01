@@ -217,6 +217,14 @@ final class PhoneShowcaseCaptureTests: XCTestCase {
         openTab("Library", app)
         try await capture("25-ios-demo-library", app, after: 2)
 
+        let searchButton = app.buttons["phone.library.searchButton"]
+        XCTAssertTrue(searchButton.waitForExistence(timeout: 5))
+        searchButton.tap()
+        XCTAssertTrue(app.textFields["phone.library.search"].waitForExistence(timeout: 5))
+        try await capture("35-ios-demo-library-search", app, after: 1.5)
+        app.buttons["Cancel"].tap()
+        try await Task.sleep(for: .seconds(1))
+
         app.segmentedControls.buttons["TV Shows"].tap()
         try await captureTitle(
             page: "26-ios-demo-title",

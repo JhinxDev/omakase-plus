@@ -45,7 +45,7 @@ struct PhoneCatalogDetailView: View {
             let fullHeight = screen.size.height + screen.safeAreaInsets.top + screen.safeAreaInsets.bottom
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    header(height: fullHeight)
+                    header(height: fullHeight, barHeight: screen.safeAreaInsets.top)
                     actionSection
                         .padding(.horizontal, 16)
                     if let feedbackMessage {
@@ -73,8 +73,8 @@ struct PhoneCatalogDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 32)
             }
+            .phonePictureBar(solid: scrolledPast, height: screen.safeAreaInsets.top)
             .ignoresSafeArea(edges: .top)
-            .phonePictureBar(solid: scrolledPast)
         }
         .background(Color.appBackground.ignoresSafeArea())
         .foregroundStyle(Color.appText)
@@ -126,14 +126,14 @@ struct PhoneCatalogDetailView: View {
     }
 
     /// The poster, blurred, behind the sharp poster with its title and facts.
-    private func header(height: CGFloat) -> some View {
+    private func header(height: CGFloat, barHeight: CGFloat) -> some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
             : AnyLayout(HStackLayout(alignment: .bottom, spacing: 14))
-        var parts: [String?] = metadataChips
-        parts += (card.genres ?? []).prefix(2).map { Optional($0) }
-        parts.append(formattedScore)
-        let facts = phoneFacts(parts)
+        let facts = phoneFacts(metadataChips)
+        var extra: [String?] = (card.genres ?? []).prefix(2).map { Optional($0) }
+        extra.append(formattedScore)
+        let taste = phoneFacts(extra)
 
         return layout {
             Color.appRaised
@@ -155,15 +155,21 @@ struct PhoneCatalogDetailView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("phone.catalog.title")
                     .onGeometryChange(for: Bool.self) { proxy in
-                        proxy.frame(in: .scrollView(axis: .vertical)).maxY < 104
+                        proxy.frame(in: .scrollView(axis: .vertical)).maxY < barHeight
                     } action: { passed in
                         scrolledPast = passed
                     }
-                if !facts.isEmpty {
-                    Text(facts)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.appMuted)
+                VStack(alignment: .leading, spacing: 2) {
+                    if !facts.isEmpty {
+                        Text(facts)
+                    }
+                    if !taste.isEmpty {
+                        Text(taste)
+                    }
                 }
+                .font(.subheadline)
+                .foregroundStyle(Color.appMuted)
+                .fixedSize(horizontal: false, vertical: true)
                 if isSaved {
                     Label("In Watchlist", systemImage: "bookmark.fill")
                         .font(.footnote.weight(.semibold))
@@ -173,7 +179,7 @@ struct PhoneCatalogDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 112)
+        .padding(.top, barHeight)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, minHeight: height * 0.4, alignment: .bottomLeading)
         .background {

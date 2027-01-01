@@ -6,6 +6,8 @@ struct PhoneHomeView: View {
     let client: LiveLibraryClient
     var onOpenSearch: () -> Void = {}
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     /// A card of the merged "Continue watching" list with the row it came from.
     private struct ContinueItem: Identifiable {
         let card: PhoneHomeCard
@@ -34,7 +36,7 @@ struct PhoneHomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
                         if let projection {
-                            stage(projection, height: fullHeight * 0.55)
+                            stage(projection, height: fullHeight * 0.55, barHeight: screen.safeAreaInsets.top)
                             rows(projection)
                         } else if loading {
                             PhoneMessage(title: "Loading Home…", loading: true)
@@ -49,11 +51,11 @@ struct PhoneHomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 32)
                 }
-                .ignoresSafeArea(edges: .top)
-                .phonePictureBar(solid: scrolledPast)
                 .refreshable {
                     await loadHome()
                 }
+                .phonePictureBar(solid: scrolledPast, height: screen.safeAreaInsets.top)
+                .ignoresSafeArea(edges: .top)
             }
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
@@ -144,7 +146,7 @@ struct PhoneHomeView: View {
         )
     }
 
-    private func stage(_ projection: PhoneHomeProjection, height: CGFloat) -> some View {
+    private func stage(_ projection: PhoneHomeProjection, height: CGFloat, barHeight: CGFloat) -> some View {
         let featured = heroCard(in: projection)
         let art = stageArt(in: projection)
         let title = featured?.title ?? projection.banner.title
@@ -160,7 +162,7 @@ struct PhoneHomeView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("phone.home.heroTitle")
                     .onGeometryChange(for: Bool.self) { proxy in
-                        proxy.frame(in: .scrollView(axis: .vertical)).maxY < 104
+                        proxy.frame(in: .scrollView(axis: .vertical)).maxY < barHeight
                     } action: { passed in
                         scrolledPast = passed
                     }
@@ -180,6 +182,10 @@ struct PhoneHomeView: View {
             }
         }
         .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .phoneWordShade()
+        // With large text the words are taller than the stage and must start below the bar.
+        .padding(.top, barHeight)
         .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
         .background {
             PhoneStagePicture(
@@ -394,12 +400,12 @@ struct PhoneHomeView: View {
                     Text(card.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.appText)
-                        .lineLimit(2)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
                     if !facts.isEmpty {
                         Text(facts)
                             .font(.footnote)
                             .foregroundStyle(Color.appMuted)
-                            .lineLimit(2)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
                     }
                     if let watched {
                         Text(watched)

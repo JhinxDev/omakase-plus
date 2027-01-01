@@ -104,7 +104,7 @@ struct PhoneWatchlistView: View {
         .refreshable {
             await reload()
         }
-        .phoneSoftTopScrollEdge()
+        .phoneListBar()
         .background(Color.appBackground.ignoresSafeArea())
         .foregroundStyle(Color.appText)
         .navigationTitle("Watchlist")

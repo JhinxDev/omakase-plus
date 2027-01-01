@@ -33,30 +33,30 @@ struct PhoneSettingsView: View {
                                 .foregroundStyle(Color.appMuted)
                         }
                         .padding(.vertical, 6)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                         Button("Connect Your Server") {
                             Task { await store.exitDemoMode(toOnboarding: true) }
                         }
                         .foregroundStyle(Color.appAccent)
                         .fontWeight(.semibold)
-                        .frame(minHeight: 44)
                         .accessibilityIdentifier("phone.settings.connectServer")
                     } header: {
                         PhoneListHeading("Demo session")
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 } else if let profile = store.activeProfile {
                     Section {
                         LabeledContent("Profile", value: profile.profile.name)
-                            .frame(minHeight: 44)
                         LabeledContent("Server", value: profile.serverAddress)
-                            .frame(minHeight: 44)
                     } header: {
                         PhoneListHeading("Connected server")
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
                 if !store.isDemoMode && store.libraries.count > 1 {
@@ -71,7 +71,6 @@ struct PhoneSettingsView: View {
                                     Image(systemName: "checkmark").foregroundStyle(Color.appAccent)
                                 }
                             }
-                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         ForEach(store.libraries.filter { $0.kind == .household }) { option in
@@ -85,7 +84,6 @@ struct PhoneSettingsView: View {
                                         Image(systemName: "checkmark").foregroundStyle(Color.appAccent)
                                     }
                                 }
-                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
                         }
@@ -94,6 +92,7 @@ struct PhoneSettingsView: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
                 if !store.isDemoMode && store.roster.entries.count > 1 {
@@ -114,7 +113,6 @@ struct PhoneSettingsView: View {
                                         Image(systemName: "checkmark").foregroundStyle(Color.appAccent)
                                     }
                                 }
-                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
                         }
@@ -123,6 +121,7 @@ struct PhoneSettingsView: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
                 Section {
@@ -131,21 +130,19 @@ struct PhoneSettingsView: View {
                             Text(item.label).tag(item.code)
                         }
                     }
-                    .frame(minHeight: 44)
                     Toggle("Subtitles always on", isOn: $store.subtitlesAlways)
                         .tint(Color.appViolet)
-                        .frame(minHeight: 44)
                     Picker("Subtitle language", selection: $store.subtitleLanguage) {
                         ForEach(languages, id: \.code) { item in
                             Text(item.label).tag(item.code)
                         }
                     }
-                    .frame(minHeight: 44)
                 } header: {
                     PhoneListHeading("Playback defaults")
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
 
                 Section {
                     Button(cacheClearedNotice ? "Artwork cache cleared" : "Clear artwork cache") {
@@ -153,12 +150,12 @@ struct PhoneSettingsView: View {
                         cacheClearedNotice = true
                     }
                     .foregroundStyle(Color.appAccent)
-                    .frame(minHeight: 44)
                 } header: {
                     PhoneListHeading("Storage")
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
 
                 if !store.isDemoMode {
                     Section {
@@ -166,7 +163,6 @@ struct PhoneSettingsView: View {
                             showAddProfile = true
                         }
                         .foregroundStyle(Color.appAccent)
-                        .frame(minHeight: 44)
 
                         Button(role: .destructive) {
                             confirmDisconnect = true
@@ -174,12 +170,12 @@ struct PhoneSettingsView: View {
                             Text("Disconnect this profile")
                                 .foregroundStyle(Color.appBad)
                         }
-                        .frame(minHeight: 44)
                     } header: {
                         PhoneListHeading("Account")
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
                 Section {
@@ -196,30 +192,31 @@ struct PhoneSettingsView: View {
                         Label("Report a Bug / Feedback", systemImage: "ladybug")
                     }
                     .foregroundStyle(Color.appAccent)
-                    .frame(minHeight: 44)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                     Link(destination: Self.supportURL) {
                         Label("Support & Documentation", systemImage: "questionmark.circle")
                     }
                     .foregroundStyle(Color.appAccent)
-                    .frame(minHeight: 44)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                     Link(destination: Self.privacyURL) {
                         Label("Privacy Policy", systemImage: "hand.raised")
                     }
                     .foregroundStyle(Color.appAccent)
-                    .frame(minHeight: 44)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                     LabeledContent("Version", value: appVersionLabel)
-                        .frame(minHeight: 44)
                 } header: {
                     PhoneListHeading("About")
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
             }
-            .listStyle(.plain)
+            .listStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .phoneListBar()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Settings")

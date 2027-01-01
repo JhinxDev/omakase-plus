@@ -25,6 +25,8 @@ struct PhoneLibraryView: View {
     /// Counts the loads, so that a slow one cannot overwrite a newer one.
     @State private var loadGeneration = 0
     @State private var pageSerial = 0
+    @State private var searchOpen = false
+    @FocusState private var searchFocused: Bool
 
     private var columns: [GridItem] {
         Array(
@@ -37,6 +39,10 @@ struct PhoneLibraryView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
+                    if searchOpen {
+                        searchField
+                    }
+
                     Picker("Library section", selection: $selectedKind) {
                         ForEach([LiveLibraryKind.anime, .movie, .tv]) { kind in
                             Text(kind.label).tag(kind)
@@ -45,11 +51,17 @@ struct PhoneLibraryView: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
 
-                    if selectedView != .watched && selectedView != .watchlist,
-                       let continueList = page?.continueWatching,
-                       !continueList.isEmpty,
-                       activeQuery.isEmpty {
+                    if let continueList = shownContinueList {
                         continueSection(continueList)
+                        if !items.isEmpty {
+                            PhoneSectionHeader(
+                                title: selectedView == .collection ? "All \(phoneNoun(selectedKind))" : selectedView.label,
+                                identifier: "phone.library.all"
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .padding(.bottom, -8)
+                        }
                     }
 
                     results
@@ -60,7 +72,8 @@ struct PhoneLibraryView: View {
             .refreshable {
                 await loadPage(offset: 0, append: false)
             }
-            .phoneSoftTopScrollEdge()
+            .scrollDismissesKeyboard(.interactively)
+            .phoneListBar()
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)
             .navigationTitle("Library")
@@ -68,21 +81,23 @@ struct PhoneLibraryView: View {
             .phoneDemoToolbar(store: store)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        searchOpen = true
+                        searchFocused = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .tint(Color.appText)
+                    .accessibilityLabel("Filter \(phoneNoun(selectedKind))")
+                    .accessibilityIdentifier("phone.library.searchButton")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     viewMenu
                 }
             }
-            .searchable(
-                text: $searchText,
-                placement: .navigationBarDrawer(displayMode: .automatic),
-                prompt: "Filter \(phoneNoun(selectedKind))"
-            )
-            .autocorrectionDisabled(true)
             .onChange(of: selectedKind) { _, _ in
                 items = []
                 nextOffset = nil
-            }
-            .onSubmit(of: .search) {
-                searchSubmitToken += 1
             }
             .task(id: "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo):\(searchText.trimmingCharacters(in: .whitespacesAndNewlines)):\(searchSubmitToken)") {
                 let context = "\(selectedKind.rawValue):\(selectedView.rawValue):\(store.selectedLibrary?.id ?? "personal"):\(client.isDemo)"
@@ -118,6 +133,51 @@ struct PhoneLibraryView: View {
             .sensoryFeedback(.selection, trigger: selectedView)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: playHapticCount)
         }
+    }
+
+    /// "Continue watching" stands above the grid, except while filtering and in the views of
+    /// finished and saved titles.
+    private var shownContinueList: [LiveLibraryEntry]? {
+        guard selectedView != .watched, selectedView != .watchlist, activeQuery.isEmpty,
+              let list = page?.continueWatching, !list.isEmpty else { return nil }
+        return list
+    }
+
+    /// Opens from the bar, so that the page does not start with a row of its own for it.
+    private var searchField: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Color.appDim)
+                    .accessibilityHidden(true)
+                TextField("Filter \(phoneNoun(selectedKind))", text: $searchText)
+                    .focused($searchFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .onSubmit { searchSubmitToken += 1 }
+                    .accessibilityIdentifier("phone.library.search")
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Color.appDim)
+                            .frame(width: 32, height: 44)
+                    }
+                    .accessibilityLabel("Clear text")
+                }
+            }
+            .modifier(PhoneFieldLook())
+
+            Button("Cancel") {
+                searchText = ""
+                searchOpen = false
+            }
+            .buttonStyle(PhoneQuietButtonStyle())
+        }
+        .padding(.horizontal, 16)
+        .onAppear { searchFocused = true }
     }
 
     private var viewMenu: some View {
@@ -292,7 +352,7 @@ struct PhoneLibraryView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title)
                         .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         .foregroundStyle(Color.appText)
                     if let note = phoneLibraryNote(entry.note) {
                         Text(note)
@@ -352,11 +412,15 @@ struct PhoneLibraryView: View {
     }
 
     private func posterTile(_ entry: LiveLibraryEntry) -> some View {
-        PhonePosterTile(
+        // A tile has room for one short fact; the kind is already chosen above.
+        let fact = phoneLibraryNote(entry.note)?
+            .components(separatedBy: " · ")
+            .first { !["TV series", "TV show", "Movie", "Anime"].contains($0) }
+        return PhonePosterTile(
             cacheKey: "lib-poster:\(selectedKind.rawValue):\(entry.id)",
             source: .entry(client, entry, false),
             title: entry.title,
-            facts: phoneLibraryNote(entry.note) ?? "",
+            facts: fact ?? "",
             rating: entry.rating
         )
     }

@@ -219,13 +219,3 @@ struct PhoneOnboardingView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 }
-
-/// A soft grey field without an outline.
-private struct PhoneFieldLook: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, 14)
-            .frame(minHeight: 50)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}

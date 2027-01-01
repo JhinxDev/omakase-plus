@@ -88,7 +88,6 @@ struct PhoneTrackSheet: View {
                             Text(option.label).tag(Optional(option))
                         }
                     }
-                    .frame(minHeight: 44)
 
                     // The server keeps an episode count for anime only.
                     if kind == "anime" {
@@ -105,9 +104,7 @@ struct PhoneTrackSheet: View {
                             }
                         }
                     }
-                } header: {
-                    PhoneListHeading(kind == "anime" ? "Omakase & AniList" : "Watch history")
-                } footer: {
+                    // The note stands as a row: a list footer gets its own grey band.
                     VStack(alignment: .leading, spacing: 4) {
                         Text(
                             kind == "anime"
@@ -121,14 +118,17 @@ struct PhoneTrackSheet: View {
                     }
                     .font(.footnote)
                     .foregroundStyle(Color.appDim)
+                    .listRowSeparator(.hidden)
+                } header: {
+                    PhoneListHeading(kind == "anime" ? "Omakase & AniList" : "Watch history")
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
 
                 Section {
                     Toggle("Include rating", isOn: $draft.hasRating)
                         .tint(Color.appViolet)
-                        .frame(minHeight: 44)
                     if draft.hasRating {
                         HStack {
                             Text(String(format: "%.1f / 10", draft.rating))
@@ -140,13 +140,13 @@ struct PhoneTrackSheet: View {
                             Stepper("Rating", value: $draft.rating, in: 1.0...10.0, step: 0.5)
                                 .labelsHidden()
                         }
-                        .frame(minHeight: 44)
                     }
                 } header: {
                     PhoneListHeading("Rating")
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
 
                 if allowDismiss {
                     Section {
@@ -161,6 +161,7 @@ struct PhoneTrackSheet: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparatorTint(Color.appKeyline)
+                .listSectionSeparator(.hidden)
                 }
 
                 if let errorMessage {
@@ -171,7 +172,7 @@ struct PhoneTrackSheet: View {
                     .listRowSeparator(.hidden)
                 }
             }
-            .listStyle(.plain)
+            .listStyle(.grouped)
             .scrollContentBackground(.hidden)
             .background(Color.appBackground.ignoresSafeArea())
             .foregroundStyle(Color.appText)

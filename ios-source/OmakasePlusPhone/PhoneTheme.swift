@@ -262,35 +262,26 @@ extension View {
         }
     }
 
+    /// List pages keep a solid bar, so rows never show through its words.
     @ViewBuilder
-    func phoneSoftTopScrollEdge() -> some View {
+    func phoneListBar() -> some View {
         if #available(iOS 26, *) {
-            scrollEdgeEffectStyle(.soft, for: .top)
+            scrollEdgeEffectStyle(.hard, for: .top)
+                .toolbarBackground(Color.appBackground, for: .navigationBar)
         } else {
-            self
+            toolbarBackground(Color.appBackground, for: .navigationBar)
         }
     }
 
     /// Pages that open with a picture keep the bar clear until the picture has scrolled away.
-    @ViewBuilder
-    func phonePictureBar(solid: Bool) -> some View {
-        if #available(iOS 26, *) {
-            scrollEdgeEffectStyle(.soft, for: .top)
-                .scrollEdgeEffectHidden(!solid, for: .top)
-        } else {
-            toolbarBackground(solid ? Visibility.visible : Visibility.hidden, for: .navigationBar)
-                .toolbarBackground(Color.appBackground, for: .navigationBar)
-        }
+    /// Apply it before the page ignores the top safe area; `height` is that area's height.
+    func phonePictureBar(solid: Bool, height: CGFloat) -> some View {
+        modifier(PhonePictureBarModifier(solid: solid, height: height))
     }
 
-    /// The tint of a sheet's Save or Done: violet where the bar fills it, lilac where it is text.
-    @ViewBuilder
+    /// The tint of a sheet's Save or Done. Lilac reads on the bar's button on every system.
     func phoneConfirmTint() -> some View {
-        if #available(iOS 26, *) {
-            tint(Color.appViolet)
-        } else {
-            tint(Color.appAccent)
-        }
+        tint(Color.appAccent)
     }
 
     /// Home carries the Omakase mark at the left, before the demo button.
@@ -324,6 +315,43 @@ extension View {
 
     func phoneDemoToolbar(store: PhoneSessionStore) -> some View {
         modifier(PhoneDemoToolbarModifier(store: store))
+    }
+}
+
+private struct PhonePictureBarModifier: ViewModifier {
+    let solid: Bool
+    let height: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        clear(content)
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.appBackground, location: 0),
+                        .init(color: Color.appBackground.opacity(0.97), location: 0.86),
+                        .init(color: Color.appBackground.opacity(0), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: height + 16)
+                .opacity(solid ? 1 : 0)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: solid)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+    }
+
+    /// The system's own bar background would show the page through; the shade replaces it.
+    @ViewBuilder
+    private func clear(_ content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content.toolbarBackground(.hidden, for: .navigationBar)
+        }
     }
 }
 
