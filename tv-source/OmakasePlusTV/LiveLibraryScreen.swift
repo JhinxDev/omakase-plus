@@ -963,7 +963,7 @@ struct LiveLibraryScreen: View {
             title: entry.title,
             facts: tvFacts([
                 catalog?.featuredRecent == true && entry.id == catalog?.featured?.id ? "Last played" : nil,
-                entry.note, entry.year.map(String.init), entry.genres?.prefix(2).joined(separator: " · "),
+                LiveServerWords.note(entry.note), entry.year.map(String.init), entry.genres?.prefix(2).joined(separator: " · "),
             ]),
             progress: Self.stageProgress(entry.progress),
             summary: entry.summary
@@ -1097,7 +1097,7 @@ struct LiveLibraryScreen: View {
                 Text(entry.title)
                     .font((wide ? Font.body : .caption).weight(.semibold))
                     .lineLimit(wide ? 1 : 2)
-                Text(entry.note.isEmpty ? " " : entry.note)
+                Text(LiveServerWords.note(entry.note) ?? " ")
                     .font(wide ? .caption : .caption2).foregroundStyle(Color.tvMuted).lineLimit(1)
                 if !wide { Spacer(minLength: 0) }
             }
@@ -1112,7 +1112,7 @@ struct LiveLibraryScreen: View {
         .accessibilityIdentifier(key)
         .id(key)
         .accessibilityLabel(entry.title)
-        .accessibilityHint(entry.note)
+        .accessibilityHint(LiveServerWords.note(entry.note) ?? "")
         .accessibilityAction(named: "Details") {
             guard !busy else { return }
             openDetails(entry, key: key, namespace: namespace)
@@ -1178,7 +1178,7 @@ struct LiveLibraryScreen: View {
         return TVStage(
             id: entry.id,
             title: entry.title,
-            facts: tvFacts([entry.note] + detailMetadataLine(entry)),
+            facts: tvFacts([LiveServerWords.note(entry.note)] + detailMetadataLine(entry)),
             progress: Self.stageProgress(progress),
             summary: synopsis(for: entry),
             summaryLines: kind == .movie ? 4 : 3,
@@ -1378,7 +1378,7 @@ struct LiveLibraryScreen: View {
                     .tvPicture(focused: focused)
                     .padding(.bottom, 10)
                 Text(entry.episodeDisplayTitle).font(.body.weight(.semibold)).lineLimit(1)
-                Text(tvFacts([entry.note == entry.title ? nil : entry.note, entry.durationLabel, entry.unavailableLabel]))
+                Text(tvFacts([entry.note == entry.title ? nil : LiveServerWords.note(entry.note), entry.durationLabel, entry.unavailableLabel]))
                     .font(.caption).monospacedDigit().lineLimit(1, reservesSpace: true)
                     .foregroundStyle(entry.availabilityPending ? Color.tvWarning : Color.tvMuted)
                 if let summary = entry.summary, !summary.isEmpty {
@@ -1395,7 +1395,7 @@ struct LiveLibraryScreen: View {
         .focused($focus, equals: key)
         .zIndex(focused ? 1 : 0)
         .accessibilityIdentifier(key)
-        .accessibilityLabel([entry.note, entry.episodeDisplayTitle, entry.durationLabel, status, entry.unavailableLabel, entry.summary]
+        .accessibilityLabel([LiveServerWords.note(entry.note), entry.episodeDisplayTitle, entry.durationLabel, status, entry.unavailableLabel, entry.summary]
             .compactMap { $0 }.joined(separator: ", "))
         .accessibilityAction(named: "Episode details") {
             guard !busy, playable else { return }
@@ -1795,7 +1795,7 @@ struct LiveLibraryScreen: View {
                 progress: entry.episodeTotal ?? entry.progressEpisodes,
                 episodeTotal: entry.episodeTotal
             )
-            detailTrackFeedback = result.detail
+            detailTrackFeedback = LiveServerWords.feedback(result.detail)
             detailTrackFailed = false
             onShelfMutated?()
         } catch FixtureConnectionError.unauthorized {
@@ -1815,7 +1815,7 @@ struct LiveLibraryScreen: View {
         do {
             switch try await client.rate(entry, kind: kind, score: score) {
             case .saved(let result):
-                detailTrackFeedback = result.detail
+                detailTrackFeedback = LiveServerWords.feedback(result.detail)
                 detailTrackFailed = false
                 onShelfMutated?()
             case .refused(let reason):

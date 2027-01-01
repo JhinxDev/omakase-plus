@@ -503,7 +503,7 @@ struct TVForYouScreen: View {
                     return
                 }
             }
-            trackNotice = result.detail
+            trackNotice = LiveServerWords.feedback(result.detail)
         } catch {
             guard selected?.key == card.key else { return }
             self.error = "Couldn’t save your rating or watch status."

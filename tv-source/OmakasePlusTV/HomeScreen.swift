@@ -223,7 +223,7 @@ struct HomeScreen: View {
                 .padding(.bottom, 10)
                 Text(card.title).font(.body.weight(.semibold)).lineLimit(1)
                     .foregroundStyle(Color.tvText)
-                Text(tvFacts([card.subtitle, card.detailLabel])).font(.caption).lineLimit(1, reservesSpace: true)
+                Text(tvFacts([LiveServerWords.note(card.subtitle), card.detailLabel])).font(.caption).lineLimit(1, reservesSpace: true)
                     .foregroundStyle(Color.tvMuted)
             }
             .frame(width: TVLayout.cardWidth, alignment: .leading)
@@ -242,7 +242,7 @@ struct HomeScreen: View {
 
     private static func stageFacts(_ card: HomeCard) -> String {
         tvFacts([
-            card.subtitle,
+            LiveServerWords.note(card.subtitle),
             card.progress.percent == nil ? card.detailLabel : nil,
             card.year.map(String.init),
             card.genres?.prefix(2).joined(separator: " · "),

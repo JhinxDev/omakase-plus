@@ -208,7 +208,7 @@ struct HomeCardActionsOverlay: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(card.title).font(.title3.bold()).lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
-                let facts = tvFacts([card.subtitle, card.detailLabel])
+                let facts = tvFacts([LiveServerWords.note(card.subtitle), card.detailLabel])
                 if !facts.isEmpty {
                     Text(facts).font(.body).foregroundStyle(Color.tvMuted).lineLimit(1)
                 }

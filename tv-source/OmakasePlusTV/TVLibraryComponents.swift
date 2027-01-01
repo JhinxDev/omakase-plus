@@ -132,7 +132,7 @@ struct EpisodeDetailsOverlay: View {
     private enum Action: Hashable { case play, series, watched, remove, close }
     private var title: String { details?.title ?? entry.title }
     private var facts: String {
-        tvFacts([details?.note.isEmpty == false ? details?.note : entry.note, details?.episodeTitle])
+        tvFacts([LiveServerWords.note(details?.note.isEmpty == false ? details?.note ?? "" : entry.note), details?.episodeTitle])
     }
     private var summary: String? {
         for value in [details?.summary, entry.summary] {

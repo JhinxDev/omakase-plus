@@ -203,7 +203,7 @@ enum TVTopShelfLibrary {
             for card in row.cards {
                 let entry = card.entry
                 guard entry.watchPath != nil, card.domain != .cloud else { continue }
-                let subtitle = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                let subtitle = LiveServerWords.note(card.subtitle) ?? ""
                 let stillPath = card.episodeArtwork ?? card.animeEpisodeArtworkPath
                 collected.append(
                     Candidate(
@@ -227,7 +227,7 @@ enum TVTopShelfLibrary {
                 for card in row.cards {
                     let entry = card.entry
                     guard entry.watchPath != nil, card.domain != .cloud else { continue }
-                    let subtitle = card.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let subtitle = LiveServerWords.note(card.subtitle) ?? ""
                     let stillPath = card.episodeArtwork ?? card.animeEpisodeArtworkPath
                     collected.append(
                         Candidate(
