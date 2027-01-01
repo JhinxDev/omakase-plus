@@ -130,10 +130,6 @@ struct LiveLibraryScreen: View {
     @AppStorage("omakase.tv.audio-language") private var audioLanguage = "auto"
     @AppStorage("omakase.tv.subtitle-language") private var subtitleLanguage = "en"
     @FocusState private var focus: String?
-    @FocusState private var accountToolFocus: AccountTool?
-    @FocusState private var settingsFocus: SettingsAction?
-    @FocusState private var libraryFocus: String?
-    @FocusState private var searchFocus: SearchAction?
 
     private enum AccountPage: Equatable {
         case tools, libraries, settings, profiles, editHome
@@ -615,7 +611,6 @@ struct LiveLibraryScreen: View {
             .disabled(expired || openingVideo)
             navigationButton("Account & tools", key: "account-tools", symbol: "person.crop.circle") {
                 accountDefaultTool = client.isDemo ? .settings : .profiles
-                accountToolFocus = nil
                 accountPage = .tools
                 accountToolsOpen = true
             }
@@ -655,57 +650,58 @@ struct LiveLibraryScreen: View {
     // MARK: Account
 
     private var accountTools: some View {
-        TVRowsPage(title: "Account & tools") {
-            if expired, let error {
-                Text(error).foregroundStyle(Color.tvWarning)
-            } else {
-                Text(client.isDemo
-                     ? "You are looking around in Demo Mode, with free films from the Blender studio."
-                     : "Who is watching, which library is open, and how this Apple TV plays.")
-            }
-        } rows: {
-            if !client.isDemo {
-                accountRow("Profiles", symbol: "person.2", key: .profiles) {
-                    accountPage = .profiles
-                    accountToolsOpen = false
-                }
-            }
-            if !expired && (libraryOptions.count > 1 || client.selectedLibrary != nil) {
-                accountRow("Switch library", symbol: "rectangle.stack", key: .libraries,
-                           value: client.selectedLibrary?.name ?? "Personal library") {
-                    accountDefaultTool = .libraries
-                    accountPage = .libraries
-                }
-            }
-            if !expired && homeAvailable {
-                accountRow("Edit Home", symbol: "slider.horizontal.3", key: .editHome) {
-                    accountPage = .editHome
-                    accountToolsOpen = false
-                }
-            }
-            accountRow(expired ? "Reconnect" : "Settings",
-                       symbol: expired ? "link" : "gearshape", key: .settings) {
-                if expired {
-                    Task { await unlink() }
+        TVFocusPage(start: accountDefaultTool) { rowFocus in
+            TVRowsPage(title: "Account & tools") {
+                if expired, let error {
+                    Text(error).foregroundStyle(Color.tvWarning)
                 } else {
-                    accountDefaultTool = .settings
-                    accountPage = .settings
+                    Text(client.isDemo
+                         ? "You are looking around in Demo Mode, with free films from the Blender studio."
+                         : "Who is watching, which library is open, and how this Apple TV plays.")
                 }
-            }
-            if !expired {
-                accountRow("Refresh library", symbol: "arrow.clockwise", key: .refresh) {
-                    if showingHome {
-                        homeRefresh = UUID()
-                    } else {
-                        Task { await refresh(preservingContents: true) }
+            } rows: {
+                if !client.isDemo {
+                    accountRow("Profiles", symbol: "person.2", key: .profiles, focus: rowFocus) {
+                        accountPage = .profiles
+                        accountToolsOpen = false
                     }
-                    accountToolsOpen = false
                 }
-                .disabled(spin)
+                if !expired && (libraryOptions.count > 1 || client.selectedLibrary != nil) {
+                    accountRow("Switch library", symbol: "rectangle.stack", key: .libraries,
+                               value: client.selectedLibrary?.name ?? "Personal library", focus: rowFocus) {
+                        accountDefaultTool = .libraries
+                        accountPage = .libraries
+                    }
+                }
+                if !expired && homeAvailable {
+                    accountRow("Edit Home", symbol: "slider.horizontal.3", key: .editHome, focus: rowFocus) {
+                        accountPage = .editHome
+                        accountToolsOpen = false
+                    }
+                }
+                accountRow(expired ? "Reconnect" : "Settings",
+                           symbol: expired ? "link" : "gearshape", key: .settings, focus: rowFocus) {
+                    if expired {
+                        Task { await unlink() }
+                    } else {
+                        accountDefaultTool = .settings
+                        accountPage = .settings
+                    }
+                }
+                if !expired {
+                    accountRow("Refresh library", symbol: "arrow.clockwise", key: .refresh, focus: rowFocus) {
+                        if showingHome {
+                            homeRefresh = UUID()
+                        } else {
+                            Task { await refresh(preservingContents: true) }
+                        }
+                        accountToolsOpen = false
+                    }
+                    .disabled(spin)
+                }
+                accountRow("Done", symbol: "xmark", key: .done, focus: rowFocus) { accountToolsOpen = false }
             }
-            accountRow("Done", symbol: "xmark", key: .done) { accountToolsOpen = false }
         }
-        .defaultFocus($accountToolFocus, accountDefaultTool)
         .disabled(busy)
         .onExitCommand {
             guard !busy else { return }
@@ -714,10 +710,11 @@ struct LiveLibraryScreen: View {
     }
 
     private func accountRow(_ label: String, symbol: String, key: AccountTool, value: String? = nil,
+                            focus: FocusState<AccountTool?>.Binding,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) { TVRowLabel(title: label, value: value, symbol: symbol) }
-            .buttonStyle(TVRowStyle(focused: accountToolFocus == key))
-            .focused($accountToolFocus, equals: key)
+            .buttonStyle(TVRowStyle(focused: focus.wrappedValue == key))
+            .focused(focus, equals: key)
             .accessibilityLabel(label)
             .accessibilityValue(value ?? "")
             .accessibilityIdentifier("account-tools.\(key.rawValue)")
@@ -741,39 +738,39 @@ struct LiveLibraryScreen: View {
     }
 
     private var libraryPicker: some View {
-        TVRowsPage(title: "Choose a library") {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Your viewing progress follows the current profile.")
-                if libraryOptionsFailed {
-                    Text("Couldn’t refresh available libraries. Try again after checking the connection.")
-                        .foregroundStyle(Color.tvWarning)
-                }
-            }
-        } rows: {
-            ForEach(libraryOptions) { option in
-                let current = client.selectedLibrary?.id == option.id ||
-                    (client.selectedLibrary == nil && option.kind == .personal)
-                libraryRow(option.name, key: option.id, current: current) {
-                    if current {
-                        accountPage = .tools
-                    } else {
-                        accountToolsOpen = false
-                        chooseLibrary(option)
+        TVFocusPage(start: libraryOptions.first { $0.id == client.selectedLibrary?.id }?.id ??
+                    libraryOptions.first?.id ?? (client.selectedLibrary == nil ? "done" : "personal")) { rowFocus in
+            TVRowsPage(title: "Choose a library") {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("Your viewing progress follows the current profile.")
+                    if libraryOptionsFailed {
+                        Text("Couldn’t refresh available libraries. Try again after checking the connection.")
+                            .foregroundStyle(Color.tvWarning)
                     }
                 }
-            }
-            if client.selectedLibrary != nil && !libraryOptions.contains(where: { $0.kind == .personal }) {
-                libraryRow("Personal library", key: "personal", current: false) {
-                    accountToolsOpen = false
-                    chooseLibrary(nil)
+            } rows: {
+                ForEach(libraryOptions) { option in
+                    let current = client.selectedLibrary?.id == option.id ||
+                        (client.selectedLibrary == nil && option.kind == .personal)
+                    libraryRow(option.name, key: option.id, current: current, focus: rowFocus) {
+                        if current {
+                            accountPage = .tools
+                        } else {
+                            accountToolsOpen = false
+                            chooseLibrary(option)
+                        }
+                    }
                 }
+                if client.selectedLibrary != nil && !libraryOptions.contains(where: { $0.kind == .personal }) {
+                    libraryRow("Personal library", key: "personal", current: false, focus: rowFocus) {
+                        accountToolsOpen = false
+                        chooseLibrary(nil)
+                    }
+                }
+                libraryRow("Done", key: "done", current: false, focus: rowFocus) { accountPage = .tools }
             }
-            libraryRow("Done", key: "done", current: false) { accountPage = .tools }
         }
         .onExitCommand { accountPage = .tools }
-        .defaultFocus($libraryFocus,
-                      libraryOptions.first { $0.id == client.selectedLibrary?.id }?.id ??
-                      libraryOptions.first?.id ?? (client.selectedLibrary == nil ? "done" : "personal"))
         .task {
             libraryOptionsFailed = false
             do {
@@ -786,69 +783,75 @@ struct LiveLibraryScreen: View {
         }
     }
 
-    private func libraryRow(_ name: String, key: String, current: Bool, action: @escaping () -> Void) -> some View {
+    private func libraryRow(_ name: String, key: String, current: Bool, focus: FocusState<String?>.Binding,
+                            action: @escaping () -> Void) -> some View {
         Button(action: action) { TVRowLabel(title: name, checked: current) }
-            .buttonStyle(TVRowStyle(focused: libraryFocus == key))
-            .focused($libraryFocus, equals: key)
+            .buttonStyle(TVRowStyle(focused: focus.wrappedValue == key))
+            .focused(focus, equals: key)
             .accessibilityAddTraits(current ? .isSelected : [])
     }
 
     private var deviceSettings: some View {
-        TVRowsPage(title: confirmsDisconnect ? "Disconnect this profile?" : "This Apple TV") {
-            VStack(alignment: .leading, spacing: 30) {
-                Text(client.isDemo
-                     ? "You are looking around in Demo Mode, with free films from the Blender studio."
-                     : (confirmsDisconnect
-                        ? "Link this profile again to watch its library on this TV."
-                        : "What your library is made of is set on the web, under Settings → Connections. This TV is listed there under Devices."))
-                if let error { Text(error).foregroundStyle(Color.tvWarning) }
-                if !confirmsDisconnect {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(versionLabel).monospacedDigit()
-                            .foregroundStyle(Color.tvText)
-                            .accessibilityIdentifier("device.settings.version")
-                        Text("Early Public Release · Solo-Developed")
-                        Text("Report a problem at github.com/JhinxDev/omakase-plus/issues")
+        TVFocusPage(start: confirmsDisconnect ? SettingsAction.cancel : .done) { rowFocus in
+            TVRowsPage(title: confirmsDisconnect ? "Disconnect this profile?" : "This Apple TV") {
+                VStack(alignment: .leading, spacing: 30) {
+                    Text(client.isDemo
+                         ? "You are looking around in Demo Mode, with free films from the Blender studio."
+                         : (confirmsDisconnect
+                            ? "Link this profile again to watch its library on this TV."
+                            : "What your library is made of is set on the web, under Settings → Connections. This TV is listed there under Devices."))
+                    if let error { Text(error).foregroundStyle(Color.tvWarning) }
+                    if !confirmsDisconnect {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(versionLabel).monospacedDigit()
+                                .foregroundStyle(Color.tvText)
+                                .accessibilityIdentifier("device.settings.version")
+                            Text("Early Public Release · Solo-Developed")
+                            Text("Report a problem at github.com/JhinxDev/omakase-plus/issues")
+                        }
+                        .font(.caption)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("device.settings.about-release")
                     }
-                    .font(.caption)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("device.settings.about-release")
                 }
-            }
-        } rows: {
-            if confirmsDisconnect {
-                settingsRow("Cancel", key: .cancel) { confirmsDisconnect = false }
-                settingsRow(busy ? "Disconnecting…" : "Disconnect", key: .confirmDisconnect, destructive: true) {
-                    Task { await unlink() }
-                }
-            } else {
-                settingsRow("Done", key: .done) { accountPage = .tools }
-                TVRowsHeading(text: "Playback")
-                settingsRow("Audio language", key: .audio, value: languageLabel(audioLanguage)) {
-                    audioLanguage = nextLanguage(audioLanguage)
-                }
-                .accessibilityIdentifier("device.settings.audio")
-                .accessibilityHint("Cycles the preferred audio language when multiple audio tracks exist")
-                settingsRow("Subtitles", key: .subtitle, value: subtitlesAlways ? "Always on" : "Only when chosen") {
-                    subtitlesAlways.toggle()
-                }
-                .accessibilityIdentifier("device.settings.subtitles")
-                .accessibilityHint("Turns subtitles on automatically for every video that includes text subtitles")
-                settingsRow("Subtitle language", key: .subtitleLanguage, value: languageLabel(subtitleLanguage)) {
-                    subtitleLanguage = nextLanguage(subtitleLanguage)
-                }
-                .accessibilityIdentifier("device.settings.subtitle-language")
-                .accessibilityHint("Cycles the preferred subtitle track language")
-                TVRowsHeading(text: "Connection")
-                if client.isDemo {
-                    settingsRow("Connect your server", key: .disconnect) {
-                        accountToolsOpen = false
-                        disconnect()
+            } rows: {
+                if confirmsDisconnect {
+                    settingsRow("Cancel", key: .cancel, focus: rowFocus) { confirmsDisconnect = false }
+                    settingsRow(busy ? "Disconnecting…" : "Disconnect", key: .confirmDisconnect, destructive: true,
+                                focus: rowFocus) {
+                        Task { await unlink() }
                     }
-                    .accessibilityIdentifier("device.settings.connect-server")
                 } else {
-                    settingsRow("Disconnect this profile", key: .disconnect, destructive: true) {
-                        confirmsDisconnect = true
+                    settingsRow("Done", key: .done, focus: rowFocus) { accountPage = .tools }
+                    TVRowsHeading(text: "Playback")
+                    settingsRow("Audio language", key: .audio, value: languageLabel(audioLanguage), focus: rowFocus) {
+                        audioLanguage = nextLanguage(audioLanguage)
+                    }
+                    .accessibilityIdentifier("device.settings.audio")
+                    .accessibilityHint("Cycles the preferred audio language when multiple audio tracks exist")
+                    settingsRow("Subtitles", key: .subtitle, value: subtitlesAlways ? "Always on" : "Only when chosen",
+                                focus: rowFocus) {
+                        subtitlesAlways.toggle()
+                    }
+                    .accessibilityIdentifier("device.settings.subtitles")
+                    .accessibilityHint("Turns subtitles on automatically for every video that includes text subtitles")
+                    settingsRow("Subtitle language", key: .subtitleLanguage, value: languageLabel(subtitleLanguage),
+                                focus: rowFocus) {
+                        subtitleLanguage = nextLanguage(subtitleLanguage)
+                    }
+                    .accessibilityIdentifier("device.settings.subtitle-language")
+                    .accessibilityHint("Cycles the preferred subtitle track language")
+                    TVRowsHeading(text: "Connection")
+                    if client.isDemo {
+                        settingsRow("Connect your server", key: .disconnect, focus: rowFocus) {
+                            accountToolsOpen = false
+                            disconnect()
+                        }
+                        .accessibilityIdentifier("device.settings.connect-server")
+                    } else {
+                        settingsRow("Disconnect this profile", key: .disconnect, destructive: true, focus: rowFocus) {
+                            confirmsDisconnect = true
+                        }
                     }
                 }
             }
@@ -856,10 +859,6 @@ struct LiveLibraryScreen: View {
         .disabled(busy)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("device.settings.screen")
-        .defaultFocus($settingsFocus, confirmsDisconnect ? .cancel : .done)
-        .onChange(of: confirmsDisconnect) { _, confirming in
-            settingsFocus = confirming ? .cancel : .done
-        }
         .onExitCommand {
             guard !busy else { return }
             if confirmsDisconnect {
@@ -871,10 +870,11 @@ struct LiveLibraryScreen: View {
     }
 
     private func settingsRow(_ title: String, key: SettingsAction, value: String? = nil, destructive: Bool = false,
+                             focus: FocusState<SettingsAction?>.Binding,
                              action: @escaping () -> Void) -> some View {
         Button(action: action) { TVRowLabel(title: title, value: value) }
-            .buttonStyle(TVRowStyle(focused: settingsFocus == key, destructive: destructive))
-            .focused($settingsFocus, equals: key)
+            .buttonStyle(TVRowStyle(focused: focus.wrappedValue == key, destructive: destructive))
+            .focused(focus, equals: key)
             .accessibilityLabel(title)
             .accessibilityValue(value ?? "")
     }
@@ -886,55 +886,58 @@ struct LiveLibraryScreen: View {
     }
 
     private var searchEditor: some View {
-        TVRowsPage(title: "Search") {
-            Text("Look for a title in the whole catalog, or only among the titles you have.")
-        } rows: {
-            Button { searchKeyboardRequest.toggle() } label: {
-                HStack(spacing: 20) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 28, weight: .semibold))
-                    Text(search.isEmpty ? "Movies, TV shows and anime" : search)
-                        .opacity(search.isEmpty ? 0.7 : 1)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+        TVFocusPage(start: SearchAction.field) { rowFocus in
+            TVRowsPage(title: "Search") {
+                Text("Look for a title in the whole catalog, or only among the titles you have.")
+            } rows: {
+                Button { searchKeyboardRequest.toggle() } label: {
+                    HStack(spacing: 20) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 28, weight: .semibold))
+                        Text(search.isEmpty ? "Movies, TV shows and anime" : search)
+                            .opacity(search.isEmpty ? 0.7 : 1)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .font(.body.weight(.medium))
+                    .tvInputSurface(focused: rowFocus.wrappedValue == .field)
                 }
-                .font(.body.weight(.medium))
-                .tvInputSurface(focused: searchFocus == .field)
-            }
-            .buttonStyle(TVBareButtonStyle())
-            .focused($searchFocus, equals: .field)
-            .accessibilityLabel("Title")
-            .accessibilityValue(search)
-            .accessibilityHint("Opens the Apple TV keyboard")
-            .accessibilityIdentifier("library.search.field")
-            .background {
-                TVSystemKeyboard(text: $search, requested: searchKeyboardRequest, prompt: "Title", returnKey: .search) {
-                    searchCatalog()
+                .buttonStyle(TVBareButtonStyle())
+                .focused(rowFocus, equals: .field)
+                .accessibilityLabel("Title")
+                .accessibilityValue(search)
+                .accessibilityHint("Opens the Apple TV keyboard")
+                .accessibilityIdentifier("library.search.field")
+                .background {
+                    TVSystemKeyboard(text: $search, requested: searchKeyboardRequest, prompt: "Title", returnKey: .search) {
+                        searchCatalog()
+                    }
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .accessibilityHidden(true)
                 }
-                .frame(width: 1, height: 1)
-                .clipped()
-                .accessibilityHidden(true)
+                .padding(.bottom, 20)
+                searchRow("Search catalog", symbol: "sparkle.magnifyingglass", key: .catalog, focus: rowFocus,
+                          action: searchCatalog)
+                    .disabled(searchTerm.count < 2)
+                searchRow("Search library", symbol: "rectangle.stack", key: .library, focus: rowFocus) { applySearch(searchTerm) }
+                    .disabled(searchTerm.isEmpty)
+                if !query.isEmpty {
+                    searchRow("Clear filter", symbol: "line.3.horizontal.decrease", key: .clear, focus: rowFocus) { applySearch("") }
+                }
+                searchRow("Cancel", symbol: "xmark", key: .cancel, focus: rowFocus) { searchOpen = false }
             }
-            .padding(.bottom, 20)
-            searchRow("Search catalog", symbol: "sparkle.magnifyingglass", key: .catalog, action: searchCatalog)
-                .disabled(searchTerm.count < 2)
-            searchRow("Search library", symbol: "rectangle.stack", key: .library) { applySearch(searchTerm) }
-                .disabled(searchTerm.isEmpty)
-            if !query.isEmpty {
-                searchRow("Clear filter", symbol: "line.3.horizontal.decrease", key: .clear) { applySearch("") }
-            }
-            searchRow("Cancel", symbol: "xmark", key: .cancel) { searchOpen = false }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("library.search.editor")
-        .defaultFocus($searchFocus, .field)
         .onExitCommand { searchOpen = false }
     }
 
     private func searchRow(_ label: String, symbol: String, key: SearchAction,
+                           focus: FocusState<SearchAction?>.Binding,
                            action: @escaping () -> Void) -> some View {
         Button(action: action) { TVRowLabel(title: label, symbol: symbol) }
-            .buttonStyle(TVRowStyle(focused: searchFocus == key))
-            .focused($searchFocus, equals: key)
+            .buttonStyle(TVRowStyle(focused: focus.wrappedValue == key))
+            .focused(focus, equals: key)
             .accessibilityLabel(label)
     }
 
@@ -1866,6 +1869,10 @@ struct LiveLibraryScreen: View {
             return
         }
         returnFocus = catalogReturnFocus
+        if openingTitle {
+            openingTitle = false
+            navigationLocked = false
+        }
         title = nil
         episodes = nil
         error = nil
@@ -2200,8 +2207,8 @@ struct LiveLibraryScreen: View {
             return
         } catch {
             self.error = "Couldn’t disconnect this TV. Try again or remove it from Devices in Omakase Plus."
-            if accountPage == .settings { settingsFocus = .cancel }
-            else { focus = expired ? "reconnect" : "account-tools" }
+            // The settings page finds its own way back to Cancel.
+            if accountPage != .settings { focus = expired ? "reconnect" : "account-tools" }
         }
     }
 

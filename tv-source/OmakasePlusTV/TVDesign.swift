@@ -859,6 +859,39 @@ struct TVRowsPage<Aside: View, Rows: View>: View {
     }
 }
 
+/// A page that covers the screen and has a focus of its own. The focus of the screen behind it
+/// does not reach into the page: nothing would light up, and the page would always begin at the top.
+struct TVFocusPage<Key: Hashable, Content: View>: View {
+    /// Where the page begins, also after it was locked, and again when this changes.
+    let start: Key
+    @ViewBuilder let content: (FocusState<Key?>.Binding) -> Content
+
+    @FocusState private var focus: Key?
+    @Namespace private var scope
+    @Environment(\.resetFocus) private var resetFocus
+    @Environment(\.isEnabled) private var isEnabled
+
+    private struct Beginning: Equatable {
+        let start: Key
+        let isEnabled: Bool
+    }
+
+    var body: some View {
+        // Read here, so that the rows are drawn again when the focus moves.
+        let _ = focus
+        content($focus)
+            .focusScope(scope)
+            .defaultFocus($focus, start)
+            .task(id: Beginning(start: start, isEnabled: isEnabled)) {
+                guard isEnabled else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                resetFocus(in: scope)
+                focus = start
+            }
+    }
+}
+
 /// A small heading between groups of rows.
 struct TVRowsHeading: View {
     let text: String

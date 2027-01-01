@@ -625,6 +625,7 @@ final class ShowcaseCaptureTests: XCTestCase {
             XCUIRemote.shared.press(.select)
             XCTAssertTrue(app.buttons["library.search.field"].waitForExistence(timeout: 6))
             try await Task.sleep(for: .seconds(1.5))
+            XCTAssertTrue(app.buttons["library.search.field"].hasFocus, "Search begins in the field")
             attach("22-tvos-search", app)
             XCUIRemote.shared.press(.menu)
             try await Task.sleep(for: .seconds(1.5))
@@ -634,6 +635,7 @@ final class ShowcaseCaptureTests: XCTestCase {
         XCUIRemote.shared.press(.select)
         XCTAssertTrue(app.buttons["account-tools.settings"].waitForExistence(timeout: 6))
         try await Task.sleep(for: .seconds(1.5))
+        XCTAssertTrue(app.buttons["account-tools.profiles"].hasFocus, "Account & tools begins with the first row")
         attach("23-tvos-account", app)
         if await go(to: app.buttons["account-tools.settings"], in: app) {
             XCUIRemote.shared.press(.select)
@@ -641,7 +643,8 @@ final class ShowcaseCaptureTests: XCTestCase {
             try await Task.sleep(for: .seconds(1.5))
             attach("24-tvos-settings", app)
             XCUIRemote.shared.press(.menu)
-            try await Task.sleep(for: .seconds(1))
+            try await Task.sleep(for: .seconds(1.5))
+            XCTAssertTrue(app.buttons["account-tools.settings"].hasFocus, "Back from Settings returns to its row")
         }
         if await go(to: app.buttons["account-tools.edit-home"], in: app) {
             XCUIRemote.shared.press(.select)
@@ -707,6 +710,14 @@ final class ShowcaseCaptureTests: XCTestCase {
         if await go(to: exitDemo, in: app) {
             XCUIRemote.shared.press(.select)
             XCTAssertTrue(app.buttons["live.enter"].waitForExistence(timeout: 8))
+            if await go(to: app.buttons["live.manual"], in: app) {
+                XCUIRemote.shared.press(.select)
+                let field = app.secureTextFields["live.invitation"]
+                XCTAssertTrue(field.waitForExistence(timeout: 6))
+                try await Task.sleep(for: .seconds(1.5))
+                attach("29-tvos-link", app)
+                XCTAssertTrue(field.hasFocus, "The one-time link page begins in its field")
+            }
         }
     }
 

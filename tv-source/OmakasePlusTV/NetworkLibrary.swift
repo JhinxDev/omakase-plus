@@ -1271,41 +1271,42 @@ struct LiveTestScreen: View {
     }
 
     private var linkEditor: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            TVBrandMark(size: 64).padding(.bottom, 10)
-            Text("Use a one-time link")
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text("Select the field to open the Apple TV keyboard, then paste the link you copied.")
-                .font(.body)
-                .foregroundStyle(Color.tvMuted)
-            SecureField("One-time link", text: $invitation)
-                .textFieldStyle(.plain)
-                .tvInputSurface(focused: focus == .invitation)
-                .focused($focus, equals: .invitation)
-                .accessibilityIdentifier("live.invitation")
-                .onSubmit { if !invitation.isEmpty { focus = .open } }
+        TVFocusPage(start: Field.invitation) { pageFocus in
+            VStack(alignment: .leading, spacing: 24) {
+                TVBrandMark(size: 64).padding(.bottom, 10)
+                Text("Use a one-time link")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text("Select the field to open the Apple TV keyboard, then paste the link you copied.")
+                    .font(.body)
+                    .foregroundStyle(Color.tvMuted)
+                SecureField("One-time link", text: $invitation)
+                    .textFieldStyle(.plain)
+                    .tvInputSurface(focused: pageFocus.wrappedValue == .invitation)
+                    .focused(pageFocus, equals: .invitation)
+                    .accessibilityIdentifier("live.invitation")
+                    .onSubmit { if !invitation.isEmpty { pageFocus.wrappedValue = .open } }
+                    .padding(.top, 14)
+                if let error { Text(error).font(.body.weight(.medium)).foregroundStyle(Color.tvWarning) }
+                HStack(spacing: 20) {
+                    Button(connecting ? "Connecting…" : "Connect", action: connect)
+                        .buttonStyle(TVActionStyle(focused: pageFocus.wrappedValue == .open, role: .primary))
+                        .focused(pageFocus, equals: .open)
+                        .disabled(connecting || invitation.isEmpty)
+                    Button("Cancel") { showingEditor = false }
+                        .buttonStyle(TVActionStyle(focused: pageFocus.wrappedValue == .cancel))
+                        .focused(pageFocus, equals: .cancel)
+                        .disabled(connecting)
+                }
                 .padding(.top, 14)
-            if let error { Text(error).font(.body.weight(.medium)).foregroundStyle(Color.tvWarning) }
-            HStack(spacing: 20) {
-                Button(connecting ? "Connecting…" : "Connect", action: connect)
-                    .buttonStyle(TVActionStyle(focused: focus == .open, role: .primary))
-                    .focused($focus, equals: .open)
-                    .disabled(connecting || invitation.isEmpty)
-                Button("Cancel") { showingEditor = false }
-                    .buttonStyle(TVActionStyle(focused: focus == .cancel))
-                    .focused($focus, equals: .cancel)
-                    .disabled(connecting)
+                .focusSection()
             }
-            .padding(.top, 14)
-            .focusSection()
         }
         .frame(width: 1000, alignment: .leading)
         .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
         .background(Color.tvBackground)
         .foregroundStyle(Color.tvText)
         .ignoresSafeArea()
-        .defaultFocus($focus, .invitation)
         .onExitCommand { if !connecting { showingEditor = false } }
     }
 
