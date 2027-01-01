@@ -399,6 +399,7 @@ struct PhoneLibraryView: View {
             kind: selectedKind.rawValue,
             title: entry.title,
             posterURL: entry.posterURL,
+            backdropURL: entry.backdropURL,
             summary: entry.summary,
             canRequest: selectedKind != .cloud,
             year: entry.year,

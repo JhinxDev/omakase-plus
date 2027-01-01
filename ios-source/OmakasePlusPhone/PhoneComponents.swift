@@ -20,23 +20,12 @@ func phoneFacts(_ parts: [String?]) -> String {
 /// The server's library words include how a title is being fetched. The phone shows none
 /// of that; it only says what matters for watching.
 func phoneLibraryNote(_ note: String) -> String? {
-    switch note {
-    case "Finding episodes", "No source", "Publishing to Plex", "Not in Plex", "Episode found":
-        return "Not available yet"
-    case "Availability unconfirmed":
-        return "Not checked yet"
-    case "New episode found":
-        return "New episode"
-    case "Needs setup", "Ready to start":
-        return nil
-    default:
-        return note.isEmpty ? nil : note
-    }
+    LiveServerWords.note(note)
 }
 
 /// The server's confirmation, without its words about fetching titles.
 func phoneFeedback(_ detail: String) -> String {
-    detail.replacingOccurrences(of: " without downloading", with: "")
+    LiveServerWords.feedback(detail)
 }
 
 /// 8 stays "8", 8.5 stays "8.5".
