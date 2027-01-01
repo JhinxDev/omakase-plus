@@ -102,7 +102,7 @@ export_named_screenshots() {
   mkdir -p "$tmp_export"
   xcrun xcresulttool export attachments --path "$xcresult" --output-path "$tmp_export" >/dev/null 2>&1 || true
   python3 - "$tmp_export" "$dest_dir" <<'PY'
-import json, shutil, sys
+import json, re, shutil, sys
 from pathlib import Path
 
 src = Path(sys.argv[1])
@@ -121,6 +121,8 @@ if manifest_path.is_file():
             cand = src / exported
             if cand.is_file():
                 base = suggested.split("_")[0] if suggested else Path(exported).stem
+                # Xcode names its own pictures of a failure after the query, quotes included.
+                base = re.sub(r"[^A-Za-z0-9.-]+", "-", base).strip("-")[:80] or Path(exported).stem
                 target_name = base if base.endswith(".png") else f"{base}.png"
                 shutil.copy2(cand, dst / target_name)
                 copied += 1

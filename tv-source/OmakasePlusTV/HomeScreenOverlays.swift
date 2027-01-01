@@ -76,6 +76,7 @@ struct HomeLayoutEditor: View {
                 .focusSection()
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("native-home-editor")
         .defaultFocus($editFocus, "done")
         .task {

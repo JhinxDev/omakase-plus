@@ -84,6 +84,7 @@ struct HomeScreen: View {
                 onDismiss: { editing = false }
             )
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("native-home")
     }
 

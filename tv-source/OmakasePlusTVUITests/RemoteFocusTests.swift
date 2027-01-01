@@ -536,7 +536,7 @@ final class ShowcaseCaptureTests: XCTestCase {
         }
         XCUIRemote.shared.press(.menu)
         try await Task.sleep(for: .seconds(1))
-        await openTab("nav-watchlist", in: app)
+        await openTab("library.watchlist", in: app)
         attach("13-tvos-watchlist", app)
     }
 
