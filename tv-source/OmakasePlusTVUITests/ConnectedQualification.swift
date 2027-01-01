@@ -31,7 +31,7 @@ import XCTest
 //
 // IDENTIFIER CONTRACT (all of these already exist under tv-source/OmakasePlusTV)
 //   live.enter, live.showCode .......... pairing setup
-//   for-you, for-you.title-back ........ For You recommendation details
+//   for-you, for-you.watchlist ......... For You page and a recommendation's own page
 //   library.search, library.search.field  catalog search
 //   continue-<entry> ................... Continue Watching cards
 //   playback.loading ................... player startup surface
@@ -319,9 +319,9 @@ final class ConnectedQualification: XCTestCase {
     /// The saved-series details overlay, opened by a Top Shelf "details" deep link.
     ///
     /// This overlay is NOT the For You recommendation details: it has no
-    /// `for-you.title-back` action. Its own visible controls are "Play now" (the
+    /// `for-you.watchlist` action. Its own visible controls are "Play now" (the
     /// default focus) and "Close", and Menu dismisses it through the screen's
-    /// `onExitCommand`. The audited fixture asserted `for-you.title-back` here,
+    /// `onExitCommand`. The audited fixture asserted `for-you.watchlist` here,
     /// which the destination never presents, so that check could not pass.
     @MainActor
     private func savedSeriesOverlayClose(in app: XCUIApplication) -> XCUIElement {
@@ -567,6 +567,8 @@ final class ConnectedQualification: XCTestCase {
         try select(forYou, in: app)
         XCTAssertTrue(app.otherElements["for-you"].waitForExistence(timeout: 8))
         capture("10-for-you", app)
+        // The page opens under the top bar; Menu brings the focus back up to its tab.
+        XCUIRemote.shared.press(.down)
         XCUIRemote.shared.press(.menu)
         try await assertFocus(forYou, name: "10-returned-navigation-focus", in: app)
     }
@@ -603,8 +605,8 @@ final class ConnectedQualification: XCTestCase {
         let movie = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "QA Requested Movie")).firstMatch
         try select(movie, in: app)
-        try await assertFocus(detailsAction("title-back", label: "Back", in: app),
-                              name: "01-detail-back-focus", in: app)
+        try await assertFocus(detailsAction("watchlist", label: "Add to Watchlist", in: app),
+                              name: "01-detail-focus", in: app)
 
         try select(detailsAction("watchlist", label: "Add to Watchlist", in: app), in: app)
         let proof = try await fixture("/qa/state")
@@ -628,8 +630,8 @@ final class ConnectedQualification: XCTestCase {
         try select(app.buttons["library.search"], in: app)
         try select(app.buttons["library.search.field"], in: app)
         app.typeText("QA\n")
-        XCTAssertTrue(app.staticTexts["Search results"].waitForExistence(timeout: 12),
-                      "A non-empty query must switch the header to Search results")
+        XCTAssertTrue(app.staticTexts["Results for “QA”"].waitForExistence(timeout: 12),
+                      "A non-empty query must open the results page")
         capture("04-catalog-search", app)
 
         XCUIRemote.shared.press(.menu)
@@ -692,9 +694,9 @@ final class ConnectedQualification: XCTestCase {
                       "Top Shelf details must route to the saved series details")
         // The destination is the saved-series details overlay. The For You
         // recommendation details control must NOT be required here.
-        XCTAssertFalse(app.buttons["for-you.title-back"].exists,
+        XCTAssertFalse(app.buttons["for-you.watchlist"].exists,
                        """
-                       for-you.title-back belongs to the For You recommendation \
+                       for-you.watchlist belongs to the For You recommendation \
                        details, not to the Top Shelf saved-series destination
                        """)
         let close = savedSeriesOverlayClose(in: app)
