@@ -13,6 +13,9 @@ on:
       - '.github/workflows/apple-simulator-capture.yml'
       - 'scripts/capture-apple-simulators.sh'
       - 'scripts/fixtures/simulator-showcase/**'
+      - 'scripts/fixtures/tvos-direct-controls/**'
+      - 'scripts/qualify-direct-controls.sh'
+      - 'tv-source/OmakaseQualification/NativePlayer.swift'
       - 'tv-source/OmakasePlusTVUITests/RemoteFocusTests.swift'
       - 'ios-source/OmakasePlusPhoneUITests/PrototypeJourneyTests.swift'
 
@@ -38,6 +41,28 @@ jobs:
         with:
           name: apple-tvos-showcase
           path: ${{ runner.temp }}/apple-tvos-showcase/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  capture-player:
+    if: inputs.platform != 'ios'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Capture the Apple TV player controls
+        run: bash scripts/capture-apple-simulators.sh "$RUNNER_TEMP/apple-player-showcase" player
+      - name: Upload the player captures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apple-player-showcase
+          path: ${{ runner.temp }}/apple-player-showcase/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

@@ -19,10 +19,12 @@ final class PlaybackSession: ObservableObject {
     @Published var isDirectPlaybackRequested = true
     @Published var directTracks: [EngineTrack] = VLCPlayerEngine.tracks
     @Published var reachedEnd = false
+    @Published var resumeNotSaving = false
 
     let canPlayNext = true
     let directEngine: VLCPlayerEngine? = VLCPlayerEngine()
     let player: AVPlayer? = nil
+    let intro: LiveIntro? = nil
 
     func togglePlayPause() {
         isDirectPlaybackRequested.toggle()
@@ -31,7 +33,10 @@ final class PlaybackSession: ObservableObject {
 
     func skip(by delta: Double) {
         clock.position = min(duration, max(0, position + delta))
+        reachedEnd = position >= duration
     }
+
+    func skipIntro(_ marker: LiveIntro, on player: AVPlayer) {}
 
     func stop() {
         isPresenting = false

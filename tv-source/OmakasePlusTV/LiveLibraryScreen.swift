@@ -122,6 +122,8 @@ struct LiveLibraryScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var returnFocus: String?
     @State private var catalogReturnFocus: String?
+    /// True from choosing a title until its page is there and has the focus.
+    @State private var openingTitle = false
     @State private var error: String?
     @State private var lastRefresh = Date.distantPast
     @AppStorage("omakase.tv.subtitles-always") private var subtitlesAlways = true
@@ -461,7 +463,17 @@ struct LiveLibraryScreen: View {
                     .map { "episode-\($0.id)" } ?? "details-secondary"
             }
             .task(id: title?.id) {
-                guard title == nil, let origin = catalogReturnFocus else { return }
+                if let opened = title {
+                    guard openingTitle else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled, title?.id == opened.id else { return }
+                    openingTitle = false
+                    focus = resolvedHeroPlayTarget(for: opened) == nil ? "details-secondary" : "detail-play"
+                    await Task.yield()
+                    if !Task.isCancelled { navigationLocked = false }
+                    return
+                }
+                guard let origin = catalogReturnFocus else { return }
                 await Task.yield()
                 guard !Task.isCancelled, title == nil else { return }
                 if origin.hasPrefix("catalog-") { scroll.scrollTo(origin, anchor: .center) }
@@ -991,7 +1003,7 @@ struct LiveLibraryScreen: View {
     }
 
     private var continueShelf: some View {
-        TVShelf(title: "Continue watching") {
+        TVShelf(title: "Continue Watching") {
             ForEach(continueWatching) { entry in
                 poster(entry, namespace: "continue", wide: true).frame(width: TVLayout.cardWidth)
             }
@@ -1035,6 +1047,8 @@ struct LiveLibraryScreen: View {
                     ForEach(catalog.items) { entry in poster(entry, namespace: "catalog", wide: false) }
                 }
                 .modifier(TVTurning(active: turning))
+                // Down from the filters on the right reaches a list that fills only the left.
+                .focusSection()
             }
             pagination(offset: catalogOffset, next: catalog.nextOffset)
         }
@@ -1164,7 +1178,8 @@ struct LiveLibraryScreen: View {
             titleStage(entry).id("detail-start")
             if kind != .movie {
                 if episodes != nil {
-                    episodeGrid.id("episode-grid")
+                    // Far enough down that the buttons are out of sight once this row is at the top.
+                    episodeGrid.id("episode-grid").padding(.top, 16)
                 } else if busy && !openingVideo {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
                 }
@@ -1207,7 +1222,7 @@ struct LiveLibraryScreen: View {
             }
         }
         .padding(.horizontal, TVLayout.side)
-        .frame(height: kind == .movie ? 830 : 480, alignment: .bottomLeading)
+        .frame(height: kind == .movie ? 830 : 464, alignment: .bottomLeading)
         .focusSection()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("library.feature")
@@ -1445,6 +1460,7 @@ struct LiveLibraryScreen: View {
         .fixedSize(horizontal: true, vertical: false)
         .focused($focus, equals: key)
         .accessibilityLabel(label)
+        .accessibilityIdentifier(key)
     }
 
     /// The part of the page a focus key belongs to, named after where the page scrolls for it.
@@ -1761,7 +1777,10 @@ struct LiveLibraryScreen: View {
     }
 
     private func show(_ entry: LiveLibraryEntry, origin: String, initialSeason: Int? = nil) {
-        navigationLocked = false
+        // The card that had the focus is gone before the page is there. Without the lock the top
+        // bar would catch the focus, and it would never come back to the page.
+        openingTitle = title?.id != entry.id
+        navigationLocked = openingTitle
         abandonWork()
         returnFocus = nil
         catalogReturnFocus = origin
@@ -1771,7 +1790,7 @@ struct LiveLibraryScreen: View {
         episodes = nil
         episodeOffset = 0
         selectedSeason = initialSeason
-        focus = entry.featuredPath != nil || entry.watchPath != nil ? "detail-play" : "details-secondary"
+        if !openingTitle { moveFocus(to: resolvedHeroPlayTarget(for: entry) == nil ? "details-secondary" : "detail-play") }
         if kind != .movie && (kind != .cloud || entry.isFolder == true) { Task { await load(0) } }
     }
 

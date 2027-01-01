@@ -432,6 +432,15 @@ final class DirectControlsLayoutTests: XCTestCase {
         XCUIRemote.shared.press(.menu)
         assertFocusReturns(to: audio)
 
+        let info = control("info", in: app)
+        moveFocus(to: info)
+        XCTAssertTrue(focused(info), "Media Info must be reachable")
+        if focused(info) { XCUIRemote.shared.press(.select) }
+        XCTAssertTrue(control("infoDone", in: app).waitForExistence(timeout: 8), "Media Info must open")
+        capture("04-media-info", app)
+        XCUIRemote.shared.press(.menu)
+        assertFocusReturns(to: info)
+
         let hide = control("hide", in: app)
         moveFocus(to: hide)
         XCTAssertTrue(focused(hide), "Hide must be reachable")
@@ -439,8 +448,17 @@ final class DirectControlsLayoutTests: XCTestCase {
         let show = control("show", in: app)
         assertFocusReturns(to: show)
         XCTAssertFalse(play.exists, "Transport must be absent when hidden")
+        capture("05-hidden", app)
         if focused(show) { XCUIRemote.shared.press(.select) }
         assertFocusReturns(to: play)
+
+        let forward = control("forward", in: app)
+        moveFocus(to: forward)
+        for _ in 0..<12 where focused(forward) { XCUIRemote.shared.press(.select) }
+        let playNext = app.buttons["player.upNext.play"]
+        XCTAssertTrue(playNext.waitForExistence(timeout: 8), "The end must offer the next episode")
+        assertFocusReturns(to: playNext)
+        capture("06-up-next", app)
     }
 
     @MainActor
@@ -540,6 +558,10 @@ final class ShowcaseCaptureTests: XCTestCase {
         }
         XCUIRemote.shared.press(.menu)
         try await Task.sleep(for: .seconds(1))
+        XCUIRemote.shared.press(.up)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(focusedElement(in: app).identifier.hasPrefix("for-you."),
+                      "Up from the first row reaches the kinds, and VoiceOver knows it")
         await openTab("library.watchlist", in: app)
         attach("13-tvos-watchlist", app)
     }
@@ -555,6 +577,7 @@ final class ShowcaseCaptureTests: XCTestCase {
             XCUIRemote.shared.press(.select)
             XCTAssertTrue(app.buttons["details-secondary"].waitForExistence(timeout: 8), "The title page must open")
             try await Task.sleep(for: .seconds(2.5))
+            XCTAssertTrue(app.buttons["detail-play"].hasFocus, "A title opens with the focus on Play")
             attach("15-tvos-show", app)
             let episode = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'episode-'")).firstMatch
             if await go(to: episode, in: app) {
@@ -583,6 +606,7 @@ final class ShowcaseCaptureTests: XCTestCase {
             XCUIRemote.shared.press(.select)
             XCTAssertTrue(app.buttons["details-secondary"].waitForExistence(timeout: 8), "The movie page must open")
             try await Task.sleep(for: .seconds(2.5))
+            XCTAssertTrue(app.buttons["detail-play"].hasFocus, "A movie opens with the focus on Play")
             attach("20-tvos-movie", app)
             if await go(to: app.buttons["details-secondary"], in: app) {
                 XCUIRemote.shared.press(.select)

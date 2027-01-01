@@ -1,8 +1,16 @@
 import QualificationCore
 import SwiftUI
 
+struct DirectMediaTracks {
+    var width: Int? = nil
+    var height: Int? = nil
+    var video: String? = nil
+    var audio: [String] = []
+}
+
 @MainActor
 final class VLCPlayerEngine {
+    let mediaTracks = DirectMediaTracks(width: 3840, height: 2160, video: "hevc", audio: ["eac3", "aac"])
     static let tracks: [EngineTrack] = [
         EngineTrack(id: "audio:0", kind: .audio, language: "en", name: "Original Stereo"),
         EngineTrack(id: "audio:1", kind: .audio, language: "fr", name: "Alternate Stereo"),

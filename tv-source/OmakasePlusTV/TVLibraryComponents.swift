@@ -266,7 +266,8 @@ struct TVSeasonPickerOverlay: View {
                         Button { select(season.seasonNumber) } label: {
                             TVRowLabel(title: season.displayName, value: seasonSummaryText(season), checked: current)
                         }
-                        .buttonStyle(TVRowStyle(focused: focus == .season(season.seasonNumber)))
+                        .buttonStyle(TVRowStyle(focused: focus == .season(season.seasonNumber),
+                                                last: season.id == seasons.last?.id))
                         .focused($focus, equals: .season(season.seasonNumber))
                         .accessibilityIdentifier("season-picker.season-\(season.seasonNumber)")
                         .accessibilityAddTraits(current ? .isSelected : [])
@@ -278,7 +279,7 @@ struct TVSeasonPickerOverlay: View {
             .frame(maxHeight: min(560, CGFloat(seasons.count) * 86 + 16))
             .focusSection()
             Button(action: close) { TVRowLabel(title: "Close", symbol: "xmark") }
-                .buttonStyle(TVRowStyle(focused: focus == .close))
+                .buttonStyle(TVRowStyle(focused: focus == .close, last: true))
                 .focused($focus, equals: .close)
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("season-picker.close")

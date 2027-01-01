@@ -3,11 +3,11 @@
 set -euo pipefail
 [[ $(uname -s) == Darwin ]] || { echo 'Requires macOS and full Xcode.' >&2; exit 69; }
 root=$(cd "$(dirname "$0")/.." && pwd)
-output=${1:?Usage: bash capture-apple-simulators.sh OUTPUT_DIR [tvos|ios|both]}
+output=${1:?Usage: bash capture-apple-simulators.sh OUTPUT_DIR [tvos|player|ios|both]}
 platform=${2:-both}
 case "$platform" in
-  tvos|ios|both) ;;
-  *) echo "Invalid platform '$platform'; expected tvos, ios, or both" >&2; exit 64 ;;
+  tvos|player|ios|both) ;;
+  *) echo "Invalid platform '$platform'; expected tvos, player, ios, or both" >&2; exit 64 ;;
 esac
 
 mkdir -p "$output"
@@ -176,7 +176,7 @@ done
 # 2. Resolve runtimes and create only requested simulators
 xcrun simctl list runtimes --json > "$scratch/runtimes.json"
 
-if [[ "$platform" == "tvos" || "$platform" == "both" ]]; then
+if [[ "$platform" != "ios" ]]; then
   tv_runtime=$(python3 - "$scratch/runtimes.json" <<'PY'
 import json, sys
 r = [x for x in json.load(open(sys.argv[1]))['runtimes'] if x.get('isAvailable') and '.tvOS-' in x['identifier']]
@@ -186,6 +186,18 @@ PY
   tv_device=$(xcrun simctl create "Omakase Showcase TV" "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-3rd-generation-1080p" "$tv_runtime")
   xcrun simctl boot "$tv_device"
   xcrun simctl bootstatus "$tv_device" -b
+fi
+
+# The player's own controls, driven without a decoder or a server.
+if [[ "$platform" == "player" ]]; then
+  status=0
+  bash "$root/scripts/qualify-direct-controls.sh" "$tv_device" "$scratch/controls" 2>&1 \
+    | tee "$output/player-xcodebuild.log" || status=$?
+  export_named_screenshots "$scratch/controls/direct-controls.xcresult" "$output"
+  exit "$status"
+fi
+
+if [[ "$platform" == "tvos" || "$platform" == "both" ]]; then
   xcrun simctl keychain "$tv_device" add-root-cert "$scratch/tls/ca.crt"
 
   artifact=TVVLCKit-3.7.3-319ed2c0-79128878.tar.xz
