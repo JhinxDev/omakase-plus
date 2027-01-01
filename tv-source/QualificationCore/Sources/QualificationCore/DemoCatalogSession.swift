@@ -377,7 +377,7 @@ actor DemoCatalogSession {
     }
 
     func artworkData(forEntry entry: LiveLibraryEntry, banner: Bool) async -> Data? {
-        if let epPath = entry.episodeArtwork, let epURL = provider.episodeArtworkURL(forPath: epPath) {
+        if banner || entry.posterURL == nil, let epPath = entry.episodeArtwork, let epURL = provider.episodeArtworkURL(forPath: epPath) {
             return await artworkData(forURL: epURL, banner: true)
         }
         let candidate = banner ? (entry.backdropURL ?? entry.posterURL) : (entry.posterURL ?? entry.backdropURL)

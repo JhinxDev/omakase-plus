@@ -522,6 +522,25 @@ final class LiveLibraryPhoneClientTests: XCTestCase {
         XCTAssertTrue(cards[4].canRequest)
     }
 
+    func testAPosterIsThePosterAlsoWhileAnEpisodeIsOpen() async throws {
+        let session = StubProtocol.session(hosts: ["poster", "image"]) { _ in .init(status: 200, body: "bytes") }
+        let api = try client(host: "poster", session: session, lifetime: 100)
+        let still = "episode-artwork/anime/7/1/3"
+        let anime = LiveLibraryEntry(homeTitleID: "7", title: "Show", note: "", watchPath: nil, artworkID: "7",
+                                     episodeArtwork: still)
+        let show = LiveLibraryEntry(homeTitleID: "8", title: "Show", note: "", watchPath: nil,
+                                    posterURL: URL(string: "https://image.tmdb.org/t/p/w342/cover.jpg"),
+                                    episodeArtwork: still)
+        let bare = LiveLibraryEntry(homeTitleID: "9", title: "Show", note: "", watchPath: nil, episodeArtwork: still)
+
+        for entry in [anime, show, bare] { _ = try await api.artwork(entry, banner: false) }
+        _ = try await api.artwork(anime, banner: true)
+
+        XCTAssertEqual(StubProtocol.requests(host: "image").map(\.url.path), ["/t/p/w342/cover.jpg"])
+        XCTAssertEqual(StubProtocol.requests(host: "poster").map { $0.url.path.components(separatedBy: "/library/").last },
+                       ["artwork/7/poster", still, still])
+    }
+
     func testAWidePictureIsLoadedOnlyFromTrustedHostsWithoutTheToken() async throws {
         let session = StubProtocol.session(hosts: ["image", "s4"]) { request in
             request.url?.lastPathComponent == "gone.jpg"

@@ -791,7 +791,10 @@ public struct LiveLibraryClient: Sendable {
         if let demoSession {
             return await demoSession.artworkData(forEntry: entry, banner: banner)
         }
-        if let path = entry.episodeArtwork,
+        // Who asks for the poster gets the poster. The still of an episode only stands in for a missing one.
+        let hasPoster = entry.artworkID != nil || entry.watchlistArtwork == true
+            || entry.posterURL?.host == "image.tmdb.org"
+        if banner || !hasPoster, let path = entry.episodeArtwork,
            path.range(of: #"^episode-artwork/(anime|tv)/[1-9][0-9]{0,17}/[0-9]{1,3}/[1-9][0-9]{0,3}$"#,
                       options: .regularExpression) != nil {
             return try await send(scoped(Self.endpoint(origin, path)), maxBytes: 6 * 1024 * 1024)
