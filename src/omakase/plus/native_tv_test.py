@@ -2085,6 +2085,7 @@ def create_native_tv_test_router(
             "kind": card["kind"],
             "title": card["title"],
             "poster_url": card.get("poster_url"),
+            "backdrop_url": card.get("backdrop_url"),
             "summary": card.get("summary"),
             "request": native_request_status(card.get("request")),
             "can_request": card["can_request"],
@@ -2667,7 +2668,7 @@ def create_native_tv_test_router(
 
     @router.get(LIBRARY_API + "/watchlist/all")
     async def library_watchlist_all(request: Request, db=Depends(get_db)):
-        from omakase.plus import discover_hub, for_you
+        from omakase.plus import discover_hub, for_you, posters
         from omakase.plus.product_views import saved_media_watchlist
 
         _, _, scope = requested_scope(request, db)
@@ -2683,6 +2684,7 @@ def create_native_tv_test_router(
                 {
                     "id": aid,
                     "title": row["title"],
+                    "backdrop_url": posters.remembered_banner_url(aid),
                     "summary": syn.get("description_preview") or "",
                     "format": "Anime",
                     "owned": False,
@@ -2704,6 +2706,7 @@ def create_native_tv_test_router(
                     "tmdb_id": row.get("media_id"),
                     "title": row["title"],
                     "poster_url": row.get("poster_url"),
+                    "backdrop_url": row.get("backdrop_url"),
                     "year": row.get("year"),
                     "format": "Movie",
                     "owned": False,
@@ -2725,6 +2728,7 @@ def create_native_tv_test_router(
                         "tmdb_id": media_id,
                         "title": row["title"],
                         "poster_url": row.get("poster_url"),
+                        "backdrop_url": row.get("backdrop_url"),
                         "year": row.get("year"),
                         "format": "TV show",
                         "owned": False,

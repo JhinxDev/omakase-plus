@@ -93,6 +93,13 @@ _POSTER = re.compile(
     r"|s4\.anilist\.co/file/anilistcdn/media/anime/cover/(?:medium|large)/[A-Za-z0-9_-]{1,128})"
     r"\.(?:jpg|jpeg|png|webp)"
 )
+# The wide picture behind a selected title. The apps load it themselves, so only a w1280
+# TMDB backdrop or a picture on the AniList CDN is passed on.
+_BACKDROP = re.compile(
+    r"https://(?:image\.tmdb\.org/t/p/w1280/[A-Za-z0-9_-]{1,96}"
+    r"|s4?\.anilist\.co/file/anilistcdn/(?:[A-Za-z0-9_-]{1,64}/){1,4}[A-Za-z0-9_-]{1,128})"
+    r"\.(?:jpg|jpeg|png|webp)"
+)
 
 
 RADARR_SENT = "Sent to Radarr."
@@ -735,6 +742,7 @@ def _project_shelves(db, scope, rows, *, publication, requests=(), movie_library
                 db, scope, kind, title_id, publication=publication, movie_library=movie_library
             )
             poster = source.get("poster_url")
+            backdrop = source.get("backdrop_url")
             is_saved = bool(source.get("saved")) or (kind, title_id) in watchlist_keys
             watch_status = source.get("watch_status") or ("planned" if is_saved else None)
             cards.append(
@@ -744,6 +752,9 @@ def _project_shelves(db, scope, rows, *, publication, requests=(), movie_library
                     "kind": kind,
                     "poster_url": poster
                     if isinstance(poster, str) and _POSTER.fullmatch(poster)
+                    else None,
+                    "backdrop_url": backdrop
+                    if isinstance(backdrop, str) and _BACKDROP.fullmatch(backdrop)
                     else None,
                     "summary": (source.get("summary") or "")[:650],
                     "request": status,
@@ -846,6 +857,7 @@ async def _search_cards(db, scope, query, category, *, cached_only=False):
                 "aliases": record.get("aliases") or [],
                 "synonyms": record.get("synonyms") or [],
                 "poster_url": record.get("catalog_poster_url"),
+                "backdrop_url": record.get("catalog_backdrop_url"),
                 "summary": record.get("description"),
                 "owned": bool(record.get("library_present")),
                 "year": record.get("year"),
@@ -871,6 +883,7 @@ async def _search_cards(db, scope, query, category, *, cached_only=False):
                 "tmdb_id": record.get("tmdb_id"),
                 "title": record["title"],
                 "poster_url": record.get("poster_url"),
+                "backdrop_url": record.get("backdrop_url"),
                 "summary": _plain(record.get("overview")),
                 "year": record.get("year"),
                 "format": "Movie",
@@ -894,6 +907,7 @@ async def _search_cards(db, scope, query, category, *, cached_only=False):
                 "aliases": [record["original_name"]] if record.get("original_name") else [],
                 "anime": bool(record.get("anime")),
                 "poster_url": raw.get("poster_url"),
+                "backdrop_url": raw.get("backdrop_url"),
                 "summary": record.get("overview"),
                 "available": bool(record.get("in_plex_episodes")),
                 "year": record.get("year") or raw.get("year"),

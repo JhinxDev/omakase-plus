@@ -454,6 +454,7 @@ actor DemoCatalogSession {
             kind: title.kind.rawValue,
             title: title.title,
             posterURL: title.posterURL,
+            backdropURL: title.backdropURL,
             summary: title.summary,
             request: nil,
             canRequest: false,

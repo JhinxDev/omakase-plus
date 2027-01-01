@@ -487,15 +487,7 @@ public struct LiveLibraryClient: Sendable {
                raw.path.range(of: #"^watchlist/[1-9][0-9]{0,9}/poster\z"#, options: .regularExpression) != nil {
                 return try await homeArtwork(raw.path, scoped: false)
             }
-            guard raw.scheme == "https", raw.port == nil,
-                  raw.user == nil, raw.password == nil, raw.query == nil, raw.fragment == nil else { return nil }
-            let url = Self.sizedTMDBURL(raw, width: "w500")
-            switch url.host {
-            case "image.tmdb.org" where url.path.hasPrefix("/t/p/"): break
-            case "s4.anilist.co", "s.anilist.co":
-                guard url.path.hasPrefix("/file/anilistcdn/") else { return nil }
-            default: return nil
-            }
+            guard let url = Self.catalogArtworkURL(raw, tmdbWidth: "w500") else { return nil }
             if let data = try? await Self.load(URLRequest(url: url, timeoutInterval: 12),
                                                session: session, maxBytes: 4 * 1024 * 1024),
                !data.isEmpty {
@@ -507,6 +499,32 @@ public struct LiveLibraryClient: Sendable {
             return try? await homeArtwork("watchlist/\(card.id)/poster", scoped: false)
         }
         return nil
+    }
+
+    /// The wide picture for a card, or nil when there is none to show.
+    public func recommendationBackdrop(_ card: LiveRecommendation) async throws -> Data? {
+        guard let raw = card.backdropURL else { return nil }
+        if let demoSession {
+            return await demoSession.artworkData(forURL: raw, banner: true)
+        }
+        guard let url = Self.catalogArtworkURL(raw, tmdbWidth: "w1280") else { return nil }
+        let data = try? await Self.load(URLRequest(url: url, timeoutInterval: 12),
+                                        session: session, maxBytes: 6 * 1024 * 1024)
+        return data?.isEmpty == false ? data : nil
+    }
+
+    /// A catalog picture the app may load itself, without its token: TMDB or the AniList CDN
+    /// over plain HTTPS. A full-size TMDB address is cut down to `tmdbWidth`.
+    private static func catalogArtworkURL(_ raw: URL, tmdbWidth: String) -> URL? {
+        guard raw.scheme == "https", raw.port == nil, raw.user == nil, raw.password == nil,
+              raw.query == nil, raw.fragment == nil, !raw.pathComponents.contains("..") else { return nil }
+        let url = sizedTMDBURL(raw, width: tmdbWidth)
+        switch url.host {
+        case "image.tmdb.org" where url.path.hasPrefix("/t/p/"): return url
+        case "s4.anilist.co", "s.anilist.co":
+            return url.path.hasPrefix("/file/anilistcdn/") ? url : nil
+        default: return nil
+        }
     }
 
     public func watchlist() async throws -> [LiveLibraryEntry] {
