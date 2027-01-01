@@ -1574,6 +1574,7 @@ struct LiveLibraryScreen: View {
             kind: kind.rawValue,
             title: entry.title,
             posterURL: entry.posterURL,
+            backdropURL: entry.backdropURL,
             summary: entry.summary,
             canRequest: kind != .cloud,
             year: entry.year,

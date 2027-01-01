@@ -175,7 +175,8 @@ Shared rules:
 - No uppercase labels, no label above a heading, no box around a section, no box inside a box.
   Settings and choices are plain rows with a hairline between them.
 - No "In Library" or "Ready" marks. A mark appears only for an exception.
-- A title without a wide picture shows its own poster, blurred and dark, never another title's picture.
+- A title without a wide picture shows its own poster, sharp at the right edge in front of its own blurred
+  light, never another title's picture.
 - Nothing about downloading, torrents, requests or other tools appears in the apps.
 
 Apple TV:
@@ -185,12 +186,15 @@ Apple TV:
 - The same bar stands at the top of every page. For You, Watchlist and search results open under it.
 - **The stage** is the upper half: title, facts, progress, two lines of story, the buttons. It always
   describes the thing below that has the focus. Rows slide under it, and the row with the focus
-  always stands in the same place.
+  always stands in the same place. On a library or title page the stage moves away once the focus is in
+  the wall of posters or the episodes, and the picture behind them turns dark.
 - The focus is lilac: a filled button with dark text, or a picture with a lilac line around it, a little
   larger and with a deeper shadow. Never white, and never only a colour change.
 - Holding the select button opens the options of a card. The same options are behind the "..." button on
   the stage, so nobody has to know the gesture.
-- Back goes one step up: from a card to the top bar, and from the top bar out of the app.
+- Back goes one step up: out of a panel or a title, from a card to the top bar, from there to Home, and
+  from Home out of the app. No page has a back button of its own.
+- Account, settings, search and the choices of a card are plain rows; what is set stands at the right.
 - The system player is the default; the direct player is the fallback for files it cannot open. It shows
   its choices only after Audio or Subtitles is opened, and gives the focus back to the button it came from.
 

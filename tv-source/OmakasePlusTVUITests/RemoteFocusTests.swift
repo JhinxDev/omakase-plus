@@ -484,50 +484,153 @@ final class DirectControlsLayoutTests: XCTestCase {
     }
 }
 
+/// Takes a picture of every screen, the way someone with the remote would reach it. A step that
+/// cannot be reached fails the test, but the pictures after it are still taken.
 final class ShowcaseCaptureTests: XCTestCase {
+    private var origin: String {
+        ProcessInfo.processInfo.environment["OMAKASE_SHOWCASE_ORIGIN"] ?? "https://127.0.0.1:8854"
+    }
+
     @MainActor
     func testCaptureNativeTvOSViews() async throws {
-        continueAfterFailure = false
-        let origin = ProcessInfo.processInfo.environment["OMAKASE_SHOWCASE_ORIGIN"] ?? "https://127.0.0.1:8854"
-        let app = XCUIApplication()
-        app.launchArguments = ["-omakase.tv.server-origin", origin]
-        app.launch()
-
-        if app.buttons["live.enter"].waitForExistence(timeout: 12) {
-            try await moveFocus(to: app.buttons["live.enter"], in: app)
-            XCUIRemote.shared.press(.select)
-            if app.buttons["live.showCode"].waitForExistence(timeout: 8) {
-                try await moveFocus(to: app.buttons["live.showCode"], in: app)
-                XCUIRemote.shared.press(.select)
-            }
-        }
-
-        let homeTab = app.buttons.matching(
-            NSPredicate(format: "identifier == %@ OR label == %@", "nav-home", "Home")
-        ).firstMatch
-        XCTAssertTrue(homeTab.waitForExistence(timeout: 20), "Home tab must load after pairing")
-        try await Task.sleep(for: .seconds(4))
+        let app = try await launchLinked()
+        try await Task.sleep(for: .seconds(3))
         attach("01-tvos-home", app)
 
-        XCUIRemote.shared.press(.down)
-        try await Task.sleep(for: .milliseconds(700))
-        XCUIRemote.shared.press(.down)
-        try await Task.sleep(for: .seconds(1.5))
+        // A card in the second row stands at the same height as one in the first.
+        let firstRow = try await focusedCard(below: 0, in: app)
+        attach("02-tvos-home-row", app)
+        let secondRow = try await focusedCard(below: 1, in: app)
         attach("02-tvos-shelves", app)
+        XCTAssertEqual(firstRow.minY, secondRow.minY, accuracy: 6,
+                       "The focused row must stay at the same height under the stage")
 
-        for (idKey, label, snapName) in [
-            ("nav-anime", "Anime", "03-tvos-anime"),
-            ("nav-tv", "TV Shows", "04-tvos-tv"),
-            ("nav-for-you", "For You", "05-tvos-for-you"),
-        ] {
-            let tab = app.buttons.matching(
-                NSPredicate(format: "identifier == %@ OR label == %@", idKey, label)
-            ).firstMatch
-            if tab.exists {
-                try await moveFocus(to: tab, in: app)
+        XCUIRemote.shared.press(.select, forDuration: 1)
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 5), "A long press opens the options")
+        try await Task.sleep(for: .seconds(1))
+        attach("09-tvos-home-options", app)
+        XCUIRemote.shared.press(.menu)
+        try await Task.sleep(for: .seconds(1))
+        let returned = focusedElement(in: app).frame
+        XCTAssertEqual(returned.minY, secondRow.minY, accuracy: 6, "Menu returns to the card")
+
+        for (key, name) in [("nav-anime", "03-tvos-anime"), ("nav-tv", "04-tvos-tv"),
+                            ("nav-for-you", "05-tvos-for-you")] {
+            await openTab(key, in: app)
+            attach(name, app)
+        }
+        // The first row of For You, with the stage telling about the focused title.
+        for _ in 0..<2 { XCUIRemote.shared.press(.down) }
+        try await Task.sleep(for: .seconds(2))
+        attach("10-tvos-for-you-row", app)
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(app.buttons["for-you.watchlist"].waitForExistence(timeout: 6))
+        try await Task.sleep(for: .seconds(2))
+        attach("11-tvos-for-you-title", app)
+        if await go(to: app.buttons["for-you.rate-toggle"], in: app) {
+            XCUIRemote.shared.press(.select)
+            try await Task.sleep(for: .seconds(1))
+            attach("12-tvos-rating", app)
+            XCUIRemote.shared.press(.menu)
+            try await Task.sleep(for: .seconds(1))
+        }
+        XCUIRemote.shared.press(.menu)
+        try await Task.sleep(for: .seconds(1))
+        await openTab("nav-watchlist", in: app)
+        attach("13-tvos-watchlist", app)
+    }
+
+    @MainActor
+    func testCaptureTitlePages() async throws {
+        let app = try await launchLinked()
+        await openTab("nav-tv", in: app)
+        let poster = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'catalog-'")).firstMatch
+        if await go(to: poster, in: app) {
+            try await Task.sleep(for: .seconds(1.5))
+            attach("14-tvos-tv-titles", app)
+            XCUIRemote.shared.press(.select)
+            XCTAssertTrue(app.buttons["details-secondary"].waitForExistence(timeout: 8), "The title page must open")
+            try await Task.sleep(for: .seconds(2.5))
+            attach("15-tvos-show", app)
+            let episode = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'episode-'")).firstMatch
+            if await go(to: episode, in: app) {
+                try await Task.sleep(for: .seconds(1.5))
+                attach("16-tvos-episodes", app)
+                XCUIRemote.shared.press(.select, forDuration: 1)
+                try await Task.sleep(for: .seconds(1.5))
+                attach("17-tvos-episode-details", app)
+                XCUIRemote.shared.press(.menu)
+                try await Task.sleep(for: .seconds(1))
+            }
+            if await go(to: app.buttons["library.season-picker"], in: app) {
                 XCUIRemote.shared.press(.select)
-                try await Task.sleep(for: .seconds(2.5))
-                attach(snapName, app)
+                try await Task.sleep(for: .seconds(1))
+                attach("18-tvos-seasons", app)
+                XCUIRemote.shared.press(.menu)
+                try await Task.sleep(for: .seconds(1))
+            }
+            XCUIRemote.shared.press(.menu)
+            try await Task.sleep(for: .seconds(1.5))
+            XCTAssertTrue(poster.hasFocus, "Menu returns to the title that was opened")
+        }
+        await openTab("nav-movie", in: app)
+        attach("19-tvos-movies", app)
+        if await go(to: poster, in: app) {
+            XCUIRemote.shared.press(.select)
+            XCTAssertTrue(app.buttons["details-secondary"].waitForExistence(timeout: 8), "The movie page must open")
+            try await Task.sleep(for: .seconds(2.5))
+            attach("20-tvos-movie", app)
+            if await go(to: app.buttons["details-secondary"], in: app) {
+                XCUIRemote.shared.press(.select)
+                try await Task.sleep(for: .seconds(1.5))
+                attach("21-tvos-story", app)
+                XCUIRemote.shared.press(.menu)
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    @MainActor
+    func testCaptureTools() async throws {
+        let app = try await launchLinked()
+        if await go(to: app.buttons["library.search"], in: app) {
+            XCUIRemote.shared.press(.select)
+            XCTAssertTrue(app.buttons["library.search.field"].waitForExistence(timeout: 6))
+            try await Task.sleep(for: .seconds(1.5))
+            attach("22-tvos-search", app)
+            XCUIRemote.shared.press(.menu)
+            try await Task.sleep(for: .seconds(1.5))
+        }
+        let account = app.buttons["library.account-tools"]
+        guard await go(to: account, in: app) else { return }
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(app.buttons["account-tools.settings"].waitForExistence(timeout: 6))
+        try await Task.sleep(for: .seconds(1.5))
+        attach("23-tvos-account", app)
+        if await go(to: app.buttons["account-tools.settings"], in: app) {
+            XCUIRemote.shared.press(.select)
+            XCTAssertTrue(app.buttons["device.settings.audio"].waitForExistence(timeout: 6))
+            try await Task.sleep(for: .seconds(1.5))
+            attach("24-tvos-settings", app)
+            XCUIRemote.shared.press(.menu)
+            try await Task.sleep(for: .seconds(1))
+        }
+        if await go(to: app.buttons["account-tools.edit-home"], in: app) {
+            XCUIRemote.shared.press(.select)
+            XCTAssertTrue(app.buttons["home-edit-done"].waitForExistence(timeout: 8))
+            try await Task.sleep(for: .seconds(1.5))
+            attach("25-tvos-edit-home", app)
+            XCUIRemote.shared.press(.menu)
+            try await Task.sleep(for: .seconds(1.5))
+        }
+        if await go(to: account, in: app) {
+            XCUIRemote.shared.press(.select)
+            try await Task.sleep(for: .seconds(1))
+            if await go(to: app.buttons["account-tools.profiles"], in: app) {
+                XCUIRemote.shared.press(.select)
+                XCTAssertTrue(app.staticTexts["profiles.heading"].waitForExistence(timeout: 6))
+                try await Task.sleep(for: .seconds(1.5))
+                attach("26-tvos-profiles", app)
             }
         }
     }
@@ -540,51 +643,129 @@ final class ShowcaseCaptureTests: XCTestCase {
         app.launch()
 
         let demoButton = app.buttons["live.demo"]
+        // A profile that an earlier test linked opens the library instead.
+        if !demoButton.waitForExistence(timeout: 12) {
+            try await unlink(app)
+        }
         XCTAssertTrue(demoButton.waitForExistence(timeout: 12), "Try Demo CTA must appear on onboarding")
+        try await Task.sleep(for: .seconds(1))
         attach("06-tvos-onboarding", app)
-        try await moveFocus(to: demoButton, in: app)
+        _ = await go(to: app.buttons["live.enter"], in: app)
+        XCUIRemote.shared.press(.select)
+        try await Task.sleep(for: .seconds(1.5))
+        attach("27-tvos-server", app)
+        XCUIRemote.shared.press(.menu)
+        try await Task.sleep(for: .seconds(1))
+        _ = await go(to: demoButton, in: app)
         XCUIRemote.shared.press(.select)
 
-        let homeTab = app.buttons.matching(
-            NSPredicate(format: "identifier == %@ OR label == %@", "nav-home", "Home")
-        ).firstMatch
-        XCTAssertTrue(homeTab.waitForExistence(timeout: 15), "Demo Mode Home must load without a server")
+        XCTAssertTrue(app.buttons["nav-home"].waitForExistence(timeout: 15),
+                      "Demo Mode Home must load without a server")
         try await Task.sleep(for: .seconds(3))
         attach("07-tvos-demo-home", app)
-
-        let moviesTab = app.buttons.matching(
-            NSPredicate(format: "identifier == %@ OR label == %@", "nav-movie", "Movies")
-        ).firstMatch
-        if moviesTab.exists {
-            try await moveFocus(to: moviesTab, in: app)
-            XCUIRemote.shared.press(.select)
-            try await Task.sleep(for: .seconds(2))
-            attach("08-tvos-demo-movies", app)
-        }
+        await openTab("nav-movie", in: app)
+        attach("08-tvos-demo-movies", app)
 
         let exitDemo = app.buttons["library.demo-connect"]
-        if exitDemo.exists {
-            try await moveFocus(to: exitDemo, in: app)
+        if await go(to: exitDemo, in: app) {
             XCUIRemote.shared.press(.select)
             XCTAssertTrue(app.buttons["live.enter"].waitForExistence(timeout: 8))
         }
     }
 
+    // MARK: Getting around
+
     @MainActor
-    private func moveFocus(to target: XCUIElement, in app: XCUIApplication) async throws {
-        let isFocused = NSPredicate(format: "hasFocus == true")
-        for _ in 0..<8 {
-            if isFocused.evaluate(with: target) { return }
-            XCUIRemote.shared.press(.up)
-            try await Task.sleep(for: .milliseconds(160))
-        }
-        for dir: XCUIRemote.Button in [.right, .down, .left, .up] {
-            for _ in 0..<12 {
-                if isFocused.evaluate(with: target) { return }
-                XCUIRemote.shared.press(dir)
-                try await Task.sleep(for: .milliseconds(160))
+    private func launchLinked() async throws -> XCUIApplication {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["-omakase.tv.server-origin", origin]
+        app.launch()
+        if app.buttons["live.enter"].waitForExistence(timeout: 10) {
+            _ = await go(to: app.buttons["live.enter"], in: app)
+            XCUIRemote.shared.press(.select)
+            if app.buttons["live.showCode"].waitForExistence(timeout: 8) {
+                _ = await go(to: app.buttons["live.showCode"], in: app)
+                XCUIRemote.shared.press(.select)
             }
         }
+        guard app.buttons["nav-home"].waitForExistence(timeout: 20) else {
+            attach("99-no-home", app)
+            XCTFail("The Home tab must load after pairing")
+            throw CancellationError()
+        }
+        return app
+    }
+
+    @MainActor
+    private func unlink(_ app: XCUIApplication) async throws {
+        for (button, screen) in [("library.account-tools", "account-tools.settings"),
+                                 ("account-tools.settings", "device.settings.audio")] {
+            _ = await go(to: app.buttons[button], in: app)
+            XCUIRemote.shared.press(.select)
+            _ = app.buttons[screen].waitForExistence(timeout: 6)
+        }
+        _ = await go(to: app.buttons["Disconnect this profile"], in: app)
+        XCUIRemote.shared.press(.select)
+        try await Task.sleep(for: .seconds(1))
+        _ = await go(to: app.buttons["Disconnect"], in: app)
+        XCUIRemote.shared.press(.select)
+    }
+
+    @MainActor
+    private func openTab(_ key: String, in app: XCUIApplication) async {
+        if await go(to: app.buttons[key], in: app) {
+            XCUIRemote.shared.press(.select)
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// The frame of the focused card in a row of Home, counted from the top.
+    @MainActor
+    private func focusedCard(below row: Int, in app: XCUIApplication) async throws -> CGRect {
+        for _ in 0..<5 {
+            let current = focusedElement(in: app)
+            if current.exists, current.identifier.hasPrefix("home-card-") { break }
+            XCUIRemote.shared.press(.down)
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        if row > 0 { XCUIRemote.shared.press(.down) }
+        try await Task.sleep(for: .seconds(1.5))
+        let card = focusedElement(in: app)
+        XCTAssertTrue(card.identifier.hasPrefix("home-card-"), "Down must reach the cards, not \(card.identifier)")
+        return card.frame
+    }
+
+    @MainActor
+    private func focusedElement(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+    }
+
+    @MainActor
+    private func go(to target: XCUIElement, in app: XCUIApplication, line: UInt = #line) async -> Bool {
+        guard target.waitForExistence(timeout: 8) else {
+            XCTFail("Missing: \(target)", line: line)
+            return false
+        }
+        for _ in 0..<28 {
+            if target.hasFocus { return true }
+            let current = focusedElement(in: app)
+            guard current.exists else {
+                XCUIRemote.shared.press(.down)
+                try? await Task.sleep(for: .milliseconds(250))
+                continue
+            }
+            let from = current.frame, to = target.frame
+            let direction: XCUIRemote.Button
+            if to.minY >= from.maxY - 8 { direction = .down }
+            else if to.maxY <= from.minY + 8 { direction = .up }
+            else { direction = to.midX > from.midX ? .right : .left }
+            XCUIRemote.shared.press(direction)
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        attach("98-unreachable-\(target.identifier)", app)
+        XCTFail("The remote cannot reach \(target.identifier)", line: line)
+        return false
     }
 
     @MainActor
