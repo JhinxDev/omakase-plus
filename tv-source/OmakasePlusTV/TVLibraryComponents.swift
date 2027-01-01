@@ -8,6 +8,7 @@ struct TVSystemKeyboard: UIViewRepresentable {
     let prompt: String
     var keyboard: UIKeyboardType = .default
     var returnKey: UIReturnKeyType = .done
+    var secure = false
     let submit: () -> Void
 
     func makeUIView(context: Context) -> Field {
@@ -16,6 +17,7 @@ struct TVSystemKeyboard: UIViewRepresentable {
         field.placeholder = prompt
         field.keyboardType = keyboard
         field.returnKeyType = returnKey
+        field.isSecureTextEntry = secure
         if keyboard == .URL {
             field.autocapitalizationType = .none
             field.autocorrectionType = .no

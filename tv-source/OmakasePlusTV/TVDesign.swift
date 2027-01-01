@@ -341,11 +341,9 @@ struct TVRowLabel: View {
 }
 
 extension View {
-    /// Keeps a page alive behind another one, out of sight and out of reach. Without
-    /// `accessibilityHidden`: after that had been on and off again, buttons of the page no longer
-    /// told VoiceOver that they had the focus.
+    /// Keeps a page alive behind another one, out of sight and out of reach.
     func shown(_ visible: Bool) -> some View {
-        opacity(visible ? 1 : 0).disabled(!visible)
+        opacity(visible ? 1 : 0).disabled(!visible).accessibilityHidden(!visible)
     }
 
     /// A text field that looks like the other controls.

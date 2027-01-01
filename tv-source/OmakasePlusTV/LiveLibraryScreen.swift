@@ -422,8 +422,8 @@ struct LiveLibraryScreen: View {
             .mask {
                 // What scrolls up fades out before it reaches the top bar.
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: TVLayout.top - 42)
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 34)
+                    Color.clear.frame(height: TVLayout.top - 30)
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 22)
                     Color.black
                 }
             }

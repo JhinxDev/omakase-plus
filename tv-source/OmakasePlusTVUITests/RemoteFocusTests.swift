@@ -558,9 +558,11 @@ final class ShowcaseCaptureTests: XCTestCase {
         }
         XCUIRemote.shared.press(.menu)
         try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(focusedElement(in: app).exists, "Back from a title, VoiceOver knows the card in focus")
         XCUIRemote.shared.press(.up)
         try await Task.sleep(for: .milliseconds(600))
-        XCTAssertTrue(focusedElement(in: app).identifier.hasPrefix("for-you."),
+        let kindInFocus = NSPredicate(format: "identifier BEGINSWITH 'for-you.' AND hasFocus == true")
+        XCTAssertTrue(app.buttons.matching(kindInFocus).firstMatch.exists,
                       "Up from the first row reaches the kinds, and VoiceOver knows it")
         await openTab("library.watchlist", in: app)
         attach("13-tvos-watchlist", app)
@@ -712,7 +714,7 @@ final class ShowcaseCaptureTests: XCTestCase {
             XCTAssertTrue(app.buttons["live.enter"].waitForExistence(timeout: 8))
             if await go(to: app.buttons["live.manual"], in: app) {
                 XCUIRemote.shared.press(.select)
-                let field = app.secureTextFields["live.invitation"]
+                let field = app.buttons["live.invitation"]
                 XCTAssertTrue(field.waitForExistence(timeout: 6))
                 try await Task.sleep(for: .seconds(1.5))
                 attach("29-tvos-link", app)

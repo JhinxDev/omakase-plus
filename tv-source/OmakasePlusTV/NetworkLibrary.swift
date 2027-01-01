@@ -236,6 +236,7 @@ struct LiveTestScreen: View {
     @State private var profileError: String?
     @State private var enteringServer = false
     @State private var serverKeyboardRequest = false
+    @State private var linkKeyboardRequest = false
     @State private var challenge: LiveLibraryClient.DeviceChallenge?
     @State private var pairingError: String?
     @AppStorage("omakase.tv.server-origin") private var server =
@@ -1280,13 +1281,31 @@ struct LiveTestScreen: View {
                 Text("Select the field to open the Apple TV keyboard, then paste the link you copied.")
                     .font(.body)
                     .foregroundStyle(Color.tvMuted)
-                SecureField("One-time link", text: $invitation)
-                    .textFieldStyle(.plain)
-                    .tvInputSurface(focused: pageFocus.wrappedValue == .invitation)
-                    .focused(pageFocus, equals: .invitation)
-                    .accessibilityIdentifier("live.invitation")
-                    .onSubmit { if !invitation.isEmpty { pageFocus.wrappedValue = .open } }
-                    .padding(.top, 14)
+                Button { linkKeyboardRequest.toggle() } label: {
+                    Label(invitation.isEmpty ? "One-time link" : String(repeating: "•", count: min(invitation.count, 32)),
+                          systemImage: "link")
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .tvInputSurface(focused: pageFocus.wrappedValue == .invitation)
+                }
+                .buttonStyle(TVBareButtonStyle())
+                .focused(pageFocus, equals: .invitation)
+                .accessibilityLabel("One-time link")
+                .accessibilityValue(invitation.isEmpty ? "" : "Entered")
+                .accessibilityHint("Opens the Apple TV keyboard")
+                .accessibilityIdentifier("live.invitation")
+                .disabled(connecting)
+                .background {
+                    TVSystemKeyboard(text: $invitation, requested: linkKeyboardRequest,
+                                     prompt: "One-time link", keyboard: .URL, secure: true) {
+                        if !invitation.isEmpty { pageFocus.wrappedValue = .open }
+                    }
+                    .frame(width: 1, height: 1)
+                    .clipped()
+                    .accessibilityHidden(true)
+                }
+                .padding(.top, 14)
                 if let error { Text(error).font(.body.weight(.medium)).foregroundStyle(Color.tvWarning) }
                 HStack(spacing: 20) {
                     Button(connecting ? "Connecting…" : "Connect", action: connect)

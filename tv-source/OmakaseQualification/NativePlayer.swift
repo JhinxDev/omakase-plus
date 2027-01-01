@@ -116,6 +116,7 @@ struct PlayerScreen: View {
                     upNextCancelled = true
                     dismiss()
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("player.upNext.overlay")
             }
         }
@@ -210,10 +211,18 @@ private struct DirectTransportProgressView: View {
         if clock.duration > 0 {
             HStack(spacing: 16) {
                 Text(PlaybackSession.clock(clock.position))
-                ProgressView(value: min(max(0, clock.position), clock.duration),
-                             total: clock.duration)
-                    .tint(PlayerLook.meter)
+                // The rest of a ProgressView is almost black here, and films often are as well.
+                Capsule().fill(.white.opacity(0.28))
+                    .overlay(alignment: .leading) {
+                        GeometryReader { bar in
+                            Capsule().fill(PlayerLook.meter)
+                                .frame(width: bar.size.width * min(1, max(0, clock.position / clock.duration)))
+                        }
+                    }
+                    .frame(height: 8)
+                    .accessibilityElement()
                     .accessibilityLabel("Playback progress")
+                    .accessibilityValue("\(Int((min(1, max(0, clock.position / clock.duration)) * 100).rounded())) percent")
                 Text(PlaybackSession.clock(clock.duration))
             }
             .font(.system(size: 25, weight: .medium).monospacedDigit())
@@ -359,8 +368,9 @@ private struct DirectPlayerControls: View {
     private func trackSelector(_ kind: TrackKind) -> some View {
         let tracks = session.directTracks.filter { $0.kind == kind }
         let selected = engine.selectedTrackID(kind: kind)
-        let initialFocus: TrackRow = kind == .subtitle ? .off
-            : tracks.first.map { .track($0.id) } ?? .done
+        // The list begins at the track that plays.
+        let initialFocus: TrackRow = tracks.first { $0.id == selected }.map { .track($0.id) }
+            ?? (kind == .subtitle ? .off : tracks.first.map { .track($0.id) } ?? .done)
 
         return VStack(alignment: .leading, spacing: 18) {
             HStack {

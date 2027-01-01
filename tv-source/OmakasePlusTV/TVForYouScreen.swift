@@ -131,6 +131,9 @@ struct TVForYouScreen: View {
         }
         header
             .environment(\.tvFocusLocked, belowFirstRow)
+            // Built again after a title was open. Otherwise its buttons take the focus without
+            // telling VoiceOver.
+            .id(selected == nil)
     }
 
     /// Which part of For You, or what was searched for.
