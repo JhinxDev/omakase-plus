@@ -13,8 +13,6 @@ struct TVProfiles: View {
     let done: () -> Void
 
     @Environment(\.resetFocus) private var resetFocus
-    @ScaledMetric(relativeTo: .largeTitle) private var headingSize: CGFloat = 64
-    @ScaledMetric(relativeTo: .title2) private var profileNameSize: CGFloat = 36
     @Namespace private var pickerScope
     @FocusState private var focus: Item?
     private enum Item: Hashable {
@@ -25,21 +23,20 @@ struct TVProfiles: View {
         (active ?? roster.entries.first?.id).map(Item.profile) ?? .add
     }
 
-    private var columns: Int { max(1, min(roster.entries.count, 4)) }
+    private var columns: Int { max(1, min(roster.entries.count, 5)) }
     private var showsServer: Bool { Set(roster.entries.map(\.serverAddress)).count > 1 }
 
     var body: some View {
-        VStack(spacing: 24) {
-            Text("OMAKASE PLUS").font(.headline.weight(.semibold)).tracking(6)
-                .foregroundStyle(Color.tvAccent)
-            Text("Who’s watching?")
-                .font(.system(size: headingSize, weight: .bold))
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("profiles.heading")
-            Text("Choose a profile to pick up where you left off.")
-                .font(.title3)
-                .foregroundStyle(Color.tvMuted)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(232), spacing: 24), count: columns), spacing: 24) {
+        VStack(spacing: 64) {
+            VStack(spacing: 30) {
+                TVBrandMark(size: 64)
+                Text("Who’s watching?")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("profiles.heading")
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(260), spacing: 48, alignment: .top), count: columns),
+                      spacing: 44) {
                 ForEach(Array(roster.entries.enumerated()), id: \.element.id) { index, entry in
                     let current = entry.id == active
                     let name = entry.profile.name == "Profile" ? "Profile \(index + 1)" : entry.profile.name
@@ -47,7 +44,6 @@ struct TVProfiles: View {
                         profileTile(entry, name: name, current: current)
                     }
                     .buttonStyle(TVLibraryTileStyle(focused: focus == .profile(entry.id)))
-                    .focusEffectDisabled()
                     .focused($focus, equals: .profile(entry.id))
                     .zIndex(focus == .profile(entry.id) ? 1 : 0)
                     .accessibilityLabel(name)
@@ -55,29 +51,35 @@ struct TVProfiles: View {
                     .accessibilityAddTraits(current ? .isSelected : [])
                 }
             }
-            .frame(width: CGFloat(columns * 232 + (columns - 1) * 24))
-            if let error {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(.callout).foregroundStyle(Color.tvWarning)
-            }
-            if busy { ProgressView("Opening profile…") }
-            HStack(spacing: 20) {
-                Button(action: add) { Label("Add profile", systemImage: "plus") }
-                    .buttonStyle(TVActionStyle(focused: focus == .add))
-                    .focusEffectDisabled()
-                    .focused($focus, equals: .add)
-                    .disabled(roster.entries.count >= LiveProfileRoster.capacity)
-                if active != nil {
-                    Button("Done", action: done)
-                        .buttonStyle(TVActionStyle(focused: focus == .done))
-                        .focusEffectDisabled()
-                        .focused($focus, equals: .done)
+            .frame(width: CGFloat(columns * 260 + (columns - 1) * 48))
+            .focusSection()
+            VStack(spacing: 24) {
+                if let error {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .font(.body.weight(.medium)).foregroundStyle(Color.tvWarning)
                 }
+                HStack(spacing: 20) {
+                    Button(action: add) { Label("Add profile", systemImage: "plus") }
+                        .buttonStyle(TVActionStyle(focused: focus == .add, compact: true))
+                        .focused($focus, equals: .add)
+                        .disabled(roster.entries.count >= LiveProfileRoster.capacity)
+                    if active != nil {
+                        Button("Done", action: done)
+                            .buttonStyle(TVActionStyle(focused: focus == .done, compact: true))
+                            .focused($focus, equals: .done)
+                    }
+                }
+                .focusSection()
+                ProgressView().tint(Color.tvAccent)
+                    .accessibilityLabel("Opening profile")
+                    .opacity(busy ? 1 : 0)
+                    .accessibilityHidden(!busy)
             }
         }
-        .padding(.horizontal, 84)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.tvBackground.ignoresSafeArea())
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
+        .background(Color.tvBackground)
+        .foregroundStyle(Color.tvText)
+        .ignoresSafeArea()
         .disabled(busy)
         .focusScope(pickerScope)
         .defaultFocus($focus, preferredFocus)
@@ -93,39 +95,30 @@ struct TVProfiles: View {
 
     private func profileTile(_ entry: LiveSavedProfile, name: String, current: Bool) -> some View {
         let focused = focus == .profile(entry.id)
-        return VStack(spacing: 10) {
+        return VStack(spacing: 8) {
             TVProfileAvatar(entry: entry)
+                .overlay { Circle().strokeBorder(focused ? Color.tvFocus : .clear, lineWidth: 5) }
+                .shadow(color: focused ? .black.opacity(0.6) : .clear, radius: 24, y: 14)
+                .padding(.bottom, 14)
             Text(name)
-                .font(.system(size: profileNameSize, weight: .semibold))
+                .font(.headline.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .foregroundStyle(Color.tvText)
+                .foregroundStyle(focused || current ? Color.tvText : .tvMuted)
             if showsServer {
-                Text(entry.serverAddress).font(.caption2).lineLimit(1).foregroundStyle(Color.tvMuted)
+                Text(entry.serverAddress).font(.caption2).lineLimit(1).foregroundStyle(Color.tvDim)
             }
-            ZStack {
-                if current {
-                    Label("Current profile", systemImage: "checkmark.circle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.tvAccent)
-                }
+            if current {
+                Text("Watching now").font(.caption.weight(.medium)).foregroundStyle(Color.tvAccent)
+                    .accessibilityHidden(true)
             }
-            .frame(height: 28)
-            .accessibilityHidden(true)
         }
-        .padding(.horizontal, 14)
-        .frame(width: 232, height: showsServer ? 246 : 218)
-        .background(focused ? Color.tvRaised : Color.tvSurface, in: .rect(cornerRadius: 16))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(focused ? Color.tvFocus : Color.tvKeyline, lineWidth: focused ? 3 : 1)
-        }
+        .frame(width: 260)
     }
 }
 
 private struct TVProfileAvatar: View {
     let entry: LiveSavedProfile
-    @ScaledMetric(relativeTo: .title2) private var fallbackIconSize: CGFloat = 39
     @State private var image: UIImage?
 
     var body: some View {
@@ -135,13 +128,12 @@ private struct TVProfileAvatar: View {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: "person.fill")
-                    .font(.system(size: fallbackIconSize, weight: .medium))
+                    .font(.system(size: 84, weight: .medium))
                     .foregroundStyle(Color.tvAccent)
             }
         }
-        .frame(width: 86, height: 86)
+        .frame(width: 200, height: 200)
         .clipShape(Circle())
-        .overlay { Circle().strokeBorder(Color.tvKeyline, lineWidth: 2) }
         .accessibilityHidden(true)
         .task(id: entry.expiresAt) {
             guard entry.profile.hasAvatar, let client = try? LiveLibraryClient.restore(entry.credential) else { return }

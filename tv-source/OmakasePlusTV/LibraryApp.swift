@@ -1,179 +1,6 @@
 import QualificationCore
 import SwiftUI
 
-enum TVMotion {
-    static let focusSpring = Animation.spring(duration: 0.28, bounce: 0.0)
-    static let backdropTransition = Animation.easeInOut(duration: 0.32)
-    static let shelfScroll = Animation.spring(duration: 0.34, bounce: 0.0)
-}
-
-extension Color {
-    // Omakase Plus viewer colors from cinema.css and the shared streaming tokens.
-    static let tvBackground = Color(omakaseHex: 0x090B10)
-    static let tvSurface = Color(omakaseHex: 0x111520)
-    static let tvRaised = Color(omakaseHex: 0x181E2D)
-    static let tvKeyline = Color(omakaseHex: 0x262D3E)
-    static let tvText = Color(omakaseHex: 0xF4F3F8)
-    static let tvMuted = Color(omakaseHex: 0xBDC4D1)
-    static let tvAccent = Color(omakaseHex: 0xC4B5FD)
-    static let tvFocus = Color(omakaseHex: 0xD2C2FF)
-    static let tvFocusBorder = Color(omakaseHex: 0xAF8DF6)
-    static let tvFocusSurface = Color(omakaseHex: 0x2A2140)
-    static let tvOnFocus = Color(omakaseHex: 0x171124)
-    static let tvWarning = Color(omakaseHex: 0xE9B565)
-
-    private init(omakaseHex value: UInt32) {
-        self.init(.sRGB,
-                  red: Double((value >> 16) & 0xff) / 255,
-                  green: Double((value >> 8) & 0xff) / 255,
-                  blue: Double(value & 0xff) / 255)
-    }
-}
-
-// A plain Button may still draw platform focus chrome on tvOS. Render the
-// primitive label itself as the focus target, with no nested system Button.
-struct TVBareButtonStyle: PrimitiveButtonStyle {
-    var longPress: (() -> Void)? = nil
-
-    func makeBody(configuration: Configuration) -> some View {
-        TVButtonSurface(action: configuration.trigger, longPress: longPress) { _ in configuration.label }
-    }
-}
-
-private struct TVButtonSurface<Label: View>: View {
-    @Environment(\.isEnabled) private var isEnabled
-    @GestureState private var pressed = false
-    let action: () -> Void
-    var longPress: (() -> Void)? = nil
-    @ViewBuilder let label: (Bool) -> Label
-
-    private var target: some View {
-        label(pressed)
-            .contentShape(Rectangle())
-            .focusable(isEnabled)
-            .focusEffectDisabled()
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if isEnabled { action() } }
-    }
-
-    @ViewBuilder var body: some View {
-        if let longPress {
-            target.gesture(
-                LongPressGesture(minimumDuration: 0.55)
-                    .updating($pressed) { down, state, _ in state = down }
-                    .exclusively(before: TapGesture())
-                    .onEnded { result in
-                        guard isEnabled else { return }
-                        switch result {
-                        case .first(true): longPress()
-                        case .second: action()
-                        default: break
-                        }
-                    }
-            )
-        } else {
-            target.onTapGesture { if isEnabled { action() } }
-        }
-    }
-}
-
-struct TVActionStyle: PrimitiveButtonStyle {
-    var focused: Bool? = nil
-    var tint: Color = .tvText
-    var compact = false
-    var selected = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        TVButtonSurface(action: configuration.trigger) { pressed in
-            Chrome(label: configuration.label, focusOverride: focused, tint: tint,
-                   compact: compact, selected: selected, isPressed: pressed)
-        }
-    }
-
-    private struct Chrome<Label: View>: View {
-        @Environment(\.isFocused) private var isFocused
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        let label: Label
-        let focusOverride: Bool?
-        let tint: Color
-        let compact: Bool
-        let selected: Bool
-        let isPressed: Bool
-
-        var body: some View {
-            let focused = (focusOverride ?? false) || isFocused
-            let motionState = (focused ? 1 : 0) + (isPressed ? 2 : 0)
-            label
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(focused || selected ? Color.tvFocus : Color.tvText)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .padding(.horizontal, compact ? 18 : 30)
-                .frame(minHeight: 68)
-                .background {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(focused ? Color.tvFocusSurface : selected ? Color.tvAccent.opacity(0.18) : Color.tvRaised)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(tint.opacity(isPressed ? 0.15 : 0.08))
-                        }
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(focused ? Color.tvFocusBorder : selected ? Color.tvAccent.opacity(0.6) : Color.tvKeyline,
-                                      lineWidth: focused ? 3 : 2)
-                }
-                .shadow(color: focused ? .black.opacity(0.42) : .clear, radius: 14, y: 8)
-                .scaleEffect(reduceMotion ? 1 : (isPressed ? 0.97 : (focused ? 1.03 : 1)))
-                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: motionState)
-        }
-    }
-}
-
-struct TVLibraryTileStyle: PrimitiveButtonStyle {
-    var focused = false
-    var longPress: (() -> Void)? = nil
-
-    func makeBody(configuration: Configuration) -> some View {
-        TVButtonSurface(action: configuration.trigger, longPress: longPress) { pressed in
-            Chrome(focused: focused, pressed: pressed, label: configuration.label)
-        }
-    }
-
-    private struct Chrome<Label: View>: View {
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        let focused: Bool
-        let pressed: Bool
-        let label: Label
-
-        var body: some View {
-            let motionState = (focused ? 1 : 0) + (pressed ? 2 : 0)
-            label
-                .opacity(pressed ? 0.82 : 1)
-                .shadow(color: focused ? .black.opacity(0.55) : .clear, radius: 18, y: 10)
-                .scaleEffect(reduceMotion ? 1 : (pressed ? 0.98 : (focused ? 1.05 : 1)))
-                .animation(reduceMotion ? nil : TVMotion.focusSpring, value: motionState)
-        }
-    }
-}
-
-extension View {
-    func tvInputSurface(focused: Bool) -> some View {
-        self
-            .foregroundStyle(focused ? Color.tvOnFocus : Color.tvText)
-            .focusEffectDisabled()
-            .padding(.horizontal, 24)
-            .frame(minHeight: 70)
-            .background(Color.tvSurface, in: .rect(cornerRadius: 10))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(focused ? Color.tvFocus : Color.tvKeyline, lineWidth: 2)
-                    .allowsHitTesting(false)
-            }
-    }
-}
-
 struct TVPlaybackLoading: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsIndicator = false
@@ -190,7 +17,7 @@ struct TVPlaybackLoading: View {
                             .frame(width: 132, height: 132)
                             .accessibilityHidden(true)
                         Text("Still preparing…")
-                            .font(.callout.weight(.medium))
+                            .font(.body.weight(.medium))
                             .foregroundStyle(Color.tvText)
                             .accessibilityIdentifier("playback.loading")
                     } else {
@@ -200,7 +27,7 @@ struct TVPlaybackLoading: View {
                             .tint(Color.tvAccent)
                             .accessibilityHidden(true)
                         Text(message)
-                            .font(.callout.weight(.medium))
+                            .font(.body.weight(.medium))
                             .foregroundStyle(Color.tvText)
                             .accessibilityIdentifier("playback.loading")
                     }
@@ -258,6 +85,7 @@ struct TVLoadingOrbit: View {
     }
 }
 
+/// The whole story of a title, large enough to read from the sofa.
 struct TVSynopsisScreen: View {
     let title: String
     let synopsis: String
@@ -265,28 +93,34 @@ struct TVSynopsisScreen: View {
     @FocusState private var doneFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            ScrollView {
-                Text(synopsis)
-                    .font(.title3)
-                    .lineSpacing(8)
-                    .foregroundStyle(Color.tvMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("library.synopsis")
+        VStack(alignment: .leading, spacing: 34) {
+            Text(title).font(.title2.bold()).lineLimit(2).accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .vertical) {
+                story(.title3)
+                story(.body)
+                story(.caption)
             }
             Button("Done", action: close)
-                .buttonStyle(TVActionStyle(compact: true))
-                .focusEffectDisabled()
+                .buttonStyle(TVActionStyle(focused: doneFocused))
                 .focused($doneFocused)
         }
-        .frame(maxWidth: 1180, maxHeight: .infinity)
-        .padding(.vertical, 56)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.tvBackground.ignoresSafeArea())
+        .frame(width: 1240, alignment: .leading)
+        .padding(.vertical, TVLayout.bottom)
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
+        .background(Color.tvBackground)
         .foregroundStyle(Color.tvText)
+        .ignoresSafeArea()
         .defaultFocus($doneFocused, true)
         .onExitCommand(perform: close)
+    }
+
+    private func story(_ font: Font) -> some View {
+        Text(synopsis)
+            .font(font)
+            .lineSpacing(10)
+            .foregroundStyle(Color.tvMuted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("library.synopsis")
     }
 }
 
@@ -405,46 +239,42 @@ struct LibraryShelf: View {
     @FocusState private var focus: LibraryIdentity?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 30) {
-            Text("OMAKASE PLUS").font(.headline.weight(.semibold)).tracking(5)
-                .foregroundStyle(.white.opacity(0.7))
-            Text(heading).font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text(description)
-                .font(.callout).foregroundStyle(.secondary)
-            HStack(alignment: .top, spacing: 28) {
+        VStack(alignment: .leading, spacing: 40) {
+            TVBrandMark(size: 56)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(heading).font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text(description).font(.body).foregroundStyle(Color.tvMuted)
+            }
+            HStack(alignment: .top, spacing: TVLayout.gutter) {
                 ForEach(cards) { card in
                     Button { select(card) } label: {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Image(systemName: card.kind.symbol)
-                                .font(.system(size: 64, weight: .light))
-                                .foregroundStyle(card.kind.tint)
-                                .frame(height: 105)
-                                .accessibilityHidden(true)
-                            Text(card.kind.label.uppercased()).font(.caption.weight(.semibold)).tracking(2)
-                            Text(card.title).font(.title3.bold())
-                            Text(resumeLabel(for: card)).font(.callout).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            TVArtworkPlaceholder()
+                                .frame(width: TVLayout.cardWidth, height: TVLayout.cardHeight)
+                                .tvPicture(focused: focus == card.id)
+                                .padding(.bottom, 10)
+                            Text(card.title).font(.body.weight(.semibold)).lineLimit(1)
+                            Text(tvFacts([card.kind.label, resumeLabel(for: card)]))
+                                .font(.caption).foregroundStyle(Color.tvMuted).lineLimit(1)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 245, alignment: .leading)
-                        .padding(28)
-                        .background(Color.white.opacity(focus == card.id ? 0.11 : 0.07), in: RoundedRectangle(cornerRadius: 24))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 24)
-                                .strokeBorder(focus == card.id ? Color.tvFocus : Color.white.opacity(0.14), lineWidth: 2)
-                        }
+                        .frame(width: TVLayout.cardWidth, alignment: .leading)
                     }
-                    .buttonStyle(TVBareButtonStyle())
-                    .focusEffectDisabled()
+                    .buttonStyle(TVLibraryTileStyle(focused: focus == card.id))
                     .focused($focus, equals: card.id)
                     .accessibilityLabel("\(card.title), \(card.kind.label)")
                     .accessibilityValue(resumeLabel(for: card))
                     .accessibilityIdentifier("fixture.card.\(card.kind.rawValue)")
                 }
             }
+            .focusSection()
             Button(actionTitle, action: action)
-                .buttonStyle(TVActionStyle())
+                .buttonStyle(TVActionStyle(compact: true))
         }
-        .padding(.horizontal, 70)
+        .padding(.horizontal, TVLayout.side)
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height, alignment: .leading)
+        .foregroundStyle(Color.tvText)
+        .ignoresSafeArea()
         .defaultFocus($focus, returnTo ?? cards.first?.id)
     }
 
@@ -472,7 +302,7 @@ struct TitleScreen: View {
     var externalError: String? = nil
     var showsTechnicalErrors = true
     var playNext: (() async throws -> Void)? = nil
-    var artwork: TVLibraryArtwork? = nil
+    var artwork: TVBackdropPicture? = nil
     var overview: String? = nil
     var episodeName: String? = nil
     var runtimeSeconds: Int? = nil
@@ -505,18 +335,18 @@ struct TitleScreen: View {
     }
 
     var body: some View {
-        GeometryReader { space in
-            ZStack(alignment: .leading) {
-                TitleArtworkPanel(artwork: artwork)
-                if !preparingDirectPlayback {
-                    titleInformation
-                        .frame(width: space.size.width * 0.64, alignment: .leading)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                        .padding(.horizontal, 76).padding(.top, 104)
-                }
+        ZStack(alignment: .topLeading) {
+            TVBackdrop(picture: artwork, height: TVLayout.screen.height)
+            if !preparingDirectPlayback {
+                titleInformation
+                    .padding(.horizontal, TVLayout.side)
+                    .frame(height: TVLayout.screen.height - TVLayout.top - 100, alignment: .bottomLeading)
+                    .padding(.top, TVLayout.top)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height)
+        .foregroundStyle(Color.tvText)
+        .ignoresSafeArea()
         .overlay {
             if !showingPlayer && (preparingDirectPlayback || launch != nil) {
                 TVPlaybackLoading(message: needsReload ? "Loading updated video…" : "Starting playback…")
@@ -584,171 +414,87 @@ struct TitleScreen: View {
     }
 
     private var titleInformation: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 20) {
-                Button(action: back) {
-                    Image(systemName: "chevron.left").frame(width: 30)
+        TVStage(
+            id: "\(card.id)",
+            title: card.title,
+            facts: tvFacts([episodeHeading, runtime, sampleDescription]),
+            progress: saved.flatMap { position in
+                guard let runtimeSeconds, runtimeSeconds > 0, !needsReload else { return nil }
+                return (position / Double(runtimeSeconds), "Resume from \(PlaybackSession.clock(position))")
+            },
+            summary: summary,
+            summaryLines: 4
+        ) {
+            VStack(alignment: .leading, spacing: 26) {
+                if let error = externalError ?? session.errorMessage {
+                    let message = externalError ?? (showsTechnicalErrors ? error :
+                        "Couldn’t play this video. Retry playback or go back and choose another title.")
+                    Label(message, systemImage: "exclamationmark.circle")
+                        .font(.body.weight(.medium)).foregroundStyle(Color.tvWarning)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(message)
+                        .accessibilityIdentifier("fixture.playback-error")
                 }
-                .buttonStyle(TVActionStyle(focused: focus == .library, compact: true))
-                .focusEffectDisabled()
-                .focused($focus, equals: .library)
-                .accessibilityLabel(backTitle)
-                .accessibilityIdentifier("fixture.back")
-                .disabled(launch != nil || isSaving)
-                Label(card.kind.label, systemImage: card.kind.symbol)
-                    .font(.headline).foregroundStyle(card.kind.tint)
-            }
-            Text(card.title).font(.largeTitle.bold()).lineLimit(2)
-                .accessibilityAddTraits(.isHeader)
-            if let episodeHeading {
-                Text(episodeHeading).font(.title3).lineLimit(2)
-            }
-            if runtimeSeconds != nil || !audioLanguages.isEmpty || !subtitleLanguages.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 20) { playbackMetadata }
-                    VStack(alignment: .leading, spacing: 8) { playbackMetadata }
-                }
-                .font(.callout).foregroundStyle(Color.tvMuted)
-                .lineLimit(1)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) {
+                HStack(spacing: 20) {
                     Button {
                         start(resume: !needsReload && (resumeImmediately || saved != nil))
                     } label: {
                         Label(primaryLabel, systemImage: needsReload ? "arrow.clockwise" : "play.fill")
                     }
-                    .buttonStyle(TVActionStyle(focused: focus == .play, tint: .tvFocus, compact: true))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .focusEffectDisabled()
+                    .buttonStyle(TVActionStyle(focused: focus == .play, role: .primary))
                     .focused($focus, equals: .play)
                     .accessibilityIdentifier("fixture.play")
                     if saved != nil && !needsReload && !resumeImmediately {
                         Button("Play from start") { start(resume: false) }
-                            .buttonStyle(TVActionStyle(focused: focus == .restart, compact: true))
-                            .fixedSize(horizontal: true, vertical: false)
-                            .focusEffectDisabled()
+                            .buttonStyle(TVActionStyle(focused: focus == .restart))
                             .focused($focus, equals: .restart)
                             .accessibilityIdentifier("fixture.restart")
                     }
                     if episodeHeading != nil && !summary.isEmpty {
-                        Button("Episode details") { showingSynopsis = true }
-                            .buttonStyle(TVActionStyle(focused: focus == .synopsis, compact: true))
-                            .fixedSize(horizontal: true, vertical: false)
-                            .focusEffectDisabled()
+                        Button("Read more") { showingSynopsis = true }
+                            .buttonStyle(TVActionStyle(focused: focus == .synopsis))
                             .focused($focus, equals: .synopsis)
                     }
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    Button {
-                        start(resume: !needsReload && (resumeImmediately || saved != nil))
-                    } label: {
-                        Label(primaryLabel, systemImage: needsReload ? "arrow.clockwise" : "play.fill")
+                    if let selectEpisode, let previous {
+                        Button("Previous episode") { selectEpisode(previous) }
+                            .buttonStyle(TVActionStyle())
+                            .accessibilityIdentifier("fixture.previous")
                     }
-                    .buttonStyle(TVActionStyle(focused: focus == .play, tint: .tvFocus, compact: true))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .focusEffectDisabled()
-                    .focused($focus, equals: .play)
-                    .accessibilityIdentifier("fixture.play")
-                    HStack(spacing: 18) {
-                        if saved != nil && !needsReload && !resumeImmediately {
-                            Button("Play from start") { start(resume: false) }
-                                .buttonStyle(TVActionStyle(focused: focus == .restart, compact: true))
-                                .fixedSize(horizontal: true, vertical: false)
-                                .focusEffectDisabled()
-                                .focused($focus, equals: .restart)
-                                .accessibilityIdentifier("fixture.restart")
-                        }
-                        if episodeHeading != nil && !summary.isEmpty {
-                            Button("Episode details") { showingSynopsis = true }
-                                .buttonStyle(TVActionStyle(focused: focus == .synopsis, compact: true))
-                                .fixedSize(horizontal: true, vertical: false)
-                                .focusEffectDisabled()
-                                .focused($focus, equals: .synopsis)
-                        }
+                    if let selectEpisode, let next {
+                        Button("Next episode") { selectEpisode(next) }
+                            .buttonStyle(TVActionStyle())
+                            .accessibilityIdentifier("fixture.next")
+                    }
+                    Button(action: back) { Image(systemName: "chevron.left") }
+                        .buttonStyle(TVActionStyle(focused: focus == .library))
+                        .focused($focus, equals: .library)
+                        .accessibilityLabel(backTitle)
+                        .accessibilityIdentifier("fixture.back")
+                    if isSaving && launch == nil {
+                        ProgressView().tint(Color.tvAccent).accessibilityLabel("Saving resume")
                     }
                 }
-            }
-            .disabled(launch != nil || isSaving)
-            if !summary.isEmpty {
-                Text(summary)
-                    .font(.callout)
-                    .foregroundStyle(Color.tvMuted)
-                    .lineLimit(4)
-            }
-            if let selectEpisode, previous != nil || next != nil {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 26) {
-                        if let previous {
-                            Button("Previous episode") { selectEpisode(previous) }
-                                .buttonStyle(TVActionStyle())
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityIdentifier("fixture.previous")
-                        }
-                        if let next {
-                            Button("Next episode") { selectEpisode(next) }
-                                .buttonStyle(TVActionStyle())
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityIdentifier("fixture.next")
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let previous {
-                            Button("Previous episode") { selectEpisode(previous) }
-                                .buttonStyle(TVActionStyle())
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityIdentifier("fixture.previous")
-                        }
-                        if let next {
-                            Button("Next episode") { selectEpisode(next) }
-                                .buttonStyle(TVActionStyle())
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityIdentifier("fixture.next")
-                        }
-                    }
+                .disabled(launch != nil || isSaving)
+                .focusSection()
+                let tracks = tvFacts([
+                    audioLanguages.isEmpty ? nil : "Audio: " + audioLanguages.joined(separator: ", "),
+                    subtitleLanguages.isEmpty ? nil : "Subtitles: " + subtitleLanguages.joined(separator: ", "),
+                ])
+                if !tracks.isEmpty {
+                    Text(tracks).font(.caption).foregroundStyle(Color.tvDim).lineLimit(1)
                 }
-            }
-            if let saved, artwork != nil && !needsReload {
-                Text("Resume from \(PlaybackSession.clock(saved))")
-                    .font(.callout.monospacedDigit()).foregroundStyle(Color.tvMuted)
-            }
-            if isSaving && launch == nil {
-                ProgressView("Saving resume")
-            }
-            if let error = externalError ?? session.errorMessage {
-                let message = externalError ?? (showsTechnicalErrors ? error :
-                    "Couldn’t play this video. Retry playback or go back and choose another title.")
-                Label(message, systemImage: "exclamationmark.circle")
-                    .font(.callout).foregroundStyle(Color.tvWarning)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(message)
-                    .accessibilityIdentifier("fixture.playback-error")
-            }
-            if !sampleDescription.isEmpty {
-                Text(sampleDescription)
-                    .font(.callout).foregroundStyle(Color.tvMuted)
             }
         }
+    }
+
+    private var runtime: String? {
+        runtimeSeconds.map { $0 < 60 ? "\($0) sec" : "\(($0 + 59) / 60) min" }
     }
 
     private var primaryLabel: String {
         if needsReload { return "Reload video" }
         if session.errorMessage != nil && !showsTechnicalErrors { return "Retry playback" }
         return saved.map { artwork == nil ? "Resume at \(PlaybackSession.clock($0))" : "Continue Watching" } ?? "Play"
-    }
-
-    @ViewBuilder
-    private var playbackMetadata: some View {
-        if let runtimeSeconds {
-            Text(runtimeSeconds < 60 ? "\(runtimeSeconds) sec" : "\((runtimeSeconds + 59) / 60) min")
-                .monospacedDigit()
-        }
-        if !audioLanguages.isEmpty {
-            Text("Audio · \(audioLanguages.joined(separator: ", "))")
-        }
-        if !subtitleLanguages.isEmpty {
-            Text("Subtitles · \(subtitleLanguages.joined(separator: ", "))")
-        }
     }
 
     private func start(resume: Bool) {
@@ -775,64 +521,6 @@ struct TitleScreen: View {
 }
 
 @MainActor
-private struct TitleArtworkPanel: View {
-    let artwork: TVLibraryArtwork?
-
-    var body: some View {
-        Color.tvBackground
-            .overlay {
-                if let artwork { artwork } else { TVArtworkPlaceholder(compact: true) }
-            }
-            .overlay {
-                LinearGradient(stops: [.init(color: .tvBackground, location: 0),
-                                       .init(color: .tvBackground.opacity(0.96), location: 0.25),
-                                       .init(color: .tvBackground.opacity(0.92), location: 0.74),
-                                       .init(color: .tvBackground.opacity(0.15), location: 1)],
-                               startPoint: .leading, endPoint: .trailing)
-            }
-            .overlay {
-                LinearGradient(colors: [.clear, .tvBackground], startPoint: .center, endPoint: .bottom)
-            }
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
-    }
-}
-
-struct TVBrandMark: View {
-    var size: CGFloat = 46
-
-    var body: some View {
-        Image("Omakase Mark")
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .accessibilityLabel("Omakase Plus")
-    }
-}
-
-struct TVArtworkPlaceholder: View {
-    var compact = false
-    var showsGlow = true
-
-    var body: some View {
-        Color.tvSurface.overlay {
-            if showsGlow {
-                RadialGradient(colors: [Color.tvAccent.opacity(0.13), .clear],
-                               center: .center, startRadius: 0, endRadius: compact ? 145 : 320)
-            }
-            VStack(spacing: compact ? 12 : 24) {
-                TVBrandMark(size: compact ? 46 : 88)
-                Text("OMAKASE PLUS")
-                    .font((compact ? Font.caption2 : Font.caption).weight(.semibold))
-                    .tracking(compact ? 2.5 : 4)
-                    .foregroundStyle(Color.tvMuted)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-@MainActor
 private func resumePosition(for card: LibraryCard, in session: PlaybackSession) -> Double? {
     guard let record = session.resumeRecord(for: card.identity.resumeIdentity),
           !record.reachedEnd, record.position > 0, record.position < record.duration else { return nil }
@@ -846,24 +534,6 @@ private extension LibraryKind {
         case .movie: return "Movie"
         case .cloud: return "Cloud"
         case .tv: return "TV"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .anime: return "sparkles"
-        case .movie: return "film"
-        case .cloud: return "cloud"
-        case .tv: return "mountain.2"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .anime: return Color(red: 0.77, green: 0.68, blue: 1)
-        case .movie: return Color(red: 1, green: 0.72, blue: 0.55)
-        case .cloud: return Color(red: 0.77, green: 0.68, blue: 1)
-        case .tv: return Color(red: 0.54, green: 0.88, blue: 0.85)
         }
     }
 }

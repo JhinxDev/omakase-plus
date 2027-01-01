@@ -2,23 +2,35 @@ import QualificationCore
 import SwiftUI
 import UIKit
 
+/// For You, the watchlist and search results: the stage tells about the focused title, the rows
+/// slide under it. Choosing one opens its page.
 @MainActor
 struct TVForYouScreen: View {
     let client: LiveLibraryClient
     let mode: TVCatalogMode
     let initialSelected: LiveRecommendation?
-    let dismiss: () -> Void
+    /// False when the page was chosen in the top bar, where the focus then stays.
+    let takesFocus: Bool
+    /// True while the top bar would take the focus from a row that is out of sight.
+    let lockNavigation: (Bool) -> Void
+    /// True while a panel stands in front of everything.
+    let coverNavigation: (Bool) -> Void
+    let leave: () -> Void
 
     @State private var category: LiveRecommendationCategory = .anime
     @State private var page: LiveRecommendationsPage?
+    /// The card the stage tells about.
+    @State private var staged: LiveRecommendation?
     @State private var selected: LiveRecommendation?
     @State private var selectionFocus: String?
+    @State private var currentRow: String?
     @State private var savedWatchlistKeys: Set<String> = []
     @State private var removedWatchlistKeys: Set<String> = []
     @State private var dismissedKeys: Set<String> = []
     @State private var loading = false
     @State private var tracking = false
     @State private var showRatePicker = false
+    @State private var synopsisOpen = false
     @State private var trackNotice: String?
     /// What the server answered after a save; newer than the card it belongs to.
     @State private var watchStates: [String: LiveWatchState] = [:]
@@ -29,325 +41,358 @@ struct TVForYouScreen: View {
         client: LiveLibraryClient,
         mode: TVCatalogMode,
         initialSelected: LiveRecommendation? = nil,
-        dismiss: @escaping () -> Void
+        takesFocus: Bool = false,
+        lockNavigation: @escaping (Bool) -> Void,
+        coverNavigation: @escaping (Bool) -> Void,
+        leave: @escaping () -> Void
     ) {
         self.client = client
         self.mode = mode
         self.initialSelected = initialSelected
-        self.dismiss = dismiss
+        self.takesFocus = takesFocus
+        self.lockNavigation = lockNavigation
+        self.coverNavigation = coverNavigation
+        self.leave = leave
         _selected = State(initialValue: initialSelected)
     }
 
-    private var headerTitle: String {
-        switch mode {
-        case .forYou: "For You"
-        case .watchlist: "Watchlist"
-        case .search: "Search results"
+    private var rows: [LiveRecommendationsPage.Row] {
+        (page?.rows ?? []).compactMap { row in
+            let cards = row.cards.filter {
+                !dismissedKeys.contains($0.key)
+                    && (mode != .watchlist || !removedWatchlistKeys.contains($0.key))
+            }
+            return cards.isEmpty ? nil : .init(key: row.key, title: row.title, cards: cards)
         }
     }
 
+    private var belowFirstRow: Bool { currentRow != nil && currentRow != rows.first?.key }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(headerTitle)
-                        .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    if case .search(let query) = mode {
-                        Text(query).font(.callout).foregroundStyle(Color.tvMuted).lineLimit(1)
-                    } else if mode == .watchlist {
-                        Text("Anime, Movies & TV Shows").font(.callout).foregroundStyle(Color.tvMuted).lineLimit(1)
-                    }
-                }
-                Spacer()
-                if mode == .forYou && selected == nil {
-                    ForEach(LiveRecommendationCategory.allCases) { item in
-                        action(item.label, key: item.id, selected: item == category) {
-                            selectionFocus = nil
-                            error = nil
-                            category = item
-                        }
-                        .accessibilityAddTraits(item == category ? .isSelected : [])
-                    }
-                }
-                action("Close", key: "close", icon: "xmark") { dismiss() }
-            }
-            if let selected {
-                titleDetails(selected)
-            } else if loading {
-                ProgressView(
-                    mode == .forYou
-                        ? "Loading recommendations"
-                        : mode == .watchlist ? "Loading Watchlist" : "Searching…"
-                )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let page {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 36) {
-                        ForEach(page.warnings ?? []) { warning in
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(warning.label).font(.callout.bold())
-                                Text(warning.detail).font(.caption).foregroundStyle(Color.tvMuted)
-                            }
-                        }
-                        let hasVisible = page.rows.contains { row in
-                            row.cards.contains {
-                                !dismissedKeys.contains($0.key)
-                                    && (mode != .watchlist || !removedWatchlistKeys.contains($0.key))
-                            }
-                        }
-                        if !hasVisible {
-                            Text(emptyMessage(page))
-                                .foregroundStyle(Color.tvMuted).font(.body)
-                        }
-                        ForEach(page.rows.filter { !$0.cards.isEmpty }) { row in
-                            shelf(row)
-                        }
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 20)
-                }
-            } else if let error {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text(error).foregroundStyle(Color.tvWarning)
-                    action("Try again", key: "retry") { Task { await load() } }
-                }
-            }
+        ZStack(alignment: .topLeading) {
+            TVBackdrop(picture: (selected ?? staged).map { .recommendation($0, client: client) },
+                       height: selected == nil ? 880 : TVLayout.screen.height)
+            list.shown(selected == nil)
+            if let selected { titlePage(selected) }
         }
-        .padding(.horizontal, 88).padding(.vertical, 54)
+        .frame(width: TVLayout.screen.width, height: TVLayout.screen.height, alignment: .topLeading)
         .foregroundStyle(Color.tvText)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color.tvBackground.ignoresSafeArea())
-        .defaultFocus($focus, defaultFocusKey)
-        .task(id: "\(mode.id):\(category.rawValue)") { await load() }
-        .onExitCommand {
-            if selected != nil { closeDetails() }
-            else { dismiss() }
+        .disabled(showRatePicker)
+        .overlay {
+            if showRatePicker, let selected {
+                TVRatingPanel(title: selected.title, current: nil, choose: { score in
+                    closeRating()
+                    Task { await rate(selected, score: score) }
+                }, close: closeRating)
+            }
         }
+        .task(id: "\(mode.id):\(category.rawValue)") { await load() }
+        .task(id: focus) { await settle() }
+        .onChange(of: focus) { _, key in follow(key) }
+        .onChange(of: showRatePicker) { _, open in coverNavigation(open) }
+        .onExitCommand {
+            if showRatePicker { closeRating() }
+            else if selected != nil { closeDetails() }
+            else { leave() }
+        }
+        .fullScreenCover(isPresented: $synopsisOpen, onDismiss: { focus = "read-more" }) {
+            if let selected, let summary = selected.summary {
+                TVSynopsisScreen(title: selected.title, synopsis: summary) { synopsisOpen = false }
+            }
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(
             mode == .forYou ? "for-you" : mode == .watchlist ? "watchlist" : "catalog-search"
         )
     }
 
-    private var defaultFocusKey: String {
-        if selected != nil { return "title-back" }
-        return selectionFocus ?? (mode == .forYou ? category.id : "close")
+    // MARK: The rows
+
+    @ViewBuilder
+    private var list: some View {
+        if let error, page == nil {
+            TVMessage(title: error, text: "Check the connection to your server and try again.") {
+                action("Try again", key: "retry", role: .primary) { Task { await load() } }
+            }
+            .padding(.horizontal, TVLayout.side)
+            .padding(.top, 400)
+            .focusSection()
+        } else if page != nil {
+            if rows.isEmpty {
+                TVMessage(title: emptyTitle, text: emptyText) { EmptyView() }
+                    .padding(.horizontal, TVLayout.side)
+                    .padding(.top, 400)
+            } else {
+                stage
+                shelves
+            }
+        } else if loading {
+            TVPageLoading(label: loadingLabel)
+        }
+        header
+            .environment(\.tvFocusLocked, belowFirstRow)
     }
 
-    private func emptyMessage(_ page: LiveRecommendationsPage) -> String {
-        switch mode {
-        case .forYou:
-            return "No recommendations are available right now."
-        case .watchlist:
-            return "Nothing in your watchlist yet. Save anime, movies, or TV shows from For You or Search."
-        case .search:
-            if page.warnings?.isEmpty == false { return "No matches in the catalogs that responded." }
-            return "No matching titles."
+    /// Which part of For You, or what was searched for.
+    private var header: some View {
+        HStack(spacing: 14) {
+            switch mode {
+            case .forYou:
+                ForEach(LiveRecommendationCategory.allCases) { item in
+                    action(item.label, key: item.id, compact: true, selected: item == category) {
+                        guard item != category else { return }
+                        selectionFocus = nil
+                        error = nil
+                        category = item
+                    }
+                    .accessibilityAddTraits(item == category ? .isSelected : [])
+                }
+            case .search(let query):
+                TVSectionTitle(text: "Results for “\(query)”")
+            case .watchlist:
+                EmptyView()
+            }
+            Spacer(minLength: 40)
+            if let warnings = page?.warnings, !warnings.isEmpty {
+                Text(warnings.map { "\($0.label): \($0.detail)" }.joined(separator: " "))
+                    .font(.caption).foregroundStyle(Color.tvWarning).lineLimit(2)
+                    .frame(maxWidth: 900, alignment: .trailing)
+            }
+        }
+        .frame(minHeight: 56)
+        .padding(.horizontal, TVLayout.side)
+        .focusSection()
+        .padding(.top, TVLayout.top)
+    }
+
+    private var stage: some View {
+        TVStage(id: staged?.key ?? "", title: staged?.title ?? "", facts: staged.map(facts) ?? "",
+                summary: staged?.summary) { EmptyView() }
+            .padding(.horizontal, TVLayout.side)
+            .frame(height: TVLayout.stageBottom - TVLayout.top - 72, alignment: .bottomLeading)
+            .padding(.top, TVLayout.top + 72)
+    }
+
+    private var shelves: some View {
+        TVShelfStack(row: currentRow) {
+            ForEach(rows) { row in
+                TVShelf(title: row.title, spacing: 32) {
+                    ForEach(row.cards) { card in poster(card, key: row.key + ":" + card.key) }
+                }
+                .id(row.key)
+            }
         }
     }
 
-    private func action(_ label: String, key: String, icon: String? = nil, selected: Bool = false,
+    private func poster(_ card: LiveRecommendation, key: String) -> some View {
+        let focused = focus == key
+        return Button {
+            selectionFocus = key
+            error = nil
+            trackNotice = nil
+            selected = card
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                TVRecommendationPoster(card: card, client: client)
+                    .frame(width: 208, height: 312)
+                    .overlay(alignment: .topTrailing) {
+                        if mode != .watchlist, isSaved(card) {
+                            Image(systemName: "bookmark.fill")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(Color.tvAccent)
+                                .frame(width: 40, height: 40)
+                                .background(.black.opacity(0.7), in: .circle)
+                                .padding(10)
+                        }
+                    }
+                    .tvPicture(focused: focused)
+                    .padding(.bottom, 8)
+                Text(card.title).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(tvFacts([card.year.map(String.init), card.format]))
+                    .font(.caption2).foregroundStyle(Color.tvMuted).lineLimit(1, reservesSpace: true)
+            }
+            .frame(width: 208, alignment: .leading)
+        }
+        .buttonStyle(TVLibraryTileStyle(focused: focused))
+        .focused($focus, equals: key)
+        .zIndex(focused ? 1 : 0)
+        .accessibilityLabel(card.title)
+        .accessibilityValue(isSaved(card) ? "In Watchlist" : card.owned == true ? "In your library" : "")
+    }
+
+    // MARK: The title page
+
+    private func titlePage(_ card: LiveRecommendation) -> some View {
+        let saved = isSaved(card)
+        return TVStage(
+            id: card.key,
+            title: card.title,
+            facts: tvFacts([facts(card), card.owned == true ? "In your library" : nil]),
+            summary: card.summary,
+            summaryLines: 5,
+            notice: error ?? trackNotice,
+            noticeIsWarning: error != nil
+        ) {
+            VStack(alignment: .leading, spacing: 26) {
+                HStack(spacing: 20) {
+                    action(saved ? "Remove from Watchlist" : "Add to Watchlist", key: "watchlist",
+                           icon: saved ? "bookmark.slash" : "bookmark", role: saved ? .plain : .primary) {
+                        Task {
+                            if saved {
+                                await removeFromWatchlist(card)
+                            } else {
+                                await track(card, status: "planned", score: nil)
+                            }
+                        }
+                    }
+                    if card.trackMediaID != nil || card.kind == "movie" {
+                        action(tracking ? "Saving…" : "Mark Watched", key: "mark-watched") {
+                            Task { await track(card, status: "completed", score: nil) }
+                        }
+                        action("Rate", key: "rate-toggle") { showRatePicker = true }
+                        action("Not for me", key: "dismiss") {
+                            Task { await track(card, status: "not_for_me", score: nil) }
+                        }
+                    }
+                    if card.summary?.isEmpty == false {
+                        action("Read more", key: "read-more") { synopsisOpen = true }
+                    }
+                }
+                .focusSection()
+                if card.trailerID != nil {
+                    Text("The trailer plays in the iPhone app and on the web.")
+                        .font(.caption).foregroundStyle(Color.tvDim)
+                }
+            }
+        }
+        .padding(.horizontal, TVLayout.side)
+        .frame(height: 830, alignment: .bottomLeading)
+        .padding(.top, TVLayout.top)
+        .task(id: card.key) {
+            await Task.yield()
+            guard !Task.isCancelled, selected?.key == card.key else { return }
+            focus = "watchlist"
+        }
+    }
+
+    // MARK: Words
+
+    private var loadingLabel: String {
+        switch mode {
+        case .forYou: "Loading recommendations"
+        case .watchlist: "Loading Watchlist"
+        case .search: "Searching…"
+        }
+    }
+
+    private var emptyTitle: String {
+        switch mode {
+        case .forYou: "No recommendations right now."
+        case .watchlist: "Nothing in your watchlist yet."
+        case .search: "No matching titles."
+        }
+    }
+
+    private var emptyText: String? {
+        switch mode {
+        case .forYou: "Watch or rate a few titles, and ideas show up here."
+        case .watchlist: "Save anime, movies or TV shows from For You or Search."
+        case .search: page?.warnings?.isEmpty == false ? "Not every catalog answered. Try again in a moment." : nil
+        }
+    }
+
+    private func facts(_ card: LiveRecommendation) -> String {
+        var score: String?
+        if let value = card.score {
+            let number = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
+            score = card.scoreLabel.map { "\(number)% \($0)" } ?? "\(number)%"
+        }
+        return tvFacts([
+            card.format, card.year.map(String.init),
+            card.episodes.flatMap { $0 > 0 ? "\($0) episode\($0 == 1 ? "" : "s")" : nil },
+            card.airing == true ? "Airing" : nil,
+            card.genres?.prefix(2).joined(separator: " · "), score,
+        ])
+    }
+
+    private func isSaved(_ card: LiveRecommendation) -> Bool {
+        !removedWatchlistKeys.contains(card.key)
+            && (savedWatchlistKeys.contains(card.key) || card.saved == true || card.watchStatus == "planned")
+    }
+
+    private func action(_ label: String, key: String, icon: String? = nil, role: TVActionStyle.Role = .plain,
+                        compact: Bool = false, selected: Bool = false,
                         perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             if let icon { Label(label, systemImage: icon) }
             else { Text(label) }
         }
-        .buttonStyle(TVActionStyle(focused: focus == key, compact: true, selected: selected))
-        .focusEffectDisabled()
+        .buttonStyle(TVActionStyle(focused: focus == key, role: role, compact: compact, selected: selected))
+        .fixedSize()
         .focused($focus, equals: key)
+        .accessibilityLabel(label)
         .accessibilityIdentifier("for-you." + key)
     }
 
-    private func shelf(_ row: LiveRecommendationsPage.Row) -> some View {
-        let cards = row.cards.filter {
-            !dismissedKeys.contains($0.key)
-                && (mode != .watchlist || !removedWatchlistKeys.contains($0.key))
+    // MARK: Focus
+
+    private func spot(at key: String?) -> (row: String, card: LiveRecommendation)? {
+        guard let key else { return nil }
+        for row in rows {
+            if let card = row.cards.first(where: { row.key + ":" + $0.key == key }) { return (row.key, card) }
         }
-        return Group {
-            if !cards.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(row.title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 26) {
-                            ForEach(cards) { card in
-                                let key = row.key + ":" + card.key
-                                let isSaved = !removedWatchlistKeys.contains(card.key)
-                                    && (savedWatchlistKeys.contains(card.key) || card.saved == true || card.watchStatus == "planned")
-                                Button {
-                                    selectionFocus = key
-                                    error = nil
-                                    trackNotice = nil
-                                    showRatePicker = false
-                                    selected = card
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        TVRecommendationPoster(card: card, client: client)
-                                            .frame(width: 196, height: 268)
-                                        Text(card.title).font(.callout.weight(.semibold))
-                                            .lineLimit(2, reservesSpace: true)
-                                        if isSaved {
-                                            Text("In Watchlist").font(.caption).foregroundStyle(Color.tvAccent)
-                                        } else if card.owned == true {
-                                            Text("In Library").font(.caption).foregroundStyle(Color.tvAccent)
-                                        }
-                                    }
-                                    .frame(width: 196, alignment: .topLeading)
-                                    .padding(10)
-                                    .background(focus == key ? Color.tvRaised : Color.clear,
-                                                in: RoundedRectangle(cornerRadius: 12))
-                                    .overlay {
-                                        if focus == key {
-                                            RoundedRectangle(cornerRadius: 12).strokeBorder(Color.tvFocus, lineWidth: 3)
-                                        }
-                                    }
-                                }
-                                .buttonStyle(TVBareButtonStyle())
-                                .focusEffectDisabled()
-                                .focused($focus, equals: key)
-                            }
-                        }
-                        .padding(4)
-                    }
-                    .focusSection()
-                }
-            }
-        }
+        return nil
     }
 
-    private func titleDetails(_ card: LiveRecommendation) -> some View {
-        HStack(alignment: .top, spacing: 36) {
-            TVRecommendationPoster(card: card, client: client).frame(width: 288, height: 414)
-            VStack(alignment: .leading, spacing: 18) {
-                Text(card.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                let meta = recommendationMeta(card)
-                if !meta.isEmpty {
-                    Text(meta.joined(separator: " · "))
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(Color.tvAccent)
-                }
-                if let genres = card.genres, !genres.isEmpty {
-                    Text(genres.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(Color.tvMuted)
-                }
-                if card.trailerID != nil {
-                    Label("Trailer available on iPhone & Web", systemImage: "play.rectangle")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.tvMuted)
-                }
-                if let summary = card.summary, !summary.isEmpty {
-                    Text(summary).font(.body).foregroundStyle(Color.tvMuted).lineLimit(5)
-                }
-                let savedToWatchlist = !removedWatchlistKeys.contains(card.key)
-                    && (savedWatchlistKeys.contains(card.key)
-                        || card.saved == true
-                        || card.watchStatus == "planned")
-                if let trackNotice {
-                    Text(trackNotice).font(.callout.weight(.semibold)).foregroundStyle(Color.tvAccent)
-                }
-                if let error { Text(error).font(.callout).foregroundStyle(Color.tvWarning) }
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 16) {
-                        action("Back", key: "title-back", icon: "chevron.left", perform: closeDetails)
-                        action(savedToWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
-                               key: "watchlist",
-                               icon: savedToWatchlist ? "bookmark.slash" : "bookmark",
-                               selected: savedToWatchlist) {
-                            Task {
-                                if savedToWatchlist {
-                                    await removeFromWatchlist(card)
-                                } else {
-                                    await track(card, status: "planned", score: nil)
-                                }
-                            }
-                        }
-                        .disabled(tracking)
-                    }
-                    if card.trackMediaID != nil || card.kind == "movie" {
-                        HStack(spacing: 16) {
-                            action(tracking ? "Saving…" : "Mark Watched", key: "mark-watched", icon: "checkmark.circle") {
-                                Task { await track(card, status: "completed", score: nil) }
-                            }
-                            .disabled(tracking)
-                            action("Rate", key: "rate-toggle", icon: "star", selected: showRatePicker) {
-                                showRatePicker.toggle()
-                            }
-                            .disabled(tracking)
-                            action("Not for me", key: "dismiss", icon: "eye.slash") {
-                                Task { await track(card, status: "not_for_me", score: nil) }
-                            }
-                            .disabled(tracking)
-                        }
-                    }
-                }
-                if showRatePicker {
-                    let firstHalf: [Double] = [6.0, 7.0, 7.5, 8.0]
-                    let secondHalf: [Double] = [8.5, 9.0, 9.5, 10.0]
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            ForEach(firstHalf + secondHalf, id: \.self) { value in
-                                let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
-                                action("\(text)/10", key: "rate-\(text)") {
-                                    Task { await rate(card, score: value) }
-                                }
-                                .disabled(tracking)
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 12) {
-                                ForEach(firstHalf, id: \.self) { value in
-                                    let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
-                                    action("\(text)/10", key: "rate-\(text)") {
-                                        Task { await rate(card, score: value) }
-                                    }
-                                    .disabled(tracking)
-                                }
-                            }
-                            HStack(spacing: 12) {
-                                ForEach(secondHalf, id: \.self) { value in
-                                    let text = value == floor(value) ? String(Int(value)) : String(format: "%.1f", value)
-                                    action("\(text)/10", key: "rate-\(text)") {
-                                        Task { await rate(card, score: value) }
-                                    }
-                                    .disabled(tracking)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 20)
-        .focusSection()
-        .task(id: card.key) {
+    private func follow(_ key: String?) {
+        guard let key, selected == nil else { return }
+        currentRow = spot(at: key)?.row ?? rows.first?.key
+        lockNavigation(belowFirstRow)
+    }
+
+    /// The stage follows the focus, but not while someone hurries along a row.
+    private func settle() async {
+        let key = focus
+        guard selected == nil, let card = spot(at: key)?.card, card.key != staged?.key else { return }
+        do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+        if !Task.isCancelled, focus == key { staged = card }
+    }
+
+    private func closeRating() {
+        showRatePicker = false
+        Task { @MainActor in
             await Task.yield()
-            guard !Task.isCancelled, selected?.key == card.key else { return }
-            focus = "title-back"
+            focus = "rate-toggle"
         }
-    }
-
-    private func recommendationMeta(_ card: LiveRecommendation) -> [String] {
-        var parts: [String] = []
-        if let format = card.format, !format.isEmpty { parts.append(format) }
-        if let year = card.year { parts.append(String(year)) }
-        if let episodes = card.episodes, episodes > 0 { parts.append("\(episodes) ep") }
-        if let score = card.score {
-            let num = score == floor(score) ? String(Int(score)) : String(format: "%.1f", score)
-            parts.append(card.scoreLabel.map { "\(num)% \($0)" } ?? "\(num)%")
-        }
-        if card.airing == true { parts.append("Airing") }
-        return parts
     }
 
     private func closeDetails() {
+        // Opened for one title only: back means back to where it was chosen.
+        if initialSelected != nil && selectionFocus == nil {
+            leave()
+            return
+        }
+        let gone = selected
         selected = nil
         error = nil
         trackNotice = nil
-        showRatePicker = false
-        let key = selectionFocus
+        let key = spot(at: selectionFocus) == nil ? neighbour(of: gone) : selectionFocus
+        staged = spot(at: key)?.card
         Task { @MainActor in
             await Task.yield()
-            focus = key
+            if let key { focus = key } else { leave() }
         }
+    }
+
+    /// The card that took the place of one that has just left its row.
+    private func neighbour(of card: LiveRecommendation?) -> String? {
+        let old = page?.rows.first { row in row.cards.contains { row.key + ":" + $0.key == selectionFocus } }
+        if let old, let place = old.cards.firstIndex(where: { $0.key == card?.key }),
+           let row = rows.first(where: { $0.key == old.key }) {
+            let after = old.cards[place...].first { candidate in row.cards.contains { $0.key == candidate.key } }
+            return (after ?? row.cards.last).map { row.key + ":" + $0.key }
+        }
+        return rows.first.flatMap { row in row.cards.first.map { row.key + ":" + $0.key } }
     }
 
     private func load() async {
@@ -355,6 +400,8 @@ struct TVForYouScreen: View {
         let activeMode = mode
         loading = true
         page = nil
+        staged = nil
+        currentRow = nil
         error = nil
         trackNotice = nil
         showRatePicker = false
@@ -374,6 +421,11 @@ struct TVForYouScreen: View {
             savedWatchlistKeys = []
             removedWatchlistKeys = []
             dismissedKeys = []
+            staged = rows.first?.cards.first
+            currentRow = rows.first?.key
+            guard takesFocus, selected == nil, let row = rows.first, let card = row.cards.first else { return }
+            await Task.yield()
+            focus = row.key + ":" + card.key
         } catch {
             guard !Task.isCancelled, category == wanted, mode == activeMode else { return }
             self.error = switch activeMode {
@@ -388,7 +440,7 @@ struct TVForYouScreen: View {
         guard !tracking else { return }
         tracking = true
         error = nil
-        showRatePicker = false
+        trackNotice = nil
         defer { tracking = false }
         do {
             try await client.removeFromWatchlist(kind: card.kind, id: card.id)
@@ -400,7 +452,6 @@ struct TVForYouScreen: View {
                 return
             }
             trackNotice = "Removed from watchlist."
-            if selected?.key == card.key { focus = "title-back" }
         } catch {
             guard selected?.key == card.key else { return }
             self.error = "Couldn’t update your watchlist."
@@ -415,10 +466,8 @@ struct TVForYouScreen: View {
     private func rate(_ card: LiveRecommendation, score: Double) async {
         switch LiveRatingPlan.keeping(watchState(card), kind: card.kind, episodeTotal: card.episodes) {
         case .refuse(let reason):
-            showRatePicker = false
             error = nil
             trackNotice = reason
-            focus = "title-back"
         case .send(let status, let progress):
             await track(card, status: status.rawValue, progress: progress, score: score)
         }
@@ -429,7 +478,7 @@ struct TVForYouScreen: View {
         guard !tracking else { return }
         tracking = true
         error = nil
-        showRatePicker = false
+        trackNotice = nil
         defer { tracking = false }
         do {
             let result = try await client.trackTitle(
@@ -455,7 +504,6 @@ struct TVForYouScreen: View {
                 }
             }
             trackNotice = result.detail
-            if selected?.key == card.key { focus = "title-back" }
         } catch {
             guard selected?.key == card.key else { return }
             self.error = "Couldn’t save your rating or watch status."
@@ -469,33 +517,33 @@ struct TVRecommendationPoster: View {
     let client: LiveLibraryClient
     @State private var image: UIImage?
 
+    init(card: LiveRecommendation, client: LiveLibraryClient) {
+        self.card = card
+        self.client = client
+        _image = State(initialValue: TVArtworkCache.shared.cached(for: Self.cacheKey(card)))
+    }
+
+    nonisolated static func cacheKey(_ card: LiveRecommendation) -> String {
+        "rec:\(card.key):\(card.posterURL?.absoluteString ?? "")"
+    }
+
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                Color.tvSurface
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "film.stack").font(.largeTitle).foregroundStyle(Color.tvMuted)
-                }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .clipShape(RoundedRectangle(cornerRadius: geometry.size.width / 22))
+        ZStack {
+            if let image { TVCardPicture(image: image) } else { TVArtworkPlaceholder(compact: true) }
         }
         .accessibilityHidden(true)
-        .task(id: "\(card.key):\(card.posterURL?.absoluteString ?? "")") {
-            let key = "rec:\(card.key):\(card.posterURL?.absoluteString ?? "")"
+        .task(id: Self.cacheKey(card)) {
+            let key = Self.cacheKey(card)
             if let cached = TVArtworkCache.shared.cached(for: key) {
-                image = cached
+                if image !== cached { image = cached }
                 return
             }
             image = nil
+            let card = card, client = client
             let loaded = await TVArtworkCache.shared.load(key: key, maxPixelSize: 640) {
                 try await client.recommendationArtwork(card)
             }
-            if !Task.isCancelled {
-                image = loaded
-            }
+            if !Task.isCancelled { image = loaded }
         }
     }
 }
